@@ -1,0 +1,81 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import List
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # App
+    APP_NAME: str = "Hokimiyat Samaradorlik Tizimi"
+    DEBUG: bool = False
+
+    # Database
+    DATABASE_URL: str = "postgresql+asyncpg://hokimiyat:hokimiyat_secret@postgres:5432/hokimiyat"
+    DATABASE_POOL_SIZE: int = 10
+    DATABASE_MAX_OVERFLOW: int = 20
+
+    # Redis
+    REDIS_URL: str = "redis://:redis_secret@redis:6379/0"
+    CELERY_BROKER_URL: str = "redis://:redis_secret@redis:6379/1"
+    REDIS_CACHE_TTL: int = 60  # seconds
+
+    # Kafka
+    KAFKA_BOOTSTRAP_SERVERS: str = "kafka:29092"
+    KAFKA_CONSUMER_GROUP: str = "hokimiyat-api"
+
+    # Auth / JWT
+    SECRET_KEY: str = "changeme_in_production"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # 1 hour
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    MOBILE_REFRESH_TOKEN_EXPIRE_DAYS: int = 90
+    BOOTSTRAP_TOKEN_EXPIRE_MINUTES: int = 5  # short-lived, only for first-login 2FA setup
+
+    # Security
+    MAX_LOGIN_ATTEMPTS: int = 5
+    LOGIN_LOCKOUT_MINUTES: int = 15
+    SESSION_EXPIRE_HOURS: int = 8  # web session
+
+    # MinIO / S3
+    MINIO_ENDPOINT: str = "minio:9000"
+    MINIO_ACCESS_KEY: str = "minioadmin"
+    MINIO_SECRET_KEY: str = "minio_secret"
+    MINIO_SECURE: bool = False
+    MINIO_BUCKET: str = "hokimiyat-files"
+
+    # Firebase (Push)
+    FCM_SERVER_KEY: str = ""
+
+    # Email
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    EMAIL_FROM: str = "noreply@hokimiyat.uz"
+
+    # SMS
+    SMS_GATEWAY_URL: str = ""
+    SMS_GATEWAY_TOKEN: str = ""
+
+    # Task defaults
+    DEFAULT_DEADLINE_DAYS: int = 3
+    URGENT_TASK_DEADLINE_HOURS: int = 24
+    WORKLOAD_WARNING_THRESHOLD: int = 4  # max in-progress tasks
+
+    # Score weights
+    SCORE_ON_TIME: int = 10
+    SCORE_LATE_1_3: int = -5
+    SCORE_LATE_3_7: int = -15
+    SCORE_LATE_7_PLUS: int = -30
+
+    # Notifications
+    WEEKLY_DIGEST_DAY: int = 0   # Monday
+    WEEKLY_DIGEST_HOUR: int = 9  # 09:00
+    DEADLINE_REMINDER_48H: bool = True
+    DEADLINE_REMINDER_24H: bool = True
+
+    # CORS
+    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost"]
+
+
+settings = Settings()

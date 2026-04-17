@@ -1,0 +1,102 @@
+export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "xodim" | "kuzatuvchi";
+
+export type TaskType = "simple" | "linked" | "recurring" | "urgent" | "team";
+export type TaskPriority = "high" | "medium" | "low";
+export type TaskStatus =
+  | "created"
+  | "assigned"
+  | "in_progress"
+  | "blocker"
+  | "review"
+  | "done"
+  | "overdue"
+  | "archived";
+
+export type BlockerType = "technical" | "missing_info" | "waiting_dept" | "resource" | "other";
+export type BlockerStatus = "open" | "acknowledged" | "resolved";
+
+export interface User {
+  id: string;
+  email: string;
+  phone?: string;
+  full_name: string;
+  role: Role;
+  department_id?: string;
+  score: number;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  code?: string;
+  parent_id?: string;
+  head_id?: string;
+}
+
+export interface TaskAssignee {
+  user_id: string;
+  full_name: string;
+  email: string;
+  is_responsible: boolean;
+  status: TaskStatus;
+  completed_at?: string;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  type: TaskType;
+  priority: TaskPriority;
+  status: TaskStatus;
+  creator_id: string;
+  department_id?: string;
+  deadline?: string;
+  tags: string[];
+  total_paused_minutes: number;
+  overdue_reason?: string;
+  completed_at?: string;
+  created_at: string;
+  updated_at: string;
+  assignees: TaskAssignee[];
+  active_blocker_count: number;
+}
+
+export interface Blocker {
+  id: string;
+  task_id: string;
+  type: BlockerType;
+  description: string;
+  status: BlockerStatus;
+  reporter_id: string;
+  resolver_id?: string;
+  paused_at?: string;
+  resolved_at?: string;
+  paused_minutes: number;
+  created_at: string;
+}
+
+export interface Notification {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  user: User;
+}
+
+// WebSocket event types from Kafka
+export interface WsEvent {
+  event: string;
+  data: Record<string, unknown>;
+}

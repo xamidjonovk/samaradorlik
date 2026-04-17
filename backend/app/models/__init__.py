@@ -1,0 +1,17 @@
+from app.models.user import User, UserDevice
+from app.models.department import Department
+from app.models.task import Task, TaskAssignee, TaskDependency, TaskComment, TaskFile, TaskTemplate
+from app.models.blocker import Blocker
+from app.models.notification import Notification, NotificationPreference
+from app.models.audit import AuditLog
+from app.models.score import ScoreHistory
+
+__all__ = [
+    "User", "UserDevice",
+    "Department",
+    "Task", "TaskAssignee", "TaskDependency", "TaskComment", "TaskFile", "TaskTemplate",
+    "Blocker",
+    "Notification", "NotificationPreference",
+    "AuditLog",
+    "ScoreHistory",
+]

@@ -1,0 +1,50 @@
+from celery import Celery
+from celery.schedules import crontab
+
+from app.core.config import settings
+
+celery_app = Celery(
+    "hokimiyat",
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.REDIS_URL.replace("/0", "/2"),
+    include=[
+        "app.celery.tasks.deadline_check",
+        "app.celery.tasks.notifications",
+    ],
+)
+
+celery_app.conf.update(
+    task_serializer="json",
+    result_serializer="json",
+    accept_content=["json"],
+    timezone="Asia/Tashkent",
+    enable_utc=True,
+    task_track_started=True,
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
+)
+
+celery_app.conf.beat_schedule = {
+    # Check overdue tasks every 15 minutes
+    "check-overdue-tasks": {
+        "task": "app.celery.tasks.deadline_check.check_overdue_tasks",
+        "schedule": 60 * 15,  # every 15 min
+    },
+    # Send 48h deadline reminders — check every hour
+    "send-48h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 60,
+        "kwargs": {"hours_before": 48},
+    },
+    # Send 24h deadline reminders — check every 30 min
+    "send-24h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 30,
+        "kwargs": {"hours_before": 24},
+    },
+    # Weekly digest — Monday 09:00 Tashkent time
+    "weekly-digest": {
+        "task": "app.celery.tasks.notifications.send_weekly_digest",
+        "schedule": crontab(hour=9, minute=0, day_of_week=1),
+    },
+}

@@ -1,0 +1,54 @@
+from pydantic import BaseModel, EmailStr
+from typing import Optional
+from datetime import datetime
+from uuid import UUID
+
+from app.core.rbac import Role
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    phone: Optional[str] = None
+    full_name: str
+    password: str
+    role: Role = Role.XODIM
+    department_id: Optional[UUID] = None
+
+
+class UserUpdate(BaseModel):
+    phone: Optional[str] = None
+    full_name: Optional[str] = None
+    department_id: Optional[UUID] = None
+    is_active: Optional[bool] = None
+
+
+class UserRoleUpdate(BaseModel):
+    role: Role
+
+
+class UserFcmTokenUpdate(BaseModel):
+    fcm_token: str
+    device_type: str  # web | ios | android
+
+
+class UserOut(BaseModel):
+    id: UUID
+    email: str
+    phone: Optional[str] = None
+    full_name: str
+    role: Role
+    department_id: Optional[UUID] = None
+    score: int
+    is_active: bool
+    totp_enabled: bool
+    created_at: datetime
+    last_login_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class UserProfileOut(UserOut):
+    total_tasks_done: int = 0
+    total_tasks_overdue: int = 0
+    total_blockers_created: int = 0
+    avg_completion_hours: float = 0.0

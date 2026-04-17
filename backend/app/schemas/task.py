@@ -1,0 +1,106 @@
+from pydantic import BaseModel, field_validator, model_validator
+from typing import Optional, List, Any
+from datetime import datetime
+from uuid import UUID
+
+from app.models.task import TaskType, TaskPriority, TaskStatus
+
+
+class TaskCreate(BaseModel):
+    title: str
+    description: Optional[str] = None
+    type: TaskType = TaskType.SIMPLE
+    priority: TaskPriority = TaskPriority.MEDIUM
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    depends_on_ids: List[UUID] = []
+    template_id: Optional[UUID] = None
+    repeat_config: Optional[dict] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one_assignee(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    priority: Optional[TaskPriority] = None
+    deadline: Optional[datetime] = None
+    tags: Optional[List[str]] = None
+
+
+class TaskStatusUpdate(BaseModel):
+    status: TaskStatus
+    comment: Optional[str] = None  # reason for status change
+    overdue_reason: Optional[str] = None
+    proposed_deadline: Optional[datetime] = None
+
+
+class AssigneeOut(BaseModel):
+    user_id: UUID
+    full_name: str
+    email: str
+    is_responsible: bool
+    status: TaskStatus
+    completed_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_user(cls, data: Any) -> Any:
+        # Handle ORM TaskAssignee objects — pull full_name/email from .user relationship
+        if hasattr(data, "user_id") and hasattr(data, "user"):
+            user = data.user
+            return {
+                "user_id": data.user_id,
+                "full_name": user.full_name if user else "",
+                "email": user.email if user else "",
+                "is_responsible": data.is_responsible,
+                "status": data.status,
+                "completed_at": data.completed_at,
+            }
+        return data
+
+
+class TaskOut(BaseModel):
+    id: UUID
+    title: str
+    description: Optional[str] = None
+    type: TaskType
+    priority: TaskPriority
+    status: TaskStatus
+    creator_id: UUID
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    total_paused_minutes: int
+    overdue_reason: Optional[str] = None
+    completed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    assignees: List[AssigneeOut] = []
+    active_blocker_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class TaskListFilter(BaseModel):
+    status: Optional[TaskStatus] = None
+    priority: Optional[TaskPriority] = None
+    type: Optional[TaskType] = None
+    department_id: Optional[UUID] = None
+    assignee_id: Optional[UUID] = None
+    tag: Optional[str] = None
+    deadline_before: Optional[datetime] = None
+    deadline_after: Optional[datetime] = None
+    search: Optional[str] = None
+    page: int = 1
+    page_size: int = 20
