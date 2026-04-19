@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.user import User
 from app.models.task import Task, TaskAssignee, TaskStatus, TaskPriority
+from app.models.system_config import SystemConfig, Holiday, SYSTEM_CONFIG_SINGLETON_ID
+from app.schemas.system_config import SystemConfigOut, HolidayOut
 from app.api.v1.deps import get_current_user
 
 router = APIRouter(prefix="/calendar", tags=["calendar"])
@@ -81,3 +83,30 @@ async def calendar_overlap(
     ]
 
     return CalendarOverlapOut(user_id=user_id, from_=from_, to=to, conflicts=conflicts)
+
+
+@router.get("/work-config", response_model=SystemConfigOut)
+async def get_work_config(
+    db: AsyncSession = Depends(get_db),
+    _current: User = Depends(get_current_user),
+) -> SystemConfigOut:
+    result = await db.execute(select(SystemConfig).where(SystemConfig.id == SYSTEM_CONFIG_SINGLETON_ID))
+    cfg = result.scalar_one_or_none()
+    if cfg is None:
+        return SystemConfigOut(
+            work_start_hour=9,
+            work_end_hour=18,
+            work_days=[0, 1, 2, 3, 4],
+            timezone="Asia/Tashkent",
+            updated_at=None,
+        )
+    return SystemConfigOut.model_validate(cfg)
+
+
+@router.get("/holidays", response_model=List[HolidayOut])
+async def list_calendar_holidays(
+    db: AsyncSession = Depends(get_db),
+    _current: User = Depends(get_current_user),
+) -> List[HolidayOut]:
+    result = await db.execute(select(Holiday).order_by(Holiday.holiday_date))
+    return [HolidayOut.model_validate(h) for h in result.scalars().all()]

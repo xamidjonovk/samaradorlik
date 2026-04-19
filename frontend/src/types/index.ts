@@ -164,6 +164,21 @@ export interface TaskRecurrence {
   updated_at: string;
 }
 
+export interface WorkConfig {
+  work_start_hour: number;
+  work_end_hour: number;
+  work_days: number[]; // 0=Mon..6=Sun
+  timezone: string;
+  updated_at?: string | null;
+}
+
+export interface Holiday {
+  id: string;
+  holiday_date: string; // YYYY-MM-DD
+  name: string;
+  is_recurring: boolean;
+}
+
 export interface SavedView {
   id: string;
   user_id: string;

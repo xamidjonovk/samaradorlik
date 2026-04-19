@@ -2,8 +2,13 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowRight } from "lucide-react";
-import { api, tasksApi } from "@/lib/api";
-import type { Task, TaskStatus, TaskPriority, TaskType } from "@/types";
+import { api, calendarApi, tasksApi } from "@/lib/api";
+import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@/types";
+import {
+  DEFAULT_WORK_CONFIG,
+  businessDaysUntil,
+  indexHolidays,
+} from "@/lib/businessCalendar";
 import {
   Sheet,
   SheetContent,
@@ -83,6 +88,17 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
   });
 
+  const { data: workCfg } = useQuery({
+    queryKey: ["calendar", "work-config"],
+    queryFn: () => calendarApi.workConfig().then((r) => r.data as WorkConfig),
+    staleTime: 5 * 60 * 1000,
+  });
+  const { data: holidays } = useQuery({
+    queryKey: ["calendar", "holidays"],
+    queryFn: () => calendarApi.holidays().then((r) => r.data as Holiday[]),
+    staleTime: 5 * 60 * 1000,
+  });
+
   const statusMutation = useMutation({
     mutationFn: (args: { status: TaskStatus; overdue_reason?: string }) =>
       tasksApi.updateStatus(taskId, args.status, undefined),
@@ -130,6 +146,13 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   const deadline = task?.deadline ? new Date(task.deadline) : null;
   const isOverdue = deadline && deadline < new Date() && task?.status !== "done";
   const nextStatuses = task ? STATUS_TRANSITIONS[task.status] : [];
+
+  const holIdx = indexHolidays(holidays ?? []);
+  const cfgEffective = workCfg ?? DEFAULT_WORK_CONFIG;
+  const businessDaysLeft =
+    deadline && !isOverdue && task?.status !== "done"
+      ? businessDaysUntil(deadline, cfgEffective, holIdx)
+      : null;
 
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
@@ -195,6 +218,11 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                     </p>
                   ) : (
                     <p className="text-sm text-muted-foreground">—</p>
+                  )}
+                  {businessDaysLeft !== null && (
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {businessDaysLeft} ish kuni qoldi (dam olishlar hisobga olinmaydi)
+                    </p>
                   )}
                 </div>
                 <div>

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { Repeat } from "lucide-react";
+import { Repeat, CalendarDays } from "lucide-react";
 
 const SECTIONS = [
   {
@@ -9,6 +9,12 @@ const SECTIONS = [
     title: "Takrorlanuvchi topshiriqlar",
     description: "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",
     icon: Repeat,
+  },
+  {
+    href: "/calendar",
+    title: "Kalendar va bayramlar",
+    description: "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
+    icon: CalendarDays,
   },
 ];
 

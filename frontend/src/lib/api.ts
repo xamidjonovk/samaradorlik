@@ -186,4 +186,20 @@ export const calendarApi = {
     to: string;
     exclude_task_id?: string;
   }) => api.get("/calendar/overlap", { params }),
+  workConfig: () => api.get("/calendar/work-config"),
+  holidays: () => api.get("/calendar/holidays"),
+};
+
+export const adminApi = {
+  getSystemConfig: () => api.get("/admin/system-config"),
+  updateSystemConfig: (data: {
+    work_start_hour: number;
+    work_end_hour: number;
+    work_days: number[];
+    timezone: string;
+  }) => api.put("/admin/system-config", data),
+  listHolidays: () => api.get("/admin/holidays"),
+  createHoliday: (data: { holiday_date: string; name: string; is_recurring?: boolean }) =>
+    api.post("/admin/holidays", data),
+  deleteHoliday: (id: string) => api.delete(`/admin/holidays/${id}`),
 };

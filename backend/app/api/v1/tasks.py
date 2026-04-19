@@ -162,6 +162,8 @@ async def list_tasks(
     department_id: UUID | None = None,
     assignee_id: UUID | None = None,
     search: str | None = None,
+    deadline_from: datetime | None = Query(None),
+    deadline_to: datetime | None = Query(None),
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db),
@@ -190,6 +192,10 @@ async def list_tasks(
         filters.append(Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id == assignee_id)))
     if search:
         filters.append(or_(Task.title.ilike(f"%{search}%"), Task.description.ilike(f"%{search}%")))
+    if deadline_from:
+        filters.append(Task.deadline >= deadline_from)
+    if deadline_to:
+        filters.append(Task.deadline <= deadline_to)
 
     count_result = await db.execute(select(func.count()).select_from(Task).where(*filters))
     total = count_result.scalar()
