@@ -134,3 +134,26 @@ export interface WsEvent {
   event: string;
   data: Record<string, unknown>;
 }
+
+export type KanbanSort = "deadline" | "priority" | "created_at";
+
+export interface KanbanViewConfig {
+  filters?: {
+    priority?: TaskPriority | null;
+    type?: TaskType | null;
+    assignee_id?: string | null;
+    search?: string;
+  };
+  visible_columns?: TaskStatus[];
+  sort?: KanbanSort;
+}
+
+export interface SavedView {
+  id: string;
+  user_id: string;
+  scope: string;
+  name: string;
+  config: KanbanViewConfig;
+  created_at: string;
+  updated_at: string;
+}

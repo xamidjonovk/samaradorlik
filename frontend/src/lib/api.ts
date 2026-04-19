@@ -137,6 +137,16 @@ export const departmentsApi = {
   tree: () => api.get("/departments/tree"),
 };
 
+export const savedViewsApi = {
+  list: (scope?: string) =>
+    api.get("/saved-views", { params: scope ? { scope } : undefined }),
+  create: (data: { name: string; scope?: string; config: unknown }) =>
+    api.post("/saved-views", data),
+  update: (id: string, data: { name?: string; config?: unknown }) =>
+    api.patch(`/saved-views/${id}`, data),
+  remove: (id: string) => api.delete(`/saved-views/${id}`),
+};
+
 export const calendarApi = {
   overlap: (params: {
     user_id: string;

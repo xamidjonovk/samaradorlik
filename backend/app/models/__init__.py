@@ -7,6 +7,7 @@ from app.models.audit import AuditLog
 from app.models.score import ScoreHistory
 from app.models.system_config import SystemConfig, Holiday
 from app.models.deadline_request import DeadlineChangeRequest, DeadlineRequestStatus
+from app.models.saved_view import SavedView
 
 __all__ = [
     "User", "UserDevice",
@@ -18,4 +19,5 @@ __all__ = [
     "ScoreHistory",
     "SystemConfig", "Holiday",
     "DeadlineChangeRequest", "DeadlineRequestStatus",
+    "SavedView",
 ]
