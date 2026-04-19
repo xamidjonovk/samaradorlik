@@ -101,7 +101,8 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
 
   function onTransition(next: TaskStatus) {
     setMutationError(null);
-    if (next === "overdue") {
+    // TZ §5: reason required when entering or leaving overdue
+    if (next === "overdue" || task?.status === "overdue") {
       setShowOverduePrompt(next);
       return;
     }

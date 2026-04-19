@@ -187,8 +187,14 @@ async def update_task(
     if not has_permission(current_user.role, Permission.TASK_UPDATE):
         raise HTTPException(status_code=403)
 
+    updates = body.model_dump(exclude_none=True)
+
+    # TZ §5: deadline change after task is overdue requires reason
+    if "deadline" in updates and task.status == TaskStatus.OVERDUE and not updates.get("overdue_reason"):
+        raise HTTPException(status_code=400, detail="overdue_reason required when changing deadline on overdue task")
+
     old_data = {"title": task.title, "priority": task.priority.value, "deadline": str(task.deadline)}
-    for field, value in body.model_dump(exclude_none=True).items():
+    for field, value in updates.items():
         setattr(task, field, value)
 
     db.add(AuditLog(
@@ -220,9 +226,11 @@ async def update_status(
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
-    # Overdue requires reason
+    # TZ §5: transitions TO or FROM overdue require reason
     if body.status == TaskStatus.OVERDUE and not body.overdue_reason:
         raise HTTPException(status_code=400, detail="overdue_reason required")
+    if task.status == TaskStatus.OVERDUE and not body.overdue_reason:
+        raise HTTPException(status_code=400, detail="overdue_reason required when leaving overdue state")
 
     old_status = task.status
     task.status = body.status

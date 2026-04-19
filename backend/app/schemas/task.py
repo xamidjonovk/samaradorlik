@@ -34,6 +34,7 @@ class TaskUpdate(BaseModel):
     priority: Optional[TaskPriority] = None
     deadline: Optional[datetime] = None
     tags: Optional[List[str]] = None
+    overdue_reason: Optional[str] = None
 
 
 class TaskStatusUpdate(BaseModel):
