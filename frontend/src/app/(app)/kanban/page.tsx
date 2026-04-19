@@ -1,24 +1,30 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Plus, AlertOctagon } from "lucide-react";
 import { tasksApi } from "@/lib/api";
 import { useTaskStore } from "@/store/taskStore";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
 import type { Task, TaskStatus } from "@/types";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 const COLUMNS: { status: TaskStatus; label: string; color: string }[] = [
   { status: "assigned", label: "Yangi", color: "border-slate-400" },
-  { status: "in_progress", label: "Jarayonda", color: "border-orange-400" },
-  { status: "blocker", label: "Bloker", color: "border-red-500" },
+  { status: "in_progress", label: "Jarayonda", color: "border-primary" },
+  { status: "blocker", label: "Bloker", color: "border-destructive" },
   { status: "review", label: "Tekshirish", color: "border-purple-400" },
-  { status: "done", label: "Bajarildi", color: "border-green-500" },
+  { status: "done", label: "Bajarildi", color: "border-emerald-500" },
 ];
 
 const PRIORITY_COLORS: Record<string, string> = {
-  high: "bg-red-100 border-l-red-500",
+  high: "bg-destructive/10 border-l-destructive",
   medium: "bg-yellow-50 border-l-yellow-400",
-  low: "bg-green-50 border-l-green-400",
+  low: "bg-emerald-50 border-l-emerald-400",
 };
 
 function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
@@ -29,19 +35,21 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
     !isOverdue;
 
   return (
-    <div
+    <Card
       onClick={() => onOpen(task.id)}
-      className={`p-3 rounded border-l-4 shadow-sm cursor-pointer hover:shadow-md transition-shadow
-        ${PRIORITY_COLORS[task.priority] ?? "bg-white border-l-slate-300"}
-        ${isOverdue ? "ring-2 ring-red-400" : ""}`}
+      className={cn(
+        "p-3 border-l-4 shadow-sm cursor-pointer hover:shadow-md transition-shadow",
+        PRIORITY_COLORS[task.priority] ?? "border-l-border",
+        isOverdue && "ring-2 ring-destructive/60"
+      )}
     >
-      <p className="text-sm font-semibold text-slate-800 leading-snug mb-1">{task.title}</p>
+      <p className="text-sm font-semibold leading-snug mb-1">{task.title}</p>
 
       <div className="flex items-center gap-1 flex-wrap mt-2">
         {task.tags.slice(0, 2).map((tag) => (
-          <span key={tag} className="text-xs bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded">
+          <Badge key={tag} variant="secondary" className="text-xs font-normal">
             {tag}
-          </span>
+          </Badge>
         ))}
       </div>
 
@@ -51,7 +59,7 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
             <div
               key={a.user_id}
               title={a.full_name}
-              className="w-6 h-6 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center border-2 border-white"
+              className="w-6 h-6 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center border-2 border-background"
             >
               {a.full_name[0]}
             </div>
@@ -60,9 +68,14 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
 
         {task.deadline && (
           <span
-            className={`text-xs font-mono ${
-              isOverdue ? "text-red-600 font-bold" : deadlineSoon ? "text-orange-500 animate-pulse" : "text-slate-400"
-            }`}
+            className={cn(
+              "text-xs font-mono",
+              isOverdue
+                ? "text-destructive font-bold"
+                : deadlineSoon
+                ? "text-primary animate-pulse"
+                : "text-muted-foreground"
+            )}
           >
             {new Date(task.deadline).toLocaleDateString("uz-UZ", { month: "short", day: "numeric" })}
           </span>
@@ -70,19 +83,33 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
       </div>
 
       {task.active_blocker_count > 0 && (
-        <div className="mt-1 text-xs text-red-500 font-semibold">🚧 Bloker mavjud</div>
+        <div className="mt-1 text-xs text-destructive font-semibold flex items-center gap-1">
+          <AlertOctagon className="h-3 w-3" /> Bloker mavjud
+        </div>
       )}
-    </div>
+    </Card>
   );
 }
 
-function KanbanColumn({ status, label, color, onOpen }: { status: TaskStatus; label: string; color: string; onOpen: (id: string) => void }) {
+function KanbanColumn({
+  status,
+  label,
+  color,
+  onOpen,
+}: {
+  status: TaskStatus;
+  label: string;
+  color: string;
+  onOpen: (id: string) => void;
+}) {
   const tasks = useTaskStore((s) => s.byStatus(status));
   return (
     <div className="flex-1 min-w-[220px] max-w-xs">
-      <div className={`mb-3 pb-2 border-b-2 ${color} flex items-center justify-between`}>
-        <h3 className="text-sm font-semibold text-slate-600 uppercase tracking-wide">{label}</h3>
-        <span className="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full">{tasks.length}</span>
+      <div className={cn("mb-3 pb-2 border-b-2 flex items-center justify-between", color)}>
+        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">{label}</h3>
+        <Badge variant="secondary" className="rounded-full">
+          {tasks.length}
+        </Badge>
       </div>
       <div className="space-y-2 min-h-[200px]">
         {tasks.map((task) => (
@@ -109,8 +136,20 @@ export default function KanbanPage() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+      <div className="p-6">
+        <div className="mb-6 flex items-center justify-between">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-9 w-40" />
+        </div>
+        <div className="flex gap-4 overflow-x-auto pb-4">
+          {COLUMNS.map((c) => (
+            <div key={c.status} className="flex-1 min-w-[220px] max-w-xs space-y-2">
+              <Skeleton className="h-6 w-full" />
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-24 w-full" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -118,13 +157,11 @@ export default function KanbanPage() {
   return (
     <div className="p-6">
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">Kanban Board</h1>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="px-4 py-2 bg-orange-500 text-white rounded text-sm font-medium hover:bg-orange-600 transition-colors"
-        >
-          + Topshiriq qo'shish
-        </button>
+        <h1 className="text-2xl font-bold">Kanban Board</h1>
+        <Button onClick={() => setShowCreate(true)}>
+          <Plus className="h-4 w-4 mr-1" />
+          Topshiriq qo'shish
+        </Button>
       </div>
       <div className="flex gap-4 overflow-x-auto pb-4">
         {COLUMNS.map((col) => (
@@ -132,7 +169,7 @@ export default function KanbanPage() {
         ))}
       </div>
 
-      {showCreate && <CreateTaskForm onClose={() => setShowCreate(false)} />}
+      {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
       {openTaskId && <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />}
     </div>
   );

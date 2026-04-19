@@ -2,19 +2,98 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: 0 0% 100%;
-  --foreground: 222.2 84% 4.9%;
-}
-
-@media (prefers-color-scheme: dark) {
+@layer base {
   :root {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    --background: 255 255 255;
+    --foreground: 10 10 10;
+    --card: 255 255 255;
+    --card-foreground: 10 10 10;
+    --popover: 255 255 255;
+    --popover-foreground: 10 10 10;
+    --primary: 23 23 23;
+    --primary-foreground: 250 250 250;
+    --secondary: 245 245 245;
+    --secondary-foreground: 23 23 23;
+    --muted: 245 245 245;
+    --muted-foreground: 115 115 115;
+    --accent: 245 245 245;
+    --accent-foreground: 23 23 23;
+    --destructive: 231 0 11;
+    --destructive-foreground: 250 250 250;
+    --border: 229 229 229;
+    --input: 229 229 229;
+    --ring: 161 161 161;
+
+    --chart-1: 61 195 240;
+    --chart-2: 0 150 137;
+    --chart-3: 8 142 191;
+    --chart-4: 255 185 0;
+    --chart-5: 254 154 0;
+
+    --sidebar: 250 250 250;
+    --sidebar-foreground: 10 10 10;
+    --sidebar-primary: 23 23 23;
+    --sidebar-primary-foreground: 250 250 250;
+    --sidebar-accent: 245 245 245;
+    --sidebar-accent-foreground: 23 23 23;
+    --sidebar-border: 229 229 229;
+    --sidebar-ring: 161 161 161;
+
+    --radius: 0.25rem;
+
+    --shadow-2xs: 0 1px 3px 0px rgb(0 0 0 / 0.05);
+    --shadow-xs: 0 1px 3px 0px rgb(0 0 0 / 0.05);
+    --shadow-sm: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 1px 2px -1px rgb(0 0 0 / 0.10);
+    --shadow: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 1px 2px -1px rgb(0 0 0 / 0.10);
+    --shadow-md: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 2px 4px -1px rgb(0 0 0 / 0.10);
+    --shadow-lg: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 4px 6px -1px rgb(0 0 0 / 0.10);
+    --shadow-xl: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 8px 10px -1px rgb(0 0 0 / 0.10);
+    --shadow-2xl: 0 1px 3px 0px rgb(0 0 0 / 0.25);
+  }
+
+  .dark {
+    --background: 10 10 10;
+    --foreground: 250 250 250;
+    --card: 23 23 23;
+    --card-foreground: 250 250 250;
+    --popover: 23 23 23;
+    --popover-foreground: 250 250 250;
+    --primary: 229 229 229;
+    --primary-foreground: 23 23 23;
+    --secondary: 38 38 38;
+    --secondary-foreground: 250 250 250;
+    --muted: 38 38 38;
+    --muted-foreground: 161 161 161;
+    --accent: 38 38 38;
+    --accent-foreground: 250 250 250;
+    --destructive: 255 100 103;
+    --destructive-foreground: 250 250 250;
+    --border: 38 38 38;
+    --input: 51 51 51;
+    --ring: 115 115 115;
+
+    --chart-1: 20 71 230;
+    --chart-2: 0 188 125;
+    --chart-3: 254 154 0;
+    --chart-4: 173 70 255;
+    --chart-5: 255 32 86;
+
+    --sidebar: 23 23 23;
+    --sidebar-foreground: 250 250 250;
+    --sidebar-primary: 20 71 230;
+    --sidebar-primary-foreground: 250 250 250;
+    --sidebar-accent: 38 38 38;
+    --sidebar-accent-foreground: 250 250 250;
+    --sidebar-border: 38 38 38;
+    --sidebar-ring: 115 115 115;
   }
 }
 
-body {
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
 }

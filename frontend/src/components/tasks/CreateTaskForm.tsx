@@ -1,11 +1,28 @@
 "use client";
-import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
 import type { User, Department, TaskType, TaskPriority } from "@/types";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const schema = z.object({
   title: z.string().min(3, "Sarlavha kamida 3 belgi"),
@@ -34,7 +51,7 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
   { value: "low", label: "Past" },
 ];
 
-export function CreateTaskForm({ onClose }: { onClose: () => void }) {
+export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
 
   const { data: users } = useQuery({
@@ -60,10 +77,14 @@ export function CreateTaskForm({ onClose }: { onClose: () => void }) {
       type: "simple",
       priority: "medium",
       assignee_ids: [],
+      department_id: "",
     },
   });
 
   const selectedAssignees = watch("assignee_ids") ?? [];
+  const currentType = watch("type");
+  const currentPriority = watch("priority");
+  const currentDepartment = watch("department_id") ?? "";
 
   const mutation = useMutation({
     mutationFn: (body: FormValues) => {
@@ -88,12 +109,6 @@ export function CreateTaskForm({ onClose }: { onClose: () => void }) {
     },
   });
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [onClose]);
-
   const onSubmit = handleSubmit((values) => mutation.mutate(values));
 
   const toggleAssignee = (id: string) => {
@@ -104,134 +119,148 @@ export function CreateTaskForm({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
-      <div className="relative w-full max-w-lg rounded-xl bg-white shadow-2xl my-8">
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h2 className="text-lg font-semibold text-slate-800">Yangi topshiriq</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl leading-none">×</button>
-        </div>
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Yangi topshiriq</DialogTitle>
+        </DialogHeader>
 
-        <form onSubmit={onSubmit} className="space-y-4 px-6 py-5">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Sarlavha *</label>
-            <input
-              {...register("title")}
-              placeholder="Topshiriq nomi"
-              className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-300"
-            />
-            {errors.title && <p className="text-xs text-red-500 mt-1">{errors.title.message}</p>}
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="title">Sarlavha *</Label>
+            <Input id="title" placeholder="Topshiriq nomi" {...register("title")} />
+            {errors.title && <p className="text-xs text-destructive">{errors.title.message}</p>}
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Tavsif</label>
-            <textarea
-              {...register("description")}
-              rows={3}
-              placeholder="Batafsil..."
-              className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-300"
-            />
+          <div className="space-y-1.5">
+            <Label htmlFor="description">Tavsif</Label>
+            <Textarea id="description" rows={3} placeholder="Batafsil..." {...register("description")} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Tur</label>
-              <select
-                {...register("type")}
-                className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none"
+            <div className="space-y-1.5">
+              <Label>Tur</Label>
+              <Select
+                value={currentType}
+                onValueChange={(v) => setValue("type", v as TaskType, { shouldValidate: true })}
               >
-                {TYPE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TYPE_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Ustunlik</label>
-              <select
-                {...register("priority")}
-                className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none"
+
+            <div className="space-y-1.5">
+              <Label>Ustunlik</Label>
+              <Select
+                value={currentPriority}
+                onValueChange={(v) =>
+                  setValue("priority", v as TaskPriority, { shouldValidate: true })
+                }
               >
-                {PRIORITY_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PRIORITY_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Bo'lim</label>
-            <select
-              {...register("department_id")}
-              className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none"
+          <div className="space-y-1.5">
+            <Label>Bo'lim</Label>
+            <Select
+              value={currentDepartment || "__none__"}
+              onValueChange={(v) =>
+                setValue("department_id", v === "__none__" ? "" : v, { shouldValidate: true })
+              }
             >
-              <option value="">— tanlanmagan —</option>
-              {(departments ?? []).map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-            </select>
+              <SelectTrigger>
+                <SelectValue placeholder="— tanlanmagan —" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">— tanlanmagan —</SelectItem>
+                {(departments ?? []).map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Ijrochilar * {selectedAssignees.length > 0 && <span className="text-slate-400">({selectedAssignees.length} tanlandi)</span>}
-            </label>
-            <div className="max-h-40 overflow-y-auto rounded border border-slate-200 p-2 space-y-1">
+          <div className="space-y-1.5">
+            <Label>
+              Ijrochilar *{" "}
+              {selectedAssignees.length > 0 && (
+                <span className="text-muted-foreground font-normal">
+                  ({selectedAssignees.length} tanlandi)
+                </span>
+              )}
+            </Label>
+            <div className="max-h-40 overflow-y-auto rounded-md border p-2 space-y-1">
               {(users ?? []).map((u) => {
                 const checked = selectedAssignees.includes(u.id);
                 return (
-                  <label key={u.id} className="flex items-center gap-2 px-2 py-1 hover:bg-slate-50 rounded cursor-pointer text-sm">
+                  <label
+                    key={u.id}
+                    className="flex items-center gap-2 px-2 py-1 hover:bg-muted/50 rounded cursor-pointer text-sm"
+                  >
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleAssignee(u.id)}
-                      className="rounded text-orange-500 focus:ring-orange-400"
+                      className="rounded border-input text-primary focus:ring-ring"
                     />
-                    <span className="text-slate-700">{u.full_name}</span>
-                    <span className="text-xs text-slate-400 ml-auto">{u.role}</span>
+                    <span>{u.full_name}</span>
+                    <span className="text-xs text-muted-foreground ml-auto">{u.role}</span>
                   </label>
                 );
               })}
             </div>
-            {errors.assignee_ids && <p className="text-xs text-red-500 mt-1">{errors.assignee_ids.message}</p>}
+            {errors.assignee_ids && (
+              <p className="text-xs text-destructive">{errors.assignee_ids.message}</p>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Deadline</label>
-            <input
-              type="datetime-local"
-              {...register("deadline")}
-              className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none"
-            />
+          <div className="space-y-1.5">
+            <Label htmlFor="deadline">Deadline</Label>
+            <Input id="deadline" type="datetime-local" {...register("deadline")} />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Teglar (vergul bilan)</label>
-            <input
-              {...register("tags_csv")}
-              placeholder="hujjat, muhim, 2026"
-              className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none"
-            />
+          <div className="space-y-1.5">
+            <Label htmlFor="tags">Teglar (vergul bilan)</Label>
+            <Input id="tags" placeholder="hujjat, muhim, 2026" {...register("tags_csv")} />
           </div>
 
           {mutation.isError && (
-            <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-3 py-2">
+            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
               Xatolik: {(mutation.error as Error)?.message ?? "noma'lum"}
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
-            <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded">
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
               Bekor
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || mutation.isPending}
-              className="px-4 py-2 bg-orange-500 text-white rounded text-sm font-medium hover:bg-orange-600 disabled:opacity-50 transition-colors"
-            >
+            </Button>
+            <Button type="submit" disabled={isSubmitting || mutation.isPending}>
               {mutation.isPending ? "Yaratilmoqda..." : "Yaratish"}
-            </button>
-          </div>
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

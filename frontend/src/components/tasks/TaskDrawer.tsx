@@ -1,8 +1,23 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertOctagon, ArrowRight } from "lucide-react";
 import { api, tasksApi } from "@/lib/api";
 import type { Task, TaskStatus, TaskPriority, TaskType } from "@/types";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+} from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 const STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   created: ["assigned"],
@@ -26,15 +41,15 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   archived: "Arxiv",
 };
 
-const STATUS_COLOR: Record<TaskStatus, string> = {
-  created: "bg-slate-100 text-slate-700",
-  assigned: "bg-slate-200 text-slate-800",
-  in_progress: "bg-orange-100 text-orange-700",
-  blocker: "bg-red-100 text-red-700",
-  review: "bg-purple-100 text-purple-700",
-  overdue: "bg-red-200 text-red-800",
-  done: "bg-green-100 text-green-700",
-  archived: "bg-slate-50 text-slate-500",
+const STATUS_CLASS: Record<TaskStatus, string> = {
+  created: "bg-slate-100 text-slate-700 hover:bg-slate-100",
+  assigned: "bg-slate-200 text-slate-800 hover:bg-slate-200",
+  in_progress: "bg-primary/15 text-primary hover:bg-primary/15",
+  blocker: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  review: "bg-purple-100 text-purple-700 hover:bg-purple-100",
+  overdue: "bg-destructive/25 text-destructive hover:bg-destructive/25",
+  done: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  archived: "bg-slate-50 text-slate-500 hover:bg-slate-50",
 };
 
 const PRIORITY_LABEL: Record<TaskPriority, string> = {
@@ -43,10 +58,10 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = {
   low: "Past",
 };
 
-const PRIORITY_COLOR: Record<TaskPriority, string> = {
-  high: "bg-red-100 text-red-700",
-  medium: "bg-yellow-100 text-yellow-700",
-  low: "bg-green-100 text-green-700",
+const PRIORITY_CLASS: Record<TaskPriority, string> = {
+  high: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  medium: "bg-yellow-100 text-yellow-700 hover:bg-yellow-100",
+  low: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
 };
 
 const TYPE_LABEL: Record<TaskType, string> = {
@@ -84,12 +99,6 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     },
   });
 
-  useEffect(() => {
-    const handleEsc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", handleEsc);
-    return () => window.removeEventListener("keydown", handleEsc);
-  }, [onClose]);
-
   function onTransition(next: TaskStatus) {
     setMutationError(null);
     if (next === "overdue") {
@@ -122,64 +131,53 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   const nextStatuses = task ? STATUS_TRANSITIONS[task.status] : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      {/* Backdrop */}
-      <div className="flex-1 bg-black/40" onClick={onClose} />
-
-      {/* Drawer */}
-      <aside className="w-full max-w-lg bg-white shadow-2xl h-full overflow-y-auto">
+    <Sheet open onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="w-full sm:max-w-lg p-0 flex flex-col">
         {isLoading && (
-          <div className="flex items-center justify-center h-full">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+          <div className="p-6 space-y-3">
+            <Skeleton className="h-6 w-32" />
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-40 w-full" />
           </div>
         )}
 
         {task && (
           <>
-            {/* Header */}
-            <div className="sticky top-0 bg-white border-b border-slate-100 px-6 py-4 flex items-start justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-2 flex-wrap">
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded ${STATUS_COLOR[task.status]}`}>
-                    {STATUS_LABEL[task.status]}
-                  </span>
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded ${PRIORITY_COLOR[task.priority]}`}>
-                    {PRIORITY_LABEL[task.priority]}
-                  </span>
-                  <span className="text-xs text-slate-500 px-2 py-0.5 bg-slate-100 rounded">
-                    {TYPE_LABEL[task.type]}
-                  </span>
-                </div>
-                <h2 className="text-lg font-semibold text-slate-800 leading-snug">{task.title}</h2>
+            <SheetHeader className="px-6 py-4 border-b space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                  {STATUS_LABEL[task.status]}
+                </Badge>
+                <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+                  {PRIORITY_LABEL[task.priority]}
+                </Badge>
+                <Badge variant="outline">{TYPE_LABEL[task.type]}</Badge>
               </div>
-              <button
-                onClick={onClose}
-                className="text-slate-400 hover:text-slate-600 text-2xl leading-none -mt-1"
-              >
-                ×
-              </button>
-            </div>
+              <SheetTitle className="text-lg leading-snug text-left">{task.title}</SheetTitle>
+            </SheetHeader>
 
-            {/* Body */}
-            <div className="px-6 py-5 space-y-5">
-              {/* Description */}
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
               {task.description && (
                 <section>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                     Tavsif
                   </h3>
-                  <p className="text-sm text-slate-700 whitespace-pre-wrap">{task.description}</p>
+                  <p className="text-sm whitespace-pre-wrap">{task.description}</p>
                 </section>
               )}
 
-              {/* Deadline + blocker */}
               <section className="grid grid-cols-2 gap-3">
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                     Deadline
                   </h3>
                   {deadline ? (
-                    <p className={`text-sm font-mono ${isOverdue ? "text-red-600 font-bold" : "text-slate-700"}`}>
+                    <p
+                      className={cn(
+                        "text-sm font-mono",
+                        isOverdue ? "text-destructive font-bold" : ""
+                      )}
+                    >
                       {deadline.toLocaleString("uz-UZ", {
                         day: "numeric",
                         month: "short",
@@ -190,155 +188,170 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                       {isOverdue && <span className="ml-1">⚠</span>}
                     </p>
                   ) : (
-                    <p className="text-sm text-slate-400">—</p>
+                    <p className="text-sm text-muted-foreground">—</p>
                   )}
                 </div>
                 <div>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                     Blokerlar
                   </h3>
-                  <p className="text-sm text-slate-700">
+                  <p className="text-sm">
                     {task.active_blocker_count > 0 ? (
-                      <span className="text-red-600 font-semibold">🚧 {task.active_blocker_count} faol</span>
+                      <span className="text-destructive font-semibold flex items-center gap-1">
+                        <AlertOctagon className="h-4 w-4" /> {task.active_blocker_count} faol
+                      </span>
                     ) : (
-                      <span className="text-slate-400">—</span>
+                      <span className="text-muted-foreground">—</span>
                     )}
                   </p>
                 </div>
               </section>
 
-              {/* Overdue reason */}
               {task.overdue_reason && (
                 <section>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                     Kechikish sababi
                   </h3>
-                  <p className="text-sm text-slate-700 bg-red-50 border border-red-100 rounded px-3 py-2">
+                  <p className="text-sm bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
                     {task.overdue_reason}
                   </p>
                 </section>
               )}
 
-              {/* Tags */}
               {task.tags.length > 0 && (
                 <section>
-                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                     Teglar
                   </h3>
                   <div className="flex gap-1.5 flex-wrap">
                     {task.tags.map((tag) => (
-                      <span key={tag} className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
+                      <Badge key={tag} variant="secondary" className="font-normal">
                         {tag}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 </section>
               )}
 
-              {/* Assignees */}
               <section>
-                <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
+                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
                   Ijrochilar ({task.assignees.length})
                 </h3>
                 <div className="space-y-1.5">
                   {task.assignees.map((a) => (
                     <div
                       key={a.user_id}
-                      className="flex items-center gap-2 px-2 py-1.5 border border-slate-100 rounded"
+                      className="flex items-center gap-2 px-2 py-1.5 border rounded-md"
                     >
-                      <div className="w-7 h-7 rounded-full bg-blue-500 text-white text-xs font-semibold flex items-center justify-center">
+                      <div className="w-7 h-7 rounded-full bg-blue-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">
                         {a.full_name[0]}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm text-slate-700 truncate">{a.full_name}</p>
-                        <p className="text-xs text-slate-400 truncate">{a.email}</p>
+                        <p className="text-sm truncate">{a.full_name}</p>
+                        <p className="text-xs text-muted-foreground truncate">{a.email}</p>
                       </div>
                       {a.is_responsible && (
-                        <span className="text-xs bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded">
+                        <Badge variant="secondary" className="bg-primary/15 text-primary hover:bg-primary/15">
                           Mas'ul
-                        </span>
+                        </Badge>
                       )}
-                      <span className={`text-xs px-1.5 py-0.5 rounded ${STATUS_COLOR[a.status]}`}>
+                      <Badge variant="secondary" className={STATUS_CLASS[a.status]}>
                         {STATUS_LABEL[a.status]}
-                      </span>
+                      </Badge>
                     </div>
                   ))}
                 </div>
               </section>
 
-              {/* Meta */}
-              <section className="text-xs text-slate-400 pt-3 border-t border-slate-100">
+              <Separator />
+              <section className="text-xs text-muted-foreground">
                 <p>
-                  Yaratildi: {new Date(task.created_at).toLocaleString("uz-UZ", { dateStyle: "short", timeStyle: "short" })}
+                  Yaratildi:{" "}
+                  {new Date(task.created_at).toLocaleString("uz-UZ", {
+                    dateStyle: "short",
+                    timeStyle: "short",
+                  })}
                 </p>
                 {task.completed_at && (
                   <p>
-                    Bajarilgan: {new Date(task.completed_at).toLocaleString("uz-UZ", { dateStyle: "short", timeStyle: "short" })}
+                    Bajarilgan:{" "}
+                    {new Date(task.completed_at).toLocaleString("uz-UZ", {
+                      dateStyle: "short",
+                      timeStyle: "short",
+                    })}
                   </p>
                 )}
               </section>
             </div>
 
-            {/* Status actions */}
             {nextStatuses.length > 0 && (
-              <div className="sticky bottom-0 bg-white border-t border-slate-100 px-6 py-4">
-                <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">
+              <SheetFooter className="px-6 py-4 border-t flex-col items-stretch gap-2 sm:flex-col sm:space-x-0">
+                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Holatni o'zgartirish
                 </h3>
 
                 {showOverduePrompt ? (
                   <div className="space-y-2">
-                    <label className="block text-xs text-slate-600">
+                    <Label htmlFor="overdue-reason" className="text-xs">
                       Kechikish sababi (majburiy)
-                    </label>
-                    <textarea
+                    </Label>
+                    <Textarea
+                      id="overdue-reason"
                       value={overdueReason}
                       onChange={(e) => setOverdueReason(e.target.value)}
                       rows={2}
                       placeholder="Masalan: Boshqa bo'limdan ma'lumot kutildi"
-                      className="w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-300"
                     />
                     <div className="flex gap-2">
-                      <button
-                        onClick={() => { setShowOverduePrompt(null); setOverdueReason(""); setMutationError(null); }}
-                        className="flex-1 px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded"
+                      <Button
+                        variant="ghost"
+                        className="flex-1"
+                        onClick={() => {
+                          setShowOverduePrompt(null);
+                          setOverdueReason("");
+                          setMutationError(null);
+                        }}
                       >
                         Bekor
-                      </button>
-                      <button
-                        onClick={submitOverdue}
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        className="flex-1"
                         disabled={overdueReason.trim().length < 3 || statusMutation.isPending}
-                        className="flex-1 px-3 py-2 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white text-sm rounded"
+                        onClick={submitOverdue}
                       >
                         Tasdiqlash
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 ) : (
                   <div className="flex gap-2 flex-wrap">
                     {nextStatuses.map((s) => (
-                      <button
+                      <Button
                         key={s}
-                        onClick={() => onTransition(s)}
+                        variant="outline"
+                        size="sm"
                         disabled={statusMutation.isPending}
-                        className={`px-3 py-1.5 text-xs font-medium rounded border transition-colors disabled:opacity-50 ${STATUS_COLOR[s]} border-transparent hover:border-slate-300`}
+                        onClick={() => onTransition(s)}
+                        className={cn("gap-1", STATUS_CLASS[s])}
                       >
-                        → {STATUS_LABEL[s]}
-                      </button>
+                        <ArrowRight className="h-3 w-3" />
+                        {STATUS_LABEL[s]}
+                      </Button>
                     ))}
                   </div>
                 )}
 
                 {mutationError && (
-                  <p className="text-xs text-red-600 mt-2 bg-red-50 border border-red-200 rounded px-2 py-1">
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-2 py-1">
                     {mutationError}
                   </p>
                 )}
-              </div>
+              </SheetFooter>
             )}
           </>
         )}
-      </aside>
-    </div>
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -1,9 +1,22 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
+import { Clock, AlertTriangle } from "lucide-react";
 import { tasksApi } from "@/lib/api";
 import { useAuthStore } from "@/store/authStore";
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import type { Task, TaskStatus } from "@/types";
+import type { Task } from "@/types";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 
 const STATUS_COLORS: Record<string, string> = {
   assigned: "#94a3b8",
@@ -23,15 +36,33 @@ const STATUS_LABELS: Record<string, string> = {
   overdue: "Kechikdi",
 };
 
-function KpiCard({ label, value, sub, color }: { label: string; value: number | string; sub?: string; color: string }) {
+function KpiCard({
+  label,
+  value,
+  sub,
+  barClass,
+}: {
+  label: string;
+  value: number | string;
+  sub?: string;
+  barClass: string;
+}) {
   return (
-    <div className={`bg-white rounded-xl border-l-4 ${color} p-4 shadow-sm`}>
-      <p className="text-xs text-slate-500 font-medium uppercase tracking-wide">{label}</p>
-      <p className="text-3xl font-bold text-slate-800 mt-1">{value}</p>
-      {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
-    </div>
+    <Card className={cn("border-l-4 shadow-sm", barClass)}>
+      <CardContent className="p-4">
+        <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{label}</p>
+        <p className="text-3xl font-bold mt-1">{value}</p>
+        {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
+      </CardContent>
+    </Card>
   );
 }
+
+const PRIORITY_VARIANT: Record<string, { label: string; className: string }> = {
+  high: { label: "Yuqori", className: "bg-destructive/15 text-destructive hover:bg-destructive/15" },
+  medium: { label: "O'rta", className: "bg-yellow-100 text-yellow-700 hover:bg-yellow-100" },
+  low: { label: "Past", className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" },
+};
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
@@ -43,7 +74,6 @@ export default function DashboardPage() {
 
   const tasks: Task[] = data ?? [];
 
-  // KPI counts
   const total = tasks.length;
   const inProgress = tasks.filter((t) => t.status === "in_progress").length;
   const overdue = tasks.filter((t) => t.status === "overdue").length;
@@ -52,7 +82,6 @@ export default function DashboardPage() {
 
   const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
 
-  // Donut data
   const donutData = Object.entries(
     tasks.reduce<Record<string, number>>((acc, t) => {
       acc[t.status] = (acc[t.status] ?? 0) + 1;
@@ -60,7 +89,6 @@ export default function DashboardPage() {
     }, {})
   ).map(([status, count]) => ({ name: STATUS_LABELS[status] ?? status, value: count, status }));
 
-  // Deadline approaching (next 24h)
   const urgentTasks = tasks
     .filter((t) => {
       if (!t.deadline || t.status === "done") return false;
@@ -70,7 +98,6 @@ export default function DashboardPage() {
     .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime())
     .slice(0, 5);
 
-  // Overdue list
   const overdueList = tasks
     .filter((t) => t.status === "overdue")
     .sort((a, b) => new Date(a.deadline ?? 0).getTime() - new Date(b.deadline ?? 0).getTime())
@@ -78,8 +105,17 @@ export default function DashboardPage() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500" />
+      <div className="p-6 space-y-6">
+        <Skeleton className="h-8 w-48" />
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-24" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Skeleton className="h-64" />
+          <Skeleton className="h-64" />
+        </div>
       </div>
     );
   }
@@ -87,112 +123,140 @@ export default function DashboardPage() {
   return (
     <div className="p-6 space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-slate-800">Dashboard</h1>
-        <p className="text-slate-500 text-sm mt-1">
-          Salom, <span className="font-medium">{user?.full_name}</span>
+        <h1 className="text-2xl font-bold">Dashboard</h1>
+        <p className="text-muted-foreground text-sm mt-1">
+          Salom, <span className="font-medium text-foreground">{user?.full_name}</span>
         </p>
       </div>
 
-      {/* KPI row */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <KpiCard label="Jami" value={total} color="border-slate-400" />
-        <KpiCard label="Jarayonda" value={inProgress} color="border-orange-400" />
-        <KpiCard label="Bajarildi" value={done} color="border-green-500" sub={`${completionRate}% bajarildi`} />
-        <KpiCard label="Kechikdi" value={overdue} color="border-red-500" />
-        <KpiCard label="Bloker" value={blocker} color="border-purple-400" />
+        <KpiCard label="Jami" value={total} barClass="border-l-slate-400" />
+        <KpiCard label="Jarayonda" value={inProgress} barClass="border-l-primary" />
+        <KpiCard
+          label="Bajarildi"
+          value={done}
+          barClass="border-l-emerald-500"
+          sub={`${completionRate}% bajarildi`}
+        />
+        <KpiCard label="Kechikdi" value={overdue} barClass="border-l-destructive" />
+        <KpiCard label="Bloker" value={blocker} barClass="border-l-purple-400" />
       </div>
 
-      {/* Charts row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Donut */}
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-100">
-          <h2 className="text-sm font-semibold text-slate-600 mb-4">Holat bo'yicha taqsimot</h2>
-          {donutData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={200}>
-              <PieChart>
-                <Pie data={donutData} cx="50%" cy="50%" innerRadius={55} outerRadius={80} dataKey="value" paddingAngle={2}>
-                  {donutData.map((entry) => (
-                    <Cell key={entry.status} fill={STATUS_COLORS[entry.status] ?? "#94a3b8"} />
-                  ))}
-                </Pie>
-                <Tooltip formatter={(v, n) => [`${v} ta`, n]} />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <p className="text-slate-400 text-sm text-center py-16">Ma'lumot yo'q</p>
-          )}
-          <div className="flex flex-wrap gap-2 mt-2">
-            {donutData.map((d) => (
-              <span key={d.status} className="flex items-center gap-1 text-xs text-slate-500">
-                <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: STATUS_COLORS[d.status] ?? "#94a3b8" }} />
-                {d.name} ({d.value})
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* Upcoming deadlines */}
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-slate-100">
-          <h2 className="text-sm font-semibold text-slate-600 mb-4">24 soatda deadline (yaqin)</h2>
-          {urgentTasks.length === 0 ? (
-            <p className="text-slate-400 text-sm text-center py-16">Hozircha yo'q</p>
-          ) : (
-            <div className="space-y-2">
-              {urgentTasks.map((t) => {
-                const minsLeft = Math.round((new Date(t.deadline!).getTime() - Date.now()) / 60000);
-                return (
-                  <div key={t.id} className="flex items-center gap-3 p-2 rounded-lg bg-orange-50 border border-orange-100">
-                    <span className="text-orange-500 animate-pulse">⏰</span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-700 truncate">{t.title}</p>
-                      <p className="text-xs text-slate-400">{t.assignees[0]?.full_name}</p>
-                    </div>
-                    <span className="text-xs font-mono text-orange-600 shrink-0">{minsLeft}min</span>
-                  </div>
-                );
-              })}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm text-muted-foreground">Holat bo'yicha taqsimot</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {donutData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={200}>
+                <PieChart>
+                  <Pie
+                    data={donutData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={55}
+                    outerRadius={80}
+                    dataKey="value"
+                    paddingAngle={2}
+                  >
+                    {donutData.map((entry) => (
+                      <Cell key={entry.status} fill={STATUS_COLORS[entry.status] ?? "#94a3b8"} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(v, n) => [`${v} ta`, n]} />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <p className="text-muted-foreground text-sm text-center py-16">Ma'lumot yo'q</p>
+            )}
+            <div className="flex flex-wrap gap-2 mt-2">
+              {donutData.map((d) => (
+                <span key={d.status} className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full inline-block"
+                    style={{ background: STATUS_COLORS[d.status] ?? "#94a3b8" }}
+                  />
+                  {d.name} ({d.value})
+                </span>
+              ))}
             </div>
-          )}
-        </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm text-muted-foreground">24 soatda deadline (yaqin)</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {urgentTasks.length === 0 ? (
+              <p className="text-muted-foreground text-sm text-center py-16">Hozircha yo'q</p>
+            ) : (
+              <div className="space-y-2">
+                {urgentTasks.map((t) => {
+                  const minsLeft = Math.round((new Date(t.deadline!).getTime() - Date.now()) / 60000);
+                  return (
+                    <div
+                      key={t.id}
+                      className="flex items-center gap-3 p-2 rounded-lg bg-primary/5 border border-primary/20"
+                    >
+                      <Clock className="h-4 w-4 text-primary animate-pulse shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium truncate">{t.title}</p>
+                        <p className="text-xs text-muted-foreground">{t.assignees[0]?.full_name}</p>
+                      </div>
+                      <span className="text-xs font-mono text-primary shrink-0">{minsLeft}min</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Overdue table */}
       {overdueList.length > 0 && (
-        <div className="bg-white rounded-xl p-5 shadow-sm border border-red-100">
-          <h2 className="text-sm font-semibold text-red-600 mb-4">🚨 Kechikkan topshiriqlar</h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
-                  <th className="pb-2 font-medium">Topshiriq</th>
-                  <th className="pb-2 font-medium">Ijrochi</th>
-                  <th className="pb-2 font-medium">Deadline</th>
-                  <th className="pb-2 font-medium">Ustunlik</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {overdueList.map((t) => (
-                  <tr key={t.id} className="hover:bg-red-50 transition-colors">
-                    <td className="py-2 font-medium text-slate-700">{t.title}</td>
-                    <td className="py-2 text-slate-500">{t.assignees.map((a) => a.full_name).join(", ")}</td>
-                    <td className="py-2 font-mono text-red-600 text-xs">
-                      {t.deadline ? new Date(t.deadline).toLocaleDateString("uz-UZ") : "—"}
-                    </td>
-                    <td className="py-2">
-                      <span className={`px-2 py-0.5 rounded text-xs font-medium ${
-                        t.priority === "high" ? "bg-red-100 text-red-600" :
-                        t.priority === "medium" ? "bg-yellow-100 text-yellow-600" :
-                        "bg-green-100 text-green-600"
-                      }`}>
-                        {t.priority === "high" ? "Yuqori" : t.priority === "medium" ? "O'rta" : "Past"}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <Card className="border-destructive/30">
+          <CardHeader>
+            <CardTitle className="text-sm text-destructive flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4" />
+              Kechikkan topshiriqlar
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Topshiriq</TableHead>
+                  <TableHead>Ijrochi</TableHead>
+                  <TableHead>Deadline</TableHead>
+                  <TableHead>Ustunlik</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {overdueList.map((t) => {
+                  const prio = PRIORITY_VARIANT[t.priority];
+                  return (
+                    <TableRow key={t.id} className="hover:bg-destructive/5">
+                      <TableCell className="font-medium">{t.title}</TableCell>
+                      <TableCell className="text-muted-foreground">
+                        {t.assignees.map((a) => a.full_name).join(", ")}
+                      </TableCell>
+                      <TableCell className="font-mono text-destructive text-xs">
+                        {t.deadline ? new Date(t.deadline).toLocaleDateString("uz-UZ") : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary" className={prio.className}>
+                          {prio.label}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
     </div>
   );
