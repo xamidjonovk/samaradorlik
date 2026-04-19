@@ -20,6 +20,9 @@ class NotificationType(str, enum.Enum):
     NEW_COMMENT = "new_comment"
     WEEKLY_DIGEST = "weekly_digest"
     SCORE_CHANGED = "score_changed"
+    DEADLINE_REQUEST_CREATED = "deadline_request_created"
+    DEADLINE_REQUEST_APPROVED = "deadline_request_approved"
+    DEADLINE_REQUEST_REJECTED = "deadline_request_rejected"
 
 
 class NotificationChannel(str, enum.Enum):

@@ -6,6 +6,7 @@ from app.models.notification import Notification, NotificationPreference
 from app.models.audit import AuditLog
 from app.models.score import ScoreHistory
 from app.models.system_config import SystemConfig, Holiday
+from app.models.deadline_request import DeadlineChangeRequest, DeadlineRequestStatus
 
 __all__ = [
     "User", "UserDevice",
@@ -16,4 +17,5 @@ __all__ = [
     "AuditLog",
     "ScoreHistory",
     "SystemConfig", "Holiday",
+    "DeadlineChangeRequest", "DeadlineRequestStatus",
 ]
