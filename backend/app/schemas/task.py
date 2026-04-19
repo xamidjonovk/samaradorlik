@@ -1,9 +1,12 @@
 from pydantic import BaseModel, field_validator, model_validator
 from typing import Optional, List, Any
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from app.models.task import TaskType, TaskPriority, TaskStatus
+
+
+URGENT_MAX_DEADLINE_HOURS = 24
 
 
 class TaskCreate(BaseModel):
@@ -26,6 +29,17 @@ class TaskCreate(BaseModel):
         if not v:
             raise ValueError("At least one assignee required")
         return v
+
+    @model_validator(mode="after")
+    def _validate_urgent_deadline(self):
+        if self.type == TaskType.URGENT and self.deadline is not None:
+            now = datetime.now(timezone.utc)
+            dl = self.deadline if self.deadline.tzinfo else self.deadline.replace(tzinfo=timezone.utc)
+            if dl <= now:
+                raise ValueError("Tezkor deadline must be in the future")
+            if dl - now > timedelta(hours=URGENT_MAX_DEADLINE_HOURS):
+                raise ValueError(f"Tezkor deadline must be ≤ {URGENT_MAX_DEADLINE_HOURS}h from now")
+        return self
 
 
 class TaskUpdate(BaseModel):

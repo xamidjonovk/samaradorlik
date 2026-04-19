@@ -23,17 +23,40 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Zap } from "lucide-react";
 
-const schema = z.object({
-  title: z.string().min(3, "Sarlavha kamida 3 belgi"),
-  description: z.string().optional(),
-  type: z.enum(["simple", "linked", "recurring", "urgent", "team"]),
-  priority: z.enum(["high", "medium", "low"]),
-  assignee_ids: z.array(z.string().uuid()).min(1, "Kamida bitta ijrochi"),
-  department_id: z.string().uuid().optional().or(z.literal("")),
-  deadline: z.string().optional(),
-  tags_csv: z.string().optional(),
-});
+const URGENT_MAX_HOURS = 24;
+
+const schema = z
+  .object({
+    title: z.string().min(3, "Sarlavha kamida 3 belgi"),
+    description: z.string().optional(),
+    type: z.enum(["simple", "linked", "recurring", "urgent", "team"]),
+    priority: z.enum(["high", "medium", "low"]),
+    assignee_ids: z.array(z.string().uuid()).min(1, "Kamida bitta ijrochi"),
+    department_id: z.string().uuid().optional().or(z.literal("")),
+    deadline: z.string().optional(),
+    tags_csv: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.type === "urgent" && val.deadline) {
+      const dl = new Date(val.deadline).getTime();
+      const now = Date.now();
+      if (Number.isNaN(dl) || dl <= now) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["deadline"],
+          message: "Tezkor deadline kelajakda bo'lishi shart",
+        });
+      } else if (dl - now > URGENT_MAX_HOURS * 60 * 60 * 1000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["deadline"],
+          message: `Tezkor deadline ≤ ${URGENT_MAX_HOURS} soat`,
+        });
+      }
+    }
+  });
 
 type FormValues = z.infer<typeof schema>;
 
@@ -236,8 +259,24 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="deadline">Deadline</Label>
+            <Label htmlFor="deadline">
+              Deadline
+              {currentType === "urgent" && (
+                <span className="ml-1.5 text-xs text-destructive font-normal">
+                  (≤ {URGENT_MAX_HOURS} soat)
+                </span>
+              )}
+            </Label>
             <Input id="deadline" type="datetime-local" {...register("deadline")} />
+            {errors.deadline && (
+              <p className="text-xs text-destructive">{errors.deadline.message}</p>
+            )}
+            {currentType === "urgent" && !errors.deadline && (
+              <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                <Zap className="h-3 w-3" />
+                Tezkor: bo'sh qoldirsangiz, {URGENT_MAX_HOURS}h avtomatik o'rnatiladi
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from app.db.session import get_db
 from app.models.user import User
-from app.models.task import Task, TaskAssignee, TaskStatus, TaskDependency
+from app.models.task import Task, TaskAssignee, TaskStatus, TaskType, TaskDependency
 from app.schemas.task import TaskCreate, TaskUpdate, TaskStatusUpdate, TaskOut, TaskListFilter
 from app.core.rbac import Role, Permission, has_permission
 from app.api.v1.auth import get_current_user
@@ -115,6 +115,7 @@ async def create_task(
 async def list_tasks(
     status_filter: TaskStatus | None = Query(None, alias="status"),
     priority_filter: str | None = Query(None, alias="priority"),
+    type_filter: TaskType | None = Query(None, alias="type"),
     department_id: UUID | None = None,
     assignee_id: UUID | None = None,
     search: str | None = None,
@@ -136,6 +137,8 @@ async def list_tasks(
 
     if status_filter:
         filters.append(Task.status == status_filter)
+    if type_filter:
+        filters.append(Task.type == type_filter)
     if department_id:
         filters.append(Task.department_id == department_id)
     if assignee_id:
