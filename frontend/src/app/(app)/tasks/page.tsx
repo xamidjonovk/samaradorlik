@@ -1,0 +1,540 @@
+"use client";
+import { useMemo, useState } from "react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X } from "lucide-react";
+import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
+import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
+import { TaskDrawer } from "@/components/tasks/TaskDrawer";
+import type { Task, TaskStatus, TaskPriority, User, Department } from "@/types";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+import { useDebounce } from "@/hooks/use-debounce";
+
+const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
+  { value: "created", label: "Yaratildi" },
+  { value: "assigned", label: "Yangi" },
+  { value: "in_progress", label: "Jarayonda" },
+  { value: "blocker", label: "Bloker" },
+  { value: "review", label: "Tekshirish" },
+  { value: "done", label: "Bajarildi" },
+  { value: "overdue", label: "Kechikdi" },
+  { value: "archived", label: "Arxiv" },
+];
+
+const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
+  { value: "high", label: "Yuqori" },
+  { value: "medium", label: "O'rta" },
+  { value: "low", label: "Past" },
+];
+
+const STATUS_LABEL: Record<TaskStatus, string> = Object.fromEntries(
+  STATUS_OPTIONS.map((o) => [o.value, o.label])
+) as Record<TaskStatus, string>;
+
+const STATUS_CLASS: Record<TaskStatus, string> = {
+  created: "bg-slate-100 text-slate-700 hover:bg-slate-100",
+  assigned: "bg-slate-200 text-slate-800 hover:bg-slate-200",
+  in_progress: "bg-primary/15 text-primary hover:bg-primary/15",
+  blocker: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  review: "bg-purple-100 text-purple-700 hover:bg-purple-100",
+  overdue: "bg-destructive/25 text-destructive hover:bg-destructive/25",
+  done: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  archived: "bg-slate-50 text-slate-500 hover:bg-slate-50",
+};
+
+const PRIORITY_CLASS: Record<TaskPriority, string> = {
+  high: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  medium: "bg-yellow-100 text-yellow-700 hover:bg-yellow-100",
+  low: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+};
+
+const PRIORITY_LABEL: Record<TaskPriority, string> = {
+  high: "Yuqori",
+  medium: "O'rta",
+  low: "Past",
+};
+
+const PRIORITY_ORDER: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 };
+
+type SortKey = "title" | "status" | "priority" | "deadline" | "created_at";
+type SortDir = "asc" | "desc";
+
+const ALL = "__all__";
+const PAGE_SIZE = 50;
+
+interface TasksResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  items: Task[];
+}
+
+export default function TasksPage() {
+  const [status, setStatus] = useState<string>(ALL);
+  const [priority, setPriority] = useState<string>(ALL);
+  const [department, setDepartment] = useState<string>(ALL);
+  const [assignee, setAssignee] = useState<string>(ALL);
+  const [tag, setTag] = useState<string>("");
+  const [deadlineFrom, setDeadlineFrom] = useState<string>("");
+  const [deadlineTo, setDeadlineTo] = useState<string>("");
+  const [searchRaw, setSearchRaw] = useState<string>("");
+  const search = useDebounce(searchRaw, 250);
+
+  const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<SortKey>("deadline");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+
+  const { data: users } = useQuery({
+    queryKey: ["users"],
+    queryFn: () => usersApi.list({ is_active: true }).then((r) => r.data as User[]),
+  });
+
+  const { data: departments } = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
+  });
+
+  const serverParams = useMemo(() => {
+    const p: Record<string, unknown> = { page, page_size: PAGE_SIZE };
+    if (status !== ALL) p.status = status;
+    if (department !== ALL) p.department_id = department;
+    if (assignee !== ALL) p.assignee_id = assignee;
+    if (search.trim()) p.search = search.trim();
+    return p;
+  }, [page, status, department, assignee, search]);
+
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ["tasks", "list", serverParams],
+    queryFn: () => tasksApi.list(serverParams).then((r) => r.data as TasksResponse),
+    placeholderData: keepPreviousData,
+  });
+
+  const filteredSorted = useMemo(() => {
+    let list: Task[] = data?.items ?? [];
+
+    if (priority !== ALL) list = list.filter((t) => t.priority === priority);
+    if (tag.trim()) {
+      const needle = tag.trim().toLowerCase();
+      list = list.filter((t) => t.tags.some((x) => x.toLowerCase().includes(needle)));
+    }
+    if (deadlineFrom) {
+      const from = new Date(deadlineFrom).getTime();
+      list = list.filter((t) => t.deadline && new Date(t.deadline).getTime() >= from);
+    }
+    if (deadlineTo) {
+      const to = new Date(deadlineTo).getTime() + 24 * 60 * 60 * 1000 - 1;
+      list = list.filter((t) => t.deadline && new Date(t.deadline).getTime() <= to);
+    }
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...list].sort((a, b) => {
+      switch (sortKey) {
+        case "title":
+          return a.title.localeCompare(b.title) * dir;
+        case "status":
+          return a.status.localeCompare(b.status) * dir;
+        case "priority":
+          return (PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]) * dir;
+        case "deadline": {
+          const av = a.deadline ? new Date(a.deadline).getTime() : Number.POSITIVE_INFINITY;
+          const bv = b.deadline ? new Date(b.deadline).getTime() : Number.POSITIVE_INFINITY;
+          return (av - bv) * dir;
+        }
+        case "created_at":
+          return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * dir;
+        default:
+          return 0;
+      }
+    });
+  }, [data, priority, tag, deadlineFrom, deadlineTo, sortKey, sortDir]);
+
+  const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir("asc");
+    }
+  }
+
+  function resetFilters() {
+    setStatus(ALL);
+    setPriority(ALL);
+    setDepartment(ALL);
+    setAssignee(ALL);
+    setTag("");
+    setDeadlineFrom("");
+    setDeadlineTo("");
+    setSearchRaw("");
+    setPage(1);
+  }
+
+  const activeFilters =
+    (status !== ALL ? 1 : 0) +
+    (priority !== ALL ? 1 : 0) +
+    (department !== ALL ? 1 : 0) +
+    (assignee !== ALL ? 1 : 0) +
+    (tag.trim() ? 1 : 0) +
+    (deadlineFrom ? 1 : 0) +
+    (deadlineTo ? 1 : 0) +
+    (searchRaw.trim() ? 1 : 0);
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h1 className="text-2xl font-bold">Topshiriqlar</h1>
+          <p className="text-xs text-muted-foreground">
+            Jami: {total} · Ko'rsatildi: {filteredSorted.length}
+          </p>
+        </div>
+        <Button onClick={() => setShowCreate(true)}>
+          <Plus className="h-4 w-4 mr-1" />
+          Topshiriq qo'shish
+        </Button>
+      </div>
+
+      <Card className="p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="space-y-1.5 lg:col-span-2">
+            <Label className="text-xs">Qidiruv</Label>
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={searchRaw}
+                onChange={(e) => {
+                  setSearchRaw(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Sarlavha yoki tavsifi"
+                className="pl-8"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Holat</Label>
+            <Select
+              value={status}
+              onValueChange={(v) => {
+                setStatus(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>Barchasi</SelectItem>
+                {STATUS_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Ustunlik</Label>
+            <Select value={priority} onValueChange={setPriority}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>Barchasi</SelectItem>
+                {PRIORITY_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Bo'lim</Label>
+            <Select
+              value={department}
+              onValueChange={(v) => {
+                setDepartment(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>Barchasi</SelectItem>
+                {(departments ?? []).map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Ijrochi</Label>
+            <Select
+              value={assignee}
+              onValueChange={(v) => {
+                setAssignee(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>Barchasi</SelectItem>
+                {(users ?? []).map((u) => (
+                  <SelectItem key={u.id} value={u.id}>
+                    {u.full_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Teg</Label>
+            <Input
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              placeholder="Masalan: hujjat"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Deadline dan</Label>
+            <Input
+              type="date"
+              value={deadlineFrom}
+              onChange={(e) => setDeadlineFrom(e.target.value)}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs">Deadline gacha</Label>
+            <Input
+              type="date"
+              value={deadlineTo}
+              onChange={(e) => setDeadlineTo(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {activeFilters > 0 && (
+          <div className="flex items-center justify-between">
+            <Badge variant="secondary">{activeFilters} filtr faol</Badge>
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              <X className="h-3 w-3 mr-1" />
+              Tozalash
+            </Button>
+          </div>
+        )}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <SortableHeader sortKey="title" label="Sarlavha" active={sortKey} dir={sortDir} onClick={toggleSort} />
+              <SortableHeader sortKey="status" label="Holat" active={sortKey} dir={sortDir} onClick={toggleSort} />
+              <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={toggleSort} />
+              <TableHead>Ijrochilar</TableHead>
+              <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={toggleSort} />
+              <TableHead>Teglar</TableHead>
+              <TableHead className="text-right">Blokerlar</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              Array.from({ length: 6 }).map((_, i) => (
+                <TableRow key={i}>
+                  {Array.from({ length: 7 }).map((__, j) => (
+                    <TableCell key={j}>
+                      <Skeleton className="h-4 w-full" />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : filteredSorted.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-10">
+                  Topshiriq topilmadi
+                </TableCell>
+              </TableRow>
+            ) : (
+              filteredSorted.map((task) => {
+                const isOverdue =
+                  task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+                return (
+                  <TableRow
+                    key={task.id}
+                    onClick={() => setOpenTaskId(task.id)}
+                    className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
+                  >
+                    <TableCell className="font-medium max-w-[320px]">
+                      <span className="line-clamp-2">{task.title}</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                        {STATUS_LABEL[task.status]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+                        {PRIORITY_LABEL[task.priority]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex -space-x-1">
+                        {task.assignees.slice(0, 3).map((a) => (
+                          <div
+                            key={a.user_id}
+                            title={a.full_name}
+                            className="w-6 h-6 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center border-2 border-background"
+                          >
+                            {a.full_name[0]}
+                          </div>
+                        ))}
+                        {task.assignees.length > 3 && (
+                          <div className="w-6 h-6 rounded-full bg-muted text-foreground text-xs flex items-center justify-center border-2 border-background">
+                            +{task.assignees.length - 3}
+                          </div>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {task.deadline ? (
+                        <span className={cn(isOverdue && "text-destructive font-bold")}>
+                          {new Date(task.deadline).toLocaleDateString("uz-UZ", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex gap-1 flex-wrap">
+                        {task.tags.slice(0, 2).map((t) => (
+                          <Badge key={t} variant="secondary" className="text-xs font-normal">
+                            {t}
+                          </Badge>
+                        ))}
+                        {task.tags.length > 2 && (
+                          <Badge variant="outline" className="text-xs font-normal">
+                            +{task.tags.length - 2}
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {task.active_blocker_count > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
+                          <AlertOctagon className="h-3 w-3" />
+                          {task.active_blocker_count}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            )}
+          </TableBody>
+        </Table>
+      </Card>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-muted-foreground">
+            Sahifa {page} / {totalPages}
+            {isFetching && " · yuklanmoqda..."}
+          </p>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Oldingi
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Keyingi
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
+      {openTaskId && <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />}
+    </div>
+  );
+}
+
+function SortableHeader({
+  sortKey,
+  label,
+  active,
+  dir,
+  onClick,
+}: {
+  sortKey: SortKey;
+  label: string;
+  active: SortKey;
+  dir: SortDir;
+  onClick: (k: SortKey) => void;
+}) {
+  const isActive = active === sortKey;
+  return (
+    <TableHead>
+      <button
+        type="button"
+        onClick={() => onClick(sortKey)}
+        className="inline-flex items-center gap-1 hover:text-foreground"
+      >
+        {label}
+        {isActive && (dir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+      </button>
+    </TableHead>
+  );
+}
