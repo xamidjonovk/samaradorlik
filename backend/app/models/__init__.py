@@ -5,6 +5,7 @@ from app.models.blocker import Blocker
 from app.models.notification import Notification, NotificationPreference
 from app.models.audit import AuditLog
 from app.models.score import ScoreHistory
+from app.models.system_config import SystemConfig, Holiday
 
 __all__ = [
     "User", "UserDevice",
@@ -14,4 +15,5 @@ __all__ = [
     "Notification", "NotificationPreference",
     "AuditLog",
     "ScoreHistory",
+    "SystemConfig", "Holiday",
 ]

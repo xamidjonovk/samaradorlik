@@ -53,9 +53,14 @@ async def create_task(
     # Compute deadline
     deadline = body.deadline
     if not deadline:
-        from datetime import timedelta
-        hours = settings.URGENT_TASK_DEADLINE_HOURS if body.type.value == "urgent" else settings.DEFAULT_DEADLINE_DAYS * 24
-        deadline = datetime.now(timezone.utc) + timedelta(hours=hours)
+        if body.type.value == "urgent":
+            from datetime import timedelta
+            deadline = datetime.now(timezone.utc) + timedelta(hours=settings.URGENT_TASK_DEADLINE_HOURS)
+        else:
+            from app.services.business_calendar import business_deadline_default
+            deadline = await business_deadline_default(
+                db, datetime.now(timezone.utc), settings.DEFAULT_DEADLINE_DAYS
+            )
 
     task = Task(
         title=body.title,
