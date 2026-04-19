@@ -8,11 +8,22 @@ interface TaskStore {
   updateTaskStatus: (taskId: string, status: TaskStatus) => void;
   removeTask: (taskId: string) => void;
 
-  // Kanban — tasks grouped by status
-  byStatus: (status: TaskStatus) => Task[];
 }
 
-export const useTaskStore = create<TaskStore>((set, get) => ({
+export function sortTasksForBoard(tasks: Task[]): Task[] {
+  const pOrder: Record<string, number> = { high: 0, medium: 1, low: 2 };
+  return [...tasks].sort((a, b) => {
+    if (pOrder[a.priority] !== pOrder[b.priority]) {
+      return pOrder[a.priority] - pOrder[b.priority];
+    }
+    if (a.deadline && b.deadline) {
+      return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
+    }
+    return 0;
+  });
+}
+
+export const useTaskStore = create<TaskStore>((set) => ({
   tasks: {},
 
   setTasks: (tasks) => {
@@ -36,19 +47,4 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       const { [taskId]: _, ...rest } = state.tasks;
       return { tasks: rest };
     }),
-
-  byStatus: (status) =>
-    Object.values(get().tasks)
-      .filter((t) => t.status === status)
-      .sort((a, b) => {
-        // Sort by priority then deadline
-        const pOrder = { high: 0, medium: 1, low: 2 };
-        if (pOrder[a.priority] !== pOrder[b.priority]) {
-          return pOrder[a.priority] - pOrder[b.priority];
-        }
-        if (a.deadline && b.deadline) {
-          return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
-        }
-        return 0;
-      }),
 }));

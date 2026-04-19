@@ -134,6 +134,11 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
       <SheetContent className="w-full sm:max-w-lg p-0 flex flex-col">
+        {!task && (
+          <SheetHeader className="sr-only">
+            <SheetTitle>Topshiriq</SheetTitle>
+          </SheetHeader>
+        )}
         {isLoading && (
           <div className="p-6 space-y-3">
             <Skeleton className="h-6 w-32" />

@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, AlertOctagon, Zap } from "lucide-react";
 import { tasksApi } from "@/lib/api";
 import { useTaskStore } from "@/store/taskStore";
+import { sortTasksForBoard } from "@/store/taskStore";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
 import type { Task, TaskStatus } from "@/types";
@@ -111,7 +112,11 @@ function KanbanColumn({
   color: string;
   onOpen: (id: string) => void;
 }) {
-  const tasks = useTaskStore((s) => s.byStatus(status));
+  const allTasks = useTaskStore((s) => s.tasks);
+  const tasks = useMemo(
+    () => sortTasksForBoard(Object.values(allTasks).filter((t) => t.status === status)),
+    [allTasks, status]
+  );
   return (
     <div className="shrink-0 w-[75vw] sm:flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-xs snap-start">
       <div
