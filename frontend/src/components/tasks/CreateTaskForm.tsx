@@ -1,10 +1,18 @@
 "use client";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
-import type { User, Department, TaskType, TaskPriority } from "@/types";
+import type {
+  User,
+  Department,
+  TaskType,
+  TaskPriority,
+  WorkloadCheck,
+  WorkloadWarning,
+} from "@/types";
 import {
   Dialog,
   DialogContent,
@@ -23,7 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Zap } from "lucide-react";
+import { Zap, AlertTriangle } from "lucide-react";
 
 const URGENT_MAX_HOURS = 24;
 
@@ -76,6 +84,8 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
 
 export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
+  const [pendingValues, setPendingValues] = useState<FormValues | null>(null);
+  const [workloadWarnings, setWorkloadWarnings] = useState<WorkloadWarning[]>([]);
 
   const { data: users } = useQuery({
     queryKey: ["users"],
@@ -127,12 +137,36 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
+      setPendingValues(null);
+      setWorkloadWarnings([]);
       reset();
       onClose();
     },
   });
 
-  const onSubmit = handleSubmit((values) => mutation.mutate(values));
+  const workloadCheckMutation = useMutation({
+    mutationFn: (values: FormValues) =>
+      tasksApi.workloadCheck(values.assignee_ids).then((r) => r.data as WorkloadCheck),
+    onSuccess: (data, values) => {
+      if (data.entries.length > 0) {
+        setWorkloadWarnings(data.entries);
+        setPendingValues(values);
+      } else {
+        mutation.mutate(values);
+      }
+    },
+  });
+
+  const onSubmit = handleSubmit((values) => workloadCheckMutation.mutate(values));
+
+  const confirmProceed = () => {
+    if (pendingValues) mutation.mutate(pendingValues);
+  };
+
+  const cancelWorkloadDialog = () => {
+    setPendingValues(null);
+    setWorkloadWarnings([]);
+  };
 
   const toggleAssignee = (id: string) => {
     const next = selectedAssignees.includes(id)
@@ -294,12 +328,60 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
             <Button type="button" variant="ghost" onClick={onClose}>
               Bekor
             </Button>
-            <Button type="submit" disabled={isSubmitting || mutation.isPending}>
-              {mutation.isPending ? "Yaratilmoqda..." : "Yaratish"}
+            <Button
+              type="submit"
+              disabled={
+                isSubmitting || mutation.isPending || workloadCheckMutation.isPending
+              }
+            >
+              {mutation.isPending || workloadCheckMutation.isPending
+                ? "Yaratilmoqda..."
+                : "Yaratish"}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+
+      <Dialog
+        open={workloadWarnings.length > 0}
+        onOpenChange={(v) => !v && cancelWorkloadDialog()}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-500" />
+              Yuklanish nazorati
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-sm">
+            <p className="text-muted-foreground">
+              Quyidagi ijrochi(lar) allaqachon 4+ faol topshiriqqa ega. Davom etasizmi?
+            </p>
+            <ul className="space-y-1 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
+              {workloadWarnings.map((w) => (
+                <li key={w.user_id} className="flex justify-between">
+                  <span>{w.full_name}</span>
+                  <span className="font-medium text-amber-700 dark:text-amber-400">
+                    {w.active_count} faol
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="ghost" onClick={cancelWorkloadDialog}>
+              Bekor
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmProceed}
+              disabled={mutation.isPending}
+            >
+              {mutation.isPending ? "Yaratilmoqda..." : "Davom etish"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

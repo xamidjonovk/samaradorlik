@@ -42,6 +42,17 @@ export interface TaskAssignee {
   completed_at?: string;
 }
 
+export interface WorkloadWarning {
+  user_id: string;
+  full_name: string;
+  active_count: number;
+}
+
+export interface WorkloadCheck {
+  threshold: number;
+  entries: WorkloadWarning[];
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -60,6 +71,7 @@ export interface Task {
   updated_at: string;
   assignees: TaskAssignee[];
   active_blocker_count: number;
+  workload_warnings?: WorkloadWarning[];
 }
 
 export interface Blocker {

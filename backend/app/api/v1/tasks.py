@@ -9,7 +9,16 @@ from datetime import datetime, timezone
 from app.db.session import get_db
 from app.models.user import User
 from app.models.task import Task, TaskAssignee, TaskStatus, TaskType, TaskDependency
-from app.schemas.task import TaskCreate, TaskUpdate, TaskStatusUpdate, TaskOut, TaskListFilter
+from app.schemas.task import (
+    TaskCreate,
+    TaskUpdate,
+    TaskStatusUpdate,
+    TaskOut,
+    TaskListFilter,
+    AssigneesUpdate,
+    WorkloadCheckOut,
+    WorkloadWarning,
+)
 from app.core.rbac import Role, Permission, has_permission
 from app.api.v1.auth import get_current_user
 from app.kafka.producer import publish_task_created, publish_task_status_changed
@@ -26,6 +35,47 @@ def _load_task_query():
     )
 
 
+_ACTIVE_WORKLOAD_STATUSES = (
+    TaskStatus.ASSIGNED,
+    TaskStatus.IN_PROGRESS,
+    TaskStatus.BLOCKER,
+    TaskStatus.REVIEW,
+)
+
+
+async def _workload_warnings(
+    db: AsyncSession,
+    user_ids: List[UUID],
+    *,
+    exclude_task_id: UUID | None = None,
+) -> List[WorkloadWarning]:
+    if not user_ids:
+        return []
+    threshold = settings.WORKLOAD_WARNING_THRESHOLD
+    conditions = [
+        TaskAssignee.user_id.in_(user_ids),
+        Task.status.in_(_ACTIVE_WORKLOAD_STATUSES),
+    ]
+    if exclude_task_id is not None:
+        conditions.append(Task.id != exclude_task_id)
+    rows = await db.execute(
+        select(
+            TaskAssignee.user_id,
+            User.full_name,
+            func.count(Task.id),
+        )
+        .join(Task, Task.id == TaskAssignee.task_id)
+        .join(User, User.id == TaskAssignee.user_id)
+        .where(and_(*conditions))
+        .group_by(TaskAssignee.user_id, User.full_name)
+    )
+    return [
+        WorkloadWarning(user_id=uid, full_name=name, active_count=count)
+        for uid, name, count in rows.all()
+        if count >= threshold
+    ]
+
+
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def create_task(
     body: TaskCreate,
@@ -35,20 +85,8 @@ async def create_task(
     if not has_permission(current_user.role, Permission.TASK_CREATE):
         raise HTTPException(status_code=403, detail="Permission denied")
 
-    # Workload warning — check if any assignee has too many in-progress tasks
-    warnings = []
-    for uid in body.assignee_ids:
-        count_result = await db.execute(
-            select(func.count()).select_from(TaskAssignee).join(Task).where(
-                and_(
-                    TaskAssignee.user_id == uid,
-                    Task.status == TaskStatus.IN_PROGRESS,
-                )
-            )
-        )
-        count = count_result.scalar()
-        if count >= settings.WORKLOAD_WARNING_THRESHOLD:
-            warnings.append(str(uid))
+    # TZ §5: soft workload warning — flag assignees already at/above active task threshold
+    warnings = await _workload_warnings(db, body.assignee_ids)
 
     # Compute deadline
     deadline = body.deadline
@@ -167,6 +205,18 @@ async def list_tasks(
     }
 
 
+@router.get("/workload-check", response_model=WorkloadCheckOut)
+async def workload_check(
+    user_ids: List[UUID] = Query(..., alias="user_ids"),
+    exclude_task_id: UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return assignees already at/above active-task threshold (TZ §5)."""
+    entries = await _workload_warnings(db, user_ids, exclude_task_id=exclude_task_id)
+    return WorkloadCheckOut(threshold=settings.WORKLOAD_WARNING_THRESHOLD, entries=entries)
+
+
 @router.get("/{task_id}", response_model=TaskOut)
 async def get_task(
     task_id: UUID,
@@ -214,6 +264,71 @@ async def update_task(
     await db.commit()
     await db.refresh(task)
     return TaskOut.model_validate(task)
+
+
+@router.patch("/{task_id}/assignees", response_model=TaskOut)
+async def update_assignees(
+    task_id: UUID,
+    body: AssigneesUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Replace assignee list for a task. TZ §5: soft workload warning on 200."""
+    if not has_permission(current_user.role, Permission.TASK_UPDATE):
+        raise HTTPException(status_code=403, detail="Permission denied")
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    existing = {a.user_id: a for a in task.assignees}
+    new_ids = set(body.assignee_ids)
+    responsible = body.responsible_assignee_id
+    if responsible is None and len(body.assignee_ids) == 1:
+        responsible = body.assignee_ids[0]
+    if responsible is not None and responsible not in new_ids:
+        raise HTTPException(status_code=400, detail="responsible_assignee_id must be in assignee_ids")
+
+    # Warn based on post-change roster (excluding this task so re-adds aren't double-counted)
+    warnings = await _workload_warnings(db, list(new_ids), exclude_task_id=task.id)
+
+    old_ids = set(existing.keys())
+    removed = old_ids - new_ids
+    added = new_ids - old_ids
+
+    for uid in removed:
+        await db.delete(existing[uid])
+    for uid in added:
+        db.add(TaskAssignee(
+            task_id=task.id,
+            user_id=uid,
+            is_responsible=(uid == responsible),
+            status=TaskStatus.ASSIGNED,
+        ))
+    # Update is_responsible flag for retained rows
+    for uid, row in existing.items():
+        if uid in new_ids:
+            row.is_responsible = (uid == responsible)
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="assignees_updated",
+        old_data={"assignee_ids": [str(i) for i in old_ids]},
+        new_data={
+            "assignee_ids": [str(i) for i in new_ids],
+            "responsible_assignee_id": str(responsible) if responsible else None,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
+    out = TaskOut.model_validate(task)
+    if warnings:
+        out = out.model_copy(update={"workload_warnings": warnings})
+    return out
 
 
 @router.post("/{task_id}/status", response_model=TaskOut)

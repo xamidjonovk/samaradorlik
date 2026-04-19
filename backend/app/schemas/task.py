@@ -85,6 +85,29 @@ class AssigneeOut(BaseModel):
         return data
 
 
+class WorkloadWarning(BaseModel):
+    user_id: UUID
+    full_name: str
+    active_count: int
+
+
+class WorkloadCheckOut(BaseModel):
+    threshold: int
+    entries: List[WorkloadWarning]
+
+
+class AssigneesUpdate(BaseModel):
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+
 class TaskOut(BaseModel):
     id: UUID
     title: str
@@ -103,6 +126,7 @@ class TaskOut(BaseModel):
     updated_at: datetime
     assignees: List[AssigneeOut] = []
     active_blocker_count: int = 0
+    workload_warnings: Optional[List[WorkloadWarning]] = None
 
     model_config = {"from_attributes": True}
 
