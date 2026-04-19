@@ -148,6 +148,22 @@ export interface KanbanViewConfig {
   sort?: KanbanSort;
 }
 
+export interface TaskRecurrence {
+  id: string;
+  name: string;
+  description?: string;
+  cron_expr: string;
+  timezone: string;
+  template_task_id: string;
+  created_by: string;
+  deadline_offset_hours: number;
+  active: boolean;
+  last_run_at?: string;
+  next_run_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SavedView {
   id: string;
   user_id: string;

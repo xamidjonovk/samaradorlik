@@ -17,6 +17,7 @@ aiokafka==0.11.0
 # Celery
 celery==5.4.0
 celery[redis]==5.4.0
+croniter==3.0.3  # TZ §4 recurring task cron parsing
 
 # Auth
 python-jose[cryptography]==3.3.0

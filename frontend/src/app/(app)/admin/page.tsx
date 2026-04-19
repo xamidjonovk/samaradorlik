@@ -1,0 +1,44 @@
+"use client";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
+import { Repeat } from "lucide-react";
+
+const SECTIONS = [
+  {
+    href: "/admin/recurrences",
+    title: "Takrorlanuvchi topshiriqlar",
+    description: "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",
+    icon: Repeat,
+  },
+];
+
+export default function AdminIndexPage() {
+  return (
+    <div className="p-4 sm:p-6 space-y-4">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold">Administratsiya</h1>
+        <p className="text-xs text-muted-foreground">Tizim sozlamalari va boshqaruv</p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {SECTIONS.map((s) => {
+          const Icon = s.icon;
+          return (
+            <Link key={s.href} href={s.href} className="block">
+              <Card className="p-4 hover:bg-muted/40 transition-colors h-full">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 rounded-md bg-primary/10 text-primary">
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="font-semibold text-sm">{s.title}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{s.description}</p>
+                  </div>
+                </div>
+              </Card>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

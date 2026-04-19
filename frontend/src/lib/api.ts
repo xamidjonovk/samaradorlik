@@ -147,6 +147,34 @@ export const savedViewsApi = {
   remove: (id: string) => api.delete(`/saved-views/${id}`),
 };
 
+export const recurrencesApi = {
+  list: (params?: { active?: boolean }) =>
+    api.get("/recurrences", { params }),
+  get: (id: string) => api.get(`/recurrences/${id}`),
+  create: (data: {
+    name: string;
+    description?: string;
+    cron_expr: string;
+    timezone?: string;
+    template_task_id: string;
+    deadline_offset_hours?: number;
+    active?: boolean;
+  }) => api.post("/recurrences", data),
+  update: (
+    id: string,
+    data: {
+      name?: string;
+      description?: string;
+      cron_expr?: string;
+      timezone?: string;
+      deadline_offset_hours?: number;
+      active?: boolean;
+    },
+  ) => api.patch(`/recurrences/${id}`, data),
+  remove: (id: string) => api.delete(`/recurrences/${id}`),
+  runNow: (id: string) => api.post(`/recurrences/${id}/run-now`),
+};
+
 export const calendarApi = {
   overlap: (params: {
     user_id: string;

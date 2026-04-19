@@ -10,6 +10,7 @@ celery_app = Celery(
     include=[
         "app.celery.tasks.deadline_check",
         "app.celery.tasks.notifications",
+        "app.celery.tasks.recurring",
     ],
 )
 
@@ -46,5 +47,10 @@ celery_app.conf.beat_schedule = {
     "weekly-digest": {
         "task": "app.celery.tasks.notifications.send_weekly_digest",
         "schedule": crontab(hour=9, minute=0, day_of_week=1),
+    },
+    # TZ §4: materialize recurring tasks hourly
+    "generate-recurring-tasks": {
+        "task": "app.celery.tasks.recurring.generate_recurring_tasks",
+        "schedule": 60 * 60,
     },
 }
