@@ -23,6 +23,8 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 let refreshing = false;
 let refreshQueue: Array<(token: string) => void> = [];
 
+const AUTH_ENDPOINTS = ["/auth/login", "/auth/refresh", "/auth/2fa/setup", "/auth/2fa/verify"];
+
 api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
@@ -30,7 +32,9 @@ api.interceptors.response.use(
       _retry?: boolean;
     };
 
-    if (error.response?.status === 401 && !original._retry) {
+    const isAuthCall = original?.url && AUTH_ENDPOINTS.some((p) => original.url!.includes(p));
+
+    if (error.response?.status === 401 && !original._retry && !isAuthCall) {
       original._retry = true;
 
       if (refreshing) {

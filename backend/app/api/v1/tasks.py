@@ -170,13 +170,15 @@ async def list_tasks(
     q = _load_task_query()
     filters = []
 
-    # Non-admin users see only their tasks or dept tasks
-    if current_user.role == Role.XODIM:
-        filters.append(
-            Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id))
+    # Non-admin users see tasks assigned to them; dept heads also see their dept's tasks
+    if current_user.role in (Role.XODIM, Role.BOLIM_BOSHLIGHI):
+        assigned_to_me = Task.id.in_(
+            select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
         )
-    elif current_user.role == Role.BOLIM_BOSHLIGHI:
-        filters.append(Task.department_id == current_user.department_id)
+        if current_user.role == Role.BOLIM_BOSHLIGHI:
+            filters.append(or_(Task.department_id == current_user.department_id, assigned_to_me))
+        else:
+            filters.append(assigned_to_me)
 
     if status_filter:
         filters.append(Task.status == status_filter)

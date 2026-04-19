@@ -42,7 +42,7 @@ async def list_users(
     department_id: UUID | None = None,
     role: Role | None = None,
     is_active: bool = True,
-    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     q = select(User).where(User.is_active == is_active)

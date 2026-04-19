@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal } from "lucide-react";
 import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
@@ -10,7 +10,6 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -19,6 +18,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Table,
   TableBody,
@@ -219,148 +225,145 @@ export default function TasksPage() {
         </Button>
       </div>
 
-      <Card className="p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="space-y-1.5 lg:col-span-2">
-            <Label className="text-xs">Qidiruv</Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                value={searchRaw}
-                onChange={(e) => {
-                  setSearchRaw(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Sarlavha yoki tavsifi"
-                className="pl-8"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Holat</Label>
-            <Select
-              value={status}
-              onValueChange={(v) => {
-                setStatus(v);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>Barchasi</SelectItem>
-                {STATUS_OPTIONS.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Ustunlik</Label>
-            <Select value={priority} onValueChange={setPriority}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>Barchasi</SelectItem>
-                {PRIORITY_OPTIONS.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    {o.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Bo'lim</Label>
-            <Select
-              value={department}
-              onValueChange={(v) => {
-                setDepartment(v);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>Barchasi</SelectItem>
-                {(departments ?? []).map((d) => (
-                  <SelectItem key={d.id} value={d.id}>
-                    {d.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Ijrochi</Label>
-            <Select
-              value={assignee}
-              onValueChange={(v) => {
-                setAssignee(v);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>Barchasi</SelectItem>
-                {(users ?? []).map((u) => (
-                  <SelectItem key={u.id} value={u.id}>
-                    {u.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Teg</Label>
-            <Input
-              value={tag}
-              onChange={(e) => setTag(e.target.value)}
-              placeholder="Masalan: hujjat"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Deadline dan</Label>
-            <Input
-              type="date"
-              value={deadlineFrom}
-              onChange={(e) => setDeadlineFrom(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs">Deadline gacha</Label>
-            <Input
-              type="date"
-              value={deadlineTo}
-              onChange={(e) => setDeadlineTo(e.target.value)}
-            />
-          </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative flex-1 min-w-[180px] max-w-sm">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={searchRaw}
+            onChange={(e) => {
+              setSearchRaw(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Qidiruv..."
+            className="pl-8 h-9 text-sm"
+          />
         </div>
 
-        {activeFilters > 0 && (
-          <div className="flex items-center justify-between">
-            <Badge variant="secondary">{activeFilters} filtr faol</Badge>
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              <X className="h-3 w-3 mr-1" />
-              Tozalash
+        <Select
+          value={status}
+          onValueChange={(v) => {
+            setStatus(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="w-auto min-w-[120px] h-9 text-sm">
+            <SelectValue placeholder="Holat" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Barcha holat</SelectItem>
+            {STATUS_OPTIONS.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select value={priority} onValueChange={setPriority}>
+          <SelectTrigger className="w-auto min-w-[120px] h-9 text-sm">
+            <SelectValue placeholder="Ustunlik" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Barcha muhimlik</SelectItem>
+            {PRIORITY_OPTIONS.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={department}
+          onValueChange={(v) => {
+            setDepartment(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="w-auto min-w-[130px] h-9 text-sm">
+            <SelectValue placeholder="Bo'lim" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Barcha bo'lim</SelectItem>
+            {(departments ?? []).map((d) => (
+              <SelectItem key={d.id} value={d.id}>
+                {d.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={assignee}
+          onValueChange={(v) => {
+            setAssignee(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="w-auto min-w-[140px] h-9 text-sm">
+            <SelectValue placeholder="Ijrochi" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>Barcha ijrochi</SelectItem>
+            {(users ?? []).map((u) => (
+              <SelectItem key={u.id} value={u.id}>
+                {u.full_name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" className="gap-1 h-9">
+              <SlidersHorizontal className="h-4 w-4" />
+              Qo'shimcha
+              {(tag.trim() || deadlineFrom || deadlineTo) && (
+                <Badge variant="secondary" className="ml-1 h-4 px-1 text-[10px]">
+                  {(tag.trim() ? 1 : 0) + (deadlineFrom ? 1 : 0) + (deadlineTo ? 1 : 0)}
+                </Badge>
+              )}
             </Button>
-          </div>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-72 p-3 space-y-3">
+            <div className="space-y-1.5">
+              <DropdownMenuLabel className="p-0 text-xs font-medium">Teg</DropdownMenuLabel>
+              <Input
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+                placeholder="Masalan: hujjat"
+                className="h-9 text-sm"
+              />
+            </div>
+            <DropdownMenuSeparator />
+            <div className="space-y-1.5">
+              <DropdownMenuLabel className="p-0 text-xs font-medium">Deadline dan</DropdownMenuLabel>
+              <Input
+                type="date"
+                value={deadlineFrom}
+                onChange={(e) => setDeadlineFrom(e.target.value)}
+                className="h-9 text-sm"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <DropdownMenuLabel className="p-0 text-xs font-medium">Deadline gacha</DropdownMenuLabel>
+              <Input
+                type="date"
+                value={deadlineTo}
+                onChange={(e) => setDeadlineTo(e.target.value)}
+                className="h-9 text-sm"
+              />
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        {activeFilters > 0 && (
+          <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 px-2 gap-1">
+            <X className="h-4 w-4" />
+            Tozalash
+          </Button>
         )}
-      </Card>
+      </div>
 
       <Card className="hidden md:block overflow-hidden">
         <Table>
