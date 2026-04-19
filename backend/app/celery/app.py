@@ -12,6 +12,7 @@ celery_app = Celery(
         "app.celery.tasks.notifications",
         "app.celery.tasks.recurring",
         "app.celery.tasks.backup",
+        "app.celery.tasks.audit_export",
     ],
 )
 

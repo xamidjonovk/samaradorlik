@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, tasks, blockers, users, departments, notifications, admin, deadline_requests, calendar, saved_views, recurrences, reports
+from app.api.v1 import auth, tasks, blockers, users, departments, notifications, admin, deadline_requests, calendar, saved_views, recurrences, reports, audit
 
 api_router = APIRouter(prefix="/v1")
 
@@ -17,3 +17,4 @@ api_router.include_router(calendar.router)
 api_router.include_router(saved_views.router)
 api_router.include_router(recurrences.router)
 api_router.include_router(reports.router)
+api_router.include_router(audit.router)

@@ -23,6 +23,7 @@ class NotificationType(str, enum.Enum):
     DEADLINE_REQUEST_CREATED = "deadline_request_created"
     DEADLINE_REQUEST_APPROVED = "deadline_request_approved"
     DEADLINE_REQUEST_REJECTED = "deadline_request_rejected"
+    REPORT_READY = "report_ready"
 
 
 class NotificationChannel(str, enum.Enum):
