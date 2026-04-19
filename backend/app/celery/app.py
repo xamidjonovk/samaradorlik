@@ -11,6 +11,7 @@ celery_app = Celery(
         "app.celery.tasks.deadline_check",
         "app.celery.tasks.notifications",
         "app.celery.tasks.recurring",
+        "app.celery.tasks.backup",
     ],
 )
 
@@ -54,3 +55,11 @@ celery_app.conf.beat_schedule = {
         "schedule": 60 * 60,
     },
 }
+
+# TZ §11: DB backup every 6 hours (00:00, 06:00, 12:00, 18:00 Tashkent).
+# Gated behind BACKUP_ENABLED — see GUIDE.md "Database backups" section.
+if settings.BACKUP_ENABLED:
+    celery_app.conf.beat_schedule["db-backup-6h"] = {
+        "task": "app.celery.tasks.backup.backup_database",
+        "schedule": crontab(minute=0, hour="*/6"),
+    }

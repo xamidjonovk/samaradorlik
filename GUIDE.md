@@ -318,8 +318,106 @@ Score floor: `0` (never negative). Configurable in `backend/app/core/config.py`.
 | `send-48h-reminders` | every 60 min | Push + email to assignees 48h before deadline. |
 | `send-24h-reminders` | every 30 min | Push + email + SMS to assignees + rahbar 24h before deadline. |
 | `weekly-digest` | Mon 09:00 Asia/Tashkent | Email rahbar the week's KPI digest. |
+| `generate-recurring-tasks` | every 60 min | TZ §4: materialize due `TaskRecurrence` rows. |
+| `db-backup-6h` | every 6h (00/06/12/18) | TZ §11: pg_dump → MinIO. **Disabled by default** — see §9a. |
 
 Scheduler state: file-based at `/tmp/celerybeat-schedule` inside the `celery-beat` container.
+
+---
+
+## 9a. Database Backups (TZ §11)
+
+The backup job runs `pg_dump` against the `postgres` service, streams gzip-compressed output to the MinIO bucket `backups` (configurable via `MINIO_BACKUP_BUCKET`), and enforces retention.
+
+**Layout inside the bucket:**
+
+- `daily/db-<UTC-timestamp>.sql.gz` — every 6h run. Retention: `BACKUP_RETENTION_DAILY` (default **30**).
+- `weekly/db-<ISO-year>W<week>-<UTC-timestamp>.sql.gz` — copy of the Monday 00:00–05:59 UTC run. Retention: `BACKUP_RETENTION_WEEKLY` (default **12**).
+
+Prunes older objects above the retention count after each run.
+
+### Start the schedule
+
+The job is gated by `BACKUP_ENABLED`. Off by default so local/dev environments do not accidentally fill MinIO.
+
+```bash
+# 1. Flip the flag in .env (or export before bringing the stack up)
+echo "BACKUP_ENABLED=true" >> .env
+
+# 2. Restart celery-beat (picks up the env) and celery-worker (runs the task)
+docker compose up -d --force-recreate celery-beat celery-worker
+
+# 3. Verify the schedule is registered
+docker compose logs celery-beat | grep db-backup-6h
+# → "Scheduler: Sending due task db-backup-6h ..."
+```
+
+### Stop the schedule
+
+```bash
+# 1. Flip the flag off
+sed -i 's/^BACKUP_ENABLED=.*/BACKUP_ENABLED=false/' .env
+# or just remove the line
+
+# 2. Restart celery-beat so the entry drops out of beat_schedule
+docker compose up -d --force-recreate celery-beat
+
+# Confirm no further runs fire
+docker compose logs celery-beat | tail -20
+```
+
+### Run one backup on-demand (regardless of schedule)
+
+```bash
+docker compose exec celery-worker \
+    celery -A app.celery.app call app.celery.tasks.backup.backup_database
+# Returns an AsyncResult id; check logs:
+docker compose logs -f celery-worker | grep backup
+```
+
+### Restore runbook
+
+Destructive — verify target environment before running.
+
+```bash
+# 1. Pick a backup object from MinIO console (http://localhost:9001) or via mc:
+docker compose exec minio mc alias set local http://localhost:9000 \
+    "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
+docker compose exec minio mc ls local/backups/daily/
+
+# 2. Copy it to the postgres container
+OBJ="daily/db-20260419T000000Z.sql.gz"   # choose one
+docker compose exec minio mc cp "local/backups/$OBJ" /tmp/restore.sql.gz
+docker cp hokimiyat_minio:/tmp/restore.sql.gz ./restore.sql.gz
+docker cp ./restore.sql.gz hokimiyat_postgres:/tmp/restore.sql.gz
+
+# 3. (Recommended) Stop writers so the restore is consistent
+docker compose stop api celery-worker celery-beat next-app
+
+# 4. Drop & recreate the target DB, then load the dump
+docker compose exec postgres bash -lc '
+    gunzip -c /tmp/restore.sql.gz |
+    psql -U "$POSTGRES_USER" -d postgres \
+         -v ON_ERROR_STOP=1
+'
+# The dump is produced with --clean --if-exists, so existing objects are
+# dropped inside the target DB before re-creation.
+
+# 5. Bring the app back up
+docker compose start api celery-worker celery-beat next-app
+
+# 6. Sanity check
+docker compose exec api curl -fsS http://localhost:8000/health
+```
+
+### Tuning
+
+| Env var | Default | Effect |
+|---|---|---|
+| `BACKUP_ENABLED` | `false` | Master switch for the beat entry. |
+| `MINIO_BACKUP_BUCKET` | `backups` | Target bucket (auto-created). |
+| `BACKUP_RETENTION_DAILY` | `30` | Newest-N `daily/` objects kept after each run. |
+| `BACKUP_RETENTION_WEEKLY` | `12` | Newest-N `weekly/` objects kept after each run. |
 
 ---
 

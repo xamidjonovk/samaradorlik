@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     MINIO_SECRET_KEY: str = "minio_secret"
     MINIO_SECURE: bool = False
     MINIO_BUCKET: str = "hokimiyat-files"
+    MINIO_BACKUP_BUCKET: str = "backups"
+
+    # Backup (TZ §11: every 6h, 30 daily + 12 weekly retention)
+    # Disabled by default — flip BACKUP_ENABLED=true in .env to turn on.
+    BACKUP_ENABLED: bool = False
+    BACKUP_RETENTION_DAILY: int = 30
+    BACKUP_RETENTION_WEEKLY: int = 12
 
     # Firebase (Push)
     FCM_SERVER_KEY: str = ""
