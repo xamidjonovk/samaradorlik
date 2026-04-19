@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
+import { tasksApi, usersApi, departmentsApi, calendarApi } from "@/lib/api";
 import type {
   User,
   Department,
@@ -12,6 +12,8 @@ import type {
   TaskPriority,
   WorkloadCheck,
   WorkloadWarning,
+  CalendarOverlap,
+  CalendarOverlapSummary,
 } from "@/types";
 import {
   Dialog,
@@ -31,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Zap, AlertTriangle } from "lucide-react";
+import { Zap, AlertTriangle, CalendarClock } from "lucide-react";
 
 const URGENT_MAX_HOURS = 24;
 
@@ -86,6 +88,9 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
   const qc = useQueryClient();
   const [pendingValues, setPendingValues] = useState<FormValues | null>(null);
   const [workloadWarnings, setWorkloadWarnings] = useState<WorkloadWarning[]>([]);
+  const [calendarWarnings, setCalendarWarnings] = useState<CalendarOverlapSummary[]>([]);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [isPreflighting, setIsPreflighting] = useState(false);
 
   const { data: users } = useQuery({
     queryKey: ["users"],
@@ -139,25 +144,58 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
       qc.invalidateQueries({ queryKey: ["tasks"] });
       setPendingValues(null);
       setWorkloadWarnings([]);
+      setCalendarWarnings([]);
       reset();
       onClose();
     },
   });
 
-  const workloadCheckMutation = useMutation({
-    mutationFn: (values: FormValues) =>
-      tasksApi.workloadCheck(values.assignee_ids).then((r) => r.data as WorkloadCheck),
-    onSuccess: (data, values) => {
-      if (data.entries.length > 0) {
-        setWorkloadWarnings(data.entries);
+  const runPreflight = async (values: FormValues) => {
+    setPreflightError(null);
+    setIsPreflighting(true);
+    try {
+      const workloadPromise = tasksApi
+        .workloadCheck(values.assignee_ids)
+        .then((r) => r.data as WorkloadCheck);
+
+      let calendarPromise: Promise<CalendarOverlapSummary[]> = Promise.resolve([]);
+      if (values.deadline) {
+        const deadlineIso = new Date(values.deadline).toISOString();
+        const fromIso = new Date().toISOString();
+        const userById = new Map((users ?? []).map((u) => [u.id, u]));
+        calendarPromise = Promise.all(
+          values.assignee_ids.map((uid) =>
+            calendarApi
+              .overlap({ user_id: uid, from: fromIso, to: deadlineIso })
+              .then((r) => r.data as CalendarOverlap)
+              .then<CalendarOverlapSummary>((data) => ({
+                user_id: uid,
+                full_name: userById.get(uid)?.full_name ?? "",
+                conflicts: data.conflicts,
+              })),
+          ),
+        ).then((list) => list.filter((s) => s.conflicts.length > 0));
+      }
+
+      const [workload, calendar] = await Promise.all([workloadPromise, calendarPromise]);
+
+      if (workload.entries.length > 0 || calendar.length > 0) {
+        setWorkloadWarnings(workload.entries);
+        setCalendarWarnings(calendar);
         setPendingValues(values);
       } else {
         mutation.mutate(values);
       }
-    },
-  });
+    } catch (err) {
+      setPreflightError(
+        err instanceof Error ? err.message : "Tekshiruv xatosi",
+      );
+    } finally {
+      setIsPreflighting(false);
+    }
+  };
 
-  const onSubmit = handleSubmit((values) => workloadCheckMutation.mutate(values));
+  const onSubmit = handleSubmit((values) => runPreflight(values));
 
   const confirmProceed = () => {
     if (pendingValues) mutation.mutate(pendingValues);
@@ -166,7 +204,11 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
   const cancelWorkloadDialog = () => {
     setPendingValues(null);
     setWorkloadWarnings([]);
+    setCalendarWarnings([]);
   };
+
+  const showWarningDialog =
+    workloadWarnings.length > 0 || calendarWarnings.length > 0;
 
   const toggleAssignee = (id: string) => {
     const next = selectedAssignees.includes(id)
@@ -324,17 +366,21 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
             </p>
           )}
 
+          {preflightError && (
+            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+              Tekshiruv xatosi: {preflightError}
+            </p>
+          )}
+
           <DialogFooter className="gap-2 sm:gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               Bekor
             </Button>
             <Button
               type="submit"
-              disabled={
-                isSubmitting || mutation.isPending || workloadCheckMutation.isPending
-              }
+              disabled={isSubmitting || mutation.isPending || isPreflighting}
             >
-              {mutation.isPending || workloadCheckMutation.isPending
+              {mutation.isPending || isPreflighting
                 ? "Yaratilmoqda..."
                 : "Yaratish"}
             </Button>
@@ -343,30 +389,75 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
       </DialogContent>
 
       <Dialog
-        open={workloadWarnings.length > 0}
+        open={showWarningDialog}
         onOpenChange={(v) => !v && cancelWorkloadDialog()}
       >
-        <DialogContent className="w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-500" />
-              Yuklanish nazorati
+              Yuklanish va kalendar nazorati
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 text-sm">
-            <p className="text-muted-foreground">
-              Quyidagi ijrochi(lar) allaqachon 4+ faol topshiriqqa ega. Davom etasizmi?
-            </p>
-            <ul className="space-y-1 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
-              {workloadWarnings.map((w) => (
-                <li key={w.user_id} className="flex justify-between">
-                  <span>{w.full_name}</span>
-                  <span className="font-medium text-amber-700 dark:text-amber-400">
-                    {w.active_count} faol
-                  </span>
-                </li>
-              ))}
-            </ul>
+          <div className="space-y-4 text-sm">
+            {workloadWarnings.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground">
+                  Quyidagi ijrochi(lar) allaqachon 4+ faol topshiriqqa ega:
+                </p>
+                <ul className="space-y-1 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
+                  {workloadWarnings.map((w) => (
+                    <li key={w.user_id} className="flex justify-between">
+                      <span>{w.full_name}</span>
+                      <span className="font-medium text-amber-700 dark:text-amber-400">
+                        {w.active_count} faol
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {calendarWarnings.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground flex items-center gap-1.5">
+                  <CalendarClock className="h-4 w-4" />
+                  Deadline oralig'ida mavjud topshiriqlar bilan to'qnashuv:
+                </p>
+                <ul className="space-y-2 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
+                  {calendarWarnings.map((entry) => (
+                    <li key={entry.user_id} className="space-y-1">
+                      <div className="font-medium">
+                        {entry.full_name}{" "}
+                        <span className="text-xs text-muted-foreground font-normal">
+                          ({entry.conflicts.length} to'qnashuv)
+                        </span>
+                      </div>
+                      <ul className="pl-3 space-y-0.5 text-xs text-muted-foreground">
+                        {entry.conflicts.slice(0, 5).map((c) => (
+                          <li
+                            key={c.task_id}
+                            className="flex justify-between gap-2"
+                          >
+                            <span className="truncate">{c.title}</span>
+                            <span className="shrink-0 tabular-nums">
+                              {new Date(c.deadline).toLocaleString()}
+                            </span>
+                          </li>
+                        ))}
+                        {entry.conflicts.length > 5 && (
+                          <li className="italic">
+                            +{entry.conflicts.length - 5} boshqa...
+                          </li>
+                        )}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <p className="text-muted-foreground">Davom etasizmi?</p>
           </div>
           <DialogFooter className="gap-2 sm:gap-2">
             <Button type="button" variant="ghost" onClick={cancelWorkloadDialog}>

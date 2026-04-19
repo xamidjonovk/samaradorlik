@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, tasks, blockers, users, departments, notifications, admin, deadline_requests
+from app.api.v1 import auth, tasks, blockers, users, departments, notifications, admin, deadline_requests, calendar
 
 api_router = APIRouter(prefix="/v1")
 
@@ -13,12 +13,11 @@ api_router.include_router(notifications.router)
 api_router.include_router(admin.router)
 api_router.include_router(deadline_requests.task_router)
 api_router.include_router(deadline_requests.router)
+api_router.include_router(calendar.router)
 
 # Phase 2 — stubs
 from fastapi import APIRouter as _R
 
 reports_router = _R(prefix="/reports", tags=["reports"])
-calendar_router = _R(prefix="/calendar", tags=["calendar"])
 
 api_router.include_router(reports_router)
-api_router.include_router(calendar_router)

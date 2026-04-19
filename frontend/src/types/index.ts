@@ -53,6 +53,28 @@ export interface WorkloadCheck {
   entries: WorkloadWarning[];
 }
 
+export interface CalendarConflict {
+  task_id: string;
+  title: string;
+  deadline: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  is_responsible: boolean;
+}
+
+export interface CalendarOverlap {
+  user_id: string;
+  from: string;
+  to: string;
+  conflicts: CalendarConflict[];
+}
+
+export interface CalendarOverlapSummary {
+  user_id: string;
+  full_name: string;
+  conflicts: CalendarConflict[];
+}
+
 export interface Task {
   id: string;
   title: string;

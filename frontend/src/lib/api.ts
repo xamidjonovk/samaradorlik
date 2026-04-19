@@ -1,0 +1,147 @@
+import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import Cookies from "js-cookie";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+
+export const api = axios.create({
+  baseURL: API_BASE,
+  timeout: 30_000,
+  headers: { "Content-Type": "application/json" },
+});
+
+// Attach access token (unless caller set Authorization explicitly, e.g. bootstrap flow)
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (config.headers.Authorization) return config;
+  const token = Cookies.get("access_token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Auto-refresh on 401
+let refreshing = false;
+let refreshQueue: Array<(token: string) => void> = [];
+
+api.interceptors.response.use(
+  (res) => res,
+  async (error: AxiosError) => {
+    const original = error.config as InternalAxiosRequestConfig & {
+      _retry?: boolean;
+    };
+
+    if (error.response?.status === 401 && !original._retry) {
+      original._retry = true;
+
+      if (refreshing) {
+        return new Promise((resolve) => {
+          refreshQueue.push((token: string) => {
+            original.headers.Authorization = `Bearer ${token}`;
+            resolve(api(original));
+          });
+        });
+      }
+
+      refreshing = true;
+      const refreshToken = Cookies.get("refresh_token");
+
+      if (!refreshToken) {
+        window.location.href = "/login";
+        return Promise.reject(error);
+      }
+
+      try {
+        const { data } = await axios.post(`${API_BASE}/auth/refresh`, {
+          refresh_token: refreshToken,
+        });
+        Cookies.set("access_token", data.access_token, { expires: 1 / 24 }); // 1 hour
+        Cookies.set("refresh_token", data.refresh_token, { expires: 30 });
+
+        refreshQueue.forEach((cb) => cb(data.access_token));
+        refreshQueue = [];
+
+        original.headers.Authorization = `Bearer ${data.access_token}`;
+        return api(original);
+      } catch {
+        Cookies.remove("access_token");
+        Cookies.remove("refresh_token");
+        window.location.href = "/login";
+        return Promise.reject(error);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    return Promise.reject(error);
+  },
+);
+
+// API helpers
+export const authApi = {
+  login: (email: string, password: string, totp_code?: string) =>
+    api.post("/auth/login", { email, password, totp_code }),
+  logout: (refresh_token: string) =>
+    api.post("/auth/logout", { refresh_token }),
+  // Bootstrap-scoped calls — pass the one-shot bootstrap_token explicitly
+  setup2fa: (bootstrap_token: string) =>
+    api.post("/auth/2fa/setup", null, {
+      headers: { Authorization: `Bearer ${bootstrap_token}` },
+    }),
+  verify2fa: (bootstrap_token: string, totp_code: string) =>
+    api.post(
+      "/auth/2fa/verify",
+      { totp_code },
+      { headers: { Authorization: `Bearer ${bootstrap_token}` } },
+    ),
+};
+
+export const tasksApi = {
+  list: (params?: Record<string, unknown>) => api.get("/tasks", { params }),
+  get: (id: string) => api.get(`/tasks/${id}`),
+  create: (data: unknown) => api.post("/tasks", data),
+  update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
+  updateStatus: (id: string, status: string, comment?: string) =>
+    api.post(`/tasks/${id}/status`, { status, comment }),
+  updateAssignees: (
+    id: string,
+    data: { assignee_ids: string[]; responsible_assignee_id?: string },
+  ) => api.patch(`/tasks/${id}/assignees`, data),
+  workloadCheck: (userIds: string[], excludeTaskId?: string) =>
+    api.get("/tasks/workload-check", {
+      params: { user_ids: userIds, exclude_task_id: excludeTaskId },
+      paramsSerializer: {
+        indexes: null, // repeated ?user_ids=a&user_ids=b
+      },
+    }),
+};
+
+export const blockersApi = {
+  create: (data: unknown) => api.post("/blockers", data),
+  resolve: (id: string) => api.post(`/blockers/${id}/resolve`),
+};
+
+export const notificationsApi = {
+  list: (params?: Record<string, unknown>) =>
+    api.get("/notifications", { params }),
+  markRead: (id: string) => api.post(`/notifications/${id}/read`),
+  markAllRead: () => api.post("/notifications/read-all"),
+};
+
+export const usersApi = {
+  list: (params?: Record<string, unknown>) => api.get("/users", { params }),
+  me: () => api.get("/users/me"),
+};
+
+export const departmentsApi = {
+  list: () => api.get("/departments"),
+  tree: () => api.get("/departments/tree"),
+};
+
+export const calendarApi = {
+  overlap: (params: {
+    user_id: string;
+    from: string;
+    to: string;
+    exclude_task_id?: string;
+  }) => api.get("/calendar/overlap", { params }),
+};
