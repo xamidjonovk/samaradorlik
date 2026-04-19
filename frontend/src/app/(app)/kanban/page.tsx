@@ -38,7 +38,7 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
     <Card
       onClick={() => onOpen(task.id)}
       className={cn(
-        "p-3 border-l-4 shadow-sm cursor-pointer hover:shadow-md transition-shadow",
+        "p-3 border-l-4 shadow-sm cursor-pointer hover:shadow-md active:shadow-none transition-shadow min-h-[88px]",
         PRIORITY_COLORS[task.priority] ?? "border-l-border",
         isOverdue && "ring-2 ring-destructive/60"
       )}
@@ -113,8 +113,13 @@ function KanbanColumn({
 }) {
   const tasks = useTaskStore((s) => s.byStatus(status));
   return (
-    <div className="flex-1 min-w-[220px] max-w-xs">
-      <div className={cn("mb-3 pb-2 border-b-2 flex items-center justify-between", color)}>
+    <div className="shrink-0 w-[75vw] sm:flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-xs snap-start">
+      <div
+        className={cn(
+          "mb-3 pb-2 border-b-2 flex items-center justify-between sticky top-0 z-10 bg-background",
+          color
+        )}
+      >
         <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">{label}</h3>
         <Badge variant="secondary" className="rounded-full">
           {tasks.length}
@@ -145,14 +150,17 @@ export default function KanbanPage() {
 
   if (isLoading) {
     return (
-      <div className="p-6">
-        <div className="mb-6 flex items-center justify-between">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-9 w-40" />
+      <div className="p-4 sm:p-6">
+        <div className="mb-4 sm:mb-6 flex items-center justify-between gap-2">
+          <Skeleton className="h-8 w-32 sm:w-48" />
+          <Skeleton className="h-11 w-40" />
         </div>
-        <div className="flex gap-4 overflow-x-auto pb-4">
+        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 -mx-4 sm:mx-0 px-4 sm:px-0 snap-x">
           {COLUMNS.map((c) => (
-            <div key={c.status} className="flex-1 min-w-[220px] max-w-xs space-y-2">
+            <div
+              key={c.status}
+              className="shrink-0 w-[75vw] sm:flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-xs space-y-2 snap-start"
+            >
               <Skeleton className="h-6 w-full" />
               <Skeleton className="h-24 w-full" />
               <Skeleton className="h-24 w-full" />
@@ -164,15 +172,16 @@ export default function KanbanPage() {
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Kanban Board</h1>
-        <Button onClick={() => setShowCreate(true)}>
+    <div className="p-4 sm:p-6">
+      <div className="mb-4 sm:mb-6 flex items-center justify-between gap-2">
+        <h1 className="text-xl sm:text-2xl font-bold">Kanban Board</h1>
+        <Button onClick={() => setShowCreate(true)} className="min-h-11">
           <Plus className="h-4 w-4 mr-1" />
-          Topshiriq qo'shish
+          <span className="hidden sm:inline">Topshiriq qo'shish</span>
+          <span className="sm:hidden">Qo'shish</span>
         </Button>
       </div>
-      <div className="flex gap-4 overflow-x-auto pb-4">
+      <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 -mx-4 sm:mx-0 px-4 sm:px-0 snap-x">
         {COLUMNS.map((col) => (
           <KanbanColumn key={col.status} {...col} onOpen={setOpenTaskId} />
         ))}

@@ -125,7 +125,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          <Button type="submit" disabled={isSubmitting} className="w-full">
+          <Button type="submit" disabled={isSubmitting} className="w-full min-h-11">
             {isSubmitting ? "Tekshirilmoqda..." : need2fa ? "Tasdiqlash" : "Kirish"}
           </Button>
         </form>

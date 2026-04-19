@@ -177,7 +177,7 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-1rem)] max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Yangi topshiriq</DialogTitle>
         </DialogHeader>
@@ -194,7 +194,7 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
             <Textarea id="description" rows={3} placeholder="Batafsil..." {...register("description")} />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label>Tur</Label>
               <Select
@@ -267,22 +267,22 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
                 </span>
               )}
             </Label>
-            <div className="max-h-40 overflow-y-auto rounded-md border p-2 space-y-1">
+            <div className="max-h-48 overflow-y-auto rounded-md border p-1 space-y-0.5">
               {(users ?? []).map((u) => {
                 const checked = selectedAssignees.includes(u.id);
                 return (
                   <label
                     key={u.id}
-                    className="flex items-center gap-2 px-2 py-1 hover:bg-muted/50 rounded cursor-pointer text-sm"
+                    className="flex items-center gap-2 px-2 min-h-11 hover:bg-muted/50 rounded cursor-pointer text-sm"
                   >
                     <input
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleAssignee(u.id)}
-                      className="rounded border-input text-primary focus:ring-ring"
+                      className="h-4 w-4 rounded border-input text-primary focus:ring-ring"
                     />
-                    <span>{u.full_name}</span>
-                    <span className="text-xs text-muted-foreground ml-auto">{u.role}</span>
+                    <span className="truncate">{u.full_name}</span>
+                    <span className="text-xs text-muted-foreground ml-auto shrink-0">{u.role}</span>
                   </label>
                 );
               })}
@@ -346,7 +346,7 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
         open={workloadWarnings.length > 0}
         onOpenChange={(v) => !v && cancelWorkloadDialog()}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-500" />

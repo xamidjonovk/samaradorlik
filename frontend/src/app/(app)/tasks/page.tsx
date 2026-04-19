@@ -205,15 +205,15 @@ export default function TasksPage() {
     (searchRaw.trim() ? 1 : 0);
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="p-4 sm:p-6 space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
-          <h1 className="text-2xl font-bold">Topshiriqlar</h1>
+          <h1 className="text-xl sm:text-2xl font-bold">Topshiriqlar</h1>
           <p className="text-xs text-muted-foreground">
             Jami: {total} · Ko'rsatildi: {filteredSorted.length}
           </p>
         </div>
-        <Button onClick={() => setShowCreate(true)}>
+        <Button onClick={() => setShowCreate(true)} className="min-h-11">
           <Plus className="h-4 w-4 mr-1" />
           Topshiriq qo'shish
         </Button>
@@ -362,7 +362,7 @@ export default function TasksPage() {
         )}
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card className="hidden md:block overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -478,6 +478,84 @@ export default function TasksPage() {
         </Table>
       </Card>
 
+      <div className="md:hidden space-y-2">
+        {isLoading ? (
+          Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))
+        ) : filteredSorted.length === 0 ? (
+          <Card className="p-8 text-center text-sm text-muted-foreground">
+            Topshiriq topilmadi
+          </Card>
+        ) : (
+          filteredSorted.map((task) => {
+            const isOverdue =
+              task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+            return (
+              <Card
+                key={task.id}
+                onClick={() => setOpenTaskId(task.id)}
+                className={cn(
+                  "p-3 cursor-pointer active:bg-muted/50",
+                  isOverdue && "border-destructive/40 bg-destructive/5"
+                )}
+              >
+                <p className="font-medium text-sm leading-snug mb-2 line-clamp-2">
+                  {task.title}
+                </p>
+                <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                  <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                    {STATUS_LABEL[task.status]}
+                  </Badge>
+                  <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+                    {PRIORITY_LABEL[task.priority]}
+                  </Badge>
+                  {task.active_blocker_count > 0 && (
+                    <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
+                      <AlertOctagon className="h-3 w-3" />
+                      {task.active_blocker_count}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex -space-x-1">
+                    {task.assignees.slice(0, 3).map((a) => (
+                      <div
+                        key={a.user_id}
+                        title={a.full_name}
+                        className="w-6 h-6 rounded-full bg-blue-500 text-white text-[10px] flex items-center justify-center border-2 border-background"
+                      >
+                        {a.full_name[0]}
+                      </div>
+                    ))}
+                    {task.assignees.length > 3 && (
+                      <div className="w-6 h-6 rounded-full bg-muted text-foreground text-[10px] flex items-center justify-center border-2 border-background">
+                        +{task.assignees.length - 3}
+                      </div>
+                    )}
+                  </div>
+                  {task.deadline ? (
+                    <span
+                      className={cn(
+                        "font-mono",
+                        isOverdue ? "text-destructive font-bold" : "text-muted-foreground"
+                      )}
+                    >
+                      {new Date(task.deadline).toLocaleDateString("uz-UZ", {
+                        day: "numeric",
+                        month: "short",
+                      })}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </div>
+              </Card>
+            );
+          })
+        )}
+      </div>
+
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted-foreground">
@@ -487,17 +565,17 @@ export default function TasksPage() {
           <div className="flex gap-2">
             <Button
               variant="outline"
-              size="sm"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="min-h-11"
             >
               Oldingi
             </Button>
             <Button
               variant="outline"
-              size="sm"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="min-h-11"
             >
               Keyingi
             </Button>
