@@ -21,6 +21,7 @@ class TaskHistoryEntryOut(BaseModel):
 
 class TaskHistoryCanViewOut(BaseModel):
     can_view: bool
+    is_admin: bool
 
 
 class TaskHistoryGrantCreate(BaseModel):

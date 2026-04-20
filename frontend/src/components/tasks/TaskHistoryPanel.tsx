@@ -6,7 +6,6 @@ import { tasksApi } from "@/lib/api";
 import type { TaskHistoryEntry } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryGrantsDialog } from "./TaskHistoryGrantsDialog";
 
 const ACTION_LABEL: Record<string, string> = {
@@ -19,6 +18,48 @@ const ACTION_LABEL: Record<string, string> = {
   history_grant_added: "Tarixga kirish berildi",
   history_grant_revoked: "Tarixga kirish bekor qilindi",
 };
+
+const FIELD_LABEL: Record<string, string> = {
+  title: "Sarlavha",
+  description: "Tavsif",
+  priority: "Prioritet",
+  status: "Holat",
+  type: "Turi",
+  deadline: "Muddat",
+  proposed_deadline: "Taklif etilgan muddat",
+  overdue_reason: "Kechikish sababi",
+  tags: "Teglar",
+  department_id: "Bo'lim",
+  assignee_ids: "Ijrochilar",
+  responsible_assignee_id: "Mas'ul",
+  comment: "Izoh",
+  grantee_type: "Huquq turi",
+  grantee_id: "Huquq egasi",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  created: "Yaratildi",
+  assigned: "Yangi",
+  in_progress: "Jarayonda",
+  blocker: "Bloker",
+  review: "Tekshirish",
+  overdue: "Kechikdi",
+  done: "Bajarildi",
+  archived: "Arxiv",
+};
+
+const PRIORITY_LABEL: Record<string, string> = {
+  high: "Yuqori",
+  medium: "O'rta",
+  low: "Past",
+};
+
+function translateValue(field: string, v: unknown): string {
+  if (v === null || v === undefined) return "—";
+  if (field === "status" && typeof v === "string") return STATUS_LABEL[v] ?? v;
+  if (field === "priority" && typeof v === "string") return PRIORITY_LABEL[v] ?? v;
+  return formatValue(v);
+}
 
 function formatValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
@@ -47,9 +88,16 @@ function diffFields(
 }
 
 export function TaskHistoryPanel({ taskId }: { taskId: string }) {
-  const user = useAuthStore((s) => s.user);
-  const isSuperAdmin = user?.role === "super_admin";
   const [grantsOpen, setGrantsOpen] = useState(false);
+
+  const { data: canView } = useQuery({
+    queryKey: ["task", taskId, "history-can-view"],
+    queryFn: () =>
+      tasksApi
+        .historyCanView(taskId)
+        .then((r) => r.data as { can_view: boolean; is_admin: boolean }),
+  });
+  const isSuperAdmin = canView?.is_admin === true;
 
   const { data: history, isLoading, error } = useQuery({
     queryKey: ["task", taskId, "history"],
@@ -124,13 +172,15 @@ export function TaskHistoryPanel({ taskId }: { taskId: string }) {
                   <ul className="text-xs space-y-0.5">
                     {rows.map((r) => (
                       <li key={r.field} className="flex gap-2 items-start">
-                        <span className="font-semibold min-w-[7rem]">{r.field}:</span>
+                        <span className="font-semibold min-w-[7rem]">
+                          {FIELD_LABEL[r.field] ?? r.field}:
+                        </span>
                         <span className="text-destructive line-through break-all">
-                          {formatValue(r.before)}
+                          {translateValue(r.field, r.before)}
                         </span>
                         <span className="text-muted-foreground">→</span>
                         <span className="text-emerald-700 break-all">
-                          {formatValue(r.after)}
+                          {translateValue(r.field, r.after)}
                         </span>
                       </li>
                     ))}

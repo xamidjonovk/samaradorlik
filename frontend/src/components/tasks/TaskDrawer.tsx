@@ -4,7 +4,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowRight } from "lucide-react";
 import { api, calendarApi, tasksApi } from "@/lib/api";
 import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@/types";
-import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import {
   DEFAULT_WORK_CONFIG,
@@ -71,7 +70,6 @@ const TYPE_LABEL: Record<TaskType, string> = {
 
 export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const currentUser = useAuthStore((s) => s.user);
   const [overdueReason, setOverdueReason] = useState("");
   const [showOverduePrompt, setShowOverduePrompt] = useState<TaskStatus | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -82,15 +80,14 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
   });
 
-  const { data: canViewHistory } = useQuery({
+  const { data: canViewData } = useQuery({
     queryKey: ["task", taskId, "history-can-view"],
     queryFn: () =>
       tasksApi
         .historyCanView(taskId)
-        .then((r) => (r.data as { can_view: boolean }).can_view),
+        .then((r) => r.data as { can_view: boolean; is_admin: boolean }),
   });
-  const showHistoryTab =
-    currentUser?.role === "super_admin" || canViewHistory === true;
+  const showHistoryTab = canViewData?.can_view === true;
 
   const { data: workCfg } = useQuery({
     queryKey: ["calendar", "work-config"],

@@ -466,8 +466,10 @@ async def can_view_task_history(
 ):
     if not await _task_exists(db, task_id):
         raise HTTPException(status_code=404)
+    is_admin = current_user.role == Role.SUPER_ADMIN
     return TaskHistoryCanViewOut(
-        can_view=await _can_view_task_history(db, current_user, task_id)
+        can_view=await _can_view_task_history(db, current_user, task_id),
+        is_admin=is_admin,
     )
 
 
