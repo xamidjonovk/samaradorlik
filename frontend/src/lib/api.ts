@@ -190,6 +190,16 @@ export const calendarApi = {
   holidays: () => api.get("/calendar/holidays"),
 };
 
+export const reportsApi = {
+  kpi: (params: { from: string; to: string; department_id?: string }) =>
+    api.get("/reports/kpi/export", { params: { ...params, format: "json" } }),
+  exportXlsx: (params: { from: string; to: string; department_id?: string }) =>
+    api.get("/reports/kpi/export", {
+      params: { ...params, format: "xlsx" },
+      responseType: "blob",
+    }),
+};
+
 export const adminApi = {
   getSystemConfig: () => api.get("/admin/system-config"),
   updateSystemConfig: (data: {
