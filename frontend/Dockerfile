@@ -1,29 +1,41 @@
+# syntax=docker/dockerfile:1.7
+# Build context: repo root (pnpm workspace)
+
 FROM node:22-alpine AS base
-WORKDIR /app
 RUN apk add --no-cache libc6-compat
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
+WORKDIR /app
 
-# Development stage
-FROM base AS development
-COPY package*.json ./
-RUN npm ci
-COPY . .
+# Install workspace deps (cached on manifest changes only)
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY frontend/package.json frontend/
+COPY shared/package.json shared/
+RUN pnpm install --frozen-lockfile
+
+# Development: source is bind-mounted at runtime; keep node_modules baked
+FROM deps AS development
+COPY shared shared
+COPY frontend frontend
 EXPOSE 3000
-CMD ["npm", "run", "dev"]
+WORKDIR /app/frontend
+CMD ["pnpm", "dev"]
 
-# Build stage
-FROM base AS builder
-COPY package*.json ./
-RUN npm ci
-COPY . .
-RUN npm run build
+# Build standalone Next output
+FROM deps AS builder
+COPY shared shared
+COPY frontend frontend
+RUN pnpm -C frontend build
 
-# Production stage
-FROM base AS production
+# Production runtime: just the standalone bundle + static + public
+FROM node:22-alpine AS production
+RUN apk add --no-cache libc6-compat
 ENV NODE_ENV=production
+WORKDIR /app
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
-COPY --from=builder /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/static ./frontend/.next/static
 USER nextjs
 EXPOSE 3000
-CMD ["node", "server.js"]
+ENV PORT=3000 HOSTNAME=0.0.0.0
+CMD ["node", "frontend/server.js"]
