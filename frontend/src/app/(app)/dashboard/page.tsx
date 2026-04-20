@@ -2,9 +2,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { Clock, AlertTriangle } from "lucide-react";
-import { tasksApi } from "@/lib/api";
+import { tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
-import type { Task } from "@/types";
+import type { Task } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {

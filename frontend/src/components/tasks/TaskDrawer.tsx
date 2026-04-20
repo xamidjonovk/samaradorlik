@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowRight } from "lucide-react";
-import { api, calendarApi, tasksApi } from "@/lib/api";
-import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@/types";
+import { api, calendarApi, tasksApi } from "@hokimiyat/shared/api";
+import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@hokimiyat/shared/types";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import {
   DEFAULT_WORK_CONFIG,

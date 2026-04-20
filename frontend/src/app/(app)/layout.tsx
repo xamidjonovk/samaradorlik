@@ -8,7 +8,7 @@ import { isAuthenticated } from "@/lib/auth";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import type { User } from "@/types";
+import type { User } from "@hokimiyat/shared/types";
 import { cn } from "@/lib/utils";
 
 const NAV = [

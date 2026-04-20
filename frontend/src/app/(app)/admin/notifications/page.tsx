@@ -3,12 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowLeft, Save, Check } from "lucide-react";
-import { notificationPoliciesApi } from "@/lib/api";
+import { notificationPoliciesApi } from "@hokimiyat/shared/api";
 import type {
   IOSInterruptionLevel,
   NotificationPolicy,
   PushPriority,
-} from "@/types";
+} from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";

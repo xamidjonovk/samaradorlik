@@ -5,6 +5,12 @@
 .beads-credential-key
 backup.jsonl
 
+# Node / pnpm workspace artifacts
+node_modules/
+.next/
+.turbo/
+*.tsbuildinfo
+
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

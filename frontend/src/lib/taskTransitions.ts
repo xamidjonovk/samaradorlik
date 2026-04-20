@@ -1,4 +1,4 @@
-import type { TaskStatus } from "@/types";
+import type { TaskStatus } from "@hokimiyat/shared/types";
 
 // Mirrors backend STATUS_TRANSITIONS in backend/app/models/task.py.
 // Keep in sync with that source of truth; backend still validates.

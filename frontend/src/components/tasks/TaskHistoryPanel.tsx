@@ -2,8 +2,8 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
-import { tasksApi } from "@/lib/api";
-import type { TaskHistoryEntry } from "@/types";
+import { tasksApi } from "@hokimiyat/shared/api";
+import type { TaskHistoryEntry } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TaskHistoryGrantsDialog } from "./TaskHistoryGrantsDialog";

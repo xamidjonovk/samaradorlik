@@ -2,10 +2,10 @@
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal } from "lucide-react";
-import { tasksApi, usersApi, departmentsApi } from "@/lib/api";
+import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
-import type { Task, TaskStatus, TaskPriority, User, Department } from "@/types";
+import type { Task, TaskStatus, TaskPriority, User, Department } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";

@@ -11,9 +11,9 @@ import {
   CartesianGrid,
 } from "recharts";
 import { Download, FileSpreadsheet, TrendingDown, TrendingUp } from "lucide-react";
-import { reportsApi, departmentsApi } from "@/lib/api";
+import { reportsApi, departmentsApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
-import type { Department, Role } from "@/types";
+import type { Department, Role } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

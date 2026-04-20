@@ -2,23 +2,18 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { authApi } from "@/lib/api";
+import { loginSchema, type LoginInput } from "@hokimiyat/shared/validators/auth";
+import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
 import { useAuthStore } from "@/store/authStore";
-import type { TokenResponse, User } from "@/types";
+import type { TokenResponse, User } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 
-const schema = z.object({
-  email: z.string().email("Noto'g'ri email"),
-  password: z.string().min(1, "Parol kiritilmadi"),
-  totp_code: z.string().optional(),
-});
-type FormData = z.infer<typeof schema>;
+type FormData = LoginInput;
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,7 +25,7 @@ export default function LoginPage() {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<FormData>({ resolver: zodResolver(schema) });
+  } = useForm<FormData>({ resolver: zodResolver(loginSchema) });
 
   async function onSubmit(data: FormData) {
     setServerError("");

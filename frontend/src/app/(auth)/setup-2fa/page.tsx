@@ -2,10 +2,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { authApi } from "@/lib/api";
+import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
 import { useAuthStore } from "@/store/authStore";
-import type { TokenResponse } from "@/types";
+import type { TokenResponse } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

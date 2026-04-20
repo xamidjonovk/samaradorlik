@@ -1,5 +1,5 @@
 import Cookies from "js-cookie";
-import type { WsEvent } from "@/types";
+import type { WsEvent } from "@hokimiyat/shared/types";
 
 type EventHandler = (event: WsEvent) => void;
 

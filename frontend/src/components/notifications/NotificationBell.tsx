@@ -2,8 +2,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { notificationsApi } from "@/lib/api";
-import type { Notification } from "@/types";
+import { notificationsApi } from "@hokimiyat/shared/api";
+import type { Notification } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

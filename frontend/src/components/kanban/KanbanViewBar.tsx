@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Check, ChevronDown, Columns3, Save, Search, Trash2, X } from "lucide-react";
-import { savedViewsApi } from "@/lib/api";
-import type { KanbanSort, KanbanViewConfig, SavedView, TaskPriority, TaskStatus, TaskType } from "@/types";
+import { savedViewsApi } from "@hokimiyat/shared/api";
+import type { KanbanSort, KanbanViewConfig, SavedView, TaskPriority, TaskStatus, TaskType } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

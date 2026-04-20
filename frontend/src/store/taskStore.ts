@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Task, TaskStatus } from "@/types";
+import type { Task, TaskStatus } from "@hokimiyat/shared/types";
 
 interface TaskStore {
   tasks: Record<string, Task>;

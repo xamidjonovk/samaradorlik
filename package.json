@@ -1,0 +1,11 @@
+{
+  "name": "hokimiyat-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev": "pnpm -C frontend dev",
+    "build": "pnpm -C frontend build",
+    "type-check": "pnpm -r --parallel type-check"
+  }
+}

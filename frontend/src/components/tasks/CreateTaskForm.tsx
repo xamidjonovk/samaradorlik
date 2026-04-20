@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { tasksApi, usersApi, departmentsApi, calendarApi } from "@/lib/api";
+import { tasksApi, usersApi, departmentsApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
   User,
   Department,
@@ -14,7 +14,7 @@ import type {
   WorkloadWarning,
   CalendarOverlap,
   CalendarOverlapSummary,
-} from "@/types";
+} from "@hokimiyat/shared/types";
 import {
   Dialog,
   DialogContent,
@@ -35,40 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Zap, AlertTriangle, CalendarClock } from "lucide-react";
 
-const URGENT_MAX_HOURS = 24;
-
-const schema = z
-  .object({
-    title: z.string().min(3, "Sarlavha kamida 3 belgi"),
-    description: z.string().optional(),
-    type: z.enum(["simple", "linked", "recurring", "urgent", "team"]),
-    priority: z.enum(["high", "medium", "low"]),
-    assignee_ids: z.array(z.string().uuid()).min(1, "Kamida bitta ijrochi"),
-    department_id: z.string().uuid().optional().or(z.literal("")),
-    deadline: z.string().optional(),
-    tags_csv: z.string().optional(),
-  })
-  .superRefine((val, ctx) => {
-    if (val.type === "urgent" && val.deadline) {
-      const dl = new Date(val.deadline).getTime();
-      const now = Date.now();
-      if (Number.isNaN(dl) || dl <= now) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["deadline"],
-          message: "Tezkor deadline kelajakda bo'lishi shart",
-        });
-      } else if (dl - now > URGENT_MAX_HOURS * 60 * 60 * 1000) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["deadline"],
-          message: `Tezkor deadline ≤ ${URGENT_MAX_HOURS} soat`,
-        });
-      }
-    }
-  });
-
-type FormValues = z.infer<typeof schema>;
+type FormValues = CreateTaskInput;
 
 const TYPE_OPTIONS: { value: TaskType; label: string }[] = [
   { value: "simple", label: "Oddiy" },
@@ -110,7 +77,7 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
     setValue,
     watch,
   } = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(createTaskSchema),
     defaultValues: {
       type: "simple",
       priority: "medium",

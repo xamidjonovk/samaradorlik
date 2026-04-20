@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trash2, Plus } from "lucide-react";
-import { tasksApi, usersApi } from "@/lib/api";
-import type { TaskHistoryGrant, User, Role, GranteeType } from "@/types";
+import { tasksApi, usersApi } from "@hokimiyat/shared/api";
+import type { TaskHistoryGrant, User, Role, GranteeType } from "@hokimiyat/shared/types";
 import {
   Dialog,
   DialogContent,

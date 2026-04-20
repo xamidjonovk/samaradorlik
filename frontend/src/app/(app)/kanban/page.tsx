@@ -13,12 +13,12 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { Plus, AlertOctagon, Zap } from "lucide-react";
-import { tasksApi } from "@/lib/api";
+import { tasksApi } from "@hokimiyat/shared/api";
 import { useTaskStore } from "@/store/taskStore";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
 import { KanbanViewBar, DEFAULT_VIEW_CONFIG } from "@/components/kanban/KanbanViewBar";
-import type { KanbanSort, KanbanViewConfig, Task, TaskStatus } from "@/types";
+import type { KanbanSort, KanbanViewConfig, Task, TaskStatus } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";

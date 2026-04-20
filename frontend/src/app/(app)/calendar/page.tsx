@@ -2,9 +2,9 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus, Trash2, Settings } from "lucide-react";
-import { calendarApi, adminApi, tasksApi } from "@/lib/api";
+import { calendarApi, adminApi, tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
-import type { Holiday, Task, WorkConfig } from "@/types";
+import type { Holiday, Task, WorkConfig } from "@hokimiyat/shared/types";
 import {
   DEFAULT_WORK_CONFIG,
   holidayFor,

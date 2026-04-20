@@ -1,5 +1,5 @@
 import Cookies from "js-cookie";
-import type { User } from "@/types";
+import type { User } from "@hokimiyat/shared/types";
 
 const ACCESS_KEY = "access_token";
 const REFRESH_KEY = "refresh_token";

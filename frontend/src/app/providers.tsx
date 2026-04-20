@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Cookies from "js-cookie";
 import { wsClient } from "@/lib/ws";
 import { useTaskStore } from "@/store/taskStore";
-import type { WsEvent } from "@/types";
+import type { WsEvent } from "@hokimiyat/shared/types";
 
 function WsProvider({ children }: { children: React.ReactNode }) {
   const updateTaskStatus = useTaskStore((s) => s.updateTaskStatus);
@@ -23,7 +23,7 @@ function WsProvider({ children }: { children: React.ReactNode }) {
 
     const unsubStatus = wsClient.on("task.status_changed", (e: WsEvent) => {
       const { task_id, new_status } = e.data as { task_id: string; new_status: string };
-      updateTaskStatus(task_id, new_status as import("@/types").TaskStatus);
+      updateTaskStatus(task_id, new_status as import("@hokimiyat/shared/types").TaskStatus);
       qc.invalidateQueries({ queryKey: ["tasks"] });
       qc.invalidateQueries({ queryKey: ["task", task_id] });
       qc.invalidateQueries({ queryKey: ["dashboard"] });

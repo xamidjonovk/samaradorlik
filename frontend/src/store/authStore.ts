@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { User } from "@/types";
+import type { User } from "@hokimiyat/shared/types";
 import { getStoredUser, clearTokens } from "@/lib/auth";
 
 interface AuthStore {

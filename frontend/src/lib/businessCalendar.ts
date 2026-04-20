@@ -1,4 +1,4 @@
-import type { Holiday, WorkConfig } from "@/types";
+import type { Holiday, WorkConfig } from "@hokimiyat/shared/types";
 
 export const DEFAULT_WORK_CONFIG: WorkConfig = {
   work_start_hour: 9,
