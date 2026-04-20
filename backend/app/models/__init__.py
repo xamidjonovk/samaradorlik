@@ -9,6 +9,7 @@ from app.models.system_config import SystemConfig, Holiday
 from app.models.deadline_request import DeadlineChangeRequest, DeadlineRequestStatus
 from app.models.saved_view import SavedView
 from app.models.recurrence import TaskRecurrence
+from app.models.task_history_grant import TaskHistoryGrant, GranteeType
 
 __all__ = [
     "User", "UserDevice",
@@ -22,4 +23,5 @@ __all__ = [
     "DeadlineChangeRequest", "DeadlineRequestStatus",
     "SavedView",
     "TaskRecurrence",
+    "TaskHistoryGrant", "GranteeType",
 ]
