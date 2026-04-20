@@ -104,7 +104,10 @@ async def create_task(
         else:
             from app.services.business_calendar import business_deadline_default
             deadline = await business_deadline_default(
-                db, datetime.now(timezone.utc), settings.DEFAULT_DEADLINE_DAYS
+                db,
+                datetime.now(timezone.utc),
+                settings.DEFAULT_DEADLINE_DAYS,
+                department_id=body.department_id,
             )
 
     task = Task(
