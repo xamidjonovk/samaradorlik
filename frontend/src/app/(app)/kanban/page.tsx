@@ -1,6 +1,17 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
 import { Plus, AlertOctagon, Zap } from "lucide-react";
 import { tasksApi } from "@/lib/api";
 import { useTaskStore } from "@/store/taskStore";
@@ -13,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { canTransition, transitionNeedsReason } from "@/lib/taskTransitions";
 
 const COLUMNS: { status: TaskStatus; label: string; color: string }[] = [
   { status: "assigned", label: "Yangi", color: "border-slate-400" },
@@ -70,7 +82,7 @@ function applyFilters(tasks: Task[], config: KanbanViewConfig): Task[] {
   });
 }
 
-function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
+function TaskCardContent({ task }: { task: Task }) {
   const isOverdue = task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
   const deadlineSoon =
     task.deadline &&
@@ -78,14 +90,7 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
     !isOverdue;
 
   return (
-    <Card
-      onClick={() => onOpen(task.id)}
-      className={cn(
-        "p-3 border-l-4 shadow-sm cursor-pointer hover:shadow-md active:shadow-none transition-shadow min-h-[88px]",
-        PRIORITY_COLORS[task.priority] ?? "border-l-border",
-        isOverdue && "ring-2 ring-destructive/60"
-      )}
-    >
+    <>
       <p className="text-sm font-semibold leading-snug mb-1">{task.title}</p>
 
       <div className="flex items-center gap-1 flex-wrap mt-2">
@@ -139,6 +144,51 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
           <AlertOctagon className="h-3 w-3" /> Bloker mavjud
         </div>
       )}
+    </>
+  );
+}
+
+function TaskCardOverlay({ task }: { task: Task }) {
+  const isOverdueTask =
+    task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+  return (
+    <Card
+      className={cn(
+        "p-3 border-l-4 shadow-lg rotate-2 cursor-grabbing min-h-[88px] select-none",
+        PRIORITY_COLORS[task.priority] ?? "border-l-border",
+        isOverdueTask && "ring-2 ring-destructive/60"
+      )}
+    >
+      <TaskCardContent task={task} />
+    </Card>
+  );
+}
+
+function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: task.id,
+    data: { status: task.status },
+  });
+
+  const isOverdueTask =
+    task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+
+  return (
+    <Card
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      onClick={() => {
+        if (!isDragging) onOpen(task.id);
+      }}
+      className={cn(
+        "p-3 border-l-4 shadow-sm cursor-grab active:cursor-grabbing hover:shadow-md transition-shadow min-h-[88px] touch-none select-none",
+        PRIORITY_COLORS[task.priority] ?? "border-l-border",
+        isOverdueTask && "ring-2 ring-destructive/60",
+        isDragging && "opacity-40"
+      )}
+    >
+      <TaskCardContent task={task} />
     </Card>
   );
 }
@@ -149,13 +199,30 @@ function KanbanColumn({
   color,
   tasks,
   onOpen,
+  dragSourceStatus,
 }: {
   status: TaskStatus;
   label: string;
   color: string;
   tasks: Task[];
   onOpen: (id: string) => void;
+  dragSourceStatus: TaskStatus | null;
 }) {
+  const isDragActive = dragSourceStatus !== null;
+  const isSameColumn = dragSourceStatus === status;
+  const isAllowed =
+    dragSourceStatus !== null &&
+    !isSameColumn &&
+    canTransition(dragSourceStatus, status) &&
+    !transitionNeedsReason(dragSourceStatus, status);
+  const isDisabledTarget = isDragActive && !isSameColumn && !isAllowed;
+
+  const { setNodeRef, isOver } = useDroppable({
+    id: `col:${status}`,
+    data: { status },
+    disabled: isDisabledTarget,
+  });
+
   return (
     <div className="shrink-0 w-[75vw] sm:flex-1 sm:w-auto sm:min-w-[220px] sm:max-w-xs snap-start">
       <div
@@ -164,12 +231,22 @@ function KanbanColumn({
           color
         )}
       >
-        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">{label}</h3>
+        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+          {label}
+        </h3>
         <Badge variant="secondary" className="rounded-full">
           {tasks.length}
         </Badge>
       </div>
-      <div className="space-y-2 min-h-[200px]">
+      <div
+        ref={setNodeRef}
+        className={cn(
+          "space-y-2 min-h-[200px] rounded-md transition-colors p-1 -m-1",
+          isAllowed && "bg-primary/5 ring-2 ring-primary/30 ring-dashed",
+          isOver && isAllowed && "bg-primary/10 ring-primary/60",
+          isDisabledTarget && "opacity-40 bg-muted/30"
+        )}
+      >
         {tasks.map((task) => (
           <TaskCard key={task.id} task={task} onOpen={onOpen} />
         ))}
@@ -181,10 +258,19 @@ function KanbanColumn({
 export default function KanbanPage() {
   const setTasks = useTaskStore((s) => s.setTasks);
   const allTasks = useTaskStore((s) => s.tasks);
+  const updateTaskStatus = useTaskStore((s) => s.updateTaskStatus);
+  const qc = useQueryClient();
+
   const [showCreate, setShowCreate] = useState(false);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [viewConfig, setViewConfig] = useState<KanbanViewConfig>(DEFAULT_VIEW_CONFIG);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
+  const [dndError, setDndError] = useState<string | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+  );
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks"],
@@ -215,6 +301,42 @@ export default function KanbanPage() {
     }
     return map;
   }, [allTasks, viewConfig, visibleColumns]);
+
+  const activeTask = activeTaskId ? allTasks[activeTaskId] : null;
+  const dragSourceStatus: TaskStatus | null = activeTask?.status ?? null;
+
+  function handleDragStart(e: DragStartEvent) {
+    setDndError(null);
+    setActiveTaskId(String(e.active.id));
+  }
+
+  async function handleDragEnd(e: DragEndEvent) {
+    const taskId = String(e.active.id);
+    setActiveTaskId(null);
+    if (!e.over) return;
+
+    const target = e.over.data.current as { status?: TaskStatus } | undefined;
+    const targetStatus = target?.status;
+    const task = allTasks[taskId];
+    if (!task || !targetStatus || task.status === targetStatus) return;
+
+    if (!canTransition(task.status, targetStatus) || transitionNeedsReason(task.status, targetStatus)) {
+      return;
+    }
+
+    const prevStatus = task.status;
+    updateTaskStatus(taskId, targetStatus);
+    try {
+      await tasksApi.updateStatus(taskId, targetStatus);
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["task", taskId] });
+    } catch (err: unknown) {
+      updateTaskStatus(taskId, prevStatus);
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      setDndError(detail ?? "O'tkazishda xatolik");
+    }
+  }
 
   if (isLoading) {
     return (
@@ -257,16 +379,28 @@ export default function KanbanPage() {
         onActiveViewChange={setActiveViewId}
       />
 
-      <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 -mx-4 sm:mx-0 px-4 sm:px-0 snap-x">
-        {visibleColumns.map((col) => (
-          <KanbanColumn
-            key={col.status}
-            {...col}
-            tasks={tasksByColumn[col.status] ?? []}
-            onOpen={setOpenTaskId}
-          />
-        ))}
-      </div>
+      {dndError && (
+        <div className="mb-3 px-3 py-2 text-sm rounded-md border border-destructive/40 bg-destructive/10 text-destructive">
+          {dndError}
+        </div>
+      )}
+
+      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-4 -mx-4 sm:mx-0 px-4 sm:px-0 snap-x">
+          {visibleColumns.map((col) => (
+            <KanbanColumn
+              key={col.status}
+              {...col}
+              tasks={tasksByColumn[col.status] ?? []}
+              onOpen={setOpenTaskId}
+              dragSourceStatus={dragSourceStatus}
+            />
+          ))}
+        </div>
+        <DragOverlay dropAnimation={null}>
+          {activeTask ? <TaskCardOverlay task={activeTask} /> : null}
+        </DragOverlay>
+      </DndContext>
 
       {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
       {openTaskId && <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />}

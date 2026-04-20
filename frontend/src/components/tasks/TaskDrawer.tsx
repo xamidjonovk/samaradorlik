@@ -23,17 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-
-const STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
-  created: ["assigned"],
-  assigned: ["in_progress", "overdue"],
-  in_progress: ["blocker", "review", "overdue"],
-  blocker: ["in_progress"],
-  review: ["done", "in_progress"],
-  overdue: ["in_progress", "archived"],
-  done: ["archived"],
-  archived: [],
-};
+import { STATUS_TRANSITIONS } from "@/lib/taskTransitions";
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   created: "Yaratildi",
