@@ -89,15 +89,20 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   });
   const showHistoryTab = canViewData?.can_view === true;
 
+  const taskDeptId = task?.department_id;
   const { data: workCfg } = useQuery({
-    queryKey: ["calendar", "work-config"],
-    queryFn: () => calendarApi.workConfig().then((r) => r.data as WorkConfig),
+    queryKey: ["calendar", "work-config", taskDeptId ?? null],
+    queryFn: () =>
+      calendarApi.workConfig(taskDeptId).then((r) => r.data as WorkConfig),
     staleTime: 5 * 60 * 1000,
+    enabled: !!task,
   });
   const { data: holidays } = useQuery({
-    queryKey: ["calendar", "holidays"],
-    queryFn: () => calendarApi.holidays().then((r) => r.data as Holiday[]),
+    queryKey: ["calendar", "holidays", taskDeptId ?? null],
+    queryFn: () =>
+      calendarApi.holidays(taskDeptId).then((r) => r.data as Holiday[]),
     staleTime: 5 * 60 * 1000,
+    enabled: !!task,
   });
 
   const statusMutation = useMutation({

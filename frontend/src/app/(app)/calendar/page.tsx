@@ -87,15 +87,18 @@ export default function CalendarPage() {
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const userDeptId = user?.department_id;
   const { data: cfg } = useQuery({
-    queryKey: ["calendar", "work-config"],
-    queryFn: () => calendarApi.workConfig().then((r) => r.data as WorkConfig),
+    queryKey: ["calendar", "work-config", userDeptId ?? null],
+    queryFn: () =>
+      calendarApi.workConfig(userDeptId).then((r) => r.data as WorkConfig),
   });
   const workConfig = cfg ?? DEFAULT_WORK_CONFIG;
 
   const { data: holidays } = useQuery({
-    queryKey: ["calendar", "holidays"],
-    queryFn: () => calendarApi.holidays().then((r) => r.data as Holiday[]),
+    queryKey: ["calendar", "holidays", userDeptId ?? null],
+    queryFn: () =>
+      calendarApi.holidays(userDeptId).then((r) => r.data as Holiday[]),
   });
   const holIdx = useMemo(() => indexHolidays(holidays ?? []), [holidays]);
 

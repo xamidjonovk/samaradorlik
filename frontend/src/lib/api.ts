@@ -195,8 +195,14 @@ export const calendarApi = {
     to: string;
     exclude_task_id?: string;
   }) => api.get("/calendar/overlap", { params }),
-  workConfig: () => api.get("/calendar/work-config"),
-  holidays: () => api.get("/calendar/holidays"),
+  workConfig: (deptId?: string) =>
+    api.get("/calendar/work-config", {
+      params: deptId ? { department_id: deptId } : undefined,
+    }),
+  holidays: (deptId?: string) =>
+    api.get("/calendar/holidays", {
+      params: deptId ? { department_id: deptId } : undefined,
+    }),
 };
 
 export const reportsApi = {
