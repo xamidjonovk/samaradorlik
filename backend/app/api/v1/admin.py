@@ -9,12 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.api.v1.auth import get_current_user
 from app.core.rbac import Permission, has_permission
+from app.models.audit import AuditLog
 from app.models.department import Department
 from app.models.department_calendar import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,
     DeptHolidayOverrideKind,
 )
+from app.models.notification_policy import NotificationPolicy
 from app.models.user import User
 from app.models.system_config import SystemConfig, Holiday, SYSTEM_CONFIG_SINGLETON_ID
 from app.schemas.department_calendar import (
@@ -22,6 +24,10 @@ from app.schemas.department_calendar import (
     DepartmentHolidayOverrideOut,
     DepartmentWorkConfigOut,
     DepartmentWorkConfigUpdate,
+)
+from app.schemas.notification_policy import (
+    NotificationPolicyOut,
+    NotificationPolicyUpdate,
 )
 from app.schemas.system_config import (
     SystemConfigOut,
@@ -312,3 +318,105 @@ async def delete_department_holiday_override(
         raise HTTPException(status_code=404, detail="Override not found")
     await db.delete(ov)
     await db.commit()
+
+
+# ---------------- Notification policies ----------------
+
+
+def _policy_snapshot(p: NotificationPolicy) -> dict:
+    return {
+        "event_type": p.event_type,
+        "enabled": p.enabled,
+        "priority": p.priority.value,
+        "ttl_seconds": p.ttl_seconds,
+        "android_channel_id": p.android_channel_id,
+        "ios_interruption_level": p.ios_interruption_level.value,
+        "require_biometric_unlock": p.require_biometric_unlock,
+        "quiet_hours_start": p.quiet_hours_start,
+        "quiet_hours_end": p.quiet_hours_end,
+        "quiet_hours_respect": p.quiet_hours_respect,
+    }
+
+
+@router.get("/notification-policies", response_model=List[NotificationPolicyOut])
+async def list_notification_policies(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_settings(current_user)
+    res = await db.execute(
+        select(NotificationPolicy).order_by(NotificationPolicy.event_type)
+    )
+    return [NotificationPolicyOut.model_validate(p) for p in res.scalars().all()]
+
+
+@router.get(
+    "/notification-policies/{event_type}",
+    response_model=NotificationPolicyOut,
+)
+async def get_notification_policy(
+    event_type: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_settings(current_user)
+    res = await db.execute(
+        select(NotificationPolicy).where(NotificationPolicy.event_type == event_type)
+    )
+    p = res.scalar_one_or_none()
+    if p is None:
+        raise HTTPException(status_code=404, detail="Policy not found")
+    return NotificationPolicyOut.model_validate(p)
+
+
+@router.put(
+    "/notification-policies/{event_type}",
+    response_model=NotificationPolicyOut,
+)
+async def upsert_notification_policy(
+    event_type: str,
+    body: NotificationPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_settings(current_user)
+
+    res = await db.execute(
+        select(NotificationPolicy).where(NotificationPolicy.event_type == event_type)
+    )
+    p = res.scalar_one_or_none()
+    created = p is None
+    old_snapshot = None if created else _policy_snapshot(p)
+
+    if created:
+        p = NotificationPolicy(event_type=event_type)
+        db.add(p)
+
+    p.enabled = body.enabled
+    p.priority = body.priority
+    p.ttl_seconds = body.ttl_seconds
+    p.android_channel_id = body.android_channel_id
+    p.ios_interruption_level = body.ios_interruption_level
+    p.require_biometric_unlock = body.require_biometric_unlock
+    p.quiet_hours_start = body.quiet_hours_start
+    p.quiet_hours_end = body.quiet_hours_end
+    p.quiet_hours_respect = body.quiet_hours_respect
+
+    await db.flush()
+    new_snapshot = _policy_snapshot(p)
+
+    db.add(
+        AuditLog(
+            entity_type="notification_policy",
+            entity_id=event_type,
+            action="created" if created else "updated",
+            old_data=old_snapshot,
+            new_data=new_snapshot,
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+
+    await db.commit()
+    await db.refresh(p)
+    return NotificationPolicyOut.model_validate(p)

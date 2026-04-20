@@ -15,6 +15,11 @@ from app.models.department_calendar import (
     DepartmentHolidayOverride,
     DeptHolidayOverrideKind,
 )
+from app.models.notification_policy import (
+    NotificationPolicy,
+    PushPriority,
+    IOSInterruptionLevel,
+)
 
 __all__ = [
     "User", "UserDevice",
@@ -30,4 +35,5 @@ __all__ = [
     "TaskRecurrence",
     "TaskHistoryGrant", "GranteeType",
     "DepartmentWorkConfig", "DepartmentHolidayOverride", "DeptHolidayOverrideKind",
+    "NotificationPolicy", "PushPriority", "IOSInterruptionLevel",
 ]
