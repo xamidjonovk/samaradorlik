@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Hokimiyat",
+    "slug": "hokimiyat-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "hokimiyat",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "uz.hokimiyat.mobile"
+    },
+    "android": {
+      "package": "uz.hokimiyat.mobile"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
