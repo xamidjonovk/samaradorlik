@@ -5,11 +5,26 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./types": "./src/types/index.ts",
-    "./api": "./src/api/index.ts",
-    "./validators/task": "./src/validators/task.ts",
-    "./validators/auth": "./src/validators/auth.ts"
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./types": {
+      "types": "./src/types/index.ts",
+      "default": "./src/types/index.ts"
+    },
+    "./api": {
+      "types": "./src/api/index.ts",
+      "default": "./src/api/index.ts"
+    },
+    "./validators/task": {
+      "types": "./src/validators/task.ts",
+      "default": "./src/validators/task.ts"
+    },
+    "./validators/auth": {
+      "types": "./src/validators/auth.ts",
+      "default": "./src/validators/auth.ts"
+    }
   },
   "scripts": {
     "type-check": "tsc --noEmit"
