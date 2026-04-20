@@ -21,6 +21,7 @@ from app.models.deadline_request import DeadlineChangeRequest, DeadlineRequestSt
 from app.models.notification import Notification, NotificationChannel, NotificationType
 from app.models.task import Task, TaskAssignee
 from app.models.user import User
+from app.services.push import enqueue_push
 from app.schemas.deadline_request import (
     DeadlineRequestCreate,
     DeadlineRequestDecision,
@@ -77,6 +78,13 @@ async def _notify_approvers(
             data=data,
             channels=["push", "email"],
         )
+        enqueue_push(
+            user_id=user.id,
+            event_type="deadline_request.submitted",
+            title=title,
+            body=body,
+            data=data,
+        )
 
 
 async def _notify_proposer(
@@ -110,6 +118,13 @@ async def _notify_proposer(
         body=body,
         data=data,
         channels=["push", "email"],
+    )
+    enqueue_push(
+        user_id=req.proposer_id,
+        event_type="deadline_request.decided",
+        title=title,
+        body=body,
+        data=data,
     )
 
 

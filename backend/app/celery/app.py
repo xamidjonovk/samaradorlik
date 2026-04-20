@@ -10,6 +10,7 @@ celery_app = Celery(
     include=[
         "app.celery.tasks.deadline_check",
         "app.celery.tasks.notifications",
+        "app.celery.tasks.push",
         "app.celery.tasks.recurring",
         "app.celery.tasks.backup",
         "app.celery.tasks.audit_export",

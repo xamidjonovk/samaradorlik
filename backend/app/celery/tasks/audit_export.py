@@ -203,3 +203,12 @@ async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) 
         data=data,
         channels=["push", "email"],
     )
+
+    from app.services.push import enqueue_push
+    enqueue_push(
+        user_id=requester_id,
+        event_type="report.ready",
+        title=title,
+        body=body,
+        data=data,
+    )

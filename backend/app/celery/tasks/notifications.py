@@ -47,16 +47,29 @@ async def _do_deadline_reminders(hours_before: int):
 
         channels = ["push", "email"] if hours_before == 48 else ["push", "email", "sms"]
         notif_type = "deadline_48h" if hours_before == 48 else "deadline_24h"
+        event_type = "task.deadline_48h" if hours_before == 48 else "task.deadline_24h"
+
+        from app.services.push import enqueue_push
 
         for task in tasks:
             for assignee in task.assignees:
+                title = f"Deadline yaqinlashmoqda: {task.title}"
+                body = f"Topshiriq {hours_before} soatdan keyin tugaydi."
+                reminder_data = {"task_id": str(task.id)}
                 await publish_notification(
                     user_id=str(assignee.user_id),
                     notif_type=notif_type,
-                    title=f"Deadline yaqinlashmoqda: {task.title}",
-                    body=f"Topshiriq {hours_before} soatdan keyin tugaydi.",
-                    data={"task_id": str(task.id)},
+                    title=title,
+                    body=body,
+                    data=reminder_data,
                     channels=channels,
+                )
+                enqueue_push(
+                    user_id=assignee.user_id,
+                    event_type=event_type,
+                    title=title,
+                    body=body,
+                    data=reminder_data,
                 )
 
     logger.info(f"Sent {hours_before}h reminders for {len(tasks)} tasks")
@@ -86,14 +99,26 @@ async def _do_weekly_digest():
         )
         managers = result.scalars().all()
 
+        from app.services.push import enqueue_push
+
         for manager in managers:
+            title = "Haftalik samaradorlik xulosasi"
+            body = "O'tgan haftaning topshiriqlar xulosasi tayyor."
+            digest_data = {"week_start": week_ago.isoformat(), "week_end": now.isoformat()}
             await publish_notification(
                 user_id=str(manager.id),
                 notif_type="weekly_digest",
-                title="Haftalik samaradorlik xulosasi",
-                body="O'tgan haftaning topshiriqlar xulosasi tayyor.",
-                data={"week_start": week_ago.isoformat(), "week_end": now.isoformat()},
+                title=title,
+                body=body,
+                data=digest_data,
                 channels=["email"],
+            )
+            enqueue_push(
+                user_id=manager.id,
+                event_type="kpi.weekly",
+                title=title,
+                body=body,
+                data=digest_data,
             )
 
     logger.info(f"Sent weekly digest to {len(managers)} managers")
