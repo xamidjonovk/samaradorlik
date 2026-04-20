@@ -179,6 +179,29 @@ export interface Holiday {
   is_recurring: boolean;
 }
 
+export type GranteeType = "user" | "role";
+
+export interface TaskHistoryEntry {
+  id: string;
+  action: string;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
+  user_id?: string | null;
+  user_email?: string | null;
+  created_at: string;
+}
+
+export interface TaskHistoryGrant {
+  id: string;
+  task_id: string;
+  grantee_type: GranteeType;
+  grantee_id: string;
+  granted_by: string;
+  granter_email?: string | null;
+  granter_name?: string | null;
+  granted_at: string;
+}
+
 export interface SavedView {
   id: string;
   user_id: string;

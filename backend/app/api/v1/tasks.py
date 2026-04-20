@@ -23,6 +23,13 @@ from app.core.rbac import Role, Permission, has_permission
 from app.api.v1.auth import get_current_user
 from app.kafka.producer import publish_task_created, publish_task_status_changed
 from app.models.audit import AuditLog
+from app.models.task_history_grant import TaskHistoryGrant, GranteeType
+from app.schemas.task_history import (
+    TaskHistoryEntryOut,
+    TaskHistoryCanViewOut,
+    TaskHistoryGrantCreate,
+    TaskHistoryGrantOut,
+)
 from app.core.config import settings
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -396,3 +403,210 @@ async def update_status(
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return TaskOut.model_validate(task)
+
+
+# ---------------------------------------------------------------------------
+# Task history — read + admin grant management
+# ---------------------------------------------------------------------------
+
+
+async def _task_exists(db: AsyncSession, task_id: UUID) -> bool:
+    r = await db.execute(select(Task.id).where(Task.id == task_id))
+    return r.scalar_one_or_none() is not None
+
+
+async def _can_view_task_history(db: AsyncSession, user: User, task_id: UUID) -> bool:
+    if user.role == Role.SUPER_ADMIN:
+        return True
+    stmt = (
+        select(TaskHistoryGrant.id)
+        .where(
+            TaskHistoryGrant.task_id == task_id,
+            or_(
+                and_(
+                    TaskHistoryGrant.grantee_type == GranteeType.USER,
+                    TaskHistoryGrant.grantee_id == str(user.id),
+                ),
+                and_(
+                    TaskHistoryGrant.grantee_type == GranteeType.ROLE,
+                    TaskHistoryGrant.grantee_id == user.role.value,
+                ),
+            ),
+        )
+        .limit(1)
+    )
+    r = await db.execute(stmt)
+    return r.scalar_one_or_none() is not None
+
+
+@router.get("/{task_id}/history", response_model=List[TaskHistoryEntryOut])
+async def get_task_history(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not await _task_exists(db, task_id):
+        raise HTTPException(status_code=404)
+    if not await _can_view_task_history(db, current_user, task_id):
+        raise HTTPException(status_code=403, detail="Task history access not granted")
+
+    rows = await db.execute(
+        select(AuditLog)
+        .where(AuditLog.entity_type == "task", AuditLog.entity_id == str(task_id))
+        .order_by(AuditLog.created_at.desc())
+    )
+    return [TaskHistoryEntryOut.model_validate(r) for r in rows.scalars().all()]
+
+
+@router.get("/{task_id}/history/can-view", response_model=TaskHistoryCanViewOut)
+async def can_view_task_history(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not await _task_exists(db, task_id):
+        raise HTTPException(status_code=404)
+    return TaskHistoryCanViewOut(
+        can_view=await _can_view_task_history(db, current_user, task_id)
+    )
+
+
+def _require_super_admin(user: User) -> None:
+    if user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="SUPER_ADMIN only")
+
+
+async def _serialize_grant(db: AsyncSession, grant: TaskHistoryGrant) -> TaskHistoryGrantOut:
+    granter = await db.execute(select(User).where(User.id == grant.granted_by))
+    u = granter.scalar_one_or_none()
+    return TaskHistoryGrantOut(
+        id=grant.id,
+        task_id=grant.task_id,
+        grantee_type=grant.grantee_type,
+        grantee_id=grant.grantee_id,
+        granted_by=grant.granted_by,
+        granter_email=u.email if u else None,
+        granter_name=u.full_name if u else None,
+        granted_at=grant.granted_at,
+    )
+
+
+@router.get("/{task_id}/history/grants", response_model=List[TaskHistoryGrantOut])
+async def list_task_history_grants(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_super_admin(current_user)
+    if not await _task_exists(db, task_id):
+        raise HTTPException(status_code=404)
+
+    rows = await db.execute(
+        select(TaskHistoryGrant)
+        .where(TaskHistoryGrant.task_id == task_id)
+        .order_by(TaskHistoryGrant.granted_at.desc())
+    )
+    grants = rows.scalars().all()
+    return [await _serialize_grant(db, g) for g in grants]
+
+
+@router.post(
+    "/{task_id}/history/grants",
+    response_model=TaskHistoryGrantOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_task_history_grant(
+    task_id: UUID,
+    body: TaskHistoryGrantCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_super_admin(current_user)
+    if not await _task_exists(db, task_id):
+        raise HTTPException(status_code=404)
+
+    grantee_id = body.grantee_id.strip()
+    if body.grantee_type == GranteeType.USER:
+        try:
+            uid = UUID(grantee_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="grantee_id must be a user UUID")
+        exists = await db.execute(select(User.id).where(User.id == uid))
+        if exists.scalar_one_or_none() is None:
+            raise HTTPException(status_code=400, detail="User not found")
+    else:
+        if grantee_id not in {r.value for r in Role}:
+            raise HTTPException(status_code=400, detail="Invalid role value")
+
+    existing = await db.execute(
+        select(TaskHistoryGrant).where(
+            TaskHistoryGrant.task_id == task_id,
+            TaskHistoryGrant.grantee_type == body.grantee_type,
+            TaskHistoryGrant.grantee_id == grantee_id,
+        )
+    )
+    grant = existing.scalar_one_or_none()
+    if grant is None:
+        grant = TaskHistoryGrant(
+            task_id=task_id,
+            grantee_type=body.grantee_type,
+            grantee_id=grantee_id,
+            granted_by=current_user.id,
+        )
+        db.add(grant)
+        db.add(
+            AuditLog(
+                entity_type="task",
+                entity_id=str(task_id),
+                action="history_grant_added",
+                new_data={
+                    "grantee_type": body.grantee_type.value,
+                    "grantee_id": grantee_id,
+                },
+                user_id=current_user.id,
+                user_email=current_user.email,
+            )
+        )
+        await db.commit()
+        await db.refresh(grant)
+    return await _serialize_grant(db, grant)
+
+
+@router.delete(
+    "/{task_id}/history/grants/{grant_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_task_history_grant(
+    task_id: UUID,
+    grant_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_super_admin(current_user)
+
+    row = await db.execute(
+        select(TaskHistoryGrant).where(
+            TaskHistoryGrant.id == grant_id,
+            TaskHistoryGrant.task_id == task_id,
+        )
+    )
+    grant = row.scalar_one_or_none()
+    if grant is None:
+        raise HTTPException(status_code=404)
+
+    snapshot = {
+        "grantee_type": grant.grantee_type.value,
+        "grantee_id": grant.grantee_id,
+    }
+    await db.delete(grant)
+    db.add(
+        AuditLog(
+            entity_type="task",
+            entity_id=str(task_id),
+            action="history_grant_revoked",
+            old_data=snapshot,
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+    await db.commit()

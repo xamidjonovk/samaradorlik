@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertOctagon, ArrowRight } from "lucide-react";
 import { api, calendarApi, tasksApi } from "@/lib/api";
 import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@/types";
+import { useAuthStore } from "@/store/authStore";
+import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
@@ -69,14 +71,26 @@ const TYPE_LABEL: Record<TaskType, string> = {
 
 export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const currentUser = useAuthStore((s) => s.user);
   const [overdueReason, setOverdueReason] = useState("");
   const [showOverduePrompt, setShowOverduePrompt] = useState<TaskStatus | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"details" | "history">("details");
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
   });
+
+  const { data: canViewHistory } = useQuery({
+    queryKey: ["task", taskId, "history-can-view"],
+    queryFn: () =>
+      tasksApi
+        .historyCanView(taskId)
+        .then((r) => (r.data as { can_view: boolean }).can_view),
+  });
+  const showHistoryTab =
+    currentUser?.role === "super_admin" || canViewHistory === true;
 
   const { data: workCfg } = useQuery({
     queryKey: ["calendar", "work-config"],
@@ -173,8 +187,41 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                 <Badge variant="outline">{TYPE_LABEL[task.type]}</Badge>
               </div>
               <SheetTitle className="text-lg leading-snug text-left">{task.title}</SheetTitle>
+              {showHistoryTab && (
+                <div className="flex gap-1 border-b -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab("details")}
+                    className={cn(
+                      "px-3 py-1.5 text-sm font-medium border-b-2 -mb-px transition-colors",
+                      tab === "details"
+                        ? "border-primary text-primary"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Tafsilotlar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab("history")}
+                    className={cn(
+                      "px-3 py-1.5 text-sm font-medium border-b-2 -mb-px transition-colors",
+                      tab === "history"
+                        ? "border-primary text-primary"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    Tarix
+                  </button>
+                </div>
+              )}
             </SheetHeader>
 
+            {tab === "history" && showHistoryTab ? (
+              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
+                <TaskHistoryPanel taskId={taskId} />
+              </div>
+            ) : (
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
               {task.description && (
                 <section>
@@ -307,8 +354,9 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                 )}
               </section>
             </div>
+            )}
 
-            {nextStatuses.length > 0 && (
+            {tab === "details" && nextStatuses.length > 0 && (
               <SheetFooter className="px-4 sm:px-6 py-4 border-t flex-col items-stretch gap-2 sm:flex-col sm:space-x-0">
                 <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Holatni o'zgartirish

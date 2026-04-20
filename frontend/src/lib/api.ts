@@ -117,6 +117,15 @@ export const tasksApi = {
         indexes: null, // repeated ?user_ids=a&user_ids=b
       },
     }),
+  history: (id: string) => api.get(`/tasks/${id}/history`),
+  historyCanView: (id: string) => api.get(`/tasks/${id}/history/can-view`),
+  listHistoryGrants: (id: string) => api.get(`/tasks/${id}/history/grants`),
+  createHistoryGrant: (
+    id: string,
+    data: { grantee_type: "user" | "role"; grantee_id: string },
+  ) => api.post(`/tasks/${id}/history/grants`, data),
+  deleteHistoryGrant: (id: string, grantId: string) =>
+    api.delete(`/tasks/${id}/history/grants/${grantId}`),
 };
 
 export const blockersApi = {
