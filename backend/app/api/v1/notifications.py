@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update
@@ -11,11 +13,17 @@ from app.models.notification import (
     NotificationType,
     NotificationChannel,
 )
+from app.models.device_token import DeviceToken
 from app.schemas.notification import (
     NotificationOut,
     NotificationListOut,
     PreferenceOut,
     PreferenceUpdate,
+)
+from app.schemas.device_token import (
+    DeviceTokenRegister,
+    DeviceTokenHeartbeat,
+    DeviceTokenOut,
 )
 from app.api.v1.deps import get_current_user
 
@@ -137,3 +145,90 @@ async def update_preference(
     await db.commit()
     await db.refresh(pref)
     return PreferenceOut.model_validate(pref)
+
+
+# --- Device token registry (projects-5mu) -----------------------------------
+
+
+@router.post("/devices", response_model=DeviceTokenOut, status_code=201)
+async def register_device(
+    body: DeviceTokenRegister,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Register or upsert a mobile FCM device token for current user.
+
+    Tokens are globally unique per FCM: if the same token is already bound to
+    another user (device handed over / reinstall), we re-bind to current user
+    rather than 409 — matches FCM's own token lifecycle.
+    """
+    result = await db.execute(
+        select(DeviceToken).where(DeviceToken.fcm_token == body.fcm_token)
+    )
+    device = result.scalar_one_or_none()
+
+    if device:
+        device.user_id = current_user.id
+        device.platform = body.platform
+        device.app_version = body.app_version
+        device.last_seen_at = datetime.now(timezone.utc)
+        device.revoked_at = None
+    else:
+        device = DeviceToken(
+            user_id=current_user.id,
+            platform=body.platform,
+            fcm_token=body.fcm_token,
+            app_version=body.app_version,
+        )
+        db.add(device)
+
+    await db.commit()
+    await db.refresh(device)
+    return DeviceTokenOut.model_validate(device)
+
+
+@router.patch("/devices/{device_id}/heartbeat", response_model=DeviceTokenOut)
+async def heartbeat_device(
+    device_id: UUID,
+    body: DeviceTokenHeartbeat,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(DeviceToken).where(
+            DeviceToken.id == device_id,
+            DeviceToken.user_id == current_user.id,
+        )
+    )
+    device = result.scalar_one_or_none()
+    if not device or device.revoked_at is not None:
+        raise HTTPException(status_code=404)
+
+    device.last_seen_at = datetime.now(timezone.utc)
+    if body.app_version is not None:
+        device.app_version = body.app_version
+
+    await db.commit()
+    await db.refresh(device)
+    return DeviceTokenOut.model_validate(device)
+
+
+@router.delete("/devices/{device_id}", status_code=204)
+async def unregister_device(
+    device_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(DeviceToken).where(
+            DeviceToken.id == device_id,
+            DeviceToken.user_id == current_user.id,
+        )
+    )
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=404)
+
+    if device.revoked_at is None:
+        device.revoked_at = datetime.now(timezone.utc)
+        await db.commit()

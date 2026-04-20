@@ -20,6 +20,7 @@ from app.models.notification_policy import (
     PushPriority,
     IOSInterruptionLevel,
 )
+from app.models.device_token import DeviceToken, DevicePlatform
 
 __all__ = [
     "User", "UserDevice",
@@ -36,4 +37,5 @@ __all__ = [
     "TaskHistoryGrant", "GranteeType",
     "DepartmentWorkConfig", "DepartmentHolidayOverride", "DeptHolidayOverrideKind",
     "NotificationPolicy", "PushPriority", "IOSInterruptionLevel",
+    "DeviceToken", "DevicePlatform",
 ]
