@@ -202,6 +202,39 @@ export interface TaskHistoryGrant {
   granted_at: string;
 }
 
+export type PushPriority = "high" | "normal" | "low";
+export type IOSInterruptionLevel =
+  | "active"
+  | "passive"
+  | "time_sensitive"
+  | "critical";
+
+export interface NotificationPolicy {
+  event_type: string;
+  enabled: boolean;
+  priority: PushPriority;
+  ttl_seconds: number;
+  android_channel_id: string | null;
+  ios_interruption_level: IOSInterruptionLevel;
+  require_biometric_unlock: boolean;
+  quiet_hours_start: number | null;
+  quiet_hours_end: number | null;
+  quiet_hours_respect: boolean;
+  updated_at?: string | null;
+}
+
+export interface NotificationPolicyUpdate {
+  enabled: boolean;
+  priority: PushPriority;
+  ttl_seconds: number;
+  android_channel_id?: string | null;
+  ios_interruption_level: IOSInterruptionLevel;
+  require_biometric_unlock: boolean;
+  quiet_hours_start?: number | null;
+  quiet_hours_end?: number | null;
+  quiet_hours_respect: boolean;
+}
+
 export interface SavedView {
   id: string;
   user_id: string;

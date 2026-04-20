@@ -215,6 +215,30 @@ export const reportsApi = {
     }),
 };
 
+export const notificationPoliciesApi = {
+  list: () => api.get("/admin/notification-policies"),
+  get: (eventType: string) =>
+    api.get(`/admin/notification-policies/${eventType}`),
+  upsert: (
+    eventType: string,
+    data: {
+      enabled: boolean;
+      priority: "high" | "normal" | "low";
+      ttl_seconds: number;
+      android_channel_id?: string | null;
+      ios_interruption_level:
+        | "active"
+        | "passive"
+        | "time_sensitive"
+        | "critical";
+      require_biometric_unlock: boolean;
+      quiet_hours_start?: number | null;
+      quiet_hours_end?: number | null;
+      quiet_hours_respect: boolean;
+    },
+  ) => api.put(`/admin/notification-policies/${eventType}`, data),
+};
+
 export const adminApi = {
   getSystemConfig: () => api.get("/admin/system-config"),
   updateSystemConfig: (data: {

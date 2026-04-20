@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { Repeat, CalendarDays } from "lucide-react";
+import { Repeat, CalendarDays, Bell } from "lucide-react";
 
 const SECTIONS = [
   {
@@ -15,6 +15,12 @@ const SECTIONS = [
     title: "Kalendar va bayramlar",
     description: "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
     icon: CalendarDays,
+  },
+  {
+    href: "/admin/notifications",
+    title: "Push bildirishnoma siyosati",
+    description: "Har bir hodisa uchun prioritet, TTL, iOS darajasi va kanal sozlamalari (TZ §6)",
+    icon: Bell,
   },
 ];
 
