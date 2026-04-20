@@ -11,8 +11,20 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.task import Task, TaskAssignee, TaskStatus, TaskPriority
 from app.models.system_config import SystemConfig, Holiday, SYSTEM_CONFIG_SINGLETON_ID
+from app.models.department_calendar import (
+    DepartmentHolidayOverride,
+    DeptHolidayOverrideKind,
+)
 from app.schemas.system_config import SystemConfigOut, HolidayOut
 from app.api.v1.deps import get_current_user
+from app.services.business_calendar import (
+    DEFAULT_TIMEZONE,
+    DEFAULT_WORK_DAYS,
+    DEFAULT_WORK_END_HOUR,
+    DEFAULT_WORK_START_HOUR,
+    _load_dept_chain,
+    resolve_work_config,
+)
 
 router = APIRouter(prefix="/calendar", tags=["calendar"])
 
@@ -85,19 +97,40 @@ async def calendar_overlap(
     return CalendarOverlapOut(user_id=user_id, from_=from_, to=to, conflicts=conflicts)
 
 
+def _effective_dept_id(
+    requested: Optional[UUID], current_user: User
+) -> Optional[UUID]:
+    """Explicit query wins; else fall back to caller's dept; else None (global)."""
+    if requested is not None:
+        return requested
+    return current_user.department_id
+
+
 @router.get("/work-config", response_model=SystemConfigOut)
 async def get_work_config(
+    department_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    _current: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> SystemConfigOut:
+    dept_id = _effective_dept_id(department_id, current_user)
+    if dept_id is not None:
+        start, end, days, tz = await resolve_work_config(db, dept_id)
+        return SystemConfigOut(
+            work_start_hour=start,
+            work_end_hour=end,
+            work_days=list(days),
+            timezone=tz,
+            updated_at=None,
+        )
+
     result = await db.execute(select(SystemConfig).where(SystemConfig.id == SYSTEM_CONFIG_SINGLETON_ID))
     cfg = result.scalar_one_or_none()
     if cfg is None:
         return SystemConfigOut(
-            work_start_hour=9,
-            work_end_hour=18,
-            work_days=[0, 1, 2, 3, 4],
-            timezone="Asia/Tashkent",
+            work_start_hour=DEFAULT_WORK_START_HOUR,
+            work_end_hour=DEFAULT_WORK_END_HOUR,
+            work_days=list(DEFAULT_WORK_DAYS),
+            timezone=DEFAULT_TIMEZONE,
             updated_at=None,
         )
     return SystemConfigOut.model_validate(cfg)
@@ -105,8 +138,48 @@ async def get_work_config(
 
 @router.get("/holidays", response_model=List[HolidayOut])
 async def list_calendar_holidays(
+    department_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    _current: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ) -> List[HolidayOut]:
-    result = await db.execute(select(Holiday).order_by(Holiday.holiday_date))
-    return [HolidayOut.model_validate(h) for h in result.scalars().all()]
+    dept_id = _effective_dept_id(department_id, current_user)
+
+    global_rows = (await db.execute(select(Holiday))).scalars().all()
+
+    if dept_id is None:
+        return [
+            HolidayOut.model_validate(h)
+            for h in sorted(global_rows, key=lambda h: h.holiday_date)
+        ]
+
+    chain = await _load_dept_chain(db, dept_id)
+    skip_dates: set = set()
+    add_overrides: list[DepartmentHolidayOverride] = []
+    if chain:
+        ids = [d.id for d in chain]
+        ov_rows = (await db.execute(
+            select(DepartmentHolidayOverride).where(
+                DepartmentHolidayOverride.department_id.in_(ids)
+            )
+        )).scalars().all()
+        for ov in ov_rows:
+            if ov.kind == DeptHolidayOverrideKind.SKIP:
+                skip_dates.add(ov.holiday_date)
+            else:
+                add_overrides.append(ov)
+
+    effective: list[HolidayOut] = []
+    for h in global_rows:
+        if not h.is_recurring and h.holiday_date in skip_dates:
+            continue
+        effective.append(HolidayOut.model_validate(h))
+    for ov in add_overrides:
+        effective.append(HolidayOut(
+            id=ov.id,
+            holiday_date=ov.holiday_date,
+            name=ov.name or "Custom",
+            is_recurring=False,
+        ))
+
+    effective.sort(key=lambda h: h.holiday_date)
+    return effective
