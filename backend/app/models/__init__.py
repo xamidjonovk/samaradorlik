@@ -10,6 +10,11 @@ from app.models.deadline_request import DeadlineChangeRequest, DeadlineRequestSt
 from app.models.saved_view import SavedView
 from app.models.recurrence import TaskRecurrence
 from app.models.task_history_grant import TaskHistoryGrant, GranteeType
+from app.models.department_calendar import (
+    DepartmentWorkConfig,
+    DepartmentHolidayOverride,
+    DeptHolidayOverrideKind,
+)
 
 __all__ = [
     "User", "UserDevice",
@@ -24,4 +29,5 @@ __all__ = [
     "SavedView",
     "TaskRecurrence",
     "TaskHistoryGrant", "GranteeType",
+    "DepartmentWorkConfig", "DepartmentHolidayOverride", "DeptHolidayOverrideKind",
 ]
