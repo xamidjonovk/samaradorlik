@@ -11,13 +11,33 @@
       "supportsTablet": true,
       "bundleIdentifier": "uz.hokimiyat.mobile",
       "googleServicesFile": "./GoogleService-Info.plist",
+      "associatedDomains": [
+        "applinks:hokimiyat.uz",
+        "applinks:www.hokimiyat.uz"
+      ],
       "infoPlist": {
         "UIBackgroundModes": ["remote-notification"]
       }
     },
     "android": {
       "package": "uz.hokimiyat.mobile",
-      "googleServicesFile": "./google-services.json"
+      "googleServicesFile": "./google-services.json",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            { "scheme": "https", "host": "hokimiyat.uz" },
+            { "scheme": "https", "host": "www.hokimiyat.uz" }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        },
+        {
+          "action": "VIEW",
+          "data": [{ "scheme": "hokimiyat" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
     "web": {
       "bundler": "metro"

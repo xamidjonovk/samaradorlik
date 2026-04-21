@@ -1,0 +1,19 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["TEAMID.uz.hokimiyat.mobile"],
+        "components": [
+          { "/": "/tasks/*" },
+          { "/": "/blockers/*" },
+          { "/": "/reports", "?": { "from": "?*", "to": "?*" } },
+          { "/": "/reports" }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": ["TEAMID.uz.hokimiyat.mobile"]
+  }
+}

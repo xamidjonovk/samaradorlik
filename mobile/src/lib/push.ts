@@ -206,9 +206,21 @@ function routeFromPayload(data: Record<string, unknown> | undefined): RouteTarge
   const taskId = data.task_id;
   if (typeof taskId === "string" && taskId) return `/tasks/${taskId}`;
 
+  const blockerId = data.blocker_id;
+  if (typeof blockerId === "string" && blockerId) return `/blockers/${blockerId}`;
+
   const blockerTaskId = data.blocker_task_id;
   if (typeof blockerTaskId === "string" && blockerTaskId)
     return `/tasks/${blockerTaskId}`;
+
+  if (data.reports === "1" || data.route_type === "reports") {
+    const from = typeof data.from === "string" ? data.from : "";
+    const to = typeof data.to === "string" ? data.to : "";
+    const qs = [from && `from=${encodeURIComponent(from)}`, to && `to=${encodeURIComponent(to)}`]
+      .filter(Boolean)
+      .join("&");
+    return qs ? `/reports?${qs}` : "/reports";
+  }
 
   return null;
 }
