@@ -12,3 +12,4 @@ android/build/
 android/app/build/
 expo-env.d.ts.bak
 google-services.json
+GoogleService-Info.plist
