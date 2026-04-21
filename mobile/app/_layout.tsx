@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Stack, router, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, View } from "react-native";
+import { useIsRestoring } from "@tanstack/react-query";
 import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
 import { primeTokenCache } from "../src/lib/storage";
@@ -15,6 +16,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((s) => s.user);
   const hydrated = useAuthStore((s) => s.hydrated);
   const segments = useSegments();
+  const isRestoringQueryCache = useIsRestoring();
 
   useEffect(() => {
     (async () => {
@@ -32,7 +34,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     else if (user && onAuthScreen) router.replace("/");
   }, [ready, hydrated, user, segments]);
 
-  if (!ready) {
+  if (!ready || isRestoringQueryCache) {
     return (
       <View className="flex-1 items-center justify-center bg-white">
         <ActivityIndicator size="large" />

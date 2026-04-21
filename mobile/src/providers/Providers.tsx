@@ -1,7 +1,8 @@
-import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
+import { useEffect } from "react";
 import type { WsEvent } from "@hokimiyat/shared/types";
-import { queryClient } from "../lib/queryClient";
+import { persistOptions, queryClient } from "../lib/queryClient";
 import { primeTokenCache, getUserIdSync } from "../lib/storage";
 import { wsClient } from "../lib/ws";
 import {
@@ -105,13 +106,14 @@ function PushBridge({ children }: { children: React.ReactNode }) {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => queryClient);
-
   return (
-    <QueryClientProvider client={client}>
+    <PersistQueryClientProvider
+      client={queryClient}
+      persistOptions={persistOptions}
+    >
       <WsBridge>
         <PushBridge>{children}</PushBridge>
       </WsBridge>
-    </QueryClientProvider>
+    </PersistQueryClientProvider>
   );
 }

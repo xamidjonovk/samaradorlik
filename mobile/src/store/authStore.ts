@@ -8,6 +8,7 @@ import {
   setUser as persistUser,
 } from "../lib/storage";
 import { unregisterPush } from "../lib/push";
+import { clearPersistedQueryCache } from "../lib/queryClient";
 
 interface AuthStore {
   user: User | null;
@@ -55,6 +56,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   logout: async () => {
     await unregisterPush();
     await clearTokens();
+    await clearPersistedQueryCache();
     set({ user: null, locked: false });
   },
 }));
