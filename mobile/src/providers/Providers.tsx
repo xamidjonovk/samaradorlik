@@ -4,6 +4,12 @@ import type { WsEvent } from "@hokimiyat/shared/types";
 import { queryClient } from "../lib/queryClient";
 import { primeTokenCache, getUserIdSync } from "../lib/storage";
 import { wsClient } from "../lib/ws";
+import {
+  attachPushListeners,
+  ensurePushRegistered,
+  loadAndApplyPolicies,
+} from "../lib/push";
+import { useAuthStore } from "../store/authStore";
 
 function WsBridge({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
@@ -73,12 +79,39 @@ function WsBridge({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function PushBridge({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+
+  useEffect(() => {
+    const detach = attachPushListeners(qc);
+    return () => detach();
+  }, [qc]);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      await loadAndApplyPolicies(qc);
+      if (cancelled) return;
+      await ensurePushRegistered();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [qc, user]);
+
+  return <>{children}</>;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => queryClient);
 
   return (
     <QueryClientProvider client={client}>
-      <WsBridge>{children}</WsBridge>
+      <WsBridge>
+        <PushBridge>{children}</PushBridge>
+      </WsBridge>
     </QueryClientProvider>
   );
 }

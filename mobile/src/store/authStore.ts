@@ -7,6 +7,7 @@ import {
   setBiometricPref,
   setUser as persistUser,
 } from "../lib/storage";
+import { unregisterPush } from "../lib/push";
 
 interface AuthStore {
   user: User | null;
@@ -52,6 +53,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   unlock: () => set({ locked: false }),
 
   logout: async () => {
+    await unregisterPush();
     await clearTokens();
     set({ user: null, locked: false });
   },

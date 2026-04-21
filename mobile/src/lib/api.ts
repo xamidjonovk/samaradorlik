@@ -6,6 +6,7 @@ import {
   createBlockersApi,
   createCalendarApi,
   createDepartmentsApi,
+  createDevicesApi,
   createNotificationPoliciesApi,
   createNotificationsApi,
   createRecurrencesApi,
@@ -40,6 +41,7 @@ export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
 export const blockersApi = createBlockersApi(api);
 export const notificationsApi = createNotificationsApi(api);
+export const devicesApi = createDevicesApi(api);
 export const usersApi = createUsersApi(api);
 export const departmentsApi = createDepartmentsApi(api);
 export const savedViewsApi = createSavedViewsApi(api);

@@ -159,6 +159,18 @@ export const createNotificationsApi = (api: AxiosInstance) => ({
   markAllRead: () => api.post("/notifications/read-all"),
 });
 
+export const createDevicesApi = (api: AxiosInstance) => ({
+  register: (data: {
+    platform: "ios" | "android";
+    fcm_token: string;
+    app_version?: string;
+  }) => api.post("/notifications/devices", data),
+  heartbeat: (deviceId: string, data: { app_version?: string } = {}) =>
+    api.patch(`/notifications/devices/${deviceId}/heartbeat`, data),
+  unregister: (deviceId: string) =>
+    api.delete(`/notifications/devices/${deviceId}`),
+});
+
 export const createUsersApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
@@ -303,6 +315,7 @@ export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
 export const blockersApi = createBlockersApi(api);
 export const notificationsApi = createNotificationsApi(api);
+export const devicesApi = createDevicesApi(api);
 export const usersApi = createUsersApi(api);
 export const departmentsApi = createDepartmentsApi(api);
 export const savedViewsApi = createSavedViewsApi(api);
