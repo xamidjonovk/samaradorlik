@@ -32,6 +32,9 @@ lib/
 lib64/
 !frontend/src/lib/
 !frontend/src/lib/**
+!mobile/src/lib/
+!mobile/src/lib/**
+!shared/src/validators/**
 parts/
 sdist/
 var/

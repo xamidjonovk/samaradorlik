@@ -1,92 +1,107 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+export interface TokenAdapter {
+  getBaseURL(): string;
+  getAccessToken(): Promise<string | null> | string | null;
+  getRefreshToken(): Promise<string | null> | string | null;
+  setTokens(access: string, refresh: string): Promise<void> | void;
+  clearTokens(): Promise<void> | void;
+  onUnauthorized?(): void;
+}
 
-export const api = axios.create({
-  baseURL: API_BASE,
-  timeout: 30_000,
-  headers: { "Content-Type": "application/json" },
-});
+const AUTH_ENDPOINTS = [
+  "/auth/login",
+  "/auth/refresh",
+  "/auth/2fa/setup",
+  "/auth/2fa/verify",
+];
 
-// Attach access token (unless caller set Authorization explicitly, e.g. bootstrap flow)
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  if (config.headers.Authorization) return config;
-  const token = Cookies.get("access_token");
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+export function createApiClient(adapter: TokenAdapter): AxiosInstance {
+  const api = axios.create({
+    baseURL: adapter.getBaseURL(),
+    timeout: 30_000,
+    headers: { "Content-Type": "application/json" },
+  });
 
-// Auto-refresh on 401
-let refreshing = false;
-let refreshQueue: Array<(token: string) => void> = [];
-
-const AUTH_ENDPOINTS = ["/auth/login", "/auth/refresh", "/auth/2fa/setup", "/auth/2fa/verify"];
-
-api.interceptors.response.use(
-  (res) => res,
-  async (error: AxiosError) => {
-    const original = error.config as InternalAxiosRequestConfig & {
-      _retry?: boolean;
-    };
-
-    const isAuthCall = original?.url && AUTH_ENDPOINTS.some((p) => original.url!.includes(p));
-
-    if (error.response?.status === 401 && !original._retry && !isAuthCall) {
-      original._retry = true;
-
-      if (refreshing) {
-        return new Promise((resolve) => {
-          refreshQueue.push((token: string) => {
-            original.headers.Authorization = `Bearer ${token}`;
-            resolve(api(original));
-          });
-        });
-      }
-
-      refreshing = true;
-      const refreshToken = Cookies.get("refresh_token");
-
-      if (!refreshToken) {
-        window.location.href = "/login";
-        return Promise.reject(error);
-      }
-
-      try {
-        const { data } = await axios.post(`${API_BASE}/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-        Cookies.set("access_token", data.access_token, { expires: 1 / 24 }); // 1 hour
-        Cookies.set("refresh_token", data.refresh_token, { expires: 30 });
-
-        refreshQueue.forEach((cb) => cb(data.access_token));
-        refreshQueue = [];
-
-        original.headers.Authorization = `Bearer ${data.access_token}`;
-        return api(original);
-      } catch {
-        Cookies.remove("access_token");
-        Cookies.remove("refresh_token");
-        window.location.href = "/login";
-        return Promise.reject(error);
-      } finally {
-        refreshing = false;
-      }
+  api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+    if (config.headers.Authorization) return config;
+    const token = await adapter.getAccessToken();
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
     }
+    return config;
+  });
 
-    return Promise.reject(error);
-  },
-);
+  let refreshing = false;
+  let refreshQueue: Array<(token: string) => void> = [];
 
-// API helpers
-export const authApi = {
+  api.interceptors.response.use(
+    (res) => res,
+    async (error: AxiosError) => {
+      const original = error.config as InternalAxiosRequestConfig & {
+        _retry?: boolean;
+      };
+
+      const isAuthCall =
+        original?.url && AUTH_ENDPOINTS.some((p) => original.url!.includes(p));
+
+      if (error.response?.status === 401 && !original._retry && !isAuthCall) {
+        original._retry = true;
+
+        if (refreshing) {
+          return new Promise((resolve) => {
+            refreshQueue.push((token: string) => {
+              original.headers.Authorization = `Bearer ${token}`;
+              resolve(api(original));
+            });
+          });
+        }
+
+        refreshing = true;
+        const refreshToken = await adapter.getRefreshToken();
+
+        if (!refreshToken) {
+          refreshing = false;
+          adapter.onUnauthorized?.();
+          return Promise.reject(error);
+        }
+
+        try {
+          const { data } = await axios.post(
+            `${adapter.getBaseURL()}/auth/refresh`,
+            { refresh_token: refreshToken },
+          );
+          await adapter.setTokens(data.access_token, data.refresh_token);
+
+          refreshQueue.forEach((cb) => cb(data.access_token));
+          refreshQueue = [];
+
+          original.headers.Authorization = `Bearer ${data.access_token}`;
+          return api(original);
+        } catch {
+          await adapter.clearTokens();
+          adapter.onUnauthorized?.();
+          return Promise.reject(error);
+        } finally {
+          refreshing = false;
+        }
+      }
+
+      return Promise.reject(error);
+    },
+  );
+
+  return api;
+}
+
+// ─── Resource factories ─────────────────────────────────────────────────────
+
+export const createAuthApi = (api: AxiosInstance) => ({
   login: (email: string, password: string, totp_code?: string) =>
     api.post("/auth/login", { email, password, totp_code }),
   logout: (refresh_token: string) =>
     api.post("/auth/logout", { refresh_token }),
-  // Bootstrap-scoped calls — pass the one-shot bootstrap_token explicitly
   setup2fa: (bootstrap_token: string) =>
     api.post("/auth/2fa/setup", null, {
       headers: { Authorization: `Bearer ${bootstrap_token}` },
@@ -97,9 +112,9 @@ export const authApi = {
       { totp_code },
       { headers: { Authorization: `Bearer ${bootstrap_token}` } },
     ),
-};
+});
 
-export const tasksApi = {
+export const createTasksApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) => api.get("/tasks", { params }),
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
@@ -114,7 +129,7 @@ export const tasksApi = {
     api.get("/tasks/workload-check", {
       params: { user_ids: userIds, exclude_task_id: excludeTaskId },
       paramsSerializer: {
-        indexes: null, // repeated ?user_ids=a&user_ids=b
+        indexes: null,
       },
     }),
   history: (id: string) => api.get(`/tasks/${id}/history`),
@@ -126,31 +141,31 @@ export const tasksApi = {
   ) => api.post(`/tasks/${id}/history/grants`, data),
   deleteHistoryGrant: (id: string, grantId: string) =>
     api.delete(`/tasks/${id}/history/grants/${grantId}`),
-};
+});
 
-export const blockersApi = {
+export const createBlockersApi = (api: AxiosInstance) => ({
   create: (data: unknown) => api.post("/blockers", data),
   resolve: (id: string) => api.post(`/blockers/${id}/resolve`),
-};
+});
 
-export const notificationsApi = {
+export const createNotificationsApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/notifications", { params }),
   markRead: (id: string) => api.post(`/notifications/${id}/read`),
   markAllRead: () => api.post("/notifications/read-all"),
-};
+});
 
-export const usersApi = {
+export const createUsersApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
-};
+});
 
-export const departmentsApi = {
+export const createDepartmentsApi = (api: AxiosInstance) => ({
   list: () => api.get("/departments"),
   tree: () => api.get("/departments/tree"),
-};
+});
 
-export const savedViewsApi = {
+export const createSavedViewsApi = (api: AxiosInstance) => ({
   list: (scope?: string) =>
     api.get("/saved-views", { params: scope ? { scope } : undefined }),
   create: (data: { name: string; scope?: string; config: unknown }) =>
@@ -158,9 +173,9 @@ export const savedViewsApi = {
   update: (id: string, data: { name?: string; config?: unknown }) =>
     api.patch(`/saved-views/${id}`, data),
   remove: (id: string) => api.delete(`/saved-views/${id}`),
-};
+});
 
-export const recurrencesApi = {
+export const createRecurrencesApi = (api: AxiosInstance) => ({
   list: (params?: { active?: boolean }) =>
     api.get("/recurrences", { params }),
   get: (id: string) => api.get(`/recurrences/${id}`),
@@ -186,9 +201,9 @@ export const recurrencesApi = {
   ) => api.patch(`/recurrences/${id}`, data),
   remove: (id: string) => api.delete(`/recurrences/${id}`),
   runNow: (id: string) => api.post(`/recurrences/${id}/run-now`),
-};
+});
 
-export const calendarApi = {
+export const createCalendarApi = (api: AxiosInstance) => ({
   overlap: (params: {
     user_id: string;
     from: string;
@@ -203,9 +218,9 @@ export const calendarApi = {
     api.get("/calendar/holidays", {
       params: deptId ? { department_id: deptId } : undefined,
     }),
-};
+});
 
-export const reportsApi = {
+export const createReportsApi = (api: AxiosInstance) => ({
   kpi: (params: { from: string; to: string; department_id?: string }) =>
     api.get("/reports/kpi/export", { params: { ...params, format: "json" } }),
   exportXlsx: (params: { from: string; to: string; department_id?: string }) =>
@@ -213,9 +228,9 @@ export const reportsApi = {
       params: { ...params, format: "xlsx" },
       responseType: "blob",
     }),
-};
+});
 
-export const notificationPoliciesApi = {
+export const createNotificationPoliciesApi = (api: AxiosInstance) => ({
   list: () => api.get("/admin/notification-policies"),
   get: (eventType: string) =>
     api.get(`/admin/notification-policies/${eventType}`),
@@ -237,9 +252,9 @@ export const notificationPoliciesApi = {
       quiet_hours_respect: boolean;
     },
   ) => api.put(`/admin/notification-policies/${eventType}`, data),
-};
+});
 
-export const adminApi = {
+export const createAdminApi = (api: AxiosInstance) => ({
   getSystemConfig: () => api.get("/admin/system-config"),
   updateSystemConfig: (data: {
     work_start_hour: number;
@@ -248,7 +263,47 @@ export const adminApi = {
     timezone: string;
   }) => api.put("/admin/system-config", data),
   listHolidays: () => api.get("/admin/holidays"),
-  createHoliday: (data: { holiday_date: string; name: string; is_recurring?: boolean }) =>
-    api.post("/admin/holidays", data),
+  createHoliday: (data: {
+    holiday_date: string;
+    name: string;
+    is_recurring?: boolean;
+  }) => api.post("/admin/holidays", data),
   deleteHoliday: (id: string) => api.delete(`/admin/holidays/${id}`),
+});
+
+// ─── Web singleton (Next.js / browser) ──────────────────────────────────────
+
+const WEB_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+
+const webAdapter: TokenAdapter = {
+  getBaseURL: () => WEB_BASE,
+  getAccessToken: () => Cookies.get("access_token") ?? null,
+  getRefreshToken: () => Cookies.get("refresh_token") ?? null,
+  setTokens: (access, refresh) => {
+    Cookies.set("access_token", access, { expires: 1 / 24 });
+    Cookies.set("refresh_token", refresh, { expires: 30 });
+  },
+  clearTokens: () => {
+    Cookies.remove("access_token");
+    Cookies.remove("refresh_token");
+  },
+  onUnauthorized: () => {
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  },
 };
+
+export const api = createApiClient(webAdapter);
+export const authApi = createAuthApi(api);
+export const tasksApi = createTasksApi(api);
+export const blockersApi = createBlockersApi(api);
+export const notificationsApi = createNotificationsApi(api);
+export const usersApi = createUsersApi(api);
+export const departmentsApi = createDepartmentsApi(api);
+export const savedViewsApi = createSavedViewsApi(api);
+export const recurrencesApi = createRecurrencesApi(api);
+export const calendarApi = createCalendarApi(api);
+export const reportsApi = createReportsApi(api);
+export const notificationPoliciesApi = createNotificationPoliciesApi(api);
+export const adminApi = createAdminApi(api);

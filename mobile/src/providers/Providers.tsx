@@ -1,0 +1,84 @@
+import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import type { WsEvent } from "@hokimiyat/shared/types";
+import { queryClient } from "../lib/queryClient";
+import { primeTokenCache, getUserIdSync } from "../lib/storage";
+import { wsClient } from "../lib/ws";
+
+function WsBridge({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      await primeTokenCache();
+      if (cancelled) return;
+
+      const userId = getUserIdSync();
+      if (!userId) return;
+
+      wsClient.connect(userId);
+    })();
+
+    const unsubCreated = wsClient.on("task.created", () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    });
+
+    const unsubUpdated = wsClient.on("task.updated", (e: WsEvent) => {
+      const { task_id } = (e.data as { task_id?: string }) ?? {};
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      if (task_id) qc.invalidateQueries({ queryKey: ["task", task_id] });
+    });
+
+    const unsubStatus = wsClient.on("task.status_changed", (e: WsEvent) => {
+      const { task_id } = (e.data as { task_id?: string }) ?? {};
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      if (task_id) qc.invalidateQueries({ queryKey: ["task", task_id] });
+    });
+
+    const unsubNotif = wsClient.on("notification.created", () => {
+      qc.invalidateQueries({ queryKey: ["notifications"] });
+    });
+
+    const unsubBlockerCreated = wsClient.on("blocker.created", (e: WsEvent) => {
+      const { task_id } = (e.data as { task_id?: string }) ?? {};
+      if (task_id) qc.invalidateQueries({ queryKey: ["task", task_id] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+    });
+
+    const unsubBlockerResolved = wsClient.on(
+      "blocker.resolved",
+      (e: WsEvent) => {
+        const { task_id } = (e.data as { task_id?: string }) ?? {};
+        if (task_id) qc.invalidateQueries({ queryKey: ["task", task_id] });
+        qc.invalidateQueries({ queryKey: ["tasks"] });
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      unsubCreated();
+      unsubUpdated();
+      unsubStatus();
+      unsubNotif();
+      unsubBlockerCreated();
+      unsubBlockerResolved();
+      wsClient.disconnect();
+    };
+  }, [qc]);
+
+  return <>{children}</>;
+}
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [client] = useState(() => queryClient);
+
+  return (
+    <QueryClientProvider client={client}>
+      <WsBridge>{children}</WsBridge>
+    </QueryClientProvider>
+  );
+}
