@@ -45,12 +45,27 @@ def _ensure_firebase() -> bool:
         return False
 
     try:
+        import os
+
         import firebase_admin
         from firebase_admin import credentials
 
+        raw = settings.FIREBASE_CREDENTIALS_JSON.strip()
+        if raw.startswith("{"):
+            cert = credentials.Certificate(json.loads(raw))
+        elif os.path.isfile(raw):
+            cert = credentials.Certificate(raw)
+        else:
+            logger.error(
+                "FIREBASE_CREDENTIALS_JSON is neither JSON content nor an "
+                "existing file path: %r",
+                raw[:120],
+            )
+            _firebase_ready = False
+            return False
+
         if not firebase_admin._apps:
-            cred = credentials.Certificate(json.loads(settings.FIREBASE_CREDENTIALS_JSON))
-            firebase_admin.initialize_app(cred)
+            firebase_admin.initialize_app(cert)
         _firebase_ready = True
     except Exception as e:
         logger.error("firebase-admin init failed: %s", e)

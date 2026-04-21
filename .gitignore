@@ -233,3 +233,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# firebase FCM private key
+hokimiyat-mobile-id-firebase-adminsdk-fbsvc-214567cf3f.json
+backend/secrets/

@@ -52,9 +52,10 @@ class Settings(BaseSettings):
 
     # Firebase (Push)
     FCM_SERVER_KEY: str = ""
-    # Service-account JSON blob (contents of the downloaded key file).
-    # Leave empty for local/dev; firebase-admin is only initialized when set.
-    FIREBASE_CREDENTIALS_JSON: str = ""
+    # Either an absolute filepath to the service-account JSON *or* its raw
+    # JSON content. Leave empty for local/dev; firebase-admin only initializes
+    # when populated. Default points at the container-mounted secrets dir.
+    FIREBASE_CREDENTIALS_JSON: str = "/app/secrets/firebase-adminsdk.json"
 
     # Email
     SMTP_HOST: str = "smtp.gmail.com"
