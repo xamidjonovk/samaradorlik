@@ -15,11 +15,14 @@ interface AuthStore {
   biometricEnabled: boolean;
   hydrated: boolean;
   locked: boolean;
+  unlockFailCount: number;
   hydrate: () => void;
   setUser: (user: User) => Promise<void>;
   setBiometric: (enabled: boolean) => Promise<void>;
   lock: () => void;
   unlock: () => void;
+  incUnlockFail: () => number;
+  resetUnlockFail: () => void;
   logout: () => Promise<void>;
 }
 
@@ -28,6 +31,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   biometricEnabled: false,
   hydrated: false,
   locked: false,
+  unlockFailCount: 0,
 
   hydrate: () => {
     set({
@@ -51,12 +55,20 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     if (get().biometricEnabled && get().user) set({ locked: true });
   },
 
-  unlock: () => set({ locked: false }),
+  unlock: () => set({ locked: false, unlockFailCount: 0 }),
+
+  incUnlockFail: () => {
+    const next = get().unlockFailCount + 1;
+    set({ unlockFailCount: next });
+    return next;
+  },
+
+  resetUnlockFail: () => set({ unlockFailCount: 0 }),
 
   logout: async () => {
     await unregisterPush();
     await clearTokens();
     await clearPersistedQueryCache();
-    set({ user: null, locked: false });
+    set({ user: null, locked: false, unlockFailCount: 0 });
   },
 }));
