@@ -10,7 +10,6 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "uz.hokimiyat.mobile",
-      "googleServicesFile": "./GoogleService-Info.plist",
       "associatedDomains": [
         "applinks:hokimiyat.uz",
         "applinks:www.hokimiyat.uz"
@@ -20,7 +19,7 @@
       }
     },
     "android": {
-      "package": "uz.hokimiyat.mobile",
+      "package": "uz.hokimiyat.mobile.android",
       "googleServicesFile": "./google-services.json",
       "intentFilters": [
         {
