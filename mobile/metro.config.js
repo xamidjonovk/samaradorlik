@@ -13,5 +13,8 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, "node_modules"),
 ];
 config.resolver.disableHierarchicalLookup = true;
+// @types/* shadows real packages (react, react-native) when hoisted —
+// metro resolves via package.json "main" which for @types points to .d.ts.
+config.resolver.blockList = [/(^|\/)node_modules\/@types\/.*/];
 
 module.exports = withNativeWind(config, { input: "./global.css" });

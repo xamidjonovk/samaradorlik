@@ -237,3 +237,7 @@ __marimo__/
 # firebase FCM private key
 hokimiyat-mobile-id-firebase-adminsdk-fbsvc-214567cf3f.json
 backend/secrets/
+
+# APK/AAB builds
+*.apk
+*.aab

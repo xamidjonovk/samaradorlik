@@ -6,10 +6,10 @@ web-build/
 .DS_Store
 .env
 .env.local
-ios/Pods/
-android/.gradle/
-android/build/
-android/app/build/
+ios/
+android/
 expo-env.d.ts.bak
+*.apk
+*.aab
 google-services.json
 GoogleService-Info.plist
