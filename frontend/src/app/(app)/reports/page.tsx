@@ -413,9 +413,12 @@ export default function ReportsPage() {
                     />
                     <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                     <Tooltip
-                      formatter={(value: number, key) =>
-                        key === "completion" ? [`${value.toFixed(1)}%`, "Bajarish"] : [value, key]
-                      }
+                      formatter={(value, key) => {
+                        const num = Number(value);
+                        return key === "completion"
+                          ? [`${num.toFixed(1)}%`, "Bajarish"]
+                          : [value, key];
+                      }}
                       labelFormatter={(_, p) => p?.[0]?.payload?.fullName ?? ""}
                     />
                     <Bar dataKey="completion" fill="#305496" radius={[4, 4, 0, 0]} />
