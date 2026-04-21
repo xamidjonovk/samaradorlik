@@ -9,7 +9,8 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "uz.hokimiyat.mobile",
+      "bundleIdentifier": "uz.hokimiyat.mobile.ios",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "associatedDomains": [
         "applinks:hokimiyat.uz",
         "applinks:www.hokimiyat.uz"
