@@ -40,6 +40,13 @@ export default function HomeScreen() {
       <Text className="text-sm text-slate-500 mt-1">{user.email}</Text>
       <Text className="text-xs text-slate-400 mt-1">Rol: {user.role}</Text>
 
+      <Pressable
+        onPress={() => router.push("/tasks")}
+        className="mt-8 h-12 rounded-lg items-center justify-center bg-slate-900 active:opacity-80"
+      >
+        <Text className="text-white font-semibold">Topshiriqlar</Text>
+      </Pressable>
+
       <View className="mt-8 border-t border-slate-200 pt-4">
         <View className="flex-row items-center justify-between py-3">
           <View className="flex-1 pr-4">

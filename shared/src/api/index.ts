@@ -132,6 +132,10 @@ export const createTasksApi = (api: AxiosInstance) => ({
         indexes: null,
       },
     }),
+  requestDeadline: (
+    id: string,
+    data: { new_deadline: string; reason: string },
+  ) => api.post(`/tasks/${id}/deadline-request`, data),
   history: (id: string) => api.get(`/tasks/${id}/history`),
   historyCanView: (id: string) => api.get(`/tasks/${id}/history/can-view`),
   listHistoryGrants: (id: string) => api.get(`/tasks/${id}/history/grants`),

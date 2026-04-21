@@ -61,6 +61,8 @@ export default function RootLayout() {
               name="setup-2fa"
               options={{ title: "2FA sozlash", headerBackVisible: false }}
             />
+            <Stack.Screen name="tasks/index" options={{ title: "Topshiriqlar" }} />
+            <Stack.Screen name="tasks/[id]" options={{ title: "Topshiriq" }} />
           </Stack>
         </BiometricGate>
       </AuthGuard>
