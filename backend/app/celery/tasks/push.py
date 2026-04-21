@@ -92,16 +92,27 @@ async def _do_send(
     data: dict,
     bypass_quiet_hours: bool,
 ):
-    from app.db.session import AsyncSessionLocal
+    # Celery prefork + fresh asyncio loop per task means the module-level
+    # engine's asyncpg pool is pinned to the wrong loop. Build a task-local
+    # engine with NullPool so each invocation owns its connection lifecycle.
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.core.config import settings
     from app.services import push as push_svc
 
-    async with AsyncSessionLocal() as db:
-        return await push_svc.send_to_user(
-            db,
-            user_id=user_id,
-            event_type=event_type,
-            title=title,
-            body=body,
-            data=data,
-            skip_quiet_hours=bypass_quiet_hours,
-        )
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with Session() as db:
+            return await push_svc.send_to_user(
+                db,
+                user_id=user_id,
+                event_type=event_type,
+                title=title,
+                body=body,
+                data=data,
+                skip_quiet_hours=bypass_quiet_hours,
+            )
+    finally:
+        await engine.dispose()
