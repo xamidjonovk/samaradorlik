@@ -205,6 +205,32 @@ export interface Holiday {
   is_recurring: boolean;
 }
 
+export type DeptHolidayOverrideKind = "add" | "skip";
+
+export interface DepartmentWorkConfigOverride {
+  department_id: string;
+  work_start_hour: number | null;
+  work_end_hour: number | null;
+  work_days: number[] | null;
+  timezone: string | null;
+  updated_at: string | null;
+}
+
+export interface DepartmentWorkConfigUpdate {
+  work_start_hour?: number | null;
+  work_end_hour?: number | null;
+  work_days?: number[] | null;
+  timezone?: string | null;
+}
+
+export interface DepartmentHolidayOverride {
+  id: string;
+  department_id: string;
+  holiday_date: string; // YYYY-MM-DD
+  kind: DeptHolidayOverrideKind;
+  name: string | null;
+}
+
 export type GranteeType = "user" | "role";
 
 export interface TaskHistoryEntry {

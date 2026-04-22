@@ -303,6 +303,37 @@ export const createAdminApi = (api: AxiosInstance) => ({
     is_recurring?: boolean;
   }) => api.post("/admin/holidays", data),
   deleteHoliday: (id: string) => api.delete(`/admin/holidays/${id}`),
+
+  // Per-department work-config overrides
+  getDepartmentWorkConfig: (deptId: string) =>
+    api.get(`/admin/departments/${deptId}/work-config`),
+  upsertDepartmentWorkConfig: (
+    deptId: string,
+    data: {
+      work_start_hour?: number | null;
+      work_end_hour?: number | null;
+      work_days?: number[] | null;
+      timezone?: string | null;
+    },
+  ) => api.put(`/admin/departments/${deptId}/work-config`, data),
+  clearDepartmentWorkConfig: (deptId: string) =>
+    api.delete(`/admin/departments/${deptId}/work-config`),
+
+  // Per-department holiday overrides
+  listDepartmentHolidays: (deptId: string) =>
+    api.get(`/admin/departments/${deptId}/holidays`),
+  createDepartmentHoliday: (
+    deptId: string,
+    data: { holiday_date: string; kind: "add" | "skip"; name?: string | null },
+  ) => api.post(`/admin/departments/${deptId}/holidays`, data),
+  deleteDepartmentHoliday: (
+    deptId: string,
+    holidayDate: string,
+    kind: "add" | "skip",
+  ) =>
+    api.delete(`/admin/departments/${deptId}/holidays/${holidayDate}`, {
+      params: { kind },
+    }),
 });
 
 // ─── Web singleton (Next.js / browser) ──────────────────────────────────────

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { Repeat, CalendarDays, Bell, Send, Inbox } from "lucide-react";
+import { Repeat, CalendarDays, Bell, Send, Inbox, Building2 } from "lucide-react";
 
 const SECTIONS = [
   {
@@ -15,6 +15,12 @@ const SECTIONS = [
     title: "Kalendar va bayramlar",
     description: "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
     icon: CalendarDays,
+  },
+  {
+    href: "/admin/calendar",
+    title: "Bo'lim kalendari",
+    description: "Har bir bo'lim uchun ish jadvali va bayram override — parent bo'limdan meros olinadi",
+    icon: Building2,
   },
   {
     href: "/admin/notifications",
