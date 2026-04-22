@@ -10,7 +10,15 @@ from app.models.task import Task, TaskAssignee, TaskStatus
 from app.models.blocker import Blocker
 from app.core.security import hash_password
 from app.core.rbac import Role, Permission
-from app.schemas.user import UserCreate, UserUpdate, UserRoleUpdate, UserFcmTokenUpdate, UserOut, UserProfileOut
+from app.schemas.user import (
+    UserCreate,
+    UserUpdate,
+    UserRoleUpdate,
+    UserManualFcmPermissionUpdate,
+    UserFcmTokenUpdate,
+    UserOut,
+    UserProfileOut,
+)
 from app.api.v1.deps import get_current_user, require_roles, require_permission
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -108,6 +116,23 @@ async def update_role(
     if not user:
         raise HTTPException(status_code=404)
     user.role = body.role
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}/manual-fcm-permission", response_model=UserOut)
+async def update_manual_fcm_permission(
+    user_id: UUID,
+    body: UserManualFcmPermissionUpdate,
+    current_user: User = Depends(require_roles(Role.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    user.can_send_manual_fcm = body.can_send_manual_fcm
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)

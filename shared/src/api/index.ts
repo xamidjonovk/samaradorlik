@@ -157,6 +157,13 @@ export const createNotificationsApi = (api: AxiosInstance) => ({
     api.get("/notifications", { params }),
   markRead: (id: string) => api.post(`/notifications/${id}/read`),
   markAllRead: () => api.post("/notifications/read-all"),
+  manualSend: (data: {
+    title: string;
+    body: string;
+    user_ids?: string[];
+    department_ids?: string[];
+    data?: Record<string, unknown>;
+  }) => api.post("/notifications/manual-send", data),
 });
 
 export const createDevicesApi = (api: AxiosInstance) => ({
@@ -174,6 +181,10 @@ export const createDevicesApi = (api: AxiosInstance) => ({
 export const createUsersApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
+  setManualFcmPermission: (userId: string, canSend: boolean) =>
+    api.patch(`/users/${userId}/manual-fcm-permission`, {
+      can_send_manual_fcm: canSend,
+    }),
 });
 
 export const createDepartmentsApi = (api: AxiosInstance) => ({

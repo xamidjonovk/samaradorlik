@@ -29,6 +29,7 @@ class UserBrief(BaseModel):
     role: Role
     department_id: Optional[UUID] = None
     score: int
+    can_send_manual_fcm: bool = False
 
     model_config = {"from_attributes": True}
 

@@ -11,16 +11,29 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { User } from "@hokimiyat/shared/types";
 import { cn } from "@/lib/utils";
 
-const NAV = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: string;
+  roles: string[] | null;
+  permission?: (u: User) => boolean;
+};
+
+const NAV: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: "📊", roles: ["super_admin", "rahbar", "bolim_boshlighi"] },
   { href: "/kanban", label: "Kanban", icon: "📌", roles: null },
   { href: "/tasks", label: "Topshiriqlar", icon: "📋", roles: null },
   { href: "/calendar", label: "Kalendar", icon: "📅", roles: null },
   { href: "/reports", label: "Hisobotlar", icon: "📈", roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"] },
+  {
+    href: "/messaging",
+    label: "Manual xabar",
+    icon: "✉️",
+    roles: null,
+    permission: (u) => u.role === "super_admin" || !!u.can_send_manual_fcm,
+  },
   { href: "/admin", label: "Admin", icon: "⚙️", roles: ["super_admin"] },
 ];
-
-type NavItem = (typeof NAV)[number];
 
 function SidebarBody({
   visibleNav,
@@ -117,7 +130,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     setMobileOpen(false);
   }, [pathname]);
 
-  const visibleNav = NAV.filter((item) => !item.roles || (user && item.roles.includes(user.role)));
+  const visibleNav = NAV.filter((item) => {
+    if (item.permission) return user ? item.permission(user) : false;
+    if (!item.roles) return true;
+    return !!user && item.roles.includes(user.role);
+  });
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">

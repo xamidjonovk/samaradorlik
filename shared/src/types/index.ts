@@ -23,6 +23,8 @@ export interface User {
   role: Role;
   department_id?: string;
   score: number;
+  is_active?: boolean;
+  can_send_manual_fcm?: boolean;
 }
 
 export interface Department {

@@ -26,6 +26,10 @@ class UserRoleUpdate(BaseModel):
     role: Role
 
 
+class UserManualFcmPermissionUpdate(BaseModel):
+    can_send_manual_fcm: bool
+
+
 class UserFcmTokenUpdate(BaseModel):
     fcm_token: str
     device_type: str  # web | ios | android
@@ -41,6 +45,7 @@ class UserOut(BaseModel):
     score: int
     is_active: bool
     totp_enabled: bool
+    can_send_manual_fcm: bool = False
     created_at: datetime
     last_login_at: Optional[datetime] = None
 

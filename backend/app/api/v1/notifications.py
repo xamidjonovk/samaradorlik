@@ -2,9 +2,11 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update
 
+from app.core.rbac import Role
 from app.db.session import get_db
 from app.models.user import User
 from app.models.notification import (
@@ -25,6 +27,7 @@ from app.schemas.device_token import (
     DeviceTokenHeartbeat,
     DeviceTokenOut,
 )
+from app.services.push import enqueue_push
 from app.api.v1.deps import get_current_user
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -232,3 +235,92 @@ async def unregister_device(
     if device.revoked_at is None:
         device.revoked_at = datetime.now(timezone.utc)
         await db.commit()
+
+
+# --- Manual FCM broadcast (projects-3w0) -----------------------------------
+
+
+class ManualSendRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    body: str = Field(min_length=1, max_length=2000)
+    user_ids: list[UUID] = Field(default_factory=list)
+    department_ids: list[UUID] = Field(default_factory=list)
+    data: dict | None = None
+
+
+class ManualSendResponse(BaseModel):
+    recipient_count: int
+    user_ids: list[UUID]
+
+
+def _require_manual_fcm(user: User) -> None:
+    if user.role == Role.SUPER_ADMIN or user.can_send_manual_fcm:
+        return
+    raise HTTPException(status_code=403, detail="Manual FCM permission required")
+
+
+@router.post("/manual-send", response_model=ManualSendResponse)
+async def manual_send(
+    body: ManualSendRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Fan out a manual push to explicit users + all members of given departments.
+
+    Recipients are deduped across both lists. Each recipient is enqueued via
+    `send_push_task` with event_type='manual.broadcast' so the Celery worker
+    handles the FCM call (and any policy/quiet-hours the admin has set for
+    manual.broadcast).
+    """
+    _require_manual_fcm(current_user)
+
+    if not body.user_ids and not body.department_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one of user_ids or department_ids is required",
+        )
+
+    recipient_ids: set[UUID] = set(body.user_ids)
+
+    if body.department_ids:
+        res = await db.execute(
+            select(User.id).where(
+                User.department_id.in_(body.department_ids),
+                User.is_active == True,  # noqa: E712
+            )
+        )
+        for (uid,) in res.all():
+            recipient_ids.add(uid)
+
+    if body.user_ids:
+        # Validate supplied user_ids exist & are active — filter silently otherwise.
+        res = await db.execute(
+            select(User.id).where(
+                User.id.in_(body.user_ids),
+                User.is_active == True,  # noqa: E712
+            )
+        )
+        valid = {uid for (uid,) in res.all()}
+        # Drop any explicit user_ids that aren't active (but keep dept-sourced).
+        dropped = set(body.user_ids) - valid
+        recipient_ids -= dropped
+
+    if not recipient_ids:
+        raise HTTPException(status_code=400, detail="No active recipients resolved")
+
+    extra = dict(body.data or {})
+    extra.setdefault("sender_id", str(current_user.id))
+
+    for uid in recipient_ids:
+        enqueue_push(
+            user_id=uid,
+            event_type="manual.broadcast",
+            title=body.title,
+            body=body.body,
+            data=extra,
+        )
+
+    return ManualSendResponse(
+        recipient_count=len(recipient_ids),
+        user_ids=sorted(recipient_ids, key=str),
+    )

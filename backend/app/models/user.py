@@ -30,6 +30,9 @@ class User(Base):
     # FCM push token (latest)
     fcm_token: Mapped[str | None] = mapped_column(String(512))
 
+    # Grants access to manual FCM broadcast panel (projects-3w0)
+    can_send_manual_fcm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

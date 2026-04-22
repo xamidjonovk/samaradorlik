@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { Repeat, CalendarDays, Bell } from "lucide-react";
+import { Repeat, CalendarDays, Bell, Send } from "lucide-react";
 
 const SECTIONS = [
   {
@@ -21,6 +21,12 @@ const SECTIONS = [
     title: "Push bildirishnoma siyosati",
     description: "Har bir hodisa uchun prioritet, TTL, iOS darajasi va kanal sozlamalari (TZ §6)",
     icon: Bell,
+  },
+  {
+    href: "/admin/manual-fcm-users",
+    title: "Manual FCM ruxsati",
+    description: "Manual push paneliga kira oladigan foydalanuvchilarni belgilash",
+    icon: Send,
   },
 ];
 
