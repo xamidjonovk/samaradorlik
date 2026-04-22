@@ -36,10 +36,22 @@ async def department_tree(
     all_depts = result.scalars().all()
 
     # Build tree in memory
+    # NOTE: construct DepartmentTree from scalar fields, not from_attributes —
+    # reading d.children on an async ORM instance triggers lazy-load outside
+    # greenlet context.
     index: dict[UUID, DepartmentTree] = {}
     for d in all_depts:
         count = await db.scalar(select(func.count()).select_from(User).where(User.department_id == d.id, User.is_active == True))
-        index[d.id] = DepartmentTree.model_validate(d).model_copy(update={"member_count": count or 0})
+        index[d.id] = DepartmentTree(
+            id=d.id,
+            name=d.name,
+            code=d.code,
+            parent_id=d.parent_id,
+            head_id=d.head_id,
+            created_at=d.created_at,
+            member_count=count or 0,
+            children=[],
+        )
 
     roots: list[DepartmentTree] = []
     for node in index.values():
