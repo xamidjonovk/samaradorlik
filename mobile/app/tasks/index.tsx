@@ -45,13 +45,24 @@ const STATUS_CHIPS: TaskStatus[] = [
 
 const PRIORITY_CHIPS: TaskPriority[] = ["high", "medium", "low"];
 
+const PRIORITY_STRIPE: Record<TaskPriority, string> = {
+  high: "bg-rose-500",
+  medium: "bg-amber-500",
+  low: "bg-emerald-500",
+};
+
 function formatDeadline(iso?: string) {
   if (!iso) return "—";
   const d = new Date(iso);
-  return d.toLocaleDateString("uz-UZ", {
-    day: "numeric",
-    month: "short",
-  });
+  const today = new Date();
+  const diffDays = Math.round(
+    (d.getTime() - today.setHours(0, 0, 0, 0)) / 86_400_000,
+  );
+  if (diffDays === 0) return "Bugun";
+  if (diffDays === 1) return "Ertaga";
+  if (diffDays === -1) return "Kecha";
+  if (diffDays > 0 && diffDays < 7) return `${diffDays} kun`;
+  return d.toLocaleDateString("uz-UZ", { day: "numeric", month: "short" });
 }
 
 export default function TasksListScreen() {
@@ -87,13 +98,15 @@ export default function TasksListScreen() {
   const total = data?.total ?? 0;
 
   return (
-    <View className="flex-1 bg-white">
-      <View className="px-4 pt-4 pb-2 gap-3 border-b border-slate-200">
-        <View className="flex-row items-center justify-between">
-          <Text className="text-xl font-bold text-slate-900">Topshiriqlar</Text>
+    <View className="flex-1 bg-slate-50">
+      <View className="px-4 pt-3 pb-3 bg-white border-b border-slate-200 gap-3">
+        <View className="flex-row items-baseline justify-between">
           <Text className="text-xs text-slate-500">
-            Jami: {total} · {items.length}
+            Jami: {total} · ko&apos;rsatildi: {items.length}
           </Text>
+          {isFetching && !isLoading ? (
+            <ActivityIndicator size="small" color="#94a3b8" />
+          ) : null}
         </View>
 
         <TextInput
@@ -101,7 +114,7 @@ export default function TasksListScreen() {
           onChangeText={setSearchRaw}
           placeholder="Qidiruv..."
           placeholderTextColor="#94a3b8"
-          className="h-10 rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900"
+          className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
         />
 
         <View className="flex-row flex-wrap gap-1.5">
@@ -123,11 +136,6 @@ export default function TasksListScreen() {
         </View>
 
         <View className="flex-row flex-wrap gap-1.5">
-          <Chip
-            label="Muhimlik"
-            active={priority === null}
-            onPress={() => setPriority(null)}
-          />
           {PRIORITY_CHIPS.map((p) => (
             <Chip
               key={p}
@@ -138,6 +146,13 @@ export default function TasksListScreen() {
               onPress={() => setPriority(priority === p ? null : p)}
             />
           ))}
+          {priority !== null && (
+            <Chip
+              label="Tozalash"
+              active={false}
+              onPress={() => setPriority(null)}
+            />
+          )}
         </View>
       </View>
 
@@ -149,14 +164,21 @@ export default function TasksListScreen() {
         <FlatList
           data={items}
           keyExtractor={(t) => t.id}
-          contentContainerClassName="p-3"
-          ItemSeparatorComponent={() => <View className="h-2" />}
+          contentContainerClassName="p-3 gap-2"
           refreshControl={
             <RefreshControl refreshing={isFetching && !isLoading} onRefresh={() => refetch()} />
           }
           ListEmptyComponent={
-            <View className="items-center py-12">
-              <Text className="text-sm text-slate-500">Topshiriq topilmadi</Text>
+            <View className="items-center py-16 px-6">
+              <View className="w-14 h-14 rounded-full bg-slate-200 items-center justify-center mb-3">
+                <Text className="text-2xl">📋</Text>
+              </View>
+              <Text className="text-sm font-medium text-slate-700">
+                Topshiriq topilmadi
+              </Text>
+              <Text className="text-xs text-slate-500 mt-1 text-center">
+                Filterlarni o&apos;zgartiring yoki qidiruvni tozalang
+              </Text>
             </View>
           }
           renderItem={({ item }) => <TaskRow task={item} />}
@@ -185,12 +207,12 @@ function Chip({
       className={`px-3 py-1.5 rounded-full border ${
         active
           ? `${activeBg ?? "bg-slate-900"} border-transparent`
-          : "bg-white border-slate-300"
+          : "bg-white border-slate-200"
       }`}
     >
       <Text
         className={`text-xs font-medium ${
-          active ? (activeFg ?? "text-white") : "text-slate-700"
+          active ? (activeFg ?? "text-white") : "text-slate-600"
         }`}
       >
         {label}
@@ -205,55 +227,57 @@ function TaskRow({ task }: { task: Task }) {
   return (
     <Pressable
       onPress={() => router.push(`/tasks/${task.id}`)}
-      className={`rounded-lg border p-3 active:bg-slate-50 ${
-        isOverdue ? "border-rose-300 bg-rose-50" : "border-slate-200 bg-white"
-      }`}
+      className="flex-row rounded-xl bg-white border border-slate-200 overflow-hidden active:bg-slate-50"
     >
-      <Text className="text-[15px] font-semibold text-slate-900" numberOfLines={2}>
-        {task.title}
-      </Text>
-
-      <View className="flex-row flex-wrap gap-1.5 mt-2">
-        <Pill bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
-          {STATUS_LABEL[task.status]}
-        </Pill>
-        <Pill bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
-          {PRIORITY_LABEL[task.priority]}
-        </Pill>
-        {task.active_blocker_count > 0 && (
-          <Pill bg="bg-rose-100" fg="text-rose-700">
-            ⚠ {task.active_blocker_count} bloker
-          </Pill>
-        )}
-      </View>
-
-      <View className="flex-row items-center justify-between mt-2">
-        <View className="flex-row">
-          {task.assignees.slice(0, 3).map((a) => (
-            <View
-              key={a.user_id}
-              className="w-6 h-6 rounded-full bg-indigo-500 items-center justify-center border-2 border-white -mr-1.5"
-            >
-              <Text className="text-[10px] font-bold text-white">
-                {a.full_name[0]}
-              </Text>
-            </View>
-          ))}
-          {task.assignees.length > 3 && (
-            <View className="w-6 h-6 rounded-full bg-slate-200 items-center justify-center border-2 border-white -mr-1.5">
-              <Text className="text-[10px] font-semibold text-slate-700">
-                +{task.assignees.length - 3}
-              </Text>
-            </View>
-          )}
+      <View className={`w-1 ${PRIORITY_STRIPE[task.priority]}`} />
+      <View className="flex-1 p-3">
+        <View className="flex-row items-start justify-between gap-2">
+          <Text
+            className="flex-1 text-[15px] font-semibold text-slate-900 leading-5"
+            numberOfLines={2}
+          >
+            {task.title}
+          </Text>
+          <Text
+            className={`text-xs font-medium ${
+              isOverdue ? "text-rose-600" : "text-slate-500"
+            }`}
+          >
+            {isOverdue ? "⚠ " : ""}
+            {formatDeadline(task.deadline)}
+          </Text>
         </View>
-        <Text
-          className={`text-xs font-mono ${
-            isOverdue ? "text-rose-700 font-bold" : "text-slate-500"
-          }`}
-        >
-          {formatDeadline(task.deadline)}
-        </Text>
+
+        <View className="flex-row flex-wrap items-center gap-1.5 mt-2">
+          <Pill bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
+            {STATUS_LABEL[task.status]}
+          </Pill>
+          {task.active_blocker_count > 0 && (
+            <Pill bg="bg-rose-100" fg="text-rose-700">
+              ⚠ {task.active_blocker_count}
+            </Pill>
+          )}
+          <View className="flex-1" />
+          <View className="flex-row">
+            {task.assignees.slice(0, 3).map((a) => (
+              <View
+                key={a.user_id}
+                className="w-6 h-6 rounded-full bg-indigo-500 items-center justify-center border-2 border-white -mr-1.5"
+              >
+                <Text className="text-[10px] font-bold text-white">
+                  {a.full_name[0]}
+                </Text>
+              </View>
+            ))}
+            {task.assignees.length > 3 && (
+              <View className="w-6 h-6 rounded-full bg-slate-200 items-center justify-center border-2 border-white -mr-1.5">
+                <Text className="text-[10px] font-semibold text-slate-700">
+                  +{task.assignees.length - 3}
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
       </View>
     </Pressable>
   );

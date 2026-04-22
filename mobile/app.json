@@ -63,6 +63,13 @@
     "plugins": [
       "expo-router",
       [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0f172a",
+          "resizeMode": "contain"
+        }
+      ],
+      [
         "expo-notifications",
         {
           "sounds": ["./src/assets/mixkit.wav"]

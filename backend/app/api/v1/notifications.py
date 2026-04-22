@@ -19,6 +19,8 @@ from app.models.device_token import DeviceToken
 from app.schemas.notification import (
     NotificationOut,
     NotificationListOut,
+    AdminNotificationOut,
+    AdminNotificationListOut,
     PreferenceOut,
     PreferenceUpdate,
 )
@@ -86,7 +88,9 @@ async def mark_read(
     notif = result.scalar_one_or_none()
     if not notif:
         raise HTTPException(status_code=404)
-    notif.is_read = True
+    if not notif.is_read:
+        notif.is_read = True
+        notif.read_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(notif)
     return NotificationOut.model_validate(notif)
@@ -97,13 +101,93 @@ async def mark_all_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    now = datetime.now(timezone.utc)
     await db.execute(
         update(Notification)
         .where(Notification.user_id == current_user.id, Notification.is_read == False)  # noqa: E712
-        .values(is_read=True)
+        .values(is_read=True, read_at=now)
     )
     await db.commit()
     return {"ok": True}
+
+
+# --- Admin audit log (super_admin) -----------------------------------------
+
+
+@router.get("/admin/log", response_model=AdminNotificationListOut)
+async def admin_notification_log(
+    page: int = 1,
+    page_size: int = 30,
+    user_id: UUID | None = None,
+    event_type: NotificationType | None = None,
+    is_read: bool | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Super-admin view of all in-app notifications with read/unread + recipient info."""
+    if current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="super_admin required")
+
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    base = select(Notification, User).join(User, Notification.user_id == User.id)
+    if user_id is not None:
+        base = base.where(Notification.user_id == user_id)
+    if event_type is not None:
+        base = base.where(Notification.type == event_type)
+    if is_read is not None:
+        base = base.where(Notification.is_read == is_read)
+
+    count_q = select(func.count(Notification.id))
+    if user_id is not None:
+        count_q = count_q.where(Notification.user_id == user_id)
+    if event_type is not None:
+        count_q = count_q.where(Notification.type == event_type)
+    if is_read is not None:
+        count_q = count_q.where(Notification.is_read == is_read)
+
+    total = await db.scalar(count_q) or 0
+    read_count = await db.scalar(
+        select(func.count(Notification.id)).where(Notification.is_read == True)  # noqa: E712
+    ) or 0
+    unread_count = await db.scalar(
+        select(func.count(Notification.id)).where(Notification.is_read == False)  # noqa: E712
+    ) or 0
+
+    q = (
+        base.order_by(Notification.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    result = await db.execute(q)
+    rows = result.all()
+
+    items = [
+        AdminNotificationOut(
+            id=n.id,
+            user_id=n.user_id,
+            user_full_name=u.full_name,
+            user_email=u.email,
+            type=n.type,
+            title=n.title,
+            body=n.body,
+            is_read=n.is_read,
+            read_at=n.read_at,
+            channel=n.channel,
+            created_at=n.created_at,
+        )
+        for (n, u) in rows
+    ]
+
+    return AdminNotificationListOut(
+        items=items,
+        total=total,
+        read=read_count,
+        unread=unread_count,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.get("/preferences", response_model=list[PreferenceOut])

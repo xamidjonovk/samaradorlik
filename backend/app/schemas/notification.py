@@ -14,6 +14,7 @@ class NotificationOut(BaseModel):
     body: str
     data: dict = {}
     is_read: bool
+    read_at: Optional[datetime] = None
     channel: NotificationChannel
     created_at: datetime
 
@@ -23,6 +24,31 @@ class NotificationOut(BaseModel):
 class NotificationListOut(BaseModel):
     items: List[NotificationOut]
     total: int
+    unread: int
+    page: int
+    page_size: int
+
+
+class AdminNotificationOut(BaseModel):
+    id: UUID
+    user_id: UUID
+    user_full_name: str
+    user_email: str
+    type: NotificationType
+    title: str
+    body: str
+    is_read: bool
+    read_at: Optional[datetime] = None
+    channel: NotificationChannel
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AdminNotificationListOut(BaseModel):
+    items: List[AdminNotificationOut]
+    total: int
+    read: int
     unread: int
     page: int
     page_size: int

@@ -120,7 +120,31 @@ export interface Notification {
   body: string;
   data: Record<string, unknown>;
   is_read: boolean;
+  read_at: string | null;
   created_at: string;
+}
+
+export interface AdminNotificationLogItem {
+  id: string;
+  user_id: string;
+  user_full_name: string;
+  user_email: string;
+  type: string;
+  title: string;
+  body: string;
+  is_read: boolean;
+  read_at: string | null;
+  channel: "in_app" | "push" | "email" | "sms";
+  created_at: string;
+}
+
+export interface AdminNotificationLog {
+  items: AdminNotificationLogItem[];
+  total: number;
+  read: number;
+  unread: number;
+  page: number;
+  page_size: number;
 }
 
 export interface TokenResponse {

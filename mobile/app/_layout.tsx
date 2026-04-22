@@ -3,12 +3,18 @@ import "../global.css";
 import { useEffect, useState } from "react";
 import { Stack, router, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
+import * as SplashScreen from "expo-splash-screen";
 import { useIsRestoring } from "@tanstack/react-query";
 import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
+
+// Keep native splash visible until auth + query cache are restored.
+SplashScreen.preventAutoHideAsync().catch(() => {
+  // noop — already hidden or unsupported on web
+});
 
 function AuthGuard({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -34,10 +40,24 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     else if (user && onAuthScreen) router.replace("/");
   }, [ready, hydrated, user, segments]);
 
-  if (!ready || isRestoringQueryCache) {
+  const booted = ready && hydrated && !isRestoringQueryCache;
+
+  useEffect(() => {
+    if (booted) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [booted]);
+
+  if (!booted) {
+    // JS fallback splash — matches app.json backgroundColor so there's no
+    // flash between native splash hide and first content render.
     return (
-      <View className="flex-1 items-center justify-center bg-white">
-        <ActivityIndicator size="large" />
+      <View className="flex-1 items-center justify-center bg-slate-900">
+        <Text className="text-white text-2xl font-bold mb-2">Hokimiyat</Text>
+        <Text className="text-slate-400 text-xs mb-6">
+          Topshiriqlar boshqaruvi
+        </Text>
+        <ActivityIndicator size="large" color="#94a3b8" />
       </View>
     );
   }

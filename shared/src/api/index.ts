@@ -164,6 +164,13 @@ export const createNotificationsApi = (api: AxiosInstance) => ({
     department_ids?: string[];
     data?: Record<string, unknown>;
   }) => api.post("/notifications/manual-send", data),
+  adminLog: (params?: {
+    page?: number;
+    page_size?: number;
+    user_id?: string;
+    event_type?: string;
+    is_read?: boolean;
+  }) => api.get("/notifications/admin/log", { params }),
 });
 
 export const createDevicesApi = (api: AxiosInstance) => ({

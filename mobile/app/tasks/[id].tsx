@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Task, TaskStatus } from "@hokimiyat/shared/types";
+import type { Task, TaskPriority, TaskStatus } from "@hokimiyat/shared/types";
 import { api, tasksApi } from "../../src/lib/api";
 import {
   STATUS_BG,
@@ -23,6 +23,12 @@ import {
   PRIORITY_FG,
   PRIORITY_LABEL,
 } from "../../src/lib/taskLabels";
+
+const PRIORITY_STRIPE: Record<TaskPriority, string> = {
+  high: "bg-rose-500",
+  medium: "bg-amber-500",
+  low: "bg-emerald-500",
+};
 
 function formatDateTime(iso?: string) {
   if (!iso) return "—";
@@ -89,7 +95,7 @@ export default function TaskDetailScreen() {
 
   if (isLoading || !task) {
     return (
-      <View className="flex-1 items-center justify-center bg-white">
+      <View className="flex-1 items-center justify-center bg-slate-50">
         <ActivityIndicator />
       </View>
     );
@@ -140,72 +146,64 @@ export default function TaskDetailScreen() {
 
   return (
     <ScrollView
-      className="flex-1 bg-white"
-      contentContainerClassName="p-4 gap-5"
+      className="flex-1 bg-slate-50"
+      contentContainerClassName="pb-8"
     >
-      <View className="flex-row flex-wrap gap-1.5">
-        <Badge bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
-          {STATUS_LABEL[task.status]}
-        </Badge>
-        <Badge bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
-          {PRIORITY_LABEL[task.priority]}
-        </Badge>
+      <View className="flex-row bg-white border-b border-slate-200">
+        <View className={`w-1 ${PRIORITY_STRIPE[task.priority]}`} />
+        <View className="flex-1 p-4 gap-3">
+          <View className="flex-row flex-wrap gap-1.5">
+            <Badge bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
+              {STATUS_LABEL[task.status]}
+            </Badge>
+            <Badge bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
+              {PRIORITY_LABEL[task.priority]}
+            </Badge>
+            {task.active_blocker_count > 0 && (
+              <Badge bg="bg-rose-100" fg="text-rose-700">
+                ⚠ {task.active_blocker_count} bloker
+              </Badge>
+            )}
+          </View>
+
+          <Text className="text-xl font-bold text-slate-900 leading-tight">
+            {task.title}
+          </Text>
+
+          <View className="flex-row gap-3 pt-1">
+            <MetaCell
+              label="Deadline"
+              value={deadline ? formatDateTime(task.deadline) : "—"}
+              tone={isOverdue ? "danger" : "default"}
+              suffix={isOverdue ? " ⚠" : ""}
+            />
+          </View>
+        </View>
       </View>
 
-      <Text className="text-xl font-bold text-slate-900 leading-tight">
-        {task.title}
-      </Text>
-
       {task.description ? (
-        <Section title="Tavsif">
+        <Card>
+          <SectionTitle>Tavsif</SectionTitle>
           <Text className="text-sm text-slate-800 leading-5">
             {task.description}
           </Text>
-        </Section>
+        </Card>
       ) : null}
 
-      <View className="flex-row gap-6">
-        <View className="flex-1">
-          <Label>Deadline</Label>
-          {deadline ? (
-            <Text
-              className={`text-sm font-mono ${
-                isOverdue ? "text-rose-700 font-bold" : "text-slate-800"
-              }`}
-            >
-              {formatDateTime(task.deadline)}
-              {isOverdue && "  ⚠"}
-            </Text>
-          ) : (
-            <Text className="text-sm text-slate-500">—</Text>
-          )}
-        </View>
-        <View className="flex-1">
-          <Label>Blokerlar</Label>
-          <Text
-            className={`text-sm ${
-              task.active_blocker_count > 0
-                ? "text-rose-700 font-bold"
-                : "text-slate-500"
-            }`}
-          >
-            {task.active_blocker_count > 0
-              ? `${task.active_blocker_count} faol`
-              : "—"}
-          </Text>
-        </View>
-      </View>
-
       {task.overdue_reason ? (
-        <Section title="Kechikish sababi">
-          <Text className="text-sm text-rose-900 bg-rose-50 border border-rose-200 rounded-md px-3 py-2">
-            {task.overdue_reason}
-          </Text>
-        </Section>
+        <Card>
+          <SectionTitle>Kechikish sababi</SectionTitle>
+          <View className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2">
+            <Text className="text-sm text-rose-900 leading-5">
+              {task.overdue_reason}
+            </Text>
+          </View>
+        </Card>
       ) : null}
 
       {task.tags.length > 0 && (
-        <Section title="Teglar">
+        <Card>
+          <SectionTitle>Teglar</SectionTitle>
           <View className="flex-row flex-wrap gap-1.5">
             {task.tags.map((t) => (
               <Badge key={t} bg="bg-slate-100" fg="text-slate-700">
@@ -213,44 +211,48 @@ export default function TaskDetailScreen() {
               </Badge>
             ))}
           </View>
-        </Section>
+        </Card>
       )}
 
-      <Section title={`Ijrochilar (${task.assignees.length})`}>
+      <Card>
+        <SectionTitle>Ijrochilar ({task.assignees.length})</SectionTitle>
         <View className="gap-1.5">
           {task.assignees.map((a) => (
             <View
               key={a.user_id}
-              className="flex-row items-center gap-2 px-2 py-2 border border-slate-200 rounded-md"
+              className="flex-row items-center gap-3 py-2"
             >
-              <View className="w-8 h-8 rounded-full bg-indigo-500 items-center justify-center">
+              <View className="w-9 h-9 rounded-full bg-indigo-500 items-center justify-center">
                 <Text className="text-xs font-bold text-white">
                   {a.full_name[0]}
                 </Text>
               </View>
               <View className="flex-1">
-                <Text className="text-sm text-slate-900" numberOfLines={1}>
+                <Text className="text-sm font-medium text-slate-900" numberOfLines={1}>
                   {a.full_name}
                 </Text>
                 <Text className="text-xs text-slate-500" numberOfLines={1}>
                   {a.email}
                 </Text>
               </View>
-              {a.is_responsible && (
-                <Badge bg="bg-indigo-100" fg="text-indigo-700">
-                  Mas'ul
+              <View className="items-end gap-1">
+                {a.is_responsible && (
+                  <Badge bg="bg-indigo-100" fg="text-indigo-700">
+                    Mas&apos;ul
+                  </Badge>
+                )}
+                <Badge bg={STATUS_BG[a.status]} fg={STATUS_FG[a.status]}>
+                  {STATUS_LABEL[a.status]}
                 </Badge>
-              )}
-              <Badge bg={STATUS_BG[a.status]} fg={STATUS_FG[a.status]}>
-                {STATUS_LABEL[a.status]}
-              </Badge>
+              </View>
             </View>
           ))}
         </View>
-      </Section>
+      </Card>
 
       {nextStatuses.length > 0 && (
-        <Section title="Holatni o'zgartirish">
+        <Card>
+          <SectionTitle>Holatni o&apos;zgartirish</SectionTitle>
           {overduePrompt ? (
             <View className="gap-2">
               <Label>Kechikish sababi (majburiy)</Label>
@@ -260,7 +262,7 @@ export default function TaskDetailScreen() {
                 placeholder="Masalan: Boshqa bo'limdan ma'lumot kutildi"
                 placeholderTextColor="#94a3b8"
                 multiline
-                className="min-h-20 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                className="min-h-20 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900"
               />
               <View className="flex-row gap-2">
                 <Pressable
@@ -268,14 +270,14 @@ export default function TaskDetailScreen() {
                     setOverduePrompt(null);
                     setOverdueReason("");
                   }}
-                  className="flex-1 h-12 rounded-md border border-slate-300 items-center justify-center active:opacity-80"
+                  className="flex-1 h-12 rounded-lg border border-slate-200 items-center justify-center active:bg-slate-50"
                 >
-                  <Text className="text-slate-800 font-semibold">Bekor</Text>
+                  <Text className="text-slate-700 font-semibold">Bekor</Text>
                 </Pressable>
                 <Pressable
                   disabled={overdueReason.trim().length < 3 || statusMutation.isPending}
                   onPress={submitOverdue}
-                  className={`flex-1 h-12 rounded-md items-center justify-center bg-rose-600 active:opacity-80 ${
+                  className={`flex-1 h-12 rounded-lg items-center justify-center bg-rose-600 active:opacity-80 ${
                     overdueReason.trim().length < 3 ? "opacity-50" : ""
                   }`}
                 >
@@ -290,7 +292,7 @@ export default function TaskDetailScreen() {
                   key={s}
                   onPress={() => onTransition(s)}
                   disabled={statusMutation.isPending}
-                  className={`min-h-12 px-4 justify-center rounded-md border border-transparent ${STATUS_BG[s]} active:opacity-80`}
+                  className={`min-h-12 px-4 justify-center rounded-lg ${STATUS_BG[s]} active:opacity-80`}
                 >
                   <Text className={`text-sm font-semibold ${STATUS_FG[s]}`}>
                     → {STATUS_LABEL[s]}
@@ -299,10 +301,11 @@ export default function TaskDetailScreen() {
               ))}
             </View>
           )}
-        </Section>
+        </Card>
       )}
 
-      <Section title="Deadline so'rovi">
+      <Card>
+        <SectionTitle>Deadline so&apos;rovi</SectionTitle>
         {showDeadlineForm ? (
           <View className="gap-2">
             <Label>Yangi deadline</Label>
@@ -314,12 +317,12 @@ export default function TaskDetailScreen() {
                   className={`px-3 py-2 rounded-full border ${
                     extendDays === d
                       ? "bg-indigo-600 border-transparent"
-                      : "bg-white border-slate-300"
+                      : "bg-white border-slate-200"
                   }`}
                 >
                   <Text
                     className={`text-xs font-medium ${
-                      extendDays === d ? "text-white" : "text-slate-700"
+                      extendDays === d ? "text-white" : "text-slate-600"
                     }`}
                   >
                     +{d} kun
@@ -344,7 +347,7 @@ export default function TaskDetailScreen() {
               placeholder="Nega qo'shimcha vaqt kerak?"
               placeholderTextColor="#94a3b8"
               multiline
-              className="min-h-20 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="min-h-20 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900"
             />
 
             <View className="flex-row gap-2">
@@ -353,16 +356,16 @@ export default function TaskDetailScreen() {
                   setShowDeadlineForm(false);
                   setDeadlineReason("");
                 }}
-                className="flex-1 h-12 rounded-md border border-slate-300 items-center justify-center active:opacity-80"
+                className="flex-1 h-12 rounded-lg border border-slate-200 items-center justify-center active:bg-slate-50"
               >
-                <Text className="text-slate-800 font-semibold">Bekor</Text>
+                <Text className="text-slate-700 font-semibold">Bekor</Text>
               </Pressable>
               <Pressable
                 disabled={
                   deadlineReason.trim().length < 3 || deadlineMutation.isPending
                 }
                 onPress={submitDeadline}
-                className={`flex-1 h-12 rounded-md items-center justify-center bg-indigo-600 active:opacity-80 ${
+                className={`flex-1 h-12 rounded-lg items-center justify-center bg-indigo-600 active:opacity-80 ${
                   deadlineReason.trim().length < 3 ? "opacity-50" : ""
                 }`}
               >
@@ -373,27 +376,27 @@ export default function TaskDetailScreen() {
         ) : (
           <Pressable
             onPress={() => setShowDeadlineForm(true)}
-            className="h-12 rounded-md border border-slate-300 items-center justify-center active:opacity-80"
+            className="h-12 rounded-lg border border-slate-200 bg-white items-center justify-center active:bg-slate-50"
           >
             <Text className="text-slate-800 font-semibold">
               Yangi deadline taklif qilish
             </Text>
           </Pressable>
         )}
-      </Section>
+      </Card>
 
       {mutationError ? (
-        <Text className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-md px-3 py-2">
-          {mutationError}
-        </Text>
+        <View className="mx-3 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2">
+          <Text className="text-xs text-rose-700">{mutationError}</Text>
+        </View>
       ) : null}
 
-      <View className="pt-2 border-t border-slate-200">
-        <Text className="text-xs text-slate-500">
+      <View className="px-4 pt-3 gap-1">
+        <Text className="text-[11px] text-slate-500">
           Yaratildi: {formatDateTime(task.created_at)}
         </Text>
         {task.completed_at ? (
-          <Text className="text-xs text-slate-500">
+          <Text className="text-[11px] text-slate-500">
             Bajarilgan: {formatDateTime(task.completed_at)}
           </Text>
         ) : null}
@@ -402,20 +405,19 @@ export default function TaskDetailScreen() {
   );
 }
 
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+function Card({ children }: { children: React.ReactNode }) {
   return (
-    <View className="gap-2">
-      <Text className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        {title}
-      </Text>
+    <View className="mx-3 mt-3 rounded-xl bg-white border border-slate-200 p-4 gap-2">
       {children}
     </View>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <Text className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+      {children}
+    </Text>
   );
 }
 
@@ -424,6 +426,34 @@ function Label({ children }: { children: React.ReactNode }) {
     <Text className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
       {children}
     </Text>
+  );
+}
+
+function MetaCell({
+  label,
+  value,
+  tone,
+  suffix,
+}: {
+  label: string;
+  value: string;
+  tone?: "default" | "danger";
+  suffix?: string;
+}) {
+  return (
+    <View className="flex-1">
+      <Text className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        {label}
+      </Text>
+      <Text
+        className={`text-sm font-mono mt-0.5 ${
+          tone === "danger" ? "text-rose-700 font-bold" : "text-slate-800"
+        }`}
+      >
+        {value}
+        {suffix}
+      </Text>
+    </View>
   );
 }
 

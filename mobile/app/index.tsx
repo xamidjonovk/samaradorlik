@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, Switch, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useAuthStore } from "../src/store/authStore";
 import { isBiometricAvailable } from "../src/lib/biometric";
@@ -34,37 +34,84 @@ export default function HomeScreen() {
 
   if (!user) return null;
 
+  const initials = user.full_name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase();
+
   return (
-    <View className="flex-1 bg-white px-6 pt-6">
-      <Text className="text-2xl font-bold text-slate-900">Salom, {user.full_name}</Text>
-      <Text className="text-sm text-slate-500 mt-1">{user.email}</Text>
-      <Text className="text-xs text-slate-400 mt-1">Rol: {user.role}</Text>
-
-      <Pressable
-        onPress={() => router.push("/tasks")}
-        className="mt-8 h-12 rounded-lg items-center justify-center bg-slate-900 active:opacity-80"
-      >
-        <Text className="text-white font-semibold">Topshiriqlar</Text>
-      </Pressable>
-
-      <View className="mt-8 border-t border-slate-200 pt-4">
-        <View className="flex-row items-center justify-between py-3">
-          <View className="flex-1 pr-4">
-            <Text className="text-base text-slate-900">Biometrik qulf</Text>
-            <Text className="text-xs text-slate-500 mt-0.5">
-              Ilova fonda bo'lganda biometrik tasdiqlash talab qilinadi
+    <ScrollView
+      className="flex-1 bg-slate-50"
+      contentContainerClassName="pb-8"
+    >
+      <View className="bg-white px-5 pt-6 pb-5 border-b border-slate-200">
+        <View className="flex-row items-center gap-3">
+          <View className="w-12 h-12 rounded-full bg-indigo-600 items-center justify-center">
+            <Text className="text-base font-bold text-white">{initials}</Text>
+          </View>
+          <View className="flex-1">
+            <Text className="text-[11px] uppercase tracking-wide text-slate-500">
+              {user.role}
+            </Text>
+            <Text
+              className="text-lg font-semibold text-slate-900"
+              numberOfLines={1}
+            >
+              {user.full_name}
+            </Text>
+            <Text className="text-xs text-slate-500" numberOfLines={1}>
+              {user.email}
             </Text>
           </View>
-          <Switch value={biometricEnabled} onValueChange={onToggleBiometric} />
         </View>
       </View>
 
-      <Pressable
-        onPress={onLogout}
-        className="mt-8 h-12 rounded-lg items-center justify-center border border-slate-300 active:opacity-80"
-      >
-        <Text className="text-slate-900 font-semibold">Chiqish</Text>
-      </Pressable>
-    </View>
+      <View className="px-4 pt-4 gap-2">
+        <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
+          Ish joyingiz
+        </Text>
+        <Pressable
+          onPress={() => router.push("/tasks")}
+          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
+        >
+          <Text className="text-base font-semibold text-slate-900">
+            Topshiriqlar
+          </Text>
+          <Text className="text-xs text-slate-500 mt-0.5">
+            Sizga biriktirilgan va kuzatib borayotgan topshiriqlar
+          </Text>
+        </Pressable>
+      </View>
+
+      <View className="px-4 pt-6 gap-2">
+        <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
+          Sozlamalar
+        </Text>
+        <View className="rounded-xl bg-white border border-slate-200">
+          <View className="flex-row items-center px-4 py-3">
+            <View className="flex-1 pr-3">
+              <Text className="text-sm font-medium text-slate-900">
+                Biometrik qulf
+              </Text>
+              <Text className="text-xs text-slate-500 mt-0.5">
+                Ilova fonda bo&apos;lganda biometrik tasdiqlash talab qilinadi
+              </Text>
+            </View>
+            <Switch value={biometricEnabled} onValueChange={onToggleBiometric} />
+          </View>
+        </View>
+      </View>
+
+      <View className="px-4 pt-6">
+        <Pressable
+          onPress={onLogout}
+          className="h-12 rounded-xl items-center justify-center border border-slate-200 bg-white active:bg-slate-50"
+        >
+          <Text className="text-sm font-semibold text-rose-600">Chiqish</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
   );
 }
