@@ -26,26 +26,26 @@ docker compose exec api python scripts/seed.py
 # → http://localhost:3000
 ```
 
-To stop: `docker compose down`  ·  Full reset (drops volumes): `docker compose down -v`
+To stop: `docker compose down` · Full reset (drops volumes): `docker compose down -v`
 
 ---
 
 ## 2. Access Endpoints
 
-| Surface | URL | Notes |
-|---|---|---|
-| Frontend (Next.js) | http://localhost:3000 | Main UI |
-| API (direct uvicorn) | http://localhost:8000 | Bypass nginx |
-| API via nginx | http://localhost/api/v1 | Production-like path |
-| Swagger / OpenAPI | http://localhost:8000/api/docs | Only when `DEBUG=true` |
-| ReDoc | http://localhost:8000/api/redoc | Only when `DEBUG=true` |
-| WebSocket | ws://localhost:8000/ws/{user_id}?token=... | Live task + blocker events |
-| Kafka UI | http://localhost:8080 | Only with `--profile dev` |
-| MinIO Console | http://localhost:9001 | File storage admin |
-| MinIO S3 API | http://localhost:9000 | |
-| Postgres | localhost:5432 | |
-| Redis | localhost:6379 | Password required |
-| Health check | http://localhost:8000/health | Returns `{"status":"ok"}` |
+| Surface              | URL                                        | Notes                      |
+| -------------------- | ------------------------------------------ | -------------------------- |
+| Frontend (Next.js)   | http://localhost:3000                      | Main UI                    |
+| API (direct uvicorn) | http://localhost:8000                      | Bypass nginx               |
+| API via nginx        | http://localhost/api/v1                    | Production-like path       |
+| Swagger / OpenAPI    | http://localhost:8000/api/docs             | Only when `DEBUG=true`     |
+| ReDoc                | http://localhost:8000/api/redoc            | Only when `DEBUG=true`     |
+| WebSocket            | ws://localhost:8000/ws/{user_id}?token=... | Live task + blocker events |
+| Kafka UI             | http://localhost:8080                      | Only with `--profile dev`  |
+| MinIO Console        | http://localhost:9001                      | File storage admin         |
+| MinIO S3 API         | http://localhost:9000                      |                            |
+| Postgres             | localhost:5432                             |                            |
+| Redis                | localhost:6379                             | Password required          |
+| Health check         | http://localhost:8000/health               | Returns `{"status":"ok"}`  |
 
 ---
 
@@ -55,16 +55,17 @@ To stop: `docker compose down`  ·  Full reset (drops volumes): `docker compose 
 
 All accounts are active. Passwords are bcrypt-hashed in DB.
 
-| Role | Email | Password | Department | Notes |
-|---|---|---|---|---|
-| 🏛️ super_admin | `admin@hokimiyat.uz` | `Admin1234!` | — | **Requires 2FA setup before first login** |
-| 👔 rahbar (Hokim) | `hokim@hokimiyat.uz` | `Hokim1234!` | Hokimiyat boshqarmasi (HB) | **Requires 2FA setup before first login** |
-| 📋 bolim_boshlighi | `boshlik@hokimiyat.uz` | `Boshlik1234!` | Iqtisodiyot bo'limi (IQ) | Can login directly |
-| 🧑‍💼 xodim | `xodim1@hokimiyat.uz` | `Xodim1234!` | Iqtisodiyot bo'limi (IQ) | Can login directly |
-| 🧑‍💼 xodim | `xodim2@hokimiyat.uz` | `Xodim1234!` | Qurilish bo'limi (QU) | Can login directly |
-| 👁️ kuzatuvchi | `kuzatuvchi@hokimiyat.uz` | `Kuzat1234!` | — | Read-only |
+| Role               | Email                     | Password       | Department                 | Notes                                     |
+| ------------------ | ------------------------- | -------------- | -------------------------- | ----------------------------------------- |
+| 🏛️ super_admin     | `admin@hokimiyat.uz`      | `Admin1234!`   | —                          | **Requires 2FA setup before first login** |
+| 👔 rahbar (Hokim)  | `hokim@hokimiyat.uz`      | `Hokim1234!`   | Hokimiyat boshqarmasi (HB) | **Requires 2FA setup before first login** |
+| 📋 bolim_boshlighi | `boshlik@hokimiyat.uz`    | `Boshlik1234!` | Iqtisodiyot bo'limi (IQ)   | Can login directly                        |
+| 🧑‍💼 xodim           | `xodim1@hokimiyat.uz`     | `Xodim1234!`   | Iqtisodiyot bo'limi (IQ)   | Can login directly                        |
+| 🧑‍💼 xodim           | `xodim2@hokimiyat.uz`     | `Xodim1234!`   | Qurilish bo'limi (QU)      | Can login directly                        |
+| 👁️ kuzatuvchi      | `kuzatuvchi@hokimiyat.uz` | `Kuzat1234!`   | —                          | Read-only                                 |
 
 **First login for `super_admin` / `rahbar`:** 2FA is mandatory (TZ §11). Flow:
+
 1. POST `/v1/auth/login` with email + password → response is `{setup_2fa_required: true, bootstrap_token, user}` (HTTP 200, short-lived token valid 5 min, scoped to setup/verify only).
 2. Frontend auto-redirects to `/setup-2fa`, calls `POST /v1/auth/2fa/setup` with the bootstrap token → receives `{secret, qr_uri}`, renders QR.
 3. User scans QR in Google Authenticator / Authy / 1Password → types the 6-digit code.
@@ -74,18 +75,19 @@ All accounts are active. Passwords are bcrypt-hashed in DB.
 `xodim`, `bolim_boshlighi`, `kuzatuvchi` can log in directly without 2FA (they may self-enroll via `/v1/auth/2fa/setup` + `/v1/auth/2fa/verify` using their access token).
 
 To reset 2FA on a user (demo / testing):
+
 ```sql
 UPDATE users SET totp_enabled=false, totp_secret=NULL WHERE email='hokim@hokimiyat.uz';
 ```
 
 ### Infrastructure Credentials (from `.env`)
 
-| Service | User | Password | Database / Notes |
-|---|---|---|---|
-| PostgreSQL | `hokimiyat` | `hokimiyat_secret` | DB: `hokimiyat` · host: `localhost:5432` |
-| Redis | — | `redis_secret` | DB 0 (app cache) · DB 1 (Celery broker) · DB 2 (Celery results) |
-| MinIO | `minioadmin` | `minio_secret` | Bucket: `hokimiyat-files` |
-| App `SECRET_KEY` | — | `changeme_in_production_very_long_secret_key_min_32_chars` | JWT signing — **rotate before production** |
+| Service          | User         | Password                                                   | Database / Notes                                                |
+| ---------------- | ------------ | ---------------------------------------------------------- | --------------------------------------------------------------- |
+| PostgreSQL       | `hokimiyat`  | `hokimiyat_secret`                                         | DB: `hokimiyat` · host: `localhost:5432`                        |
+| Redis            | —            | `redis_secret`                                             | DB 0 (app cache) · DB 1 (Celery broker) · DB 2 (Celery results) |
+| MinIO            | `minioadmin` | `minio_secret`                                             | Bucket: `hokimiyat-files`                                       |
+| App `SECRET_KEY` | —            | `changeme_in_production_very_long_secret_key_min_32_chars` | JWT signing — **rotate before production**                      |
 
 ### Connecting to Postgres from Host
 
@@ -98,6 +100,7 @@ host=localhost  port=5432  user=hokimiyat  password=hokimiyat_secret  db=hokimiy
 ```
 
 Useful SQL for demo:
+
 ```sql
 \dt                                         -- list tables
 SELECT email, role, score FROM users;       -- see seeded users
@@ -114,71 +117,79 @@ Base URL: `http://localhost:8000/v1` (or via nginx: `http://localhost/api/v1`)
 All non-auth endpoints require `Authorization: Bearer <access_token>`.
 
 ### Auth (`/v1/auth`)
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/auth/login` | Email + password → access + refresh token. Returns `402` if 2FA needed. |
-| POST | `/auth/refresh` | Refresh token → new access + rotated refresh. |
-| POST | `/auth/logout` | Revoke refresh token. |
-| POST | `/auth/2fa/setup` | Generate TOTP secret + QR URI. |
-| POST | `/auth/2fa/verify` | Verify TOTP code + enable 2FA on account. |
+
+| Method | Path               | Purpose                                                                 |
+| ------ | ------------------ | ----------------------------------------------------------------------- |
+| POST   | `/auth/login`      | Email + password → access + refresh token. Returns `402` if 2FA needed. |
+| POST   | `/auth/refresh`    | Refresh token → new access + rotated refresh.                           |
+| POST   | `/auth/logout`     | Revoke refresh token.                                                   |
+| POST   | `/auth/2fa/setup`  | Generate TOTP secret + QR URI.                                          |
+| POST   | `/auth/2fa/verify` | Verify TOTP code + enable 2FA on account.                               |
 
 ### Tasks (`/v1/tasks`)
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/tasks` | Create task (multi-assignee, priority, deadline, tags, predecessors). |
-| GET | `/tasks` | List with filters: `status`, `priority`, `type`, `department_id`, `assignee_id`, `tag`, `deadline_before`, `deadline_after`, `search`, `page`, `page_size`. |
-| GET | `/tasks/{task_id}` | Task detail with assignees + counts. |
-| PATCH | `/tasks/{task_id}` | Update title/description/priority/deadline/tags. |
-| POST | `/tasks/{task_id}/status` | Status transition (validated against `STATUS_TRANSITIONS` state machine). |
+
+| Method | Path                      | Purpose                                                                                                                                                     |
+| ------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/tasks`                  | Create task (multi-assignee, priority, deadline, tags, predecessors).                                                                                       |
+| GET    | `/tasks`                  | List with filters: `status`, `priority`, `type`, `department_id`, `assignee_id`, `tag`, `deadline_before`, `deadline_after`, `search`, `page`, `page_size`. |
+| GET    | `/tasks/{task_id}`        | Task detail with assignees + counts.                                                                                                                        |
+| PATCH  | `/tasks/{task_id}`        | Update title/description/priority/deadline/tags.                                                                                                            |
+| POST   | `/tasks/{task_id}/status` | Status transition (validated against `STATUS_TRANSITIONS` state machine).                                                                                   |
 
 ### Blockers (`/v1/blockers`)
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/blockers` | Create blocker (pauses task deadline). |
-| POST | `/blockers/{blocker_id}/resolve` | Resolve blocker (accumulates `paused_minutes`, resumes task). |
+
+| Method | Path                             | Purpose                                                       |
+| ------ | -------------------------------- | ------------------------------------------------------------- |
+| POST   | `/blockers`                      | Create blocker (pauses task deadline).                        |
+| POST   | `/blockers/{blocker_id}/resolve` | Resolve blocker (accumulates `paused_minutes`, resumes task). |
 
 ### Users (`/v1/users`)
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/users/me` | Current user profile (score counters). |
-| GET | `/users` | List (filter: `department_id`, `role`, `is_active`). Admin only. |
-| POST | `/users` | Create user. Admin only. |
-| PATCH | `/users/{user_id}` | Update profile. Admin only. |
-| PATCH | `/users/{user_id}/role` | Change role. Super admin only. |
-| DELETE | `/users/{user_id}` | Soft-deactivate user. Admin only. |
-| GET | `/users/{user_id}/profile` | Public profile w/ KPI. |
-| GET | `/users/leaderboard` | Top-N by score. |
-| POST | `/users/me/fcm-token` | Register FCM token for push notifications. |
+
+| Method | Path                       | Purpose                                                          |
+| ------ | -------------------------- | ---------------------------------------------------------------- |
+| GET    | `/users/me`                | Current user profile (score counters).                           |
+| GET    | `/users`                   | List (filter: `department_id`, `role`, `is_active`). Admin only. |
+| POST   | `/users`                   | Create user. Admin only.                                         |
+| PATCH  | `/users/{user_id}`         | Update profile. Admin only.                                      |
+| PATCH  | `/users/{user_id}/role`    | Change role. Super admin only.                                   |
+| DELETE | `/users/{user_id}`         | Soft-deactivate user. Admin only.                                |
+| GET    | `/users/{user_id}/profile` | Public profile w/ KPI.                                           |
+| GET    | `/users/leaderboard`       | Top-N by score.                                                  |
+| POST   | `/users/me/fcm-token`      | Register FCM token for push notifications.                       |
 
 ### Departments (`/v1/departments`)
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/departments` | Flat list with member counts. |
-| GET | `/departments/tree` | Self-referential hierarchy. |
-| GET | `/departments/{dept_id}` | Detail. |
-| POST | `/departments` | Create. Admin only. |
-| PATCH | `/departments/{dept_id}` | Update. Admin only. |
+
+| Method | Path                     | Purpose                                           |
+| ------ | ------------------------ | ------------------------------------------------- |
+| GET    | `/departments`           | Flat list with member counts.                     |
+| GET    | `/departments/tree`      | Self-referential hierarchy.                       |
+| GET    | `/departments/{dept_id}` | Detail.                                           |
+| POST   | `/departments`           | Create. Admin only.                               |
+| PATCH  | `/departments/{dept_id}` | Update. Admin only.                               |
 | DELETE | `/departments/{dept_id}` | Delete (fails if has active members). Admin only. |
 
 ### Notifications (`/v1/notifications`)
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/notifications` | Paginated list, returns `{items, total, unread, page, page_size}`. Query: `unread_only=true`. |
-| POST | `/notifications/{id}/read` | Mark single notification read. |
-| POST | `/notifications/read-all` | Bulk mark-read. |
-| GET | `/notifications/preferences` | List per-event / per-channel opt-in flags. |
-| PATCH | `/notifications/preferences` | Toggle a preference. `DEADLINE_MISSED` cannot be disabled. |
+
+| Method | Path                         | Purpose                                                                                       |
+| ------ | ---------------------------- | --------------------------------------------------------------------------------------------- |
+| GET    | `/notifications`             | Paginated list, returns `{items, total, unread, page, page_size}`. Query: `unread_only=true`. |
+| POST   | `/notifications/{id}/read`   | Mark single notification read.                                                                |
+| POST   | `/notifications/read-all`    | Bulk mark-read.                                                                               |
+| GET    | `/notifications/preferences` | List per-event / per-channel opt-in flags.                                                    |
+| PATCH  | `/notifications/preferences` | Toggle a preference. `DEADLINE_MISSED` cannot be disabled.                                    |
 
 ### WebSocket
-| Path | Purpose |
-|---|---|
+
+| Path                              | Purpose                                                                                                                                                                                                   |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ws://…/ws/{user_id}?token=<jwt>` | Live stream of: `task.created`, `task.status_changed`, `task.overdue`, `blocker.created`, `blocker.resolved`, `score.update`, `notification.created`. Broadcasts to the target user AND their department. |
 
 ### Misc
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/health` | Liveness (no auth). |
-| GET | `/api/docs` | Swagger UI (DEBUG only). |
+
+| Method | Path        | Purpose                  |
+| ------ | ----------- | ------------------------ |
+| GET    | `/health`   | Liveness (no auth).      |
+| GET    | `/api/docs` | Swagger UI (DEBUG only). |
 
 ---
 
@@ -264,23 +275,23 @@ hokimiyat_kafka_ui        provectuslabs/kafka-ui       8080   (profile: dev)
 
 Alembic migration head: `96d6e3d89657_initial`. 15 tables.
 
-| Table | Purpose |
-|---|---|
-| `departments` | Self-referential tree (`parent_id`, `head_id → users.id`). |
-| `users` | Accounts: role, score, TOTP secret, FCM token. |
-| `user_devices` | Per-device FCM registration. |
-| `tasks` | Main entity: type, priority, status, deadline, paused_minutes, overdue_reason. |
-| `task_assignees` | Many-to-many: one user can be `is_responsible`. |
-| `task_dependencies` | Predecessor / successor edges. |
-| `task_comments` | Thread per task. |
-| `task_files` | MinIO object refs. |
-| `task_templates` | Reusable task presets (admin-managed). |
-| `blockers` | Pauses deadline — 4 types, `paused_minutes` accumulator. |
-| `notifications` | In-app feed. |
-| `notification_preferences` | Per user × event × channel opt-in (DEADLINE_MISSED locked). |
-| `audit_logs` | Append-only JSONB old/new snapshots. |
-| `score_history` | Delta + `score_after` snapshot per event. |
-| `alembic_version` | Migration tracking. |
+| Table                      | Purpose                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| `departments`              | Self-referential tree (`parent_id`, `head_id → users.id`).                     |
+| `users`                    | Accounts: role, score, TOTP secret, FCM token.                                 |
+| `user_devices`             | Per-device FCM registration.                                                   |
+| `tasks`                    | Main entity: type, priority, status, deadline, paused_minutes, overdue_reason. |
+| `task_assignees`           | Many-to-many: one user can be `is_responsible`.                                |
+| `task_dependencies`        | Predecessor / successor edges.                                                 |
+| `task_comments`            | Thread per task.                                                               |
+| `task_files`               | MinIO object refs.                                                             |
+| `task_templates`           | Reusable task presets (admin-managed).                                         |
+| `blockers`                 | Pauses deadline — 4 types, `paused_minutes` accumulator.                       |
+| `notifications`            | In-app feed.                                                                   |
+| `notification_preferences` | Per user × event × channel opt-in (DEADLINE_MISSED locked).                    |
+| `audit_logs`               | Append-only JSONB old/new snapshots.                                           |
+| `score_history`            | Delta + `score_after` snapshot per event.                                      |
+| `alembic_version`          | Migration tracking.                                                            |
 
 ### Enums
 
@@ -298,13 +309,13 @@ Alembic migration head: `96d6e3d89657_initial`. 15 tables.
 
 Applied by `score_calc` Kafka consumer.
 
-| Event | Delta | Reason |
-|---|---|---|
-| Task done on time | `+10` | `O'z vaqtida bajarildi` |
-| 1–3 days late | `-5` | `1–3 kun kechikdi` |
-| 3–7 days late | `-15` | `3–7 kun kechikdi` |
-| 7+ days late | `-30` | `7+ kun kechikdi` |
-| Blocker resolved in time | `0` | Neutral — no penalty |
+| Event                    | Delta | Reason                  |
+| ------------------------ | ----- | ----------------------- |
+| Task done on time        | `+10` | `O'z vaqtida bajarildi` |
+| 1–3 days late            | `-5`  | `1–3 kun kechikdi`      |
+| 3–7 days late            | `-15` | `3–7 kun kechikdi`      |
+| 7+ days late             | `-30` | `7+ kun kechikdi`       |
+| Blocker resolved in time | `0`   | Neutral — no penalty    |
 
 Score floor: `0` (never negative). Configurable in `backend/app/core/config.py`.
 
@@ -312,14 +323,14 @@ Score floor: `0` (never negative). Configurable in `backend/app/core/config.py`.
 
 ## 9. Celery Beat Schedule
 
-| Job | Cadence | What it does |
-|---|---|---|
-| `check-overdue-tasks` | every 15 min | Scans tasks past deadline, sets status=`overdue`, emits `task.overdue` on Kafka. |
-| `send-48h-reminders` | every 60 min | Push + email to assignees 48h before deadline. |
-| `send-24h-reminders` | every 30 min | Push + email + SMS to assignees + rahbar 24h before deadline. |
-| `weekly-digest` | Mon 09:00 Asia/Tashkent | Email rahbar the week's KPI digest. |
-| `generate-recurring-tasks` | every 60 min | TZ §4: materialize due `TaskRecurrence` rows. |
-| `db-backup-6h` | every 6h (00/06/12/18) | TZ §11: pg_dump → MinIO. **Disabled by default** — see §9a. |
+| Job                        | Cadence                 | What it does                                                                     |
+| -------------------------- | ----------------------- | -------------------------------------------------------------------------------- |
+| `check-overdue-tasks`      | every 15 min            | Scans tasks past deadline, sets status=`overdue`, emits `task.overdue` on Kafka. |
+| `send-48h-reminders`       | every 60 min            | Push + email to assignees 48h before deadline.                                   |
+| `send-24h-reminders`       | every 30 min            | Push + email + SMS to assignees + rahbar 24h before deadline.                    |
+| `weekly-digest`            | Mon 09:00 Asia/Tashkent | Email rahbar the week's KPI digest.                                              |
+| `generate-recurring-tasks` | every 60 min            | TZ §4: materialize due `TaskRecurrence` rows.                                    |
+| `db-backup-6h`             | every 6h (00/06/12/18)  | TZ §11: pg_dump → MinIO. **Disabled by default** — see §9a.                      |
 
 Scheduler state: file-based at `/tmp/celerybeat-schedule` inside the `celery-beat` container.
 
@@ -412,12 +423,12 @@ docker compose exec api curl -fsS http://localhost:8000/health
 
 ### Tuning
 
-| Env var | Default | Effect |
-|---|---|---|
-| `BACKUP_ENABLED` | `false` | Master switch for the beat entry. |
-| `MINIO_BACKUP_BUCKET` | `backups` | Target bucket (auto-created). |
-| `BACKUP_RETENTION_DAILY` | `30` | Newest-N `daily/` objects kept after each run. |
-| `BACKUP_RETENTION_WEEKLY` | `12` | Newest-N `weekly/` objects kept after each run. |
+| Env var                   | Default   | Effect                                          |
+| ------------------------- | --------- | ----------------------------------------------- |
+| `BACKUP_ENABLED`          | `false`   | Master switch for the beat entry.               |
+| `MINIO_BACKUP_BUCKET`     | `backups` | Target bucket (auto-created).                   |
+| `BACKUP_RETENTION_DAILY`  | `30`      | Newest-N `daily/` objects kept after each run.  |
+| `BACKUP_RETENTION_WEEKLY` | `12`      | Newest-N `weekly/` objects kept after each run. |
 
 ---
 
@@ -520,6 +531,7 @@ docker compose exec api python scripts/seed.py
 ```
 
 **Before production:**
+
 - Rotate `SECRET_KEY` to a 64+ char random value.
 - Change all default passwords (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ROOT_PASSWORD`).
 - Set real `SMTP_*`, `FCM_SERVER_KEY`, `SMS_GATEWAY_*`.
@@ -594,12 +606,12 @@ mobile/GoogleService-Info.plist     # iOS:     Firebase Console → Project → 
 
 `app.json` bundle IDs **must match** the files above:
 
-| `app.json` field | Expected value |
-|---|---|
-| `android.package` | `uz.hokimiyat.mobile.android` |
-| `ios.bundleIdentifier` | `uz.hokimiyat.mobile.ios` |
-| `android.googleServicesFile` | `./google-services.json` |
-| `ios.googleServicesFile` | `./GoogleService-Info.plist` |
+| `app.json` field             | Expected value                |
+| ---------------------------- | ----------------------------- |
+| `android.package`            | `uz.hokimiyat.mobile.android` |
+| `ios.bundleIdentifier`       | `uz.hokimiyat.mobile.ios`     |
+| `android.googleServicesFile` | `./google-services.json`      |
+| `ios.googleServicesFile`     | `./GoogleService-Info.plist`  |
 
 ### 14.3 Prebuild (Expo → Native Android Project)
 
@@ -637,8 +649,8 @@ packagingOptions {
 
 ```bash
 cd mobile/android
-EXPO_PUBLIC_API_URL="https://your.host.tld/api/v1" \
-EXPO_PUBLIC_WS_URL="wss://your.host.tld/ws" \
+EXPO_PUBLIC_API_URL="https://ygfiw-92-63-204-48.run.pinggy-free.link/api/v1" \
+EXPO_PUBLIC_WS_URL="wss://ygfiw-92-63-204-48.run.pinggy-free.link/ws" \
   ./gradlew :app:assembleRelease
 
 # Output
@@ -696,15 +708,15 @@ strings assets/index.android.bundle | grep -oE 'https?://[^ "]+/api/v1|wss?://[^
 
 ### 14.8 Configuration Files — Summary
 
-| File | Why it matters |
-|---|---|
-| `mobile/package.json` | Expo SDK 52 versions; `"react-native-worklets": "0.3.0"` (reanimated 3.16 babel plugin references `react-native-worklets/plugin`) |
-| `mobile/app.json` | Bundle IDs, Firebase plugins, deep-link intent filters |
-| `mobile/metro.config.js` | `resolver.blockList = [/node_modules\/@types\/.*/]` — @types/react hoisted shadows real `react` otherwise |
-| `mobile/babel.config.js` | `babel-preset-expo` + `nativewind/babel` |
-| `mobile/android/build.gradle` | `ndkVersion = "29.0.14206865"` (local NDK); re-apply after `expo prebuild` |
-| `mobile/android/app/build.gradle` | `packagingOptions.jniLibs.pickFirsts += ['lib/**/libworklets.so']` |
-| `.npmrc` (root) | `public-hoist-pattern[]=*` with `!@types/react` excludes — Expo/metro don't understand pnpm's nested layout |
+| File                              | Why it matters                                                                                                                    |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `mobile/package.json`             | Expo SDK 52 versions; `"react-native-worklets": "0.3.0"` (reanimated 3.16 babel plugin references `react-native-worklets/plugin`) |
+| `mobile/app.json`                 | Bundle IDs, Firebase plugins, deep-link intent filters                                                                            |
+| `mobile/metro.config.js`          | `resolver.blockList = [/node_modules\/@types\/.*/]` — @types/react hoisted shadows real `react` otherwise                         |
+| `mobile/babel.config.js`          | `babel-preset-expo` + `nativewind/babel`                                                                                          |
+| `mobile/android/build.gradle`     | `ndkVersion = "29.0.14206865"` (local NDK); re-apply after `expo prebuild`                                                        |
+| `mobile/android/app/build.gradle` | `packagingOptions.jniLibs.pickFirsts += ['lib/**/libworklets.so']`                                                                |
+| `.npmrc` (root)                   | `public-hoist-pattern[]=*` with `!@types/react` excludes — Expo/metro don't understand pnpm's nested layout                       |
 
 ---
 
@@ -722,6 +734,7 @@ ssh -p 443 \
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null \
     -o ServerAliveInterval=30 \
+    -L4300:localhost:4300 \
     -R 0:localhost:80 a.pinggy.io \
   > /tmp/pinggy.log 2>&1 &
 
@@ -729,20 +742,20 @@ echo "pinggy pid=$!"
 sleep 6 && grep -oE 'https://[a-z0-9-]+\.run\.pinggy-free\.link' /tmp/pinggy.log | head -1
 ```
 
-Output example: `https://kycsc-213-230-66-114.run.pinggy-free.link`
+Output example: `ygfiw-92-63-204-48.run.pinggy-free.link`
 
 Route map (tunnel → laptop nginx → docker services):
 
-| Public path | Internal target |
-|---|---|
-| `/api/v1/*` | `api:8000/api/v1/*` |
-| `/ws/*` | `api:8000/ws/*` (upgrade → websocket) |
-| `/health` | `api:8000/health` |
+| Public path | Internal target                       |
+| ----------- | ------------------------------------- |
+| `/api/v1/*` | `api:8000/api/v1/*`                   |
+| `/ws/*`     | `api:8000/ws/*` (upgrade → websocket) |
+| `/health`   | `api:8000/health`                     |
 
 ### 15.2 Verify
 
 ```bash
-TUNNEL=https://kycsc-213-230-66-114.run.pinggy-free.link  # your URL
+TUNNEL=https://ygfiw-92-63-204-48.run.pinggy-free.link # your URL
 
 curl -sk -o /dev/null -w "health=%{http_code}\n"    $TUNNEL/health
 curl -sk -o /dev/null -w "api=%{http_code}\n" \
@@ -764,6 +777,18 @@ rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets \
 EXPO_PUBLIC_API_URL="$TUNNEL/api/v1" \
 EXPO_PUBLIC_WS_URL="${TUNNEL/https/wss}/ws" \
   ./gradlew :app:assembleRelease
+```
+
+and
+
+```
+cd /home/shehzayn/Work/code/gov/projects/mobile/android && rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets app/build/outputs/apk/release && JAVA_HOME=/home/shehzayn/.local/opt/jdk17 PATH=/home/shehzayn/.local/opt/jdk17/bin:$PATH ANDROID_HOME=/home/shehzayn/.local/opt/android-sdk ANDROID_SDK_ROOT=/home/shehzayn/.local/opt/android-sdk EXPO_PUBLIC_API_URL="https://ygfiw-92-63-204-48.run.pinggy-free.link/api/v1" EXPO_PUBLIC_WS_URL="wss://ygfiw-92-63-204-48.run.pinggy-free.link/ws" ./gradlew :app:assembleRelease 2>&1 | tail -8
+```
+
+to copy build file to root dir run this
+
+```
+cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-tunnel.apk && md5sum /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cd /tmp/apk_extract && rm -f assets/index.android.bundle && unzip -q /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk assets/index.android.bundle && strings assets/index.android.bundle 2>/dev/null | grep -oE 'https?://ygfiw[^ "]+|wss?://ygfiw[^ "]+' | sort -u
 ```
 
 Then `adb install -r app/build/outputs/apk/release/app-release.apk`.
@@ -789,4 +814,4 @@ kill <pid>
   on API / WebSocket requests (no cookie from app clients).
 - Latency adds a transatlantic hop; expect 200–400 ms to `/api/v1/*`.
 - For longer-lived testing, move to **Cloudflare Tunnel** (`cloudflared
-  tunnel run`) with a stable hostname, or a paid pinggy subdomain.
+tunnel run`) with a stable hostname, or a paid pinggy subdomain.
