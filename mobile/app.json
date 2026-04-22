@@ -62,7 +62,12 @@
     },
     "plugins": [
       "expo-router",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "sounds": ["./src/assets/mixkit.wav"]
+        }
+      ],
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
       [

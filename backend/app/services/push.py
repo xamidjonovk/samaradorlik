@@ -130,13 +130,16 @@ def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict
             title=title,
             body=body,
             channel_id=policy.android_channel_id,
+            # Bundled via expo-notifications plugin → res/raw/mixkit.wav.
+            # FCM only uses this on pre-Oreo; Oreo+ takes sound from channel.
+            sound="mixkit",
         ),
     )
 
     apns_priority = "10" if policy.priority == PushPriority.HIGH else "5"
     aps = messaging.Aps(
         alert=messaging.ApsAlert(title=title, body=body),
-        sound="default",
+        sound="mixkit.wav",
         mutable_content=True,
     )
     apns = messaging.APNSConfig(

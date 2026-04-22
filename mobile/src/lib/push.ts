@@ -32,7 +32,11 @@ interface NotificationPolicy {
   quiet_hours_respect: boolean;
 }
 
-const DEFAULT_CHANNEL_ID = "default";
+const DEFAULT_CHANNEL_ID = "default_v2";
+// Custom sound bundled via expo-notifications plugin (app.json → sounds).
+// Filename without extension matches res/raw/mixkit.wav on Android and the
+// sound file in the iOS main bundle.
+const DEFAULT_SOUND = "mixkit.wav";
 const POLICY_CACHE_KEY = ["notification-policies"] as const;
 
 Notifications.setNotificationHandler({
@@ -88,7 +92,7 @@ export async function applyAndroidChannels(policies: NotificationPolicy[]) {
   await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
     name: "General",
     importance: Notifications.AndroidImportance.DEFAULT,
-    sound: "default",
+    sound: DEFAULT_SOUND,
     enableVibrate: true,
   });
 
@@ -100,7 +104,7 @@ export async function applyAndroidChannels(policies: NotificationPolicy[]) {
     await Notifications.setNotificationChannelAsync(id, {
       name: p.event_type,
       importance: importanceForPriority(p.priority),
-      sound: "default",
+      sound: DEFAULT_SOUND,
       enableVibrate: true,
     });
   }
@@ -123,6 +127,8 @@ export async function loadAndApplyPolicies(qc: QueryClient) {
       await Notifications.setNotificationChannelAsync(DEFAULT_CHANNEL_ID, {
         name: "General",
         importance: Notifications.AndroidImportance.DEFAULT,
+        sound: DEFAULT_SOUND,
+        enableVibrate: true,
       });
     }
   }
@@ -257,6 +263,8 @@ export function attachPushListeners(qc: QueryClient): () => void {
           title,
           body,
           data: (msg.data ?? {}) as Record<string, unknown>,
+          // iOS plays this bundled sound; Android uses the channel's sound.
+          sound: DEFAULT_SOUND,
         },
         trigger: Platform.OS === "android" ? { channelId } as never : null,
       });
