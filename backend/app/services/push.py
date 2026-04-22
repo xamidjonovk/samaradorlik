@@ -23,6 +23,7 @@ from app.models.notification_policy import (
     NotificationPolicy,
     PushPriority,
 )
+from app.models.user_notification_prefs import UserNotificationPrefs
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,12 @@ def _quiet_hours_delay(now: datetime, start: int, end: int) -> timedelta:
     if target <= local:
         target = target + timedelta(days=1)
     return target - local
+
+
+async def _load_user_prefs(
+    db: AsyncSession, user_id: uuid.UUID
+) -> UserNotificationPrefs | None:
+    return await db.get(UserNotificationPrefs, user_id)
 
 
 async def _load_policy(db: AsyncSession, event_type: str) -> NotificationPolicy | None:
@@ -220,16 +227,39 @@ async def send_to_user(
     if not policy.enabled:
         return {"skipped": True, "reason": "policy_disabled"}
 
+    prefs = await _load_user_prefs(db, user_id)
+    if prefs is not None and event_type in (prefs.muted_events or []):
+        return {"skipped": True, "reason": "user_muted"}
+
     now = datetime.now(timezone.utc)
-    if (
-        not skip_quiet_hours
-        and policy.quiet_hours_respect
-        and policy.quiet_hours_start is not None
-        and policy.quiet_hours_end is not None
-    ):
+    if not skip_quiet_hours:
         local_hour = now.astimezone(_TZ).hour
-        if _in_quiet_hours(local_hour, policy.quiet_hours_start, policy.quiet_hours_end):
-            delay = _quiet_hours_delay(now, policy.quiet_hours_start, policy.quiet_hours_end)
+        # Collect currently-active quiet windows from policy + user prefs.
+        # Each active window contributes its own delay (time until its end);
+        # we wait until the LATEST of them so neither side wakes the user.
+        candidates: list[timedelta] = []
+        if (
+            policy.quiet_hours_respect
+            and policy.quiet_hours_start is not None
+            and policy.quiet_hours_end is not None
+            and _in_quiet_hours(
+                local_hour, policy.quiet_hours_start, policy.quiet_hours_end
+            )
+        ):
+            candidates.append(
+                _quiet_hours_delay(now, policy.quiet_hours_start, policy.quiet_hours_end)
+            )
+        if (
+            prefs is not None
+            and prefs.quiet_start is not None
+            and prefs.quiet_end is not None
+            and _in_quiet_hours(local_hour, prefs.quiet_start, prefs.quiet_end)
+        ):
+            candidates.append(
+                _quiet_hours_delay(now, prefs.quiet_start, prefs.quiet_end)
+            )
+        if candidates:
+            delay = max(candidates)
             from app.celery.tasks.push import send_push_task
 
             send_push_task.apply_async(
@@ -243,7 +273,11 @@ async def send_to_user(
                 },
                 eta=now + delay,
             )
-            return {"skipped": True, "reason": "quiet_hours", "delayed_seconds": int(delay.total_seconds())}
+            return {
+                "skipped": True,
+                "reason": "quiet_hours",
+                "delayed_seconds": int(delay.total_seconds()),
+            }
 
     tokens = await _active_tokens(db, user_id)
     if not tokens:

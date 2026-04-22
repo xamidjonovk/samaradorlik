@@ -423,3 +423,131 @@ async def test_unknown_event_type_uses_defaults(user, firebase_stub):
     msg = firebase_stub.captured
     assert msg.android.priority == "normal"
     assert msg.apns.headers["apns-priority"] == "5"
+
+
+# ---------------------------------------------------------------------------
+# Per-user notification prefs (projects-r7p)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def user_prefs_cleanup(user):
+    from app.models.user_notification_prefs import UserNotificationPrefs
+    yield user
+    async with AsyncSessionLocal() as db:
+        await db.execute(delete(UserNotificationPrefs).where(UserNotificationPrefs.user_id == user))
+        await db.commit()
+
+
+async def test_user_mute_short_circuits_send(user_prefs_cleanup, scratch_policy, firebase_stub):
+    """muted_events contains event_type → skip with user_muted, no FCM, no delay."""
+    from app.services.push import send_to_user
+    from app.models.user_notification_prefs import UserNotificationPrefs
+
+    firebase_stub.set_responses([_StubResp(True)])
+    await _add_tokens(user_prefs_cleanup, 1)
+
+    async with AsyncSessionLocal() as db:
+        db.add(UserNotificationPrefs(
+            user_id=user_prefs_cleanup,
+            muted_events=[scratch_policy],
+        ))
+        await db.commit()
+
+    async with AsyncSessionLocal() as db:
+        result = await send_to_user(
+            db, user_id=user_prefs_cleanup, event_type=scratch_policy,
+            title="t", body="b",
+        )
+    assert result == {"skipped": True, "reason": "user_muted"}
+    assert firebase_stub.captured is None
+
+
+async def test_user_quiet_hours_delays_even_without_policy_window(
+    user_prefs_cleanup, scratch_policy, firebase_stub, monkeypatch,
+):
+    """User-set quiet window alone triggers delay, even if policy has no window."""
+    from app.services import push as push_svc
+    from app.celery.tasks import push as push_task_mod
+    from app.models.user_notification_prefs import UserNotificationPrefs
+    from zoneinfo import ZoneInfo
+
+    firebase_stub.set_responses([_StubResp(True)])
+    await _add_tokens(user_prefs_cleanup, 1)
+
+    async with AsyncSessionLocal() as db:
+        now_hour = datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Tashkent")).hour
+        db.add(UserNotificationPrefs(
+            user_id=user_prefs_cleanup,
+            quiet_start=now_hour,
+            quiet_end=(now_hour + 1) % 24,
+            muted_events=[],
+        ))
+        # Ensure policy has no own quiet window
+        p = await db.get(NotificationPolicy, scratch_policy)
+        p.quiet_hours_start = None
+        p.quiet_hours_end = None
+        await db.commit()
+
+    calls = []
+    monkeypatch.setattr(
+        push_task_mod.send_push_task, "apply_async",
+        lambda **kw: calls.append(kw),
+    )
+
+    async with AsyncSessionLocal() as db:
+        result = await push_svc.send_to_user(
+            db, user_id=user_prefs_cleanup, event_type=scratch_policy,
+            title="t", body="b",
+        )
+    assert result["skipped"] is True
+    assert result["reason"] == "quiet_hours"
+    assert result["delayed_seconds"] > 0
+    assert len(calls) == 1
+    assert firebase_stub.captured is None
+
+
+async def test_both_quiet_windows_take_later_end(
+    user_prefs_cleanup, scratch_policy, firebase_stub, monkeypatch,
+):
+    """Policy + user both in quiet → delay picks the LATER of the two ends."""
+    from app.services import push as push_svc
+    from app.celery.tasks import push as push_task_mod
+    from app.models.user_notification_prefs import UserNotificationPrefs
+    from zoneinfo import ZoneInfo
+
+    firebase_stub.set_responses([_StubResp(True)])
+    await _add_tokens(user_prefs_cleanup, 1)
+
+    async with AsyncSessionLocal() as db:
+        now_hour = datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Tashkent")).hour
+        # Policy window ends sooner; user window ends later — we must wait for later.
+        policy_end = (now_hour + 1) % 24
+        user_end = (now_hour + 3) % 24
+        p = await db.get(NotificationPolicy, scratch_policy)
+        p.quiet_hours_start = now_hour
+        p.quiet_hours_end = policy_end
+        p.quiet_hours_respect = True
+        db.add(UserNotificationPrefs(
+            user_id=user_prefs_cleanup,
+            quiet_start=now_hour,
+            quiet_end=user_end,
+            muted_events=[],
+        ))
+        await db.commit()
+
+    calls = []
+    monkeypatch.setattr(
+        push_task_mod.send_push_task, "apply_async",
+        lambda **kw: calls.append(kw),
+    )
+
+    async with AsyncSessionLocal() as db:
+        result = await push_svc.send_to_user(
+            db, user_id=user_prefs_cleanup, event_type=scratch_policy,
+            title="t", body="b",
+        )
+    assert result["reason"] == "quiet_hours"
+    # Later end wins — delay must exceed 1h (policy's end) minus now-in-hour margin.
+    # Conservative assertion: delay is at least ~2h (difference between the two ends).
+    assert result["delayed_seconds"] >= 2 * 3600 - 60

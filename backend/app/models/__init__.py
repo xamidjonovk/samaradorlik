@@ -21,6 +21,7 @@ from app.models.notification_policy import (
     IOSInterruptionLevel,
 )
 from app.models.device_token import DeviceToken, DevicePlatform
+from app.models.user_notification_prefs import UserNotificationPrefs
 
 __all__ = [
     "User", "UserDevice",
@@ -38,4 +39,5 @@ __all__ = [
     "DepartmentWorkConfig", "DepartmentHolidayOverride", "DeptHolidayOverrideKind",
     "NotificationPolicy", "PushPriority", "IOSInterruptionLevel",
     "DeviceToken", "DevicePlatform",
+    "UserNotificationPrefs",
 ]

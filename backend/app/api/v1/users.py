@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.models.user import User, UserDevice
+from app.models.user_notification_prefs import UserNotificationPrefs
 from app.models.task import Task, TaskAssignee, TaskStatus
 from app.models.blocker import Blocker
 from app.core.security import hash_password
@@ -18,6 +19,10 @@ from app.schemas.user import (
     UserFcmTokenUpdate,
     UserOut,
     UserProfileOut,
+)
+from app.schemas.user_notification_prefs import (
+    UserNotificationPrefsOut,
+    UserNotificationPrefsUpdate,
 )
 from app.api.v1.deps import get_current_user, require_roles, require_permission
 
@@ -174,6 +179,50 @@ async def update_fcm_token(
         db.add(UserDevice(user_id=current_user.id, fcm_token=body.fcm_token, device_type=body.device_type))
     await db.commit()
     return {"ok": True}
+
+
+@router.get("/me/notification-prefs", response_model=UserNotificationPrefsOut)
+async def get_my_notification_prefs(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(UserNotificationPrefs, current_user.id)
+    if row is None:
+        return UserNotificationPrefsOut()
+    return UserNotificationPrefsOut.model_validate(row)
+
+
+@router.put("/me/notification-prefs", response_model=UserNotificationPrefsOut)
+async def put_my_notification_prefs(
+    body: UserNotificationPrefsUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    # Both-or-neither for quiet window — single side is ambiguous for the
+    # delay calc, so reject at the edge rather than guess.
+    if (body.quiet_start is None) != (body.quiet_end is None):
+        raise HTTPException(
+            status_code=400,
+            detail="quiet_start and quiet_end must be set together or both null",
+        )
+
+    row = await db.get(UserNotificationPrefs, current_user.id)
+    if row is None:
+        row = UserNotificationPrefs(
+            user_id=current_user.id,
+            quiet_start=body.quiet_start,
+            quiet_end=body.quiet_end,
+            muted_events=body.muted_events,
+        )
+        db.add(row)
+    else:
+        row.quiet_start = body.quiet_start
+        row.quiet_end = body.quiet_end
+        row.muted_events = body.muted_events
+
+    await db.commit()
+    await db.refresh(row)
+    return UserNotificationPrefsOut.model_validate(row)
 
 
 @router.get("/leaderboard", response_model=list[UserOut])
