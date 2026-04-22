@@ -18,6 +18,7 @@ class NotificationPolicyOut(BaseModel):
     quiet_hours_end: Optional[int]
     quiet_hours_respect: bool
     updated_at: Optional[datetime] = None
+    last_modified_by_email: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

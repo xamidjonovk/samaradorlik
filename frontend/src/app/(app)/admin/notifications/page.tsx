@@ -607,6 +607,9 @@ export default function NotificationPoliciesPage() {
 
                 <p className="text-[10px] text-muted-foreground">
                   Oxirgi o&apos;zgarish: {formatDate(policy?.updated_at)}
+                  {policy?.last_modified_by_email ? (
+                    <> &middot; {policy.last_modified_by_email}</>
+                  ) : null}
                 </p>
               </Card>
             );

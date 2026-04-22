@@ -208,6 +208,35 @@ async def test_quiet_hours_pair_validation(users):
         app.dependency_overrides.pop(get_current_user, None)
 
 
+async def test_put_response_includes_last_modifier_and_list_surfaces_it(users):
+    admin = await _user(users["admin_id"])
+    client = await _client_for(admin)
+    try:
+        put = await client.put(
+            "/v1/admin/notification-policies/test.modifier",
+            json={
+                "enabled": True,
+                "priority": "normal",
+                "ttl_seconds": 3600,
+                "ios_interruption_level": "active",
+            },
+        )
+        assert put.status_code == 200, put.text
+        assert put.json()["last_modified_by_email"] == admin.email
+
+        lst = await client.get("/v1/admin/notification-policies")
+        assert lst.status_code == 200
+        row = next(p for p in lst.json() if p["event_type"] == "test.modifier")
+        assert row["last_modified_by_email"] == admin.email
+
+        one = await client.get("/v1/admin/notification-policies/test.modifier")
+        assert one.status_code == 200
+        assert one.json()["last_modified_by_email"] == admin.email
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 async def test_non_admin_forbidden(users):
     emp = await _user(users["emp_id"])
     client = await _client_for(emp)

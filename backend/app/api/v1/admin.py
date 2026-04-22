@@ -338,6 +338,26 @@ def _policy_snapshot(p: NotificationPolicy) -> dict:
     }
 
 
+def _last_modifier_email_subq():
+    return (
+        select(AuditLog.user_email)
+        .where(
+            AuditLog.entity_type == "notification_policy",
+            AuditLog.entity_id == NotificationPolicy.event_type,
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(1)
+        .correlate(NotificationPolicy)
+        .scalar_subquery()
+    )
+
+
+def _policy_out(p: NotificationPolicy, last_email: str | None) -> NotificationPolicyOut:
+    out = NotificationPolicyOut.model_validate(p)
+    out.last_modified_by_email = last_email
+    return out
+
+
 @router.get("/notification-policies", response_model=List[NotificationPolicyOut])
 async def list_notification_policies(
     db: AsyncSession = Depends(get_db),
@@ -345,9 +365,10 @@ async def list_notification_policies(
 ):
     _require_settings(current_user)
     res = await db.execute(
-        select(NotificationPolicy).order_by(NotificationPolicy.event_type)
+        select(NotificationPolicy, _last_modifier_email_subq().label("last_email"))
+        .order_by(NotificationPolicy.event_type)
     )
-    return [NotificationPolicyOut.model_validate(p) for p in res.scalars().all()]
+    return [_policy_out(p, last_email) for p, last_email in res.all()]
 
 
 @router.get(
@@ -361,12 +382,14 @@ async def get_notification_policy(
 ):
     _require_settings(current_user)
     res = await db.execute(
-        select(NotificationPolicy).where(NotificationPolicy.event_type == event_type)
+        select(NotificationPolicy, _last_modifier_email_subq().label("last_email"))
+        .where(NotificationPolicy.event_type == event_type)
     )
-    p = res.scalar_one_or_none()
-    if p is None:
+    row = res.one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="Policy not found")
-    return NotificationPolicyOut.model_validate(p)
+    p, last_email = row
+    return _policy_out(p, last_email)
 
 
 @router.put(
@@ -419,4 +442,4 @@ async def upsert_notification_policy(
 
     await db.commit()
     await db.refresh(p)
-    return NotificationPolicyOut.model_validate(p)
+    return _policy_out(p, current_user.email)

@@ -223,6 +223,7 @@ export interface NotificationPolicy {
   quiet_hours_end: number | null;
   quiet_hours_respect: boolean;
   updated_at?: string | null;
+  last_modified_by_email?: string | null;
 }
 
 export interface NotificationPolicyUpdate {
