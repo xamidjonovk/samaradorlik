@@ -66,13 +66,16 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#0f172a",
-          "resizeMode": "contain"
+          "resizeMode": "contain",
+          "image": "./src/assets/splash-logo.png"
         }
       ],
       [
         "expo-notifications",
         {
-          "sounds": ["./src/assets/mixkit.wav"]
+          "sounds": [
+            "./src/assets/mixkit.wav"
+          ]
         }
       ],
       "@react-native-firebase/app",

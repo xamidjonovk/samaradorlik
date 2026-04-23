@@ -649,8 +649,8 @@ packagingOptions {
 
 ```bash
 cd mobile/android
-EXPO_PUBLIC_API_URL="https://ygfiw-92-63-204-48.run.pinggy-free.link/api/v1" \
-EXPO_PUBLIC_WS_URL="wss://ygfiw-92-63-204-48.run.pinggy-free.link/ws" \
+EXPO_PUBLIC_API_URL="https://xn--nv8h.uz/api/v1" \
+EXPO_PUBLIC_WS_URL="wss://xn--nv8h.uz/ws" \
   ./gradlew :app:assembleRelease
 
 # Output
@@ -742,7 +742,7 @@ echo "pinggy pid=$!"
 sleep 6 && grep -oE 'https://[a-z0-9-]+\.run\.pinggy-free\.link' /tmp/pinggy.log | head -1
 ```
 
-Output example: `ygfiw-92-63-204-48.run.pinggy-free.link`
+Output example: `xn--nv8h.uz`
 
 Route map (tunnel → laptop nginx → docker services):
 
@@ -755,7 +755,7 @@ Route map (tunnel → laptop nginx → docker services):
 ### 15.2 Verify
 
 ```bash
-TUNNEL=https://ygfiw-92-63-204-48.run.pinggy-free.link # your URL
+TUNNEL=https://xn--nv8h.uz # your URL
 
 curl -sk -o /dev/null -w "health=%{http_code}\n"    $TUNNEL/health
 curl -sk -o /dev/null -w "api=%{http_code}\n" \
@@ -782,13 +782,13 @@ EXPO_PUBLIC_WS_URL="${TUNNEL/https/wss}/ws" \
 and
 
 ```
-cd /home/shehzayn/Work/code/gov/projects/mobile/android && rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets app/build/outputs/apk/release && JAVA_HOME=/home/shehzayn/.local/opt/jdk17 PATH=/home/shehzayn/.local/opt/jdk17/bin:$PATH ANDROID_HOME=/home/shehzayn/.local/opt/android-sdk ANDROID_SDK_ROOT=/home/shehzayn/.local/opt/android-sdk EXPO_PUBLIC_API_URL="https://ygfiw-92-63-204-48.run.pinggy-free.link/api/v1" EXPO_PUBLIC_WS_URL="wss://ygfiw-92-63-204-48.run.pinggy-free.link/ws" ./gradlew :app:assembleRelease 2>&1 | tail -8
+cd /home/shehzayn/Work/code/gov/projects/mobile/android && rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets app/build/outputs/apk/release && JAVA_HOME=/home/shehzayn/.local/opt/jdk17 PATH=/home/shehzayn/.local/opt/jdk17/bin:$PATH ANDROID_HOME=/home/shehzayn/.local/opt/android-sdk ANDROID_SDK_ROOT=/home/shehzayn/.local/opt/android-sdk EXPO_PUBLIC_API_URL="https://xn--nv8h.uz/api/v1" EXPO_PUBLIC_WS_URL="wss://xn--nv8h.uz/ws" ./gradlew :app:assembleRelease 2>&1 | tail -8
 ```
 
 to copy build file to root dir run this
 
 ```
-cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-tunnel.apk && md5sum /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cd /tmp/apk_extract && rm -f assets/index.android.bundle && unzip -q /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk assets/index.android.bundle && strings assets/index.android.bundle 2>/dev/null | grep -oE 'https?://ygfiw[^ "]+|wss?://ygfiw[^ "]+' | sort -u
+cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-tunnel.apk && md5sum /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cd /tmp/apk_extract && rm -f assets/index.android.bundle && unzip -q /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk assets/index.android.bundle && strings assets/index.android.bundle 2>/dev/null | grep -oE 'https?://xn--nv8h.uz[^ "]+|wss?://xn--nv8h.uz[^ "]+' | sort -u
 ```
 
 Then `adb install -r app/build/outputs/apk/release/app-release.apk`.

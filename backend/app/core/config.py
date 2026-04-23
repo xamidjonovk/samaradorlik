@@ -86,12 +86,12 @@ class Settings(BaseSettings):
     DEADLINE_REMINDER_24H: bool = True
 
     # CORS
-    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost"]
+    CORS_ORIGINS: List[str] = ["*"]
     # Matches any pinggy ephemeral subdomain (free + pro tiers):
     #   https://<sub>.pinggy.link  ·  https://<sub>.run.pinggy-free.link
     #   https://<sub>.a.pinggy.link  · http variants for local curl probes
     CORS_ORIGIN_REGEX: str = (
-        r"^https?://[a-z0-9-]+(\.[a-z0-9-]+)*\.pinggy(-free)?\.link$"
+        r"^https?://xn--nv8h.uz$"
     )
 
 

@@ -208,8 +208,8 @@ services:
     depends_on:
       - api
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost/api/v1
-      NEXT_PUBLIC_WS_URL: ws://localhost/ws
+      NEXT_PUBLIC_API_URL: https://${EXPO_PUBLIC_API_URL:-xn--nv8h.uz}/api/v1
+      NEXT_PUBLIC_WS_URL: wss://${EXPO_PUBLIC_API_URL:-xn--nv8h.uz}/ws
     working_dir: /app/frontend
     volumes:
       - ./frontend:/app/frontend
