@@ -77,7 +77,7 @@ export default function DashboardPage() {
   const total = tasks.length;
   const inProgress = tasks.filter((t) => t.status === "in_progress").length;
   const overdue = tasks.filter((t) => t.status === "overdue").length;
-  const done = tasks.filter((t) => t.status === "done").length;
+  const done = tasks.filter((t) => t.completed_at != null).length;
   const blocker = tasks.filter((t) => t.status === "blocker").length;
 
   const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
