@@ -10,7 +10,7 @@ import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
-import { t } from "../src/i18n";
+import { initLocale, t } from "../src/i18n";
 
 // Keep native splash visible until auth + query cache are restored.
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -27,7 +27,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      await primeTokenCache();
+      await Promise.all([primeTokenCache(), initLocale()]);
       hydrate();
       setReady(true);
     })();

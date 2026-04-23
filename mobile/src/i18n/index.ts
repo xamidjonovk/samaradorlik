@@ -1,3 +1,4 @@
+import * as SecureStore from "expo-secure-store";
 import { uz, type Dict } from "./locales/uz";
 import { en } from "./locales/en";
 
@@ -5,9 +6,43 @@ export type Locale = "uz" | "en";
 
 const DICTS: Record<Locale, Dict> = { uz, en };
 const DEFAULT_LOCALE: Locale = "uz";
+const LOCALE_STORAGE_KEY = "app_locale";
 
 let currentLocale: Locale = DEFAULT_LOCALE;
 const listeners = new Set<(l: Locale) => void>();
+
+function normalizeTag(tag: string | undefined | null): Locale | null {
+  if (!tag) return null;
+  const lang = tag.toLowerCase().split(/[-_]/)[0];
+  if (lang === "uz" || lang === "en") return lang;
+  return null;
+}
+
+export function detectDeviceLocale(): Locale {
+  // Hermes 0.14+ ships Intl; no expo-localization needed.
+  try {
+    const tag = new Intl.DateTimeFormat().resolvedOptions().locale;
+    return normalizeTag(tag) ?? DEFAULT_LOCALE;
+  } catch {
+    return DEFAULT_LOCALE;
+  }
+}
+
+export async function initLocale(): Promise<Locale> {
+  try {
+    const stored = await SecureStore.getItemAsync(LOCALE_STORAGE_KEY);
+    const parsed = normalizeTag(stored);
+    if (parsed) {
+      currentLocale = parsed;
+      return parsed;
+    }
+  } catch {
+    // fall through to device detection
+  }
+  const detected = detectDeviceLocale();
+  currentLocale = detected;
+  return detected;
+}
 
 export function getLocale(): Locale {
   return currentLocale;
@@ -16,6 +51,7 @@ export function getLocale(): Locale {
 export function setLocale(next: Locale) {
   if (next === currentLocale) return;
   currentLocale = next;
+  SecureStore.setItemAsync(LOCALE_STORAGE_KEY, next).catch(() => {});
   listeners.forEach((cb) => cb(next));
 }
 
