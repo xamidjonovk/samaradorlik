@@ -19,7 +19,11 @@ class UserUpdate(BaseModel):
     phone: Optional[str] = None
     full_name: Optional[str] = None
     department_id: Optional[UUID] = None
-    is_active: Optional[bool] = None
+    role: Optional[Role] = None
+
+
+class UserActiveUpdate(BaseModel):
+    is_active: bool
 
 
 class UserRoleUpdate(BaseModel):
@@ -44,6 +48,7 @@ class UserOut(BaseModel):
     department_id: Optional[UUID] = None
     score: int
     is_active: bool
+    deleted_at: Optional[datetime] = None
     totp_enabled: bool
     can_send_manual_fcm: bool = False
     created_at: datetime

@@ -18,6 +18,7 @@ from app.schemas.auth import (
     Setup2FAResponse, Verify2FARequest, BootstrapLoginResponse,
 )
 from app.api.v1.deps import get_current_user, get_bootstrap_user, get_setup_user  # noqa — re-exported for other modules
+from app.services.sessions import track_refresh, untrack_refresh
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -54,7 +55,13 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
 
     await _check_brute_force(redis_client, ip)
 
-    result = await db.execute(select(User).where(User.email == body.email, User.is_active == True))
+    result = await db.execute(
+        select(User).where(
+            User.email == body.email,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
     user = result.scalar_one_or_none()
 
     if not user or not verify_password(body.password, user.hashed_password):
@@ -87,7 +94,7 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
 
     await _clear_attempts(redis_client, ip)
 
-    access_token = create_access_token(str(user.id))
+    access_token = create_access_token(str(user.id), token_version=user.token_version)
     refresh_token, _ = create_refresh_token(str(user.id))
 
     await redis_client.setex(
@@ -95,6 +102,7 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
         settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
         str(user.id),
     )
+    await track_refresh(redis_client, user.id, refresh_token)
 
     user.last_login_at = datetime.now(timezone.utc)
     await db.commit()
@@ -118,19 +126,27 @@ async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
     if not stored or stored != user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
 
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
 
     await redis_client.delete(f"refresh:{body.refresh_token[:32]}")
-    new_access = create_access_token(str(user.id))
+    await untrack_refresh(redis_client, user.id, body.refresh_token)
+    new_access = create_access_token(str(user.id), token_version=user.token_version)
     new_refresh, _ = create_refresh_token(str(user.id))
     await redis_client.setex(
         f"refresh:{new_refresh[:32]}",
         settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
         str(user.id),
     )
+    await track_refresh(redis_client, user.id, new_refresh)
 
     return TokenResponse(
         access_token=new_access,
@@ -143,7 +159,11 @@ async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
 @router.post("/logout")
 async def logout(body: RefreshRequest):
     redis_client = _get_redis()
+    # Best-effort: decode to find owner so we can untrack from their set.
+    uid = verify_token(body.refresh_token, token_type="refresh")
     await redis_client.delete(f"refresh:{body.refresh_token[:32]}")
+    if uid:
+        await untrack_refresh(redis_client, uid, body.refresh_token)
     return {"ok": True}
 
 
@@ -184,13 +204,16 @@ async def verify_2fa(
     # Bootstrap flow: swap bootstrap token for real access + refresh pair.
     if bootstrap_jti:
         await redis_client.delete(f"bootstrap:{bootstrap_jti}")
-        access_token = create_access_token(str(current_user.id))
+        access_token = create_access_token(
+            str(current_user.id), token_version=current_user.token_version
+        )
         refresh_token, _ = create_refresh_token(str(current_user.id))
         await redis_client.setex(
             f"refresh:{refresh_token[:32]}",
             settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
             str(current_user.id),
         )
+        await track_refresh(redis_client, current_user.id, refresh_token)
         return TokenResponse(
             access_token=access_token,
             refresh_token=refresh_token,

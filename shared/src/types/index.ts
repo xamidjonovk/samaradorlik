@@ -24,7 +24,11 @@ export interface User {
   department_id?: string;
   score: number;
   is_active?: boolean;
+  deleted_at?: string | null;
   can_send_manual_fcm?: boolean;
+  totp_enabled?: boolean;
+  created_at?: string;
+  last_login_at?: string | null;
 }
 
 export interface Department {

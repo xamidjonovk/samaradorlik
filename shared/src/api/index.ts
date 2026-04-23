@@ -186,8 +186,34 @@ export const createDevicesApi = (api: AxiosInstance) => ({
 });
 
 export const createUsersApi = (api: AxiosInstance) => ({
-  list: (params?: Record<string, unknown>) => api.get("/users", { params }),
+  list: (params?: {
+    department_id?: string;
+    role?: string;
+    is_active?: boolean | null;
+    include_deleted?: boolean;
+    search?: string;
+  }) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
+  create: (data: {
+    email: string;
+    full_name: string;
+    password: string;
+    phone?: string | null;
+    role?: string;
+    department_id?: string | null;
+  }) => api.post("/users", data),
+  update: (
+    userId: string,
+    data: {
+      full_name?: string;
+      phone?: string | null;
+      department_id?: string | null;
+      role?: string;
+    },
+  ) => api.patch(`/users/${userId}`, data),
+  setActive: (userId: string, isActive: boolean) =>
+    api.patch(`/users/${userId}/active`, { is_active: isActive }),
+  remove: (userId: string) => api.delete(`/users/${userId}`),
   setManualFcmPermission: (userId: string, canSend: boolean) =>
     api.patch(`/users/${userId}/manual-fcm-permission`, {
       can_send_manual_fcm: canSend,

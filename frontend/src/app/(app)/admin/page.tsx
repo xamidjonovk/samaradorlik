@@ -1,9 +1,24 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import { Repeat, CalendarDays, Bell, Send, Inbox, Building2 } from "lucide-react";
+import {
+  Repeat,
+  CalendarDays,
+  Bell,
+  Send,
+  Inbox,
+  Building2,
+  Users,
+} from "lucide-react";
 
 const SECTIONS = [
+  {
+    href: "/admin/users",
+    title: "Foydalanuvchilar",
+    description:
+      "Foydalanuvchilarni yaratish, faolsizlantirish va o'chirish (sessiyalar darhol bekor qilinadi)",
+    icon: Users,
+  },
   {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",

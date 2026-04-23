@@ -8,7 +8,7 @@ import redis.asyncio as aioredis
 
 from app.db.session import get_db
 from app.models.user import User
-from app.core.security import verify_token, verify_bootstrap_token
+from app.core.security import verify_token, verify_bootstrap_token, verify_access_token
 from app.core.rbac import Role, Permission, has_permission
 from app.core.config import settings
 
@@ -20,14 +20,23 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     token = credentials.credentials
-    user_id = verify_token(token, token_type="access")
-    if not user_id:
+    decoded = verify_access_token(token)
+    if not decoded:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
+    user_id, token_version = decoded
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.token_version != token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     return user
 
 
@@ -48,7 +57,13 @@ async def get_bootstrap_user(
     if not alive:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bootstrap token revoked or already used")
 
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
@@ -71,20 +86,35 @@ async def get_setup_user(
         alive = await redis_client.get(f"bootstrap:{jti}")
         if not alive:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bootstrap token revoked or already used")
-        result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
+        result = await db.execute(
+            select(User).where(
+                User.id == user_id,
+                User.is_active == True,
+                User.deleted_at.is_(None),
+            )
+        )
         user = result.scalar_one_or_none()
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
         return user, jti
 
     # Fall back to regular access token
-    user_id = verify_token(token, token_type="access")
-    if not user_id:
+    decoded = verify_access_token(token)
+    if not decoded:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
-    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))
+    user_id, token_version = decoded
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.token_version != token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
     return user, None
 
 

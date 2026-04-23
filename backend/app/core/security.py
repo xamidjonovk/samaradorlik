@@ -22,11 +22,21 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_access_token(subject: Any, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    subject: Any,
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 0,
+) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    payload = {"sub": str(subject), "exp": expire, "type": "access", "jti": str(uuid.uuid4())}
+    payload = {
+        "sub": str(subject),
+        "exp": expire,
+        "type": "access",
+        "jti": str(uuid.uuid4()),
+        "v": int(token_version),
+    }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -58,6 +68,22 @@ def verify_token(token: str, token_type: str = "access") -> Optional[str]:
         if payload.get("type") != token_type:
             return None
         return payload.get("sub")
+    except JWTError:
+        return None
+
+
+def verify_access_token(token: str) -> Optional[tuple[str, int]]:
+    """Validate an access token and return (user_id, token_version).
+    Returns None on invalid/expired/wrong-type tokens."""
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != "access":
+            return None
+        sub = payload.get("sub")
+        if not sub:
+            return None
+        # Legacy tokens issued before token_version existed default to v=0.
+        return sub, int(payload.get("v", 0))
     except JWTError:
         return None
 

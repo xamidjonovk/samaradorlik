@@ -22,6 +22,8 @@ class User(Base):
 
     score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # 2FA (mandatory for Rahbar / SuperAdmin)
     totp_secret: Mapped[str | None] = mapped_column(String(32))

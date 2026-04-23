@@ -1,5 +1,6 @@
+from datetime import datetime, timezone
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
@@ -14,6 +15,7 @@ from app.core.rbac import Role, Permission
 from app.schemas.user import (
     UserCreate,
     UserUpdate,
+    UserActiveUpdate,
     UserRoleUpdate,
     UserManualFcmPermissionUpdate,
     UserFcmTokenUpdate,
@@ -24,7 +26,13 @@ from app.schemas.user_notification_prefs import (
     UserNotificationPrefsOut,
     UserNotificationPrefsUpdate,
 )
-from app.api.v1.deps import get_current_user, require_roles, require_permission
+from app.api.v1.deps import (
+    get_current_user,
+    get_redis_client,
+    require_permission,
+    require_roles,
+)
+from app.services.sessions import revoke_all_sessions
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -54,15 +62,27 @@ async def get_profile(
 async def list_users(
     department_id: UUID | None = None,
     role: Role | None = None,
-    is_active: bool = True,
+    is_active: bool | None = Query(True, description="true=active only, false=inactive only, null=any"),
+    include_deleted: bool = False,
+    search: str | None = Query(None, min_length=1, max_length=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    q = select(User).where(User.is_active == is_active)
+    q = select(User)
+    if not include_deleted:
+        q = q.where(User.deleted_at.is_(None))
+    if is_active is not None:
+        q = q.where(User.is_active == is_active)
     if department_id:
         q = q.where(User.department_id == department_id)
     if role:
         q = q.where(User.role == role)
+    if search:
+        needle = f"%{search.lower()}%"
+        q = q.where(
+            (func.lower(User.full_name).like(needle))
+            | (func.lower(User.email).like(needle))
+        )
     result = await db.execute(q.order_by(User.full_name))
     return [UserOut.model_validate(u) for u in result.scalars().all()]
 
@@ -98,12 +118,50 @@ async def update_user(
     current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(User).where(User.id == user_id))
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404)
-    for field, value in body.model_dump(exclude_none=True).items():
+    # Only super_admin can change roles; swallow silently for non-privileged callers.
+    payload = body.model_dump(exclude_none=True)
+    if "role" in payload and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only super_admin can change roles")
+    for field, value in payload.items():
         setattr(user, field, value)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}/active", response_model=UserOut)
+async def set_user_active(
+    user_id: UUID,
+    body: UserActiveUpdate,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+    redis_client = Depends(get_redis_client),
+):
+    """Toggle is_active. Deactivation force-revokes all sessions:
+    bumps token_version (kills live access tokens) and deletes every
+    tracked refresh token for the user."""
+    if user_id == current_user.id and body.is_active is False:
+        raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+
+    if user.is_active and not body.is_active:
+        user.is_active = False
+        user.token_version = (user.token_version or 0) + 1
+        await revoke_all_sessions(redis_client, user.id)
+    elif not user.is_active and body.is_active:
+        user.is_active = True
+
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
@@ -144,16 +202,27 @@ async def update_manual_fcm_permission(
 
 
 @router.delete("/{user_id}", status_code=204)
-async def deactivate_user(
+async def soft_delete_user(
     user_id: UUID,
     current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
     db: AsyncSession = Depends(get_db),
+    redis_client = Depends(get_redis_client),
 ):
-    result = await db.execute(select(User).where(User.id == user_id))
+    """Soft-delete: set deleted_at=now(), deactivate, and force-revoke all
+    sessions. Row preserved for FK integrity (task assignments, audit log).
+    Deleted users are hidden from list endpoints by default."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404)
-    user.is_active = False  # soft delete
+    user.deleted_at = datetime.now(timezone.utc)
+    user.is_active = False
+    user.token_version = (user.token_version or 0) + 1
+    await revoke_all_sessions(redis_client, user.id)
     await db.commit()
 
 
@@ -232,7 +301,10 @@ async def leaderboard(
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
-        select(User).where(User.is_active == True).order_by(User.score.desc()).limit(limit)
+        select(User)
+        .where(User.is_active == True, User.deleted_at.is_(None))
+        .order_by(User.score.desc())
+        .limit(limit)
     )
     return [UserOut.model_validate(u) for u in result.scalars().all()]
 
