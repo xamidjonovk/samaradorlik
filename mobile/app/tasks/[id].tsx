@@ -15,14 +15,16 @@ import { api, tasksApi } from "../../src/lib/api";
 import {
   STATUS_BG,
   STATUS_FG,
-  STATUS_LABEL,
   STATUS_TRANSITIONS,
+  statusLabel,
 } from "../../src/lib/taskTransitions";
 import {
   PRIORITY_BG,
   PRIORITY_FG,
-  PRIORITY_LABEL,
+  priorityLabel,
 } from "../../src/lib/taskLabels";
+import { formatDateTime } from "../../src/lib/format";
+import { t } from "../../src/i18n";
 
 const PRIORITY_STRIPE: Record<TaskPriority, string> = {
   high: "bg-rose-500",
@@ -30,20 +32,9 @@ const PRIORITY_STRIPE: Record<TaskPriority, string> = {
   low: "bg-emerald-500",
 };
 
-function formatDateTime(iso?: string) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("uz-UZ", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 const QUICK_EXTEND_DAYS = [1, 3, 7, 14];
 
-function errorDetail(err: unknown, fallback = "Xatolik"): string {
+function errorDetail(err: unknown, fallback = t("common.error")): string {
   const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
   return detail ?? fallback;
 }
@@ -83,7 +74,10 @@ export default function TaskDetailScreen() {
       setShowDeadlineForm(false);
       setDeadlineReason("");
       setMutationError(null);
-      Alert.alert("Yuborildi", "Deadline so'rovi tasdiqqa yuborildi.");
+      Alert.alert(
+        t("tasks.detail.deadlineSubmittedTitle"),
+        t("tasks.detail.deadlineSubmittedMessage"),
+      );
     },
     onError: (err) => setMutationError(errorDetail(err)),
   });
@@ -135,7 +129,7 @@ export default function TaskDetailScreen() {
     const base = deadline ?? new Date();
     const next = new Date(base.getTime() + extendDays * 24 * 60 * 60 * 1000);
     if (next <= new Date()) {
-      setMutationError("Yangi deadline kelajakda bo'lishi kerak");
+      setMutationError(t("tasks.detail.deadlineInFuture"));
       return;
     }
     deadlineMutation.mutate({
@@ -154,14 +148,14 @@ export default function TaskDetailScreen() {
         <View className="flex-1 p-4 gap-3">
           <View className="flex-row flex-wrap gap-1.5">
             <Badge bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
-              {STATUS_LABEL[task.status]}
+              {statusLabel(task.status)}
             </Badge>
             <Badge bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
-              {PRIORITY_LABEL[task.priority]}
+              {priorityLabel(task.priority)}
             </Badge>
             {task.active_blocker_count > 0 && (
               <Badge bg="bg-rose-100" fg="text-rose-700">
-                ⚠ {task.active_blocker_count} bloker
+                {t("tasks.detail.blockerCount", { count: task.active_blocker_count })}
               </Badge>
             )}
           </View>
@@ -172,8 +166,8 @@ export default function TaskDetailScreen() {
 
           <View className="flex-row gap-3 pt-1">
             <MetaCell
-              label="Deadline"
-              value={deadline ? formatDateTime(task.deadline) : "—"}
+              label={t("tasks.detail.deadline")}
+              value={deadline ? formatDateTime(task.deadline) : t("common.dash")}
               tone={isOverdue ? "danger" : "default"}
               suffix={isOverdue ? " ⚠" : ""}
             />
@@ -183,7 +177,7 @@ export default function TaskDetailScreen() {
 
       {task.description ? (
         <Card>
-          <SectionTitle>Tavsif</SectionTitle>
+          <SectionTitle>{t("tasks.detail.description")}</SectionTitle>
           <Text className="text-sm text-slate-800 leading-5">
             {task.description}
           </Text>
@@ -192,7 +186,7 @@ export default function TaskDetailScreen() {
 
       {task.overdue_reason ? (
         <Card>
-          <SectionTitle>Kechikish sababi</SectionTitle>
+          <SectionTitle>{t("tasks.detail.overdueReason")}</SectionTitle>
           <View className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2">
             <Text className="text-sm text-rose-900 leading-5">
               {task.overdue_reason}
@@ -203,11 +197,11 @@ export default function TaskDetailScreen() {
 
       {task.tags.length > 0 && (
         <Card>
-          <SectionTitle>Teglar</SectionTitle>
+          <SectionTitle>{t("tasks.detail.tags")}</SectionTitle>
           <View className="flex-row flex-wrap gap-1.5">
-            {task.tags.map((t) => (
-              <Badge key={t} bg="bg-slate-100" fg="text-slate-700">
-                {t}
+            {task.tags.map((tag) => (
+              <Badge key={tag} bg="bg-slate-100" fg="text-slate-700">
+                {tag}
               </Badge>
             ))}
           </View>
@@ -215,7 +209,9 @@ export default function TaskDetailScreen() {
       )}
 
       <Card>
-        <SectionTitle>Ijrochilar ({task.assignees.length})</SectionTitle>
+        <SectionTitle>
+          {t("tasks.detail.assignees", { count: task.assignees.length })}
+        </SectionTitle>
         <View className="gap-1.5">
           {task.assignees.map((a) => (
             <View
@@ -238,11 +234,11 @@ export default function TaskDetailScreen() {
               <View className="items-end gap-1">
                 {a.is_responsible && (
                   <Badge bg="bg-indigo-100" fg="text-indigo-700">
-                    Mas&apos;ul
+                    {t("tasks.detail.responsible")}
                   </Badge>
                 )}
                 <Badge bg={STATUS_BG[a.status]} fg={STATUS_FG[a.status]}>
-                  {STATUS_LABEL[a.status]}
+                  {statusLabel(a.status)}
                 </Badge>
               </View>
             </View>
@@ -252,14 +248,14 @@ export default function TaskDetailScreen() {
 
       {nextStatuses.length > 0 && (
         <Card>
-          <SectionTitle>Holatni o&apos;zgartirish</SectionTitle>
+          <SectionTitle>{t("tasks.detail.changeStatus")}</SectionTitle>
           {overduePrompt ? (
             <View className="gap-2">
-              <Label>Kechikish sababi (majburiy)</Label>
+              <Label>{t("tasks.detail.overdueReasonRequired")}</Label>
               <TextInput
                 value={overdueReason}
                 onChangeText={setOverdueReason}
-                placeholder="Masalan: Boshqa bo'limdan ma'lumot kutildi"
+                placeholder={t("tasks.detail.overdueReasonPlaceholder")}
                 placeholderTextColor="#94a3b8"
                 multiline
                 className="min-h-20 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900"
@@ -272,7 +268,9 @@ export default function TaskDetailScreen() {
                   }}
                   className="flex-1 h-12 rounded-lg border border-slate-200 items-center justify-center active:bg-slate-50"
                 >
-                  <Text className="text-slate-700 font-semibold">Bekor</Text>
+                  <Text className="text-slate-700 font-semibold">
+                    {t("common.cancel")}
+                  </Text>
                 </Pressable>
                 <Pressable
                   disabled={overdueReason.trim().length < 3 || statusMutation.isPending}
@@ -281,7 +279,9 @@ export default function TaskDetailScreen() {
                     overdueReason.trim().length < 3 ? "opacity-50" : ""
                   }`}
                 >
-                  <Text className="text-white font-semibold">Tasdiqlash</Text>
+                  <Text className="text-white font-semibold">
+                    {t("common.confirm")}
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -295,7 +295,7 @@ export default function TaskDetailScreen() {
                   className={`min-h-12 px-4 justify-center rounded-lg ${STATUS_BG[s]} active:opacity-80`}
                 >
                   <Text className={`text-sm font-semibold ${STATUS_FG[s]}`}>
-                    → {STATUS_LABEL[s]}
+                    → {statusLabel(s)}
                   </Text>
                 </Pressable>
               ))}
@@ -305,10 +305,10 @@ export default function TaskDetailScreen() {
       )}
 
       <Card>
-        <SectionTitle>Deadline so&apos;rovi</SectionTitle>
+        <SectionTitle>{t("tasks.detail.deadlineRequest")}</SectionTitle>
         {showDeadlineForm ? (
           <View className="gap-2">
-            <Label>Yangi deadline</Label>
+            <Label>{t("tasks.detail.newDeadline")}</Label>
             <View className="flex-row flex-wrap gap-1.5">
               {QUICK_EXTEND_DAYS.map((d) => (
                 <Pressable
@@ -325,26 +325,27 @@ export default function TaskDetailScreen() {
                       extendDays === d ? "text-white" : "text-slate-600"
                     }`}
                   >
-                    +{d} kun
+                    {t("tasks.detail.extendDays", { count: d })}
                   </Text>
                 </Pressable>
               ))}
             </View>
             <Text className="text-xs text-slate-500">
-              Taxminiy yangi deadline:{" "}
-              {formatDateTime(
-                new Date(
-                  (deadline ?? new Date()).getTime() +
-                    extendDays * 24 * 60 * 60 * 1000,
-                ).toISOString(),
-              )}
+              {t("tasks.detail.estimateNewDeadline", {
+                value: formatDateTime(
+                  new Date(
+                    (deadline ?? new Date()).getTime() +
+                      extendDays * 24 * 60 * 60 * 1000,
+                  ).toISOString(),
+                ),
+              })}
             </Text>
 
-            <Label>Sabab (majburiy)</Label>
+            <Label>{t("tasks.detail.reasonRequired")}</Label>
             <TextInput
               value={deadlineReason}
               onChangeText={setDeadlineReason}
-              placeholder="Nega qo'shimcha vaqt kerak?"
+              placeholder={t("tasks.detail.reasonPlaceholder")}
               placeholderTextColor="#94a3b8"
               multiline
               className="min-h-20 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900"
@@ -358,7 +359,9 @@ export default function TaskDetailScreen() {
                 }}
                 className="flex-1 h-12 rounded-lg border border-slate-200 items-center justify-center active:bg-slate-50"
               >
-                <Text className="text-slate-700 font-semibold">Bekor</Text>
+                <Text className="text-slate-700 font-semibold">
+                  {t("common.cancel")}
+                </Text>
               </Pressable>
               <Pressable
                 disabled={
@@ -369,7 +372,9 @@ export default function TaskDetailScreen() {
                   deadlineReason.trim().length < 3 ? "opacity-50" : ""
                 }`}
               >
-                <Text className="text-white font-semibold">Yuborish</Text>
+                <Text className="text-white font-semibold">
+                  {t("common.submit")}
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -379,7 +384,7 @@ export default function TaskDetailScreen() {
             className="h-12 rounded-lg border border-slate-200 bg-white items-center justify-center active:bg-slate-50"
           >
             <Text className="text-slate-800 font-semibold">
-              Yangi deadline taklif qilish
+              {t("tasks.detail.openDeadlineForm")}
             </Text>
           </Pressable>
         )}
@@ -393,11 +398,11 @@ export default function TaskDetailScreen() {
 
       <View className="px-4 pt-3 gap-1">
         <Text className="text-[11px] text-slate-500">
-          Yaratildi: {formatDateTime(task.created_at)}
+          {t("tasks.detail.createdAt", { value: formatDateTime(task.created_at) })}
         </Text>
         {task.completed_at ? (
           <Text className="text-[11px] text-slate-500">
-            Bajarilgan: {formatDateTime(task.completed_at)}
+            {t("tasks.detail.completedAt", { value: formatDateTime(task.completed_at) })}
           </Text>
         ) : null}
       </View>

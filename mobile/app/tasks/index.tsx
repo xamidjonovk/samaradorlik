@@ -15,15 +15,17 @@ import { tasksApi } from "../../src/lib/api";
 import {
   STATUS_BG,
   STATUS_FG,
-  STATUS_LABEL,
+  statusLabel,
 } from "../../src/lib/taskTransitions";
 import {
   PRIORITY_BG,
   PRIORITY_FG,
-  PRIORITY_LABEL,
   PRIORITY_ORDER,
+  priorityLabel,
 } from "../../src/lib/taskLabels";
 import { useDebounce } from "../../src/lib/useDebounce";
+import { formatDeadline } from "../../src/lib/format";
+import { t } from "../../src/i18n";
 
 const PAGE_SIZE = 50;
 
@@ -50,20 +52,6 @@ const PRIORITY_STRIPE: Record<TaskPriority, string> = {
   medium: "bg-amber-500",
   low: "bg-emerald-500",
 };
-
-function formatDeadline(iso?: string) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  const today = new Date();
-  const diffDays = Math.round(
-    (d.getTime() - today.setHours(0, 0, 0, 0)) / 86_400_000,
-  );
-  if (diffDays === 0) return "Bugun";
-  if (diffDays === 1) return "Ertaga";
-  if (diffDays === -1) return "Kecha";
-  if (diffDays > 0 && diffDays < 7) return `${diffDays} kun`;
-  return d.toLocaleDateString("uz-UZ", { day: "numeric", month: "short" });
-}
 
 export default function TasksListScreen() {
   const [status, setStatus] = useState<TaskStatus | null>(null);
@@ -102,7 +90,7 @@ export default function TasksListScreen() {
       <View className="px-4 pt-3 pb-3 bg-white border-b border-slate-200 gap-3">
         <View className="flex-row items-baseline justify-between">
           <Text className="text-xs text-slate-500">
-            Jami: {total} · ko&apos;rsatildi: {items.length}
+            {t("tasks.list.summary", { total, shown: items.length })}
           </Text>
           {isFetching && !isLoading ? (
             <ActivityIndicator size="small" color="#94a3b8" />
@@ -112,21 +100,21 @@ export default function TasksListScreen() {
         <TextInput
           value={searchRaw}
           onChangeText={setSearchRaw}
-          placeholder="Qidiruv..."
+          placeholder={t("tasks.list.search")}
           placeholderTextColor="#94a3b8"
           className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900"
         />
 
         <View className="flex-row flex-wrap gap-1.5">
           <Chip
-            label="Barchasi"
+            label={t("tasks.list.allStatuses")}
             active={status === null}
             onPress={() => setStatus(null)}
           />
           {STATUS_CHIPS.map((s) => (
             <Chip
               key={s}
-              label={STATUS_LABEL[s]}
+              label={statusLabel(s)}
               active={status === s}
               activeBg={STATUS_BG[s]}
               activeFg={STATUS_FG[s]}
@@ -139,7 +127,7 @@ export default function TasksListScreen() {
           {PRIORITY_CHIPS.map((p) => (
             <Chip
               key={p}
-              label={PRIORITY_LABEL[p]}
+              label={priorityLabel(p)}
               active={priority === p}
               activeBg={PRIORITY_BG[p]}
               activeFg={PRIORITY_FG[p]}
@@ -148,7 +136,7 @@ export default function TasksListScreen() {
           ))}
           {priority !== null && (
             <Chip
-              label="Tozalash"
+              label={t("tasks.list.clearPriority")}
               active={false}
               onPress={() => setPriority(null)}
             />
@@ -174,10 +162,10 @@ export default function TasksListScreen() {
                 <Text className="text-2xl">📋</Text>
               </View>
               <Text className="text-sm font-medium text-slate-700">
-                Topshiriq topilmadi
+                {t("tasks.list.empty")}
               </Text>
               <Text className="text-xs text-slate-500 mt-1 text-center">
-                Filterlarni o&apos;zgartiring yoki qidiruvni tozalang
+                {t("tasks.list.emptyHint")}
               </Text>
             </View>
           }
@@ -250,7 +238,7 @@ function TaskRow({ task }: { task: Task }) {
 
         <View className="flex-row flex-wrap items-center gap-1.5 mt-2">
           <Pill bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
-            {STATUS_LABEL[task.status]}
+            {statusLabel(task.status)}
           </Pill>
           {task.active_blocker_count > 0 && (
             <Pill bg="bg-rose-100" fg="text-rose-700">

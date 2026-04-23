@@ -18,6 +18,7 @@ import { authApi } from "../src/lib/api";
 import { setTokens } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
 import { useBootstrapStore } from "../src/store/bootstrapStore";
+import { t } from "../src/i18n";
 
 type Bootstrap2FA = {
   setup_2fa_required: true;
@@ -69,10 +70,10 @@ export default function LoginScreen() {
         return;
       }
       if (status === 429) {
-        setServerError("Juda ko'p urinish. Keyinroq qayta urinib ko'ring.");
+        setServerError(t("auth.login.rateLimited"));
         return;
       }
-      setServerError("Email yoki parol noto'g'ri");
+      setServerError(t("auth.login.invalidCredentials"));
     }
   }
 
@@ -90,21 +91,23 @@ export default function LoginScreen() {
             <View className="w-14 h-14 rounded-xl bg-slate-100 items-center justify-center mb-3">
               <Text className="text-3xl">🏛️</Text>
             </View>
-            <Text className="text-2xl font-bold text-slate-900">Tizimga kirish</Text>
+            <Text className="text-2xl font-bold text-slate-900">
+              {t("auth.login.title")}
+            </Text>
             <Text className="text-sm text-slate-500 mt-1">
-              Hokimiyat Samaradorlik Tizimi
+              {t("auth.login.subtitle")}
             </Text>
           </View>
 
           <View className="gap-4">
-            <Field label="Email" error={errors.email?.message}>
+            <Field label={t("auth.login.email")} error={errors.email?.message}>
               <Controller
                 control={control}
                 name="email"
                 render={({ field: { onChange, onBlur, value } }) => (
                   <TextInput
                     className="border border-slate-300 rounded-lg px-3 h-12 text-base text-slate-900"
-                    placeholder="ism@hokimiyat.uz"
+                    placeholder={t("auth.login.emailPlaceholder")}
                     placeholderTextColor="#94a3b8"
                     keyboardType="email-address"
                     autoCapitalize="none"
@@ -117,7 +120,7 @@ export default function LoginScreen() {
               />
             </Field>
 
-            <Field label="Parol" error={errors.password?.message}>
+            <Field label={t("auth.login.password")} error={errors.password?.message}>
               <Controller
                 control={control}
                 name="password"
@@ -137,7 +140,7 @@ export default function LoginScreen() {
             </Field>
 
             {need2fa && (
-              <Field label="2FA Kodi (majburiy)">
+              <Field label={t("auth.login.totp")}>
                 <Controller
                   control={control}
                   name="totp_code"
@@ -156,7 +159,7 @@ export default function LoginScreen() {
                   )}
                 />
                 <Text className="text-xs text-slate-500 mt-1">
-                  Authenticator ilovangizdan 6 xonali kodni kiriting
+                  {t("auth.login.totpHelp")}
                 </Text>
               </Field>
             )}
@@ -176,7 +179,7 @@ export default function LoginScreen() {
                 <ActivityIndicator color="#ffffff" />
               ) : (
                 <Text className="text-white font-semibold text-base">
-                  {need2fa ? "Tasdiqlash" : "Kirish"}
+                  {need2fa ? t("common.confirm") : t("auth.login.submit")}
                 </Text>
               )}
             </Pressable>

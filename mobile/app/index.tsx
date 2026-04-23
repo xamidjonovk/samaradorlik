@@ -3,6 +3,7 @@ import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useAuthStore } from "../src/store/authStore";
 import { isBiometricAvailable } from "../src/lib/biometric";
+import { t } from "../src/i18n";
 
 export default function HomeScreen() {
   const user = useAuthStore((s) => s.user);
@@ -19,8 +20,8 @@ export default function HomeScreen() {
   async function onToggleBiometric(next: boolean) {
     if (next && !hasHardware) {
       Alert.alert(
-        "Biometrika mavjud emas",
-        "Qurilmangizda biometrik autentifikatsiya sozlanmagan.",
+        t("auth.biometric.unavailableTitle"),
+        t("auth.biometric.unavailableMessage"),
       );
       return;
     }
@@ -70,33 +71,33 @@ export default function HomeScreen() {
 
       <View className="px-4 pt-4 gap-2">
         <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
-          Ish joyingiz
+          {t("home.workspace")}
         </Text>
         <Pressable
           onPress={() => router.push("/tasks")}
           className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
         >
           <Text className="text-base font-semibold text-slate-900">
-            Topshiriqlar
+            {t("home.tasksCard")}
           </Text>
           <Text className="text-xs text-slate-500 mt-0.5">
-            Sizga biriktirilgan va kuzatib borayotgan topshiriqlar
+            {t("home.tasksHint")}
           </Text>
         </Pressable>
       </View>
 
       <View className="px-4 pt-6 gap-2">
         <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
-          Sozlamalar
+          {t("home.settings")}
         </Text>
         <View className="rounded-xl bg-white border border-slate-200">
           <View className="flex-row items-center px-4 py-3">
             <View className="flex-1 pr-3">
               <Text className="text-sm font-medium text-slate-900">
-                Biometrik qulf
+                {t("home.biometricToggle")}
               </Text>
               <Text className="text-xs text-slate-500 mt-0.5">
-                Ilova fonda bo&apos;lganda biometrik tasdiqlash talab qilinadi
+                {t("home.biometricHint")}
               </Text>
             </View>
             <Switch value={biometricEnabled} onValueChange={onToggleBiometric} />
@@ -109,7 +110,7 @@ export default function HomeScreen() {
           onPress={onLogout}
           className="h-12 rounded-xl items-center justify-center border border-slate-200 bg-white active:bg-slate-50"
         >
-          <Text className="text-sm font-semibold text-rose-600">Chiqish</Text>
+          <Text className="text-sm font-semibold text-rose-600">{t("home.logout")}</Text>
         </Pressable>
       </View>
     </ScrollView>

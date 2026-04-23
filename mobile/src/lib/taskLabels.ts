@@ -1,10 +1,9 @@
 import type { TaskPriority } from "@hokimiyat/shared/types";
+import { t } from "../i18n";
 
-export const PRIORITY_LABEL: Record<TaskPriority, string> = {
-  high: "Yuqori",
-  medium: "O'rta",
-  low: "Past",
-};
+export function priorityLabel(p: TaskPriority): string {
+  return t(`tasks.priority.${p}`);
+}
 
 export const PRIORITY_BG: Record<TaskPriority, string> = {
   high: "bg-rose-100",

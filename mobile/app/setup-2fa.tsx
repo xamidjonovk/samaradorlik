@@ -14,6 +14,7 @@ import { authApi } from "../src/lib/api";
 import { setTokens } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
 import { useBootstrapStore } from "../src/store/bootstrapStore";
+import { t } from "../src/i18n";
 
 export default function Setup2FAScreen() {
   const setUser = useAuthStore((s) => s.setUser);
@@ -39,7 +40,7 @@ export default function Setup2FAScreen() {
         setSecret(res.data.secret);
       })
       .catch(() => {
-        setError("Sozlashni boshlab bo'lmadi. Qayta kirib ko'ring.");
+        setError(t("auth.setup2fa.setupFailed"));
       })
       .finally(() => setLoading(false));
   }, [bootstrapToken]);
@@ -57,14 +58,14 @@ export default function Setup2FAScreen() {
       router.replace("/");
     } catch (err: unknown) {
       const status = (err as { response?: { status: number } })?.response?.status;
-      if (status === 400) setError("Noto'g'ri kod. Qayta urinib ko'ring.");
+      if (status === 400) setError(t("auth.setup2fa.wrongCode"));
       else if (status === 401) {
-        setError("Sessiya muddati tugadi. Qayta kiring.");
+        setError(t("auth.setup2fa.sessionExpired"));
         setTimeout(() => {
           clearBootstrap(null);
           router.replace("/login");
         }, 1500);
-      } else setError("Tasdiqlash muvaffaqiyatsiz.");
+      } else setError(t("auth.setup2fa.verifyFailed"));
     } finally {
       setVerifying(false);
     }
@@ -79,7 +80,7 @@ export default function Setup2FAScreen() {
     return (
       <View className="flex-1 items-center justify-center bg-white">
         <ActivityIndicator size="large" />
-        <Text className="text-slate-500 mt-3">Sozlanmoqda...</Text>
+        <Text className="text-slate-500 mt-3">{t("auth.setup2fa.loading")}</Text>
       </View>
     );
   }
@@ -92,24 +93,20 @@ export default function Setup2FAScreen() {
     >
       <View className="items-center mb-6">
         <Text className="text-3xl mb-2">🔐</Text>
-        <Text className="text-xl font-bold text-slate-900">2FA sozlash</Text>
+        <Text className="text-xl font-bold text-slate-900">
+          {t("auth.setup2fa.title")}
+        </Text>
         <Text className="text-sm text-slate-500 text-center mt-1">
-          Rahbar akkauntingiz uchun ikki faktorli autentifikatsiya majburiy
+          {t("auth.setup2fa.subtitle")}
         </Text>
       </View>
 
       {qrUri ? (
         <>
           <View className="gap-2 mb-4">
-            <Text className="text-sm text-slate-700">
-              1. Authenticator ilovasini oching (Google Authenticator, Authy).
-            </Text>
-            <Text className="text-sm text-slate-700">
-              2. QR kodni skaner qiling yoki kalitni qo'lda kiriting.
-            </Text>
-            <Text className="text-sm text-slate-700">
-              3. 6 xonali kodni kiriting.
-            </Text>
+            <Text className="text-sm text-slate-700">{t("auth.setup2fa.step1")}</Text>
+            <Text className="text-sm text-slate-700">{t("auth.setup2fa.step2")}</Text>
+            <Text className="text-sm text-slate-700">{t("auth.setup2fa.step3")}</Text>
           </View>
 
           <View className="items-center mb-4">
@@ -126,7 +123,9 @@ export default function Setup2FAScreen() {
             ) : null}
           </View>
 
-          <Text className="text-sm text-slate-700 mb-1.5">Tasdiqlash kodi</Text>
+          <Text className="text-sm text-slate-700 mb-1.5">
+            {t("auth.setup2fa.codeLabel")}
+          </Text>
           <TextInput
             className="border border-slate-300 rounded-lg px-3 h-12 text-base font-mono text-center tracking-widest text-slate-900 mb-3"
             placeholder="000000"
@@ -149,7 +148,7 @@ export default function Setup2FAScreen() {
               onPress={cancel}
               className="flex-1 h-12 rounded-lg items-center justify-center bg-slate-100 active:opacity-80"
             >
-              <Text className="text-slate-900 font-semibold">Bekor</Text>
+              <Text className="text-slate-900 font-semibold">{t("common.cancel")}</Text>
             </Pressable>
             <Pressable
               disabled={verifying || code.length !== 6}
@@ -159,7 +158,7 @@ export default function Setup2FAScreen() {
               {verifying ? (
                 <ActivityIndicator color="#ffffff" />
               ) : (
-                <Text className="text-white font-semibold">Tasdiqlash</Text>
+                <Text className="text-white font-semibold">{t("common.confirm")}</Text>
               )}
             </Pressable>
           </View>
@@ -173,7 +172,7 @@ export default function Setup2FAScreen() {
           ) : null}
           <Pressable onPress={cancel}>
             <Text className="text-slate-900 underline">
-              Kirish sahifasiga qaytish
+              {t("auth.setup2fa.backToLogin")}
             </Text>
           </Pressable>
         </View>

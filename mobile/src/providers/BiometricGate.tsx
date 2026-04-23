@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus, Pressable, Text, View } from "react-nati
 import { router } from "expo-router";
 import { authenticate } from "../lib/biometric";
 import { useAuthStore } from "../store/authStore";
+import { t } from "../i18n";
 
 const LOCK_THRESHOLD_MS = 30_000;
 const MAX_UNLOCK_FAILS = 3;
@@ -56,7 +57,7 @@ export function BiometricGate({ children }: { children: React.ReactNode }) {
     if (!useAuthStore.getState().locked) return;
     authInProgress.current = true;
     try {
-      const ok = await authenticate("Ilovaga kirish uchun tasdiqlang");
+      const ok = await authenticate(t("auth.biometric.unlockPrompt"));
       if (ok) {
         unlock();
         return;
@@ -83,22 +84,22 @@ export function BiometricGate({ children }: { children: React.ReactNode }) {
     <View className="flex-1 items-center justify-center bg-white px-6">
       <Text className="text-4xl mb-4">🔒</Text>
       <Text className="text-lg font-semibold text-slate-900 mb-2">
-        Ilova bloklangan
+        {t("auth.biometric.lockedTitle")}
       </Text>
       <Text className="text-sm text-slate-500 text-center mb-6">
-        Davom etish uchun biometrik tasdiqlashdan o&apos;ting
+        {t("auth.biometric.lockedMessage")}
       </Text>
       {fails > 0 && (
         <Text className="text-xs text-rose-600 text-center mb-4">
-          Muvaffaqiyatsiz urinish: {fails}/{MAX_UNLOCK_FAILS}
-          {remaining > 0 ? ` · qolgan: ${remaining}` : ""}
+          {t("auth.biometric.failsCounter", { fails, max: MAX_UNLOCK_FAILS })}
+          {remaining > 0 ? t("auth.biometric.failsRemaining", { remaining }) : ""}
         </Text>
       )}
       <Pressable
         onPress={tryUnlock}
         className="bg-slate-900 h-12 px-6 rounded-lg items-center justify-center active:opacity-80"
       >
-        <Text className="text-white font-semibold">Tasdiqlash</Text>
+        <Text className="text-white font-semibold">{t("common.confirm")}</Text>
       </Pressable>
     </View>
   );
@@ -108,7 +109,7 @@ function CoverScreen() {
   return (
     <View className="flex-1 items-center justify-center bg-slate-900">
       <Text className="text-5xl mb-3">🔒</Text>
-      <Text className="text-white text-base font-semibold">Hokimiyat</Text>
+      <Text className="text-white text-base font-semibold">{t("app.name")}</Text>
     </View>
   );
 }

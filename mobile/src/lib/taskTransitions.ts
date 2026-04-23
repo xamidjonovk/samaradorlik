@@ -1,4 +1,5 @@
 import type { TaskStatus } from "@hokimiyat/shared/types";
+import { t } from "../i18n";
 
 // Mirrors backend STATUS_TRANSITIONS in backend/app/models/task.py.
 // Keep in sync with that source of truth; backend still validates.
@@ -13,16 +14,9 @@ export const STATUS_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   archived: [],
 };
 
-export const STATUS_LABEL: Record<TaskStatus, string> = {
-  created: "Yaratildi",
-  assigned: "Yangi",
-  in_progress: "Jarayonda",
-  blocker: "Bloker",
-  review: "Tekshirish",
-  overdue: "Kechikdi",
-  done: "Bajarildi",
-  archived: "Arxiv",
-};
+export function statusLabel(s: TaskStatus): string {
+  return t(`tasks.status.${s}`);
+}
 
 export const STATUS_BG: Record<TaskStatus, string> = {
   created: "bg-slate-100",

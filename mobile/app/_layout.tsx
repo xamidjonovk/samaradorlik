@@ -10,6 +10,7 @@ import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
+import { t } from "../src/i18n";
 
 // Keep native splash visible until auth + query cache are restored.
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -53,10 +54,8 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     // flash between native splash hide and first content render.
     return (
       <View className="flex-1 items-center justify-center bg-slate-900">
-        <Text className="text-white text-2xl font-bold mb-2">Hokimiyat</Text>
-        <Text className="text-slate-400 text-xs mb-6">
-          Topshiriqlar boshqaruvi
-        </Text>
+        <Text className="text-white text-2xl font-bold mb-2">{t("app.name")}</Text>
+        <Text className="text-slate-400 text-xs mb-6">{t("app.tagline")}</Text>
         <ActivityIndicator size="large" color="#94a3b8" />
       </View>
     );
@@ -77,14 +76,14 @@ export default function RootLayout() {
               headerTintColor: "#0f172a",
             }}
           >
-            <Stack.Screen name="index" options={{ title: "Bosh sahifa" }} />
+            <Stack.Screen name="index" options={{ title: t("nav.home") }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
             <Stack.Screen
               name="setup-2fa"
-              options={{ title: "2FA sozlash", headerBackVisible: false }}
+              options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
             />
-            <Stack.Screen name="tasks/index" options={{ title: "Topshiriqlar" }} />
-            <Stack.Screen name="tasks/[id]" options={{ title: "Topshiriq" }} />
+            <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
+            <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
           </Stack>
         </BiometricGate>
       </AuthGuard>
