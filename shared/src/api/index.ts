@@ -170,6 +170,7 @@ export const createNotificationsApi = (api: AxiosInstance) => ({
     user_id?: string;
     event_type?: string;
     is_read?: boolean;
+    category?: "manual" | "auto";
   }) => api.get("/notifications/admin/log", { params }),
 });
 

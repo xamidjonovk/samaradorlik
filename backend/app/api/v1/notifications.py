@@ -121,21 +121,33 @@ async def admin_notification_log(
     user_id: UUID | None = None,
     event_type: NotificationType | None = None,
     is_read: bool | None = None,
+    category: str | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Super-admin view of all in-app notifications with read/unread + recipient info."""
+    """Super-admin view of all in-app notifications with read/unread + recipient info.
+
+    `category` partitions rows into 'manual' (manual.broadcast only) and
+    'auto' (everything else). Ignored if `event_type` is also given.
+    """
     if current_user.role != Role.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="super_admin required")
 
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
 
+    if category not in (None, "manual", "auto"):
+        raise HTTPException(status_code=400, detail="category must be 'manual' or 'auto'")
+
     base = select(Notification, User).join(User, Notification.user_id == User.id)
     if user_id is not None:
         base = base.where(Notification.user_id == user_id)
     if event_type is not None:
         base = base.where(Notification.type == event_type)
+    elif category == "manual":
+        base = base.where(Notification.type == NotificationType.MANUAL_BROADCAST)
+    elif category == "auto":
+        base = base.where(Notification.type != NotificationType.MANUAL_BROADCAST)
     if is_read is not None:
         base = base.where(Notification.is_read == is_read)
 
@@ -144,6 +156,10 @@ async def admin_notification_log(
         count_q = count_q.where(Notification.user_id == user_id)
     if event_type is not None:
         count_q = count_q.where(Notification.type == event_type)
+    elif category == "manual":
+        count_q = count_q.where(Notification.type == NotificationType.MANUAL_BROADCAST)
+    elif category == "auto":
+        count_q = count_q.where(Notification.type != NotificationType.MANUAL_BROADCAST)
     if is_read is not None:
         count_q = count_q.where(Notification.is_read == is_read)
 
@@ -394,6 +410,19 @@ async def manual_send(
 
     extra = dict(body.data or {})
     extra.setdefault("sender_id", str(current_user.id))
+
+    for uid in recipient_ids:
+        db.add(
+            Notification(
+                user_id=uid,
+                type=NotificationType.MANUAL_BROADCAST,
+                title=body.title,
+                body=body.body,
+                data=extra,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+    await db.commit()
 
     for uid in recipient_ids:
         enqueue_push(

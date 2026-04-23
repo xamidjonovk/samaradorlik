@@ -20,6 +20,9 @@ import {
 } from "@/components/ui/select";
 
 type ReadFilter = "all" | "read" | "unread";
+type Category = "all" | "auto" | "manual";
+
+const MANUAL_BROADCAST = "manual.broadcast";
 
 const EVENT_TYPES = [
   "task_assigned",
@@ -37,7 +40,27 @@ const EVENT_TYPES = [
   "deadline_request_approved",
   "deadline_request_rejected",
   "report_ready",
+  MANUAL_BROADCAST,
 ] as const;
+
+const EVENT_LABELS: Record<string, string> = {
+  task_assigned: "Topshiriq berildi",
+  task_status_changed: "Status o'zgardi",
+  task_completed: "Topshiriq bajarildi",
+  deadline_48h: "Deadline 48 soat",
+  deadline_24h: "Deadline 24 soat",
+  deadline_missed: "Deadline o'tdi",
+  blocker_created: "Blocker ochildi",
+  blocker_resolved: "Blocker yopildi",
+  new_comment: "Yangi izoh",
+  weekly_digest: "Haftalik xulosa",
+  score_changed: "Ball o'zgardi",
+  deadline_request_created: "Deadline so'rovi",
+  deadline_request_approved: "So'rov tasdiqlandi",
+  deadline_request_rejected: "So'rov rad etildi",
+  report_ready: "Hisobot tayyor",
+  [MANUAL_BROADCAST]: "Qo'lda yuborilgan",
+};
 
 function formatDateTime(iso?: string | null) {
   if (!iso) return "—";
@@ -61,6 +84,7 @@ function readLatency(createdAt: string, readAt: string | null): string {
 export default function AdminNotificationLogPage() {
   const [page, setPage] = useState(1);
   const [readFilter, setReadFilter] = useState<ReadFilter>("all");
+  const [category, setCategory] = useState<Category>("all");
   const [eventType, setEventType] = useState<string>("");
   const [userId, setUserId] = useState<string>("");
 
@@ -69,9 +93,10 @@ export default function AdminNotificationLogPage() {
     if (readFilter === "read") p.is_read = true;
     if (readFilter === "unread") p.is_read = false;
     if (eventType) p.event_type = eventType;
+    else if (category !== "all") p.category = category;
     if (userId.trim()) p.user_id = userId.trim();
     return p;
-  }, [page, readFilter, eventType, userId]);
+  }, [page, readFilter, category, eventType, userId]);
 
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["admin-notification-log", params],
@@ -124,6 +149,29 @@ export default function AdminNotificationLogPage() {
         </Card>
       </div>
 
+      <div className="flex flex-wrap gap-1.5">
+        {(
+          [
+            { k: "all", label: "Barchasi" },
+            { k: "auto", label: "Tizim" },
+            { k: "manual", label: "Qo'lda" },
+          ] as { k: Category; label: string }[]
+        ).map(({ k, label }) => (
+          <Button
+            key={k}
+            size="sm"
+            variant={category === k ? "default" : "outline"}
+            onClick={() => {
+              setCategory(k);
+              setEventType("");
+              setPage(1);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+
       <Card className="p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <Label className="text-xs">Holati</Label>
@@ -160,7 +208,7 @@ export default function AdminNotificationLogPage() {
               <SelectItem value="__all__">Barchasi</SelectItem>
               {EVENT_TYPES.map((e) => (
                 <SelectItem key={e} value={e}>
-                  {e}
+                  {EVENT_LABELS[e] ?? e}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -213,8 +261,15 @@ export default function AdminNotificationLogPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="font-semibold text-sm truncate">{n.title}</p>
-                    <Badge variant="secondary" className="font-mono text-[10px]">
-                      {n.type}
+                    <Badge
+                      variant="secondary"
+                      className={`text-[10px] ${
+                        n.type === MANUAL_BROADCAST
+                          ? "bg-violet-100 text-violet-700 hover:bg-violet-100"
+                          : "font-mono"
+                      }`}
+                    >
+                      {EVENT_LABELS[n.type] ?? n.type}
                     </Badge>
                     {n.is_read ? (
                       <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
