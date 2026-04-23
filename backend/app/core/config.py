@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     # JSON content. Leave empty for local/dev; firebase-admin only initializes
     # when populated. Default points at the container-mounted secrets dir.
     FIREBASE_CREDENTIALS_JSON: str = "/app/secrets/firebase-adminsdk.json"
+    # Custom push sound filename (must match a file bundled in the mobile app).
+    # Must include extension for APNs; Android uses stem only (res/raw lookup).
+    # Swap requires a mobile rebuild + bumping Android channel IDs if the
+    # per-channel sound is changed (Android caches sound at channel creation).
+    PUSH_SOUND_FILENAME: str = "mixkit.wav"
 
     # Email
     SMTP_HOST: str = "smtp.gmail.com"

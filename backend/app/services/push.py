@@ -121,6 +121,11 @@ async def _revoke_token(db: AsyncSession, token_id: uuid.UUID) -> None:
         dev.revoked_at = datetime.now(timezone.utc)
 
 
+def _android_sound_stem(filename: str) -> str:
+    """Strip extension for Android FCM payload (res/raw lookup uses stem only)."""
+    return filename.rsplit(".", 1)[0] if "." in filename else filename
+
+
 def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict):
     """Build a firebase_admin.messaging.MulticastMessage with policy applied."""
     from firebase_admin import messaging
@@ -130,6 +135,7 @@ def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict
         PushPriority.NORMAL: "normal",
         PushPriority.LOW: "normal",  # FCM only supports high/normal
     }
+    sound_file = settings.PUSH_SOUND_FILENAME
     android = messaging.AndroidConfig(
         priority=priority_map[policy.priority],
         ttl=timedelta(seconds=policy.ttl_seconds),
@@ -137,16 +143,16 @@ def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict
             title=title,
             body=body,
             channel_id=policy.android_channel_id,
-            # Bundled via expo-notifications plugin → res/raw/mixkit.wav.
+            # Bundled via expo-notifications plugin → res/raw/<stem>.wav.
             # FCM only uses this on pre-Oreo; Oreo+ takes sound from channel.
-            sound="mixkit",
+            sound=_android_sound_stem(sound_file),
         ),
     )
 
     apns_priority = "10" if policy.priority == PushPriority.HIGH else "5"
     aps = messaging.Aps(
         alert=messaging.ApsAlert(title=title, body=body),
-        sound="mixkit.wav",
+        sound=sound_file,
         mutable_content=True,
     )
     apns = messaging.APNSConfig(
@@ -291,6 +297,17 @@ async def send_to_user(
 
     msg = _build_message(policy, title, body, data)
     msg.tokens = [t.fcm_token for t in tokens]
+
+    ios_count = sum(1 for t in tokens if t.platform == DevicePlatform.IOS)
+    android_count = len(tokens) - ios_count
+    logger.info(
+        "FCM multicast user=%s event=%s android=%d ios=%d sound=%s",
+        user_id,
+        event_type,
+        android_count,
+        ios_count,
+        settings.PUSH_SOUND_FILENAME,
+    )
 
     try:
         batch = messaging.send_each_for_multicast(msg)

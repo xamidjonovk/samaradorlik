@@ -32,6 +32,12 @@ interface NotificationPolicy {
   quiet_hours_respect: boolean;
 }
 
+// Channel-ID versioning policy: Android caches a channel's sound at first
+// creation — editing setNotificationChannelAsync after that is a no-op for
+// sound. To change the sound (or importance), BUMP the `_vN` suffix on the
+// channel ID so a fresh channel is created. Keep backend
+// NotificationPolicy.android_channel_id in sync with the bumped suffix, or
+// legacy rows will continue firing the old channel's sound.
 const DEFAULT_CHANNEL_ID = "default_v2";
 // Custom sound bundled via expo-notifications plugin (app.json → sounds).
 // Filename without extension matches res/raw/mixkit.wav on Android and the

@@ -82,10 +82,11 @@ def _install_firebase_stub(responses):
             self.body = body
 
     class _AndroidNotification:
-        def __init__(self, *, title=None, body=None, channel_id=None):
+        def __init__(self, *, title=None, body=None, channel_id=None, sound=None):
             self.title = title
             self.body = body
             self.channel_id = channel_id
+            self.sound = sound
 
     class _AndroidConfig:
         def __init__(self, *, priority=None, ttl=None, notification=None):
