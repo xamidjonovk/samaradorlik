@@ -27,6 +27,7 @@ export const uz = {
     tasks: "Topshiriqlar",
     task: "Topshiriq",
     setup2fa: "2FA sozlash",
+    calendar: "Kalendar",
   },
   common: {
     cancel: "Bekor",
@@ -80,10 +81,25 @@ export const uz = {
     workspace: "Ish joyingiz",
     tasksCard: "Topshiriqlar",
     tasksHint: "Sizga biriktirilgan va kuzatib borayotgan topshiriqlar",
+    calendarCard: "Kalendar",
+    calendarHint: "Deadline, dam olish va bayram kunlari",
     settings: "Sozlamalar",
     biometricToggle: "Biometrik qulf",
     biometricHint: "Ilova fonda bo'lganda biometrik tasdiqlash talab qilinadi",
     logout: "Chiqish",
+  },
+  calendar: {
+    noTasks: "Bu kunda topshiriq yo'q",
+    addHoliday: "Bayram qo'shish",
+    deleteHoliday: "O'chirish",
+    addHolidayTitle: "Bayram qo'shish",
+    date: "Sana",
+    name: "Nomi",
+    namePlaceholder: "Masalan: Mustaqillik kuni",
+    recurring: "Har yili takrorlansin",
+    recurringTag: "har yili",
+    deleteHolidayTitle: "Bayramni o'chirish",
+    deleteHolidayMessage: "'{name}' bayramini o'chirishni tasdiqlaysizmi?",
   },
   tasks: {
     list: {

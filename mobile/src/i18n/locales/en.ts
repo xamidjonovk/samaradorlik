@@ -28,6 +28,7 @@ export const en: Dict = {
     tasks: "Tasks",
     task: "Task",
     setup2fa: "2FA setup",
+    calendar: "Calendar",
   },
   common: {
     cancel: "Cancel",
@@ -81,10 +82,25 @@ export const en: Dict = {
     workspace: "Your workspace",
     tasksCard: "Tasks",
     tasksHint: "Tasks assigned to and watched by you",
+    calendarCard: "Calendar",
+    calendarHint: "Deadlines, work-off days and holidays",
     settings: "Settings",
     biometricToggle: "Biometric lock",
     biometricHint: "Require biometric auth when the app is backgrounded",
     logout: "Sign out",
+  },
+  calendar: {
+    noTasks: "No tasks on this day",
+    addHoliday: "Add holiday",
+    deleteHoliday: "Delete",
+    addHolidayTitle: "Add holiday",
+    date: "Date",
+    name: "Name",
+    namePlaceholder: "e.g. Independence Day",
+    recurring: "Repeat every year",
+    recurringTag: "annual",
+    deleteHolidayTitle: "Delete holiday",
+    deleteHolidayMessage: "Delete holiday '{name}'?",
   },
   tasks: {
     list: {
