@@ -106,6 +106,17 @@ export default function HomeScreen() {
             {t("home.dashboardHint")}
           </Text>
         </Pressable>
+        <Pressable
+          onPress={() => router.push("/kanban")}
+          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
+        >
+          <Text className="text-base font-semibold text-slate-900">
+            {t("home.kanbanCard")}
+          </Text>
+          <Text className="text-xs text-slate-500 mt-0.5">
+            {t("home.kanbanHint")}
+          </Text>
+        </Pressable>
       </View>
 
       <View className="px-4 pt-6 gap-2">

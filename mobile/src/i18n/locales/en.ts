@@ -30,6 +30,7 @@ export const en: Dict = {
     setup2fa: "2FA setup",
     calendar: "Calendar",
     dashboard: "Dashboard",
+    kanban: "Kanban",
   },
   common: {
     cancel: "Cancel",
@@ -87,10 +88,17 @@ export const en: Dict = {
     calendarHint: "Deadlines, work-off days and holidays",
     dashboardCard: "Dashboard",
     dashboardHint: "KPIs and status breakdown",
+    kanbanCard: "Kanban",
+    kanbanHint: "Tasks grouped by status column",
     settings: "Settings",
     biometricToggle: "Biometric lock",
     biometricHint: "Require biometric auth when the app is backgrounded",
     logout: "Sign out",
+  },
+  kanban: {
+    count: "{count}",
+    empty: "Empty",
+    urgent: "Urgent",
   },
   dashboard: {
     title: "Dashboard",

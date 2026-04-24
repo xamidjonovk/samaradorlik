@@ -29,6 +29,7 @@ export const uz = {
     setup2fa: "2FA sozlash",
     calendar: "Kalendar",
     dashboard: "Dashboard",
+    kanban: "Kanban",
   },
   common: {
     cancel: "Bekor",
@@ -86,10 +87,17 @@ export const uz = {
     calendarHint: "Deadline, dam olish va bayram kunlari",
     dashboardCard: "Dashboard",
     dashboardHint: "KPI va holat taqsimoti",
+    kanbanCard: "Kanban",
+    kanbanHint: "Ustunlar bo'yicha topshiriqlar",
     settings: "Sozlamalar",
     biometricToggle: "Biometrik qulf",
     biometricHint: "Ilova fonda bo'lganda biometrik tasdiqlash talab qilinadi",
     logout: "Chiqish",
+  },
+  kanban: {
+    count: "{count} ta",
+    empty: "Bo'sh",
+    urgent: "Shoshilinch",
   },
   dashboard: {
     title: "Dashboard",

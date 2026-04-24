@@ -86,6 +86,7 @@ export default function RootLayout() {
             <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
             <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
             <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
+            <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
           </Stack>
         </BiometricGate>
       </AuthGuard>
