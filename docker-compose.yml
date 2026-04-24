@@ -249,6 +249,9 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    networks:
+      default:
+        ipv4_address: 172.21.0.100
 
 volumes:
   postgres_data:
@@ -264,3 +267,4 @@ volumes:
 networks:
   default:
     name: hokimiyat_network
+    external: true
