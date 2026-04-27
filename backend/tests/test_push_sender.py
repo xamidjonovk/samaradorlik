@@ -22,7 +22,10 @@ from app.domains.notifications.models import (
     NotificationPolicy,
     PushPriority,
 )
-
+# Import the main app so every domain's models module loads — SQLAlchemy
+# string-based relationships ('Department', 'Task', etc.) need every mapped
+# class registered before the first query runs.
+import app.main  # noqa: F401
 from app.domains.users.models import User
 
 pytestmark = pytest.mark.asyncio
@@ -526,3 +529,51 @@ async def test_both_quiet_windows_take_later_end(
     # Later end wins — delay must exceed 1h (policy's end) minus now-in-hour margin.
     # Conservative assertion: delay is at least ~2h (difference between the two ends).
     assert result["delayed_seconds"] >= 2 * 3600 - 60
+
+
+# ---------------------------------------------------------------------------
+# task.assigned policy must push for every push priority (projects-29d).
+# ---------------------------------------------------------------------------
+
+
+async def test_task_assigned_policy_seeded_enabled():
+    """Migration seeds 'task.assigned' enabled — required for assignment FCM."""
+    async with AsyncSessionLocal() as db:
+        p = await db.get(NotificationPolicy, "task.assigned")
+    assert p is not None, "task.assigned policy missing — migration not applied"
+    assert p.enabled is True
+
+
+@pytest.mark.parametrize(
+    "policy_priority,expected_android,expected_apns",
+    [
+        (PushPriority.HIGH, "high", "10"),
+        (PushPriority.NORMAL, "normal", "5"),
+        (PushPriority.LOW, "normal", "5"),  # FCM has no LOW; mapped to normal.
+    ],
+)
+async def test_task_assigned_pushes_at_all_priorities(
+    user, scratch_policy, firebase_stub,
+    policy_priority, expected_android, expected_apns,
+):
+    """task.assigned must reach FCM for HIGH, NORMAL, and LOW push priorities."""
+    from app.domains.notifications.service import send_to_user
+
+    firebase_stub.set_responses([_StubResp(True)])
+    await _add_tokens(user, 1)
+
+    async with AsyncSessionLocal() as db:
+        p = await db.get(NotificationPolicy, scratch_policy)
+        p.priority = policy_priority
+        await db.commit()
+
+    async with AsyncSessionLocal() as db:
+        result = await send_to_user(
+            db, user_id=user, event_type=scratch_policy,
+            title="t", body="b",
+        )
+    assert result == {"skipped": False, "sent": 1, "failed": 0, "revoked": 0}
+    msg = firebase_stub.captured
+    assert msg is not None
+    assert msg.android.priority == expected_android
+    assert msg.apns.headers["apns-priority"] == expected_apns

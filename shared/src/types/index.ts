@@ -46,6 +46,18 @@ export interface TaskAssignee {
   is_responsible: boolean;
   status: TaskStatus;
   completed_at?: string;
+  // Per-assignee task.assigned FCM delivery state. 'pending' means the
+  // Celery push worker hasn't reported back yet. Other values mirror
+  // NotificationSendOutcome from the backend.
+  notification_outcome?:
+    | "pending"
+    | "sent"
+    | "partial"
+    | "failed"
+    | "skipped"
+    | "no_devices";
+  notification_at?: string;
+  notification_skip_reason?: string;
 }
 
 export interface WorkloadWarning {

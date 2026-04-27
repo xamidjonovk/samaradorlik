@@ -66,6 +66,11 @@ class AssigneeOut(BaseModel):
     is_responsible: bool
     status: TaskStatus
     completed_at: Optional[datetime] = None
+    # Populated by the API layer from notification_send_log for the latest
+    # task.assigned send to this user. None until decoration runs.
+    notification_outcome: Optional[str] = None
+    notification_at: Optional[datetime] = None
+    notification_skip_reason: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

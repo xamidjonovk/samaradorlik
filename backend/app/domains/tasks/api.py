@@ -9,6 +9,14 @@ from sqlalchemy.orm import selectinload
 
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user
+from app.domains.notifications.models import (
+    Notification,
+    NotificationChannel,
+    NotificationSendLog,
+    NotificationSendSource,
+    NotificationType,
+)
+from app.domains.notifications.service import enqueue_push
 from app.domains.tasks.events import (
     publish_task_created,
     publish_task_status_changed,
@@ -41,6 +49,104 @@ from app.domains.users.models import User
 from app.shared.core.config import settings
 from app.shared.core.rbac import Permission, Role, has_permission
 from app.shared.db.session import get_db
+from app.shared.kafka.producer import publish_notification
+
+
+TASK_ASSIGNED_EVENT = "task.assigned"
+
+
+async def _notify_task_assigned(
+    db: AsyncSession,
+    task: Task,
+    assignee_ids: list[UUID],
+    sender: User,
+) -> None:
+    """In-app row + kafka dispatch + FCM push for every newly assigned user.
+
+    Same triple pattern used by deadline_requests so admin monitoring,
+    realtime dashboards, and mobile devices all stay in sync.
+    """
+    if not assignee_ids:
+        return
+    title = f"Yangi topshiriq: {task.title}"
+    body = (task.description or "Sizga yangi topshiriq berildi.")[:240]
+    data = {"task_id": str(task.id), "priority": task.priority.value}
+    for uid in assignee_ids:
+        db.add(
+            Notification(
+                user_id=uid,
+                type=NotificationType.TASK_ASSIGNED,
+                title=title,
+                body=body,
+                data=data,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+        await publish_notification(
+            user_id=str(uid),
+            notif_type=NotificationType.TASK_ASSIGNED.value,
+            title=title,
+            body=body,
+            data=data,
+            channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type=TASK_ASSIGNED_EVENT,
+            title=title,
+            body=body,
+            data=data,
+            source=NotificationSendSource.SYSTEM,
+            sender_id=sender.id,
+        )
+
+
+async def _attach_assignment_delivery(
+    db: AsyncSession, task: Task, out: TaskOut
+) -> TaskOut:
+    """Decorate AssigneeOut entries with latest task.assigned send-log row.
+
+    Resolution: per assignee, find the newest NotificationSendLog with
+    event_type='task.assigned' and triggered_at >= TaskAssignee.assigned_at.
+    Returns 'pending' shape when no row exists yet (Celery hasn't run).
+    """
+    if not task.assignees:
+        return out
+    user_ids = [a.user_id for a in task.assignees]
+    assigned_at = {a.user_id: a.assigned_at for a in task.assignees}
+    rows = await db.execute(
+        select(NotificationSendLog)
+        .where(
+            NotificationSendLog.event_type == TASK_ASSIGNED_EVENT,
+            NotificationSendLog.recipient_user_id.in_(user_ids),
+        )
+        .order_by(NotificationSendLog.triggered_at.desc())
+    )
+    latest: dict[UUID, NotificationSendLog] = {}
+    for log in rows.scalars().all():
+        uid = log.recipient_user_id
+        if uid is None or uid in latest:
+            continue
+        if log.triggered_at < assigned_at[uid]:
+            continue
+        latest[uid] = log
+
+    updated = []
+    for a in out.assignees:
+        log = latest.get(a.user_id)
+        if log is None:
+            updated.append(a.model_copy(update={"notification_outcome": "pending"}))
+        else:
+            updated.append(
+                a.model_copy(
+                    update={
+                        "notification_outcome": log.outcome.value,
+                        "notification_at": log.triggered_at,
+                        "notification_skip_reason": log.skip_reason,
+                    }
+                )
+            )
+    return out.model_copy(update={"assignees": updated})
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -164,6 +270,9 @@ async def create_task(
         assignee_ids=[str(i) for i in body.assignee_ids],
     )
 
+    await _notify_task_assigned(db, task, list(body.assignee_ids), current_user)
+    await db.commit()
+
     out = TaskOut.model_validate(task)
     if warnings:
         out = out.model_copy(update={"workload_warnings": warnings})
@@ -188,15 +297,23 @@ async def list_tasks(
     q = _load_task_query()
     filters = []
 
-    # Non-admin users see tasks assigned to them; dept heads also see their dept's tasks
+    # Non-admin users see tasks assigned to them OR tasks they created
+    # (creator monitors progress/status). Dept heads additionally see dept tasks.
     if current_user.role in (Role.XODIM, Role.BOLIM_BOSHLIGHI):
         assigned_to_me = Task.id.in_(
             select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
         )
+        created_by_me = Task.creator_id == current_user.id
         if current_user.role == Role.BOLIM_BOSHLIGHI:
-            filters.append(or_(Task.department_id == current_user.department_id, assigned_to_me))
+            filters.append(
+                or_(
+                    Task.department_id == current_user.department_id,
+                    assigned_to_me,
+                    created_by_me,
+                )
+            )
         else:
-            filters.append(assigned_to_me)
+            filters.append(or_(assigned_to_me, created_by_me))
 
     if status_filter:
         filters.append(Task.status == status_filter)
@@ -251,7 +368,8 @@ async def get_task(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
-    return TaskOut.model_validate(task)
+    out = TaskOut.model_validate(task)
+    return await _attach_assignment_delivery(db, task, out)
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
@@ -348,10 +466,16 @@ async def update_assignees(
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
+
+    # Notify only newly added assignees so re-saves don't spam existing ones.
+    if added:
+        await _notify_task_assigned(db, task, list(added), current_user)
+        await db.commit()
+
     out = TaskOut.model_validate(task)
     if warnings:
         out = out.model_copy(update={"workload_warnings": warnings})
-    return out
+    return await _attach_assignment_delivery(db, task, out)
 
 
 @router.post("/{task_id}/status", response_model=TaskOut)

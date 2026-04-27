@@ -37,6 +37,26 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   archived: "Arxiv",
 };
 
+type NotifyOutcome = NonNullable<Task["assignees"][number]["notification_outcome"]>;
+
+const NOTIFY_LABEL: Record<NotifyOutcome, string> = {
+  pending: "Kutilmoqda",
+  sent: "Yetkazildi",
+  partial: "Qisman",
+  failed: "Xato",
+  skipped: "O'tkazib yuborildi",
+  no_devices: "Qurilma yo'q",
+};
+
+const NOTIFY_CLASS: Record<NotifyOutcome, string> = {
+  pending: "bg-slate-100 text-slate-600 hover:bg-slate-100",
+  sent: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  partial: "bg-amber-100 text-amber-700 hover:bg-amber-100",
+  failed: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  skipped: "bg-slate-200 text-slate-700 hover:bg-slate-200",
+  no_devices: "bg-amber-100 text-amber-700 hover:bg-amber-100",
+};
+
 const STATUS_CLASS: Record<TaskStatus, string> = {
   created: "bg-slate-100 text-slate-700 hover:bg-slate-100",
   assigned: "bg-slate-200 text-slate-800 hover:bg-slate-200",
@@ -322,12 +342,24 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm truncate">{a.full_name}</p>
                         <p className="text-xs text-muted-foreground truncate">{a.email}</p>
+                        <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                          Bildirishnoma: {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
+                          {a.notification_skip_reason
+                            ? ` (${a.notification_skip_reason})`
+                            : ""}
+                        </p>
                       </div>
                       {a.is_responsible && (
                         <Badge variant="secondary" className="bg-primary/15 text-primary hover:bg-primary/15">
                           Mas'ul
                         </Badge>
                       )}
+                      <Badge
+                        variant="secondary"
+                        className={NOTIFY_CLASS[a.notification_outcome ?? "pending"]}
+                      >
+                        {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
+                      </Badge>
                       <Badge variant="secondary" className={STATUS_CLASS[a.status]}>
                         {STATUS_LABEL[a.status]}
                       </Badge>
