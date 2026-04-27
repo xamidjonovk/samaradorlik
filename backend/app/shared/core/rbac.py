@@ -1,0 +1,124 @@
+from enum import Enum
+from functools import wraps
+from typing import Set
+from fastapi import HTTPException, status
+
+
+class Role(str, Enum):
+    SUPER_ADMIN = "super_admin"
+    RAHBAR = "rahbar"           # Hokim / Deputy
+    BOLIM_BOSHLIGHI = "bolim_boshlighi"  # Department Head
+    XODIM = "xodim"             # Employee / Executor
+    KUZATUVCHI = "kuzatuvchi"   # Observer (read-only)
+
+
+# Role hierarchy: higher index = more permissions
+ROLE_HIERARCHY = [
+    Role.KUZATUVCHI,
+    Role.XODIM,
+    Role.BOLIM_BOSHLIGHI,
+    Role.RAHBAR,
+    Role.SUPER_ADMIN,
+]
+
+
+class Permission(str, Enum):
+    # Tasks
+    TASK_CREATE = "task:create"
+    TASK_READ = "task:read"
+    TASK_UPDATE = "task:update"
+    TASK_DELETE = "task:delete"
+    TASK_ASSIGN = "task:assign"
+    TASK_REASSIGN = "task:reassign"     # only Rahbar / Bolim boshlighi
+    TASK_APPROVE_DEADLINE = "task:approve_deadline"
+
+    # Blockers
+    BLOCKER_CREATE = "blocker:create"
+    BLOCKER_RESOLVE = "blocker:resolve"
+
+    # Reports
+    REPORT_VIEW = "report:view"
+    REPORT_EXPORT = "report:export"
+
+    # Admin
+    ADMIN_USERS = "admin:users"
+    ADMIN_DEPARTMENTS = "admin:departments"
+    ADMIN_SETTINGS = "admin:settings"
+    ADMIN_AUDIT = "admin:audit"
+
+
+ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
+    Role.KUZATUVCHI: {
+        Permission.TASK_READ,
+        Permission.REPORT_VIEW,
+        Permission.REPORT_EXPORT,
+    },
+    Role.XODIM: {
+        Permission.TASK_READ,
+        Permission.TASK_UPDATE,
+        Permission.BLOCKER_CREATE,
+        Permission.REPORT_VIEW,
+    },
+    Role.BOLIM_BOSHLIGHI: {
+        Permission.TASK_CREATE,
+        Permission.TASK_READ,
+        Permission.TASK_UPDATE,
+        Permission.TASK_ASSIGN,
+        Permission.TASK_REASSIGN,
+        Permission.TASK_APPROVE_DEADLINE,
+        Permission.BLOCKER_CREATE,
+        Permission.BLOCKER_RESOLVE,
+        Permission.REPORT_VIEW,
+        Permission.REPORT_EXPORT,
+    },
+    Role.RAHBAR: {
+        Permission.TASK_CREATE,
+        Permission.TASK_READ,
+        Permission.TASK_UPDATE,
+        Permission.TASK_DELETE,
+        Permission.TASK_ASSIGN,
+        Permission.TASK_REASSIGN,
+        Permission.TASK_APPROVE_DEADLINE,
+        Permission.BLOCKER_CREATE,
+        Permission.BLOCKER_RESOLVE,
+        Permission.REPORT_VIEW,
+        Permission.REPORT_EXPORT,
+        Permission.ADMIN_USERS,
+        Permission.ADMIN_DEPARTMENTS,
+        Permission.ADMIN_AUDIT,
+    },
+    Role.SUPER_ADMIN: set(Permission),  # all permissions
+}
+
+
+def has_permission(role: Role, permission: Permission) -> bool:
+    return permission in ROLE_PERMISSIONS.get(role, set())
+
+
+def require_permission(permission: Permission):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            current_user = kwargs.get("current_user")
+            if not current_user:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+            if not has_permission(current_user.role, permission):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Permission denied: {permission}",
+                )
+            return await func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def require_roles(*roles: Role):
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(*args, **kwargs):
+            current_user = kwargs.get("current_user")
+            if not current_user or current_user.role not in roles:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+            return await func(*args, **kwargs)
+        return wrapper
+    return decorator

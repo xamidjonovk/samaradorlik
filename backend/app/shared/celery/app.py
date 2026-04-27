@@ -1,0 +1,67 @@
+from celery import Celery
+from celery.schedules import crontab
+
+from app.shared.core.config import settings
+
+celery_app = Celery(
+    "hokimiyat",
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.REDIS_URL.replace("/0", "/2"),
+    include=[
+        "app.celery.tasks.deadline_check",
+        "app.celery.tasks.notifications",
+        "app.celery.tasks.push",
+        "app.celery.tasks.recurring",
+        "app.celery.tasks.backup",
+        "app.celery.tasks.audit_export",
+    ],
+)
+
+celery_app.conf.update(
+    task_serializer="json",
+    result_serializer="json",
+    accept_content=["json"],
+    timezone="Asia/Tashkent",
+    enable_utc=True,
+    task_track_started=True,
+    worker_prefetch_multiplier=1,
+    task_acks_late=True,
+)
+
+celery_app.conf.beat_schedule = {
+    # Check overdue tasks every 15 minutes
+    "check-overdue-tasks": {
+        "task": "app.celery.tasks.deadline_check.check_overdue_tasks",
+        "schedule": 60 * 15,  # every 15 min
+    },
+    # Send 48h deadline reminders — check every hour
+    "send-48h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 60,
+        "kwargs": {"hours_before": 48},
+    },
+    # Send 24h deadline reminders — check every 30 min
+    "send-24h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 30,
+        "kwargs": {"hours_before": 24},
+    },
+    # Weekly digest — Monday 09:00 Tashkent time
+    "weekly-digest": {
+        "task": "app.celery.tasks.notifications.send_weekly_digest",
+        "schedule": crontab(hour=9, minute=0, day_of_week=1),
+    },
+    # TZ §4: materialize recurring tasks hourly
+    "generate-recurring-tasks": {
+        "task": "app.celery.tasks.recurring.generate_recurring_tasks",
+        "schedule": 60 * 60,
+    },
+}
+
+# TZ §11: DB backup every 6 hours (00:00, 06:00, 12:00, 18:00 Tashkent).
+# Gated behind BACKUP_ENABLED — see GUIDE.md "Database backups" section.
+if settings.BACKUP_ENABLED:
+    celery_app.conf.beat_schedule["db-backup-6h"] = {
+        "task": "app.celery.tasks.backup.backup_database",
+        "schedule": crontab(minute=0, hour="*/6"),
+    }
