@@ -18,6 +18,10 @@ import Svg, { Path } from "react-native-svg";
 import { notificationsApi } from "../src/lib/api";
 import { formatRelative } from "../src/lib/format";
 import { t } from "../src/i18n";
+import {
+  ErrorState,
+  extractErrorMessage,
+} from "../src/components/ScreenStatus";
 
 const PAGE_SIZE = 30;
 
@@ -63,7 +67,7 @@ interface NotificationListResponse {
 export default function NotificationsScreen() {
   const qc = useQueryClient();
 
-  const { data, isLoading, isFetching, refetch, isError } = useQuery({
+  const { data, isLoading, isFetching, refetch, isError, error } = useQuery({
     queryKey: ["notifications", { page: 1, page_size: PAGE_SIZE }],
     queryFn: () =>
       notificationsApi
@@ -135,12 +139,12 @@ export default function NotificationsScreen() {
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator />
         </View>
-      ) : isError ? (
-        <View className="flex-1 items-center justify-center px-8">
-          <Text className="text-sm text-rose-600">
-            {t("notifications.loadError")}
-          </Text>
-        </View>
+      ) : isError && !data ? (
+        <ErrorState
+          title={t("notifications.loadError")}
+          detail={extractErrorMessage(error)}
+          onRetry={() => refetch()}
+        />
       ) : (
         <FlatList
           data={items}

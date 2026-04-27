@@ -11,6 +11,7 @@ import { useIsRestoring } from "@tanstack/react-query";
 import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
 import { FloatingTabBar } from "../src/components/FloatingTabBar";
+import { ScreenErrorBoundary } from "../src/components/ScreenStatus";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
 import { initLocale, t } from "../src/i18n";
@@ -79,30 +80,32 @@ export default function RootLayout() {
           <AuthGuard>
             <BiometricGate>
               <View style={{ flex: 1 }}>
-                <Stack
-                  screenOptions={{
-                    headerStyle: { backgroundColor: "#ffffff" },
-                    headerTintColor: "#0f172a",
-                  }}
-                >
-                  <Stack.Screen name="index" options={{ title: t("nav.home") }} />
-                  <Stack.Screen name="login" options={{ headerShown: false }} />
-                  <Stack.Screen
-                    name="setup-2fa"
-                    options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
-                  />
-                  <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
-                  <Stack.Screen name="tasks/new" options={{ title: t("nav.taskNew") }} />
-                  <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
-                  <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
-                  <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
-                  <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
-                  <Stack.Screen name="reports" options={{ title: t("nav.reports") }} />
-                  <Stack.Screen
-                    name="notifications"
-                    options={{ title: t("nav.notifications") }}
-                  />
-                </Stack>
+                <ScreenErrorBoundary>
+                  <Stack
+                    screenOptions={{
+                      headerStyle: { backgroundColor: "#ffffff" },
+                      headerTintColor: "#0f172a",
+                    }}
+                  >
+                    <Stack.Screen name="index" options={{ title: t("nav.home") }} />
+                    <Stack.Screen name="login" options={{ headerShown: false }} />
+                    <Stack.Screen
+                      name="setup-2fa"
+                      options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
+                    />
+                    <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
+                    <Stack.Screen name="tasks/new" options={{ title: t("nav.taskNew") }} />
+                    <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
+                    <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
+                    <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
+                    <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
+                    <Stack.Screen name="reports" options={{ title: t("nav.reports") }} />
+                    <Stack.Screen
+                      name="notifications"
+                      options={{ title: t("nav.notifications") }}
+                    />
+                  </Stack>
+                </ScreenErrorBoundary>
                 <FloatingTabBar />
               </View>
             </BiometricGate>

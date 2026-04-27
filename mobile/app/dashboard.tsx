@@ -1,12 +1,16 @@
 import { useMemo } from "react";
 import {
-  ActivityIndicator,
   FlatList,
   Pressable,
   ScrollView,
   Text,
   View,
 } from "react-native";
+import {
+  ErrorState,
+  LoadingState,
+  extractErrorMessage,
+} from "../src/components/ScreenStatus";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import Svg, { Circle, G } from "react-native-svg";
@@ -51,7 +55,7 @@ const DONUT_STROKE = 28;
 export default function DashboardScreen() {
   const user = useAuthStore((s) => s.user);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["tasks", "dashboard"],
     queryFn: () =>
       tasksApi.list({ page: 1, page_size: 200 }).then((r) => r.data as TasksResponse),
@@ -105,10 +109,15 @@ export default function DashboardScreen() {
   );
 
   if (isLoading) {
+    return <LoadingState />;
+  }
+
+  if (isError && !data) {
     return (
-      <View className="flex-1 items-center justify-center bg-slate-50">
-        <ActivityIndicator size="large" color="#4f46e5" />
-      </View>
+      <ErrorState
+        detail={extractErrorMessage(error)}
+        onRetry={() => refetch()}
+      />
     );
   }
 

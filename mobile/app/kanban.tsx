@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Dimensions,
   FlatList,
   Modal,
@@ -11,6 +10,11 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import {
+  ErrorState,
+  LoadingState,
+  extractErrorMessage,
+} from "../src/components/ScreenStatus";
 import { router } from "expo-router";
 import {
   keepPreviousData,
@@ -130,7 +134,7 @@ export default function KanbanScreen() {
   const dragging = useSharedValue(0);
   const edgeDir = useSharedValue(0);
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, refetch, isError, error } = useQuery({
     queryKey: ["tasks", "kanban"],
     queryFn: () =>
       tasksApi
@@ -370,10 +374,15 @@ export default function KanbanScreen() {
   }));
 
   if (isLoading) {
+    return <LoadingState />;
+  }
+
+  if (isError && !data) {
     return (
-      <View className="flex-1 items-center justify-center bg-slate-50">
-        <ActivityIndicator size="large" color="#4f46e5" />
-      </View>
+      <ErrorState
+        detail={extractErrorMessage(error)}
+        onRetry={() => refetch()}
+      />
     );
   }
 

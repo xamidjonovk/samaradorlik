@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -8,6 +7,11 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  ErrorState,
+  LoadingState,
+  extractErrorMessage,
+} from "../../src/components/ScreenStatus";
 import { useLocalSearchParams } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Task, TaskPriority, TaskStatus } from "@hokimiyat/shared/types";
@@ -76,7 +80,7 @@ export default function TaskDetailScreen() {
     return () => clearInterval(h);
   }, []);
 
-  const { data: task, isLoading } = useQuery({
+  const { data: task, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["task", id],
     queryFn: () => tasksApi.get(id!).then((r) => r.data as Task),
     enabled: !!id,
@@ -113,11 +117,21 @@ export default function TaskDetailScreen() {
     [task],
   );
 
-  if (isLoading || !task) {
+  if (isLoading) {
+    return <LoadingState />;
+  }
+
+  if (isError || !task) {
+    const status = (error as { response?: { status?: number } } | null)
+      ?.response?.status;
+    const isMissing = status === 404;
     return (
-      <View className="flex-1 items-center justify-center bg-slate-50">
-        <ActivityIndicator />
-      </View>
+      <ErrorState
+        title={isMissing ? t("common.notFound") : t("common.loadError")}
+        message={isMissing ? t("common.notFoundHint") : null}
+        detail={isMissing ? null : extractErrorMessage(error)}
+        onRetry={isMissing ? undefined : () => refetch()}
+      />
     );
   }
 

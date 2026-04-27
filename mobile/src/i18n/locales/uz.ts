@@ -49,6 +49,14 @@ export const uz = {
     unitHour: "s",
     unitMin: "d",
     justNow: "Hozirgina",
+    loadError: "Yuklashda xatolik",
+    retry: "Qayta urinish",
+    goBack: "Orqaga",
+    unexpectedError: "Nimadir noto'g'ri ketdi",
+    errorScreenHint: "Sahifa yuklanmadi. Qayta urinib ko'ring yoki orqaga qayting.",
+    notFound: "Topilmadi",
+    notFoundHint: "Siz qidirayotgan element mavjud emas yoki o'chirilgan.",
+    offlineHint: "Internet ulanishini tekshirib, qayta urinib ko'ring.",
   },
   auth: {
     login: {

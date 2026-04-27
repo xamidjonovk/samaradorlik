@@ -8,6 +8,10 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  ErrorState,
+  extractErrorMessage,
+} from "../../src/components/ScreenStatus";
 import { router } from "expo-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { Task, TaskPriority, TaskStatus } from "@hokimiyat/shared/types";
@@ -66,7 +70,7 @@ export default function TasksListScreen() {
     return p;
   }, [status, search]);
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, refetch, isError, error } = useQuery({
     queryKey: ["tasks", "list", params],
     queryFn: () => tasksApi.list(params).then((r) => r.data as TasksResponse),
     placeholderData: keepPreviousData,
@@ -148,6 +152,11 @@ export default function TasksListScreen() {
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator />
         </View>
+      ) : isError && !data ? (
+        <ErrorState
+          detail={extractErrorMessage(error)}
+          onRetry={() => refetch()}
+        />
       ) : (
         <FlatList
           data={items}

@@ -16,6 +16,11 @@ import type { Department, Role } from "@hokimiyat/shared/types";
 import { departmentsApi, reportsApi } from "../src/lib/api";
 import { useAuthStore } from "../src/store/authStore";
 import { t } from "../src/i18n";
+import {
+  ErrorState,
+  LoadingState,
+  extractErrorMessage,
+} from "../src/components/ScreenStatus";
 
 const ALLOWED_ROLES: Role[] = ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"];
 const DEPT_SCOPED_ROLES: Role[] = ["super_admin", "rahbar"];
@@ -100,7 +105,14 @@ export default function ReportsScreen() {
     enabled: canView && canScopeDept,
   });
 
-  const { data: report, isLoading, isFetching } = useQuery({
+  const {
+    data: report,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["reports", "kpi", reportParams],
     queryFn: () => reportsApi.kpi(reportParams).then((r) => r.data as KPIPayload),
     enabled: canView,
@@ -193,11 +205,7 @@ export default function ReportsScreen() {
   }
 
   if (!user) {
-    return (
-      <View className="flex-1 items-center justify-center bg-slate-50">
-        <ActivityIndicator size="large" color="#4f46e5" />
-      </View>
-    );
+    return <LoadingState />;
   }
 
   if (!canView) {
@@ -205,6 +213,15 @@ export default function ReportsScreen() {
       <View className="flex-1 items-center justify-center bg-slate-50 px-6">
         <Text className="text-sm text-slate-500 text-center">{t("reports.forbidden")}</Text>
       </View>
+    );
+  }
+
+  if (isError && !report) {
+    return (
+      <ErrorState
+        detail={extractErrorMessage(error)}
+        onRetry={() => refetch()}
+      />
     );
   }
 

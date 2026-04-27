@@ -24,6 +24,10 @@ import {
 import type { Holiday, Task, WorkConfig } from "@hokimiyat/shared/types";
 import { adminApi, calendarApi, tasksApi } from "../src/lib/api";
 import {
+  ErrorState,
+  extractErrorMessage,
+} from "../src/components/ScreenStatus";
+import {
   DEFAULT_WORK_CONFIG,
   holidayFor,
   indexHolidays,
@@ -132,7 +136,13 @@ export default function CalendarScreen() {
   const monthStart = anchor;
   const monthEnd = useMemo(() => endOfMonth(anchor), [anchor]);
 
-  const { data: tasksResp, isFetching: tasksFetching } = useQuery({
+  const {
+    data: tasksResp,
+    isFetching: tasksFetching,
+    isError: tasksIsError,
+    error: tasksError,
+    refetch: refetchTasks,
+  } = useQuery({
     queryKey: [
       "tasks",
       "calendar",
@@ -408,6 +418,15 @@ export default function CalendarScreen() {
       ) : null}
     </View>
   );
+
+  if (tasksIsError && !tasksResp) {
+    return (
+      <ErrorState
+        detail={extractErrorMessage(tasksError)}
+        onRetry={() => refetchTasks()}
+      />
+    );
+  }
 
   return (
     <View className="flex-1 bg-slate-50">

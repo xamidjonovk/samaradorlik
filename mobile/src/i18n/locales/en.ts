@@ -50,6 +50,14 @@ export const en: Dict = {
     unitHour: "h",
     unitMin: "m",
     justNow: "Just now",
+    loadError: "Failed to load",
+    retry: "Retry",
+    goBack: "Go back",
+    unexpectedError: "Something went wrong",
+    errorScreenHint: "The screen failed to render. Try again or go back.",
+    notFound: "Not found",
+    notFoundHint: "The item you're looking for doesn't exist or was removed.",
+    offlineHint: "Check your connection and try again.",
   },
   auth: {
     login: {
