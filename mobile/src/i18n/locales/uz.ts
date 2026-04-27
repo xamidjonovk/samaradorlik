@@ -201,6 +201,12 @@ export const uz = {
     recurringTag: "har yili",
     deleteHolidayTitle: "Bayramni o'chirish",
     deleteHolidayMessage: "'{name}' bayramini o'chirishni tasdiqlaysizmi?",
+    todayPanel: "Bugungi topshiriqlar",
+    todayEmpty: "Bugun rejalashtirilgan ish yo'q",
+    todayMore: "+ yana {count} ta",
+    monthProgress: "Oy bajarilishi",
+    monthProgressHint: "{total} dan {done} ta bajarilgan",
+    monthProgressEmpty: "Bu oyda topshiriq yo'q",
   },
   tasks: {
     list: {

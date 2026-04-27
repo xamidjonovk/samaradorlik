@@ -202,6 +202,12 @@ export const en: Dict = {
     recurringTag: "annual",
     deleteHolidayTitle: "Delete holiday",
     deleteHolidayMessage: "Delete holiday '{name}'?",
+    todayPanel: "Today's tasks",
+    todayEmpty: "Nothing scheduled today",
+    todayMore: "+{count} more",
+    monthProgress: "Month progress",
+    monthProgressHint: "{done} of {total} done",
+    monthProgressEmpty: "No tasks this month",
   },
   tasks: {
     list: {

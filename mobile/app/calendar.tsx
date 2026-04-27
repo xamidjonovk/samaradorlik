@@ -32,7 +32,7 @@ import {
 } from "../src/lib/businessCalendar";
 import { useAuthStore } from "../src/store/authStore";
 import { STATUS_BG, STATUS_FG, statusLabel } from "../src/lib/taskTransitions";
-import { formatDeadline } from "../src/lib/format";
+import { formatDeadline, formatTime } from "../src/lib/format";
 import { getLocale, onLocaleChange, t } from "../src/i18n";
 
 LocaleConfig.locales.uz = {
@@ -169,6 +169,26 @@ export default function CalendarScreen() {
   const selectedHoliday = holidayFor(selectedDate, holIdx);
   const selectedTasks = tasksByDay.get(selected) ?? [];
 
+  const todayTasks = useMemo(() => {
+    const arr = [...(tasksByDay.get(todayKey) ?? [])];
+    arr.sort((a, b) => {
+      const ta = a.deadline ? new Date(a.deadline).getTime() : 0;
+      const tb = b.deadline ? new Date(b.deadline).getTime() : 0;
+      return ta - tb;
+    });
+    return arr;
+  }, [tasksByDay, todayKey]);
+
+  const monthProgress = useMemo(() => {
+    const items = tasksResp?.items ?? [];
+    const total = items.length;
+    const done = items.filter(
+      (it) => it.status === "done" || it.status === "archived",
+    ).length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, pct };
+  }, [tasksResp]);
+
   const createHolidayMut = useMutation({
     mutationFn: (data: {
       holiday_date: string;
@@ -211,8 +231,8 @@ export default function CalendarScreen() {
     );
   }
 
-  return (
-    <View className="flex-1 bg-slate-50">
+  const calendarHeader = (
+    <View>
       <Calendar
         key={LocaleConfig.defaultLocale}
         current={ymd(anchor)}
@@ -326,7 +346,18 @@ export default function CalendarScreen() {
         }}
       />
 
-      <View className="px-4 pt-3 pb-2 flex-row items-center gap-2 border-t border-slate-200 bg-white">
+      <TodayPanel
+        tasks={todayTasks}
+        onPressTask={(id) => router.push(`/tasks/${id}`)}
+      />
+
+      <MonthProgressCard
+        pct={monthProgress.pct}
+        done={monthProgress.done}
+        total={monthProgress.total}
+      />
+
+      <View className="px-4 pt-3 pb-2 flex-row items-center gap-2 border-t border-slate-200 mt-3 bg-white">
         <Text className="text-sm font-semibold text-slate-900 flex-1">
           {formatDeadline(selectedDate.toISOString())}
           <Text className="text-slate-400"> · {selected}</Text>
@@ -375,11 +406,16 @@ export default function CalendarScreen() {
           </Text>
         </View>
       ) : null}
+    </View>
+  );
 
+  return (
+    <View className="flex-1 bg-slate-50">
       <FlatList
         data={selectedTasks}
         keyExtractor={(it) => it.id}
-        contentContainerClassName="p-3 gap-2 pb-28"
+        contentContainerClassName="px-3 gap-2 pb-28"
+        ListHeaderComponent={calendarHeader}
         ListEmptyComponent={
           <View className="items-center py-10 px-6">
             <Text className="text-sm font-medium text-slate-700">
@@ -479,6 +515,116 @@ export default function CalendarScreen() {
           </View>
         </View>
       </Modal>
+    </View>
+  );
+}
+
+function TodayPanel({
+  tasks,
+  onPressTask,
+}: {
+  tasks: Task[];
+  onPressTask: (id: string) => void;
+}) {
+  const visible = tasks.slice(0, 3);
+  const overflow = Math.max(0, tasks.length - visible.length);
+  return (
+    <View className="mx-4 mt-3 rounded-2xl bg-white border border-slate-200 p-4">
+      <View className="flex-row items-center justify-between mb-2">
+        <Text className="text-[11px] uppercase tracking-wide text-slate-500">
+          {t("calendar.todayPanel")}
+        </Text>
+        {tasks.length > 0 ? (
+          <View className="px-2 py-0.5 rounded-full bg-indigo-100">
+            <Text className="text-[10px] font-semibold text-indigo-700">
+              {tasks.length}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      {tasks.length === 0 ? (
+        <Text className="text-sm text-slate-500">
+          {t("calendar.todayEmpty")}
+        </Text>
+      ) : (
+        <View>
+          {visible.map((tk, idx) => {
+            const overdue =
+              !!tk.deadline &&
+              new Date(tk.deadline) < new Date() &&
+              tk.status !== "done" &&
+              tk.status !== "archived";
+            return (
+              <Pressable
+                key={tk.id}
+                onPress={() => onPressTask(tk.id)}
+                className={`flex-row items-center gap-3 py-2 ${
+                  idx > 0 ? "border-t border-slate-100" : ""
+                } active:bg-slate-50`}
+              >
+                <View
+                  className={`w-2 h-2 rounded-full ${
+                    overdue ? "bg-rose-500" : "bg-emerald-500"
+                  }`}
+                />
+                <Text
+                  className="flex-1 text-sm font-medium text-slate-900"
+                  numberOfLines={1}
+                >
+                  {tk.title}
+                </Text>
+                <Text className="text-xs text-slate-500">
+                  {formatTime(tk.deadline)}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {overflow > 0 ? (
+            <Text className="text-[11px] text-slate-500 mt-1.5">
+              {t("calendar.todayMore", { count: overflow })}
+            </Text>
+          ) : null}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function MonthProgressCard({
+  pct,
+  done,
+  total,
+}: {
+  pct: number;
+  done: number;
+  total: number;
+}) {
+  return (
+    <View className="mx-4 mt-3 rounded-2xl bg-indigo-600 p-4">
+      <View className="flex-row items-center gap-3">
+        <View className="flex-1">
+          <Text className="text-[11px] uppercase tracking-wide text-indigo-200">
+            {t("calendar.monthProgress")}
+          </Text>
+          <Text className="text-2xl font-bold text-white mt-0.5">{pct}%</Text>
+          <Text className="text-xs text-indigo-200 mt-0.5">
+            {total === 0
+              ? t("calendar.monthProgressEmpty")
+              : t("calendar.monthProgressHint", { done, total })}
+          </Text>
+        </View>
+        <View className="w-14 h-14 rounded-full bg-indigo-500/40 items-center justify-center">
+          <Text className="text-[13px] font-bold text-white">
+            {done}/{total}
+          </Text>
+        </View>
+      </View>
+      <View className="mt-3 h-2 rounded-full bg-indigo-500/40 overflow-hidden">
+        <View
+          className="h-2 rounded-full bg-white"
+          style={{ width: `${pct}%` }}
+        />
+      </View>
     </View>
   );
 }

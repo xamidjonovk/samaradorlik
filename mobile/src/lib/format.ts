@@ -17,6 +17,11 @@ export function formatDateShort(iso?: string): string {
   return format(new Date(iso), "d MMM", { locale: localeFor() });
 }
 
+export function formatTime(iso?: string): string {
+  if (!iso) return t("common.dash");
+  return format(new Date(iso), "HH:mm");
+}
+
 export function formatDeadline(iso?: string): string {
   if (!iso) return t("common.dash");
   const d = new Date(iso);
