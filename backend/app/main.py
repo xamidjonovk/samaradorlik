@@ -5,10 +5,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import settings
 from app.api.v1.router import api_router
 from app.api.v1.ws import router as ws_router
-from app.kafka.producer import stop_producer
+from app.shared.core.config import settings
+from app.shared.kafka.producer import stop_producer
 
 logger = logging.getLogger(__name__)
 
@@ -17,12 +17,10 @@ _consumer_task: asyncio.Task | None = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
     logger.info("Starting Hokimiyat API...")
 
-    # Start Kafka consumers
-    from app.kafka.consumers.dashboard_ws import run_dashboard_consumer
-    from app.kafka.consumers.score_calc import run_score_consumer
+    # Per-domain Kafka consumers — registered here, owned by their domain.
+    from app.domains.tasks.events import run_dashboard_consumer, run_score_consumer
     global _consumer_task
     _consumer_task = asyncio.create_task(run_dashboard_consumer())
     _score_task = asyncio.create_task(run_score_consumer())
@@ -30,7 +28,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown
     if _consumer_task:
         _consumer_task.cancel()
         try:

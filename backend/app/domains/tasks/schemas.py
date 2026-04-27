@@ -1,0 +1,184 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any, List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.domains.tasks.models import GranteeType, TaskPriority, TaskStatus, TaskType
+
+
+URGENT_MAX_DEADLINE_HOURS = 24
+
+
+class TaskCreate(BaseModel):
+    title: str
+    description: Optional[str] = None
+    type: TaskType = TaskType.SIMPLE
+    priority: TaskPriority = TaskPriority.MEDIUM
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    depends_on_ids: List[UUID] = []
+    template_id: Optional[UUID] = None
+    repeat_config: Optional[dict] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one_assignee(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_urgent_deadline(self):
+        if self.type == TaskType.URGENT and self.deadline is not None:
+            now = datetime.now(timezone.utc)
+            dl = self.deadline if self.deadline.tzinfo else self.deadline.replace(tzinfo=timezone.utc)
+            if dl <= now:
+                raise ValueError("Tezkor deadline must be in the future")
+            if dl - now > timedelta(hours=URGENT_MAX_DEADLINE_HOURS):
+                raise ValueError(f"Tezkor deadline must be ≤ {URGENT_MAX_DEADLINE_HOURS}h from now")
+        return self
+
+
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    priority: Optional[TaskPriority] = None
+    deadline: Optional[datetime] = None
+    tags: Optional[List[str]] = None
+    overdue_reason: Optional[str] = None
+
+
+class TaskStatusUpdate(BaseModel):
+    status: TaskStatus
+    comment: Optional[str] = None  # reason for status change
+    overdue_reason: Optional[str] = None
+    proposed_deadline: Optional[datetime] = None
+
+
+class AssigneeOut(BaseModel):
+    user_id: UUID
+    full_name: str
+    email: str
+    is_responsible: bool
+    status: TaskStatus
+    completed_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_user(cls, data: Any) -> Any:
+        # Handle ORM TaskAssignee objects — pull full_name/email from .user relationship
+        if hasattr(data, "user_id") and hasattr(data, "user"):
+            user = data.user
+            return {
+                "user_id": data.user_id,
+                "full_name": user.full_name if user else "",
+                "email": user.email if user else "",
+                "is_responsible": data.is_responsible,
+                "status": data.status,
+                "completed_at": data.completed_at,
+            }
+        return data
+
+
+class WorkloadWarning(BaseModel):
+    user_id: UUID
+    full_name: str
+    active_count: int
+
+
+class WorkloadCheckOut(BaseModel):
+    threshold: int
+    entries: List[WorkloadWarning]
+
+
+class AssigneesUpdate(BaseModel):
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+
+class TaskOut(BaseModel):
+    id: UUID
+    title: str
+    description: Optional[str] = None
+    type: TaskType
+    priority: TaskPriority
+    status: TaskStatus
+    creator_id: UUID
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    total_paused_minutes: int
+    overdue_reason: Optional[str] = None
+    completed_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    assignees: List[AssigneeOut] = []
+    active_blocker_count: int = 0
+    workload_warnings: Optional[List[WorkloadWarning]] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskListFilter(BaseModel):
+    status: Optional[TaskStatus] = None
+    priority: Optional[TaskPriority] = None
+    type: Optional[TaskType] = None
+    department_id: Optional[UUID] = None
+    assignee_id: Optional[UUID] = None
+    tag: Optional[str] = None
+    deadline_before: Optional[datetime] = None
+    deadline_after: Optional[datetime] = None
+    search: Optional[str] = None
+    page: int = 1
+    page_size: int = 20
+
+
+# ---- task history ----------------------------------------------------------
+
+
+class TaskHistoryEntryOut(BaseModel):
+    id: UUID
+    action: str
+    old_data: Optional[dict[str, Any]] = None
+    new_data: Optional[dict[str, Any]] = None
+    user_id: Optional[UUID] = None
+    user_email: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TaskHistoryCanViewOut(BaseModel):
+    can_view: bool
+    is_admin: bool
+
+
+class TaskHistoryGrantCreate(BaseModel):
+    grantee_type: GranteeType
+    grantee_id: str = Field(min_length=1, max_length=255)
+
+
+class TaskHistoryGrantOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    grantee_type: GranteeType
+    grantee_id: str
+    granted_by: UUID
+    granter_email: Optional[str] = None
+    granter_name: Optional[str] = None
+    granted_at: datetime
+
+    model_config = {"from_attributes": True}

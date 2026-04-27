@@ -1,0 +1,232 @@
+"""Tasks bounded context — Kafka producers + consumers.
+
+Producers: thin wrappers that publish task lifecycle events on the shared Kafka
+client. Consumers: (a) score_calc — awards / deducts user score on task DONE
+and OVERDUE events; (b) dashboard fan-out — broadcasts task, blocker, and
+score events to connected WebSocket dashboard clients via the shared
+ws_client registry. Blocker topics are still consumed here pending a future
+split into blockers/events.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+from aiokafka import AIOKafkaConsumer
+
+from app.shared.core.config import settings
+from app.shared.kafka.producer import Topics, publish
+from app.shared.kafka.ws_client import broadcast_to_dept, broadcast_to_user
+
+logger = logging.getLogger(__name__)
+
+
+# ---- producers -------------------------------------------------------------
+
+
+async def publish_task_created(
+    task_id: str,
+    creator_id: str,
+    dept_id: str | None,
+    assignee_ids: list[str],
+):
+    await publish(
+        Topics.TASK_CREATED,
+        {
+            "task_id": task_id,
+            "creator_id": creator_id,
+            "dept_id": dept_id,
+            "assignee_ids": assignee_ids,
+        },
+        key=task_id,
+    )
+
+
+async def publish_task_status_changed(
+    task_id: str,
+    old_status: str,
+    new_status: str,
+    changed_by: str,
+    dept_id: str | None,
+):
+    await publish(
+        Topics.TASK_STATUS_CHANGED,
+        {
+            "task_id": task_id,
+            "old_status": old_status,
+            "new_status": new_status,
+            "changed_by": changed_by,
+            "dept_id": dept_id,
+        },
+        key=task_id,
+    )
+
+
+# ---- score_calc consumer ---------------------------------------------------
+
+
+async def run_score_consumer():
+    consumer = AIOKafkaConsumer(
+        Topics.TASK_STATUS_CHANGED,
+        Topics.TASK_OVERDUE,
+        bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
+        group_id=f"{settings.KAFKA_CONSUMER_GROUP}-score",
+        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+        auto_offset_reset="latest",
+    )
+
+    await consumer.start()
+    logger.info("Score calc consumer started")
+
+    try:
+        async for msg in consumer:
+            data = msg.value
+            try:
+                if msg.topic == Topics.TASK_STATUS_CHANGED:
+                    await _handle_status_changed(data)
+                elif msg.topic == Topics.TASK_OVERDUE:
+                    await _handle_overdue(data)
+            except Exception as e:
+                logger.error(f"Score consumer error on {msg.topic}: {e}")
+
+    except asyncio.CancelledError:
+        logger.info("Score consumer stopping")
+    finally:
+        await consumer.stop()
+
+
+async def _handle_status_changed(data: dict):
+    """Award +10 when task transitions to DONE."""
+    if data.get("new_status") != "done":
+        return
+
+    task_id = data.get("task_id")
+    if not task_id:
+        return
+
+    from sqlalchemy import select
+
+    from app.domains.tasks.models import TaskAssignee
+    from app.shared.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(TaskAssignee).where(TaskAssignee.task_id == task_id)
+        )
+        assignees = result.scalars().all()
+
+        for assignee in assignees:
+            await _apply_score(
+                db=db,
+                user_id=str(assignee.user_id),
+                task_id=task_id,
+                delta=settings.SCORE_ON_TIME,
+                reason="O'z vaqtida bajarildi",
+            )
+
+        await db.commit()
+
+
+async def _handle_overdue(data: dict):
+    """Apply penalty based on how many days overdue."""
+    task_id = data.get("task_id")
+    overdue_minutes = data.get("overdue_minutes", 0)
+    assignee_ids = data.get("assignee_ids", [])
+
+    if not assignee_ids:
+        return
+
+    overdue_days = overdue_minutes / (60 * 24)
+
+    if overdue_days <= 3:
+        delta = settings.SCORE_LATE_1_3
+        reason = "1–3 kun kechikdi"
+    elif overdue_days <= 7:
+        delta = settings.SCORE_LATE_3_7
+        reason = "3–7 kun kechikdi"
+    else:
+        delta = settings.SCORE_LATE_7_PLUS
+        reason = "7+ kun kechikdi"
+
+    from app.shared.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        for user_id in assignee_ids:
+            await _apply_score(db=db, user_id=user_id, task_id=task_id, delta=delta, reason=reason)
+        await db.commit()
+
+
+async def _apply_score(db, user_id: str, task_id: str, delta: int, reason: str):
+    from sqlalchemy import select
+
+    from app.domains.users.models import ScoreHistory, User
+
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        return
+
+    user.score = max(0, user.score + delta)  # floor at 0
+
+    db.add(ScoreHistory(
+        user_id=user.id,
+        task_id=task_id,
+        delta=delta,
+        reason=reason,
+        score_after=user.score,
+    ))
+
+
+# ---- dashboard fan-out consumer -------------------------------------------
+
+
+async def run_dashboard_consumer():
+    """Consume task/blocker/score events and push to connected WS clients.
+
+    Blocker topics are co-resident here pending a per-domain split; the WS
+    broadcast primitives live in app.shared.kafka.ws_client so any domain
+    can publish without depending on tasks.
+    """
+    topics = [
+        Topics.TASK_STATUS_CHANGED,
+        Topics.TASK_OVERDUE,
+        Topics.BLOCKER_CREATED,
+        Topics.BLOCKER_RESOLVED,
+        Topics.TASK_CREATED,
+        Topics.SCORE_UPDATE,
+    ]
+
+    consumer = AIOKafkaConsumer(
+        *topics,
+        bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
+        group_id=f"{settings.KAFKA_CONSUMER_GROUP}-dashboard",
+        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+        auto_offset_reset="latest",
+    )
+
+    await consumer.start()
+    logger.info("Dashboard WS consumer started")
+
+    try:
+        async for msg in consumer:
+            event = {
+                "event": msg.topic,
+                "data": msg.value,
+            }
+            dept_id = msg.value.get("dept_id")
+
+            if dept_id:
+                await broadcast_to_dept(dept_id, event)
+
+            for uid in msg.value.get("assignee_ids", []):
+                await broadcast_to_user(uid, event)
+
+            creator_id = msg.value.get("creator_id")
+            if creator_id:
+                await broadcast_to_user(creator_id, event)
+
+    except asyncio.CancelledError:
+        logger.info("Dashboard WS consumer stopping")
+    finally:
+        await consumer.stop()

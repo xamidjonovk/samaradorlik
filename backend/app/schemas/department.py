@@ -1,34 +1,9 @@
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime
-from uuid import UUID
+# DDD migration shim — canonical home is app.domains.departments.schemas.
+from app.domains.departments.schemas import (  # noqa: F401
+    DepartmentCreate,
+    DepartmentOut,
+    DepartmentTree,
+    DepartmentUpdate,
+)
 
-
-class DepartmentCreate(BaseModel):
-    name: str
-    code: Optional[str] = None
-    parent_id: Optional[UUID] = None
-    head_id: Optional[UUID] = None
-
-
-class DepartmentUpdate(BaseModel):
-    name: Optional[str] = None
-    code: Optional[str] = None
-    parent_id: Optional[UUID] = None
-    head_id: Optional[UUID] = None
-
-
-class DepartmentOut(BaseModel):
-    id: UUID
-    name: str
-    code: Optional[str] = None
-    parent_id: Optional[UUID] = None
-    head_id: Optional[UUID] = None
-    created_at: datetime
-    member_count: int = 0
-
-    model_config = {"from_attributes": True}
-
-
-class DepartmentTree(DepartmentOut):
-    children: List["DepartmentTree"] = []
+__all__ = ["DepartmentCreate", "DepartmentOut", "DepartmentTree", "DepartmentUpdate"]
