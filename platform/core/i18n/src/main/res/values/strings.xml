@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default = Uzbek. Full string catalog ported from mobile/src/i18n/locales/uz.ts in projects-yjc.13.1. -->
+    <string name="i18n_placeholder">Hokimiyat</string>
+</resources>
