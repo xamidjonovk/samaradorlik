@@ -75,17 +75,6 @@ const RESTDAY_BG = "#ffe4e6";
 const RESTDAY_FG = "#9f1239";
 const TODAY_FG = "#4f46e5";
 
-const STATUS_DOT: Record<Task["status"], string> = {
-  created: "#94a3b8",
-  assigned: "#64748b",
-  in_progress: "#4f46e5",
-  blocker: "#e11d48",
-  review: "#9333ea",
-  overdue: "#b91c1c",
-  done: "#059669",
-  archived: "#cbd5e1",
-};
-
 interface TasksResponse {
   total: number;
   page: number;
@@ -271,14 +260,29 @@ export default function CalendarScreen() {
                     ? TODAY_FG
                     : "#0f172a";
 
-          const statuses: Task["status"][] = [];
-          const seen = new Set<string>();
-          for (const tk of dayTasks) {
-            if (seen.has(tk.status)) continue;
-            seen.add(tk.status);
-            statuses.push(tk.status);
-            if (statuses.length >= 3) break;
-          }
+          const count = dayTasks.length;
+          const nowMs = Date.now();
+          const hasOverdue = dayTasks.some(
+            (tk) =>
+              tk.status !== "done" &&
+              tk.status !== "archived" &&
+              !!tk.deadline &&
+              new Date(tk.deadline).getTime() < nowMs,
+          );
+          const badgeBg = isSelected
+            ? "rgba(255,255,255,0.25)"
+            : hasOverdue
+              ? "#fecaca"
+              : isToday
+                ? "#fde68a"
+                : "#e2e8f0";
+          const badgeFg = isSelected
+            ? "#ffffff"
+            : hasOverdue
+              ? "#991b1b"
+              : isToday
+                ? "#92400e"
+                : "#475569";
 
           return (
             <Pressable
@@ -302,18 +306,20 @@ export default function CalendarScreen() {
                   {date.day}
                 </Text>
               </View>
-              {statuses.length > 0 ? (
-                <View className="flex-row gap-0.5 mt-0.5 h-1">
-                  {statuses.map((s) => (
-                    <View
-                      key={s}
-                      style={{ backgroundColor: STATUS_DOT[s] }}
-                      className="h-1 w-1 rounded-full"
-                    />
-                  ))}
+              {count > 0 ? (
+                <View
+                  style={{ backgroundColor: badgeBg }}
+                  className="mt-0.5 min-w-[14px] h-3.5 px-1 rounded-full items-center justify-center"
+                >
+                  <Text
+                    style={{ color: badgeFg }}
+                    className="text-[9px] font-semibold leading-3"
+                  >
+                    {count > 99 ? "99+" : count}
+                  </Text>
                 </View>
               ) : (
-                <View className="h-1 mt-0.5" />
+                <View className="h-3.5 mt-0.5" />
               )}
             </Pressable>
           );
