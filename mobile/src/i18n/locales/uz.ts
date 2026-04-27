@@ -33,6 +33,7 @@ export const uz = {
     kanban: "Kanban",
     reports: "Hisobotlar",
     quickAction: "Tezkor doska",
+    notifications: "Bildirishnomalar",
   },
   common: {
     cancel: "Bekor",
@@ -47,6 +48,7 @@ export const uz = {
     unitDay: "k",
     unitHour: "s",
     unitMin: "d",
+    justNow: "Hozirgina",
   },
   auth: {
     login: {
@@ -108,6 +110,24 @@ export const uz = {
     statOpen: "Ochiq",
     statDueSoon: "Muddat yaqin",
     statOverdue: "Kechikkan",
+    notificationsAria: "Bildirishnomalar",
+  },
+  notifications: {
+    title: "Bildirishnomalar",
+    markAllRead: "Hammasini o'qildi",
+    empty: "Bildirishnomalar yo'q",
+    emptyHint: "Yangilik kelganda shu yerda paydo bo'ladi",
+    loadError: "Yuklashda xatolik",
+    typeTask: "Topshiriq",
+    typeDeadline: "Muddat",
+    typeBlocker: "Bloker",
+    typeComment: "Izoh",
+    typeRequest: "So'rov",
+    typeReport: "Hisobot",
+    typeDigest: "Sharh",
+    typeScore: "Reyting",
+    typeBroadcast: "E'lon",
+    typeOther: "Boshqa",
   },
   role: {
     super_admin: "Super admin",

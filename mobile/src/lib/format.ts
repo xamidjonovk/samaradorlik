@@ -1,4 +1,4 @@
-import { format } from "date-fns";
+import { format, formatDistanceToNowStrict } from "date-fns";
 import { uz } from "date-fns/locale/uz";
 import { enUS } from "date-fns/locale/en-US";
 import { getLocale, t } from "../i18n";
@@ -47,6 +47,17 @@ export function formatCountdown(iso?: string, now: Date = new Date()): Countdown
   if (diff < 0) tone = "overdue";
   else if (diff <= 24 * 3_600_000) tone = "soon";
   return { value, tone };
+}
+
+export function formatRelative(iso?: string, now: Date = new Date()): string {
+  if (!iso) return t("common.dash");
+  const target = new Date(iso);
+  const diff = now.getTime() - target.getTime();
+  if (diff < 60_000) return t("common.justNow");
+  return formatDistanceToNowStrict(target, {
+    addSuffix: true,
+    locale: localeFor(),
+  });
 }
 
 export function formatDeadline(iso?: string): string {

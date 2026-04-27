@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
+import Svg, { Path } from "react-native-svg";
 import type { Role, Task } from "@hokimiyat/shared/types";
 import { useAuthStore } from "../src/store/authStore";
 import { isBiometricAvailable } from "../src/lib/biometric";
-import { tasksApi } from "../src/lib/api";
+import { notificationsApi, tasksApi } from "../src/lib/api";
 import { t } from "../src/i18n";
 
 const REPORTS_ROLES: Role[] = ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"];
@@ -36,6 +37,17 @@ export default function HomeScreen() {
     enabled: !!user,
     staleTime: 60_000,
   });
+
+  const { data: notifData } = useQuery({
+    queryKey: ["notifications", "home-unread"],
+    queryFn: () =>
+      notificationsApi
+        .list({ page: 1, page_size: 1 })
+        .then((r) => r.data as { unread: number }),
+    enabled: !!user,
+    staleTime: 30_000,
+  });
+  const unread = notifData?.unread ?? 0;
 
   const summary = useMemo(() => {
     const items = tasksData?.items ?? [];
@@ -107,6 +119,21 @@ export default function HomeScreen() {
                 {user.full_name}
               </Text>
             </View>
+            <Pressable
+              onPress={() => router.push("/notifications")}
+              accessibilityRole="button"
+              accessibilityLabel={t("home.notificationsAria")}
+              className="relative w-10 h-10 rounded-2xl bg-slate-800/80 items-center justify-center active:bg-slate-700"
+            >
+              <BellIcon color="#e2e8f0" size={20} />
+              {unread > 0 ? (
+                <View className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 items-center justify-center border-2 border-slate-900">
+                  <Text className="text-[10px] font-bold text-white">
+                    {unread > 99 ? "99+" : unread}
+                  </Text>
+                </View>
+              ) : null}
+            </Pressable>
           </View>
 
           <Text className="mt-5 text-2xl font-semibold text-white">
@@ -262,4 +289,18 @@ function greetingFor(now: Date): "home.greetingMorning" | "home.greetingDay" | "
   if (h < 12) return "home.greetingMorning";
   if (h < 18) return "home.greetingDay";
   return "home.greetingEvening";
+}
+
+function BellIcon({ color, size = 20 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6 8a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6.5H4c.5-1 2-2.5 2-6.5Zm4 9a2 2 0 0 0 4 0"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
 }

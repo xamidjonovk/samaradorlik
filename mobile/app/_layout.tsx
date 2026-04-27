@@ -98,6 +98,10 @@ export default function RootLayout() {
                   <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
                   <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
                   <Stack.Screen name="reports" options={{ title: t("nav.reports") }} />
+                  <Stack.Screen
+                    name="notifications"
+                    options={{ title: t("nav.notifications") }}
+                  />
                 </Stack>
                 <FloatingTabBar />
               </View>

@@ -34,6 +34,7 @@ export const en: Dict = {
     kanban: "Kanban",
     reports: "Reports",
     quickAction: "Quick board",
+    notifications: "Notifications",
   },
   common: {
     cancel: "Cancel",
@@ -48,6 +49,7 @@ export const en: Dict = {
     unitDay: "d",
     unitHour: "h",
     unitMin: "m",
+    justNow: "Just now",
   },
   auth: {
     login: {
@@ -109,6 +111,24 @@ export const en: Dict = {
     statOpen: "Open",
     statDueSoon: "Due soon",
     statOverdue: "Overdue",
+    notificationsAria: "Notifications",
+  },
+  notifications: {
+    title: "Notifications",
+    markAllRead: "Mark all read",
+    empty: "No notifications",
+    emptyHint: "New notifications will appear here",
+    loadError: "Failed to load",
+    typeTask: "Task",
+    typeDeadline: "Deadline",
+    typeBlocker: "Blocker",
+    typeComment: "Comment",
+    typeRequest: "Request",
+    typeReport: "Report",
+    typeDigest: "Digest",
+    typeScore: "Score",
+    typeBroadcast: "Broadcast",
+    typeOther: "Other",
   },
   role: {
     super_admin: "Super admin",
