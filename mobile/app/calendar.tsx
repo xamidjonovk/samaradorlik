@@ -379,7 +379,7 @@ export default function CalendarScreen() {
       <FlatList
         data={selectedTasks}
         keyExtractor={(it) => it.id}
-        contentContainerClassName="p-3 gap-2 pb-8"
+        contentContainerClassName="p-3 gap-2 pb-28"
         ListEmptyComponent={
           <View className="items-center py-10 px-6">
             <Text className="text-sm font-medium text-slate-700">

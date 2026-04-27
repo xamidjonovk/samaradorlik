@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
+import { useQuery } from "@tanstack/react-query";
+import type { Role, Task } from "@hokimiyat/shared/types";
 import { useAuthStore } from "../src/store/authStore";
-import type { Role } from "@hokimiyat/shared/types";
 import { isBiometricAvailable } from "../src/lib/biometric";
+import { tasksApi } from "../src/lib/api";
 import { t } from "../src/i18n";
 
 const REPORTS_ROLES: Role[] = ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"];
+
+interface TasksResponse {
+  total: number;
+  items: Task[];
+}
 
 export default function HomeScreen() {
   const user = useAuthStore((s) => s.user);
@@ -19,6 +26,37 @@ export default function HomeScreen() {
   useEffect(() => {
     isBiometricAvailable().then(setHasHardware);
   }, []);
+
+  const { data: tasksData } = useQuery({
+    queryKey: ["tasks", "home-summary"],
+    queryFn: () =>
+      tasksApi
+        .list({ page: 1, page_size: 100 })
+        .then((r) => r.data as TasksResponse),
+    enabled: !!user,
+    staleTime: 60_000,
+  });
+
+  const summary = useMemo(() => {
+    const items = tasksData?.items ?? [];
+    const open = items.filter((t) => t.status !== "done" && t.status !== "archived");
+    const now = Date.now();
+    const dueSoon = open.filter((t) => {
+      if (!t.deadline) return false;
+      const dt = new Date(t.deadline).getTime();
+      return dt - now < 1000 * 60 * 60 * 24 * 2;
+    });
+    const overdue = open.filter(
+      (t) =>
+        t.status === "overdue" ||
+        (t.deadline && new Date(t.deadline).getTime() < now),
+    );
+    return {
+      open: open.length,
+      dueSoon: dueSoon.length,
+      overdue: overdue.length,
+    };
+  }, [tasksData]);
 
   async function onToggleBiometric(next: boolean) {
     if (next && !hasHardware) {
@@ -45,101 +83,106 @@ export default function HomeScreen() {
     .join("")
     .toUpperCase();
 
+  const greeting = greetingFor(new Date());
+
   return (
     <ScrollView
       className="flex-1 bg-slate-50"
-      contentContainerClassName="pb-8"
+      contentContainerClassName="pb-32"
     >
-      <View className="bg-white px-5 pt-6 pb-5 border-b border-slate-200">
-        <View className="flex-row items-center gap-3">
-          <View className="w-12 h-12 rounded-full bg-indigo-600 items-center justify-center">
-            <Text className="text-base font-bold text-white">{initials}</Text>
+      <View className="px-4 pt-4">
+        <View className="rounded-3xl bg-slate-900 p-5">
+          <View className="flex-row items-center gap-3">
+            <View className="w-12 h-12 rounded-full bg-indigo-500 items-center justify-center">
+              <Text className="text-base font-bold text-white">{initials}</Text>
+            </View>
+            <View className="flex-1">
+              <Text className="text-[11px] uppercase tracking-wide text-indigo-300">
+                {t(`role.${user.role}`)}
+              </Text>
+              <Text
+                className="text-base font-semibold text-white"
+                numberOfLines={1}
+              >
+                {user.full_name}
+              </Text>
+            </View>
           </View>
-          <View className="flex-1">
-            <Text className="text-[11px] uppercase tracking-wide text-slate-500">
-              {user.role}
-            </Text>
-            <Text
-              className="text-lg font-semibold text-slate-900"
-              numberOfLines={1}
-            >
-              {user.full_name}
-            </Text>
-            <Text className="text-xs text-slate-500" numberOfLines={1}>
-              {user.email}
-            </Text>
+
+          <Text className="mt-5 text-2xl font-semibold text-white">
+            {t(greeting, { name: user.full_name.split(/\s+/)[0] ?? "" })}
+          </Text>
+          <Text className="text-sm text-slate-300 mt-1">
+            {t("home.heroHint", { count: summary.open })}
+          </Text>
+
+          <View className="flex-row gap-3 mt-5">
+            <HeroStat
+              value={summary.open}
+              label={t("home.statOpen")}
+              tone="indigo"
+            />
+            <HeroStat
+              value={summary.dueSoon}
+              label={t("home.statDueSoon")}
+              tone="amber"
+            />
+            <HeroStat
+              value={summary.overdue}
+              label={t("home.statOverdue")}
+              tone="rose"
+            />
           </View>
         </View>
       </View>
 
-      <View className="px-4 pt-4 gap-2">
-        <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
+      <View className="px-4 pt-6">
+        <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1 mb-2">
           {t("home.workspace")}
         </Text>
-        <Pressable
-          onPress={() => router.push("/tasks")}
-          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
-        >
-          <Text className="text-base font-semibold text-slate-900">
-            {t("home.tasksCard")}
-          </Text>
-          <Text className="text-xs text-slate-500 mt-0.5">
-            {t("home.tasksHint")}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => router.push("/calendar")}
-          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
-        >
-          <Text className="text-base font-semibold text-slate-900">
-            {t("home.calendarCard")}
-          </Text>
-          <Text className="text-xs text-slate-500 mt-0.5">
-            {t("home.calendarHint")}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => router.push("/dashboard")}
-          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
-        >
-          <Text className="text-base font-semibold text-slate-900">
-            {t("home.dashboardCard")}
-          </Text>
-          <Text className="text-xs text-slate-500 mt-0.5">
-            {t("home.dashboardHint")}
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => router.push("/kanban")}
-          className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
-        >
-          <Text className="text-base font-semibold text-slate-900">
-            {t("home.kanbanCard")}
-          </Text>
-          <Text className="text-xs text-slate-500 mt-0.5">
-            {t("home.kanbanHint")}
-          </Text>
-        </Pressable>
-        {REPORTS_ROLES.includes(user.role) ? (
-          <Pressable
-            onPress={() => router.push("/reports")}
-            className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
-          >
-            <Text className="text-base font-semibold text-slate-900">
-              {t("home.reportsCard")}
-            </Text>
-            <Text className="text-xs text-slate-500 mt-0.5">
-              {t("home.reportsHint")}
-            </Text>
-          </Pressable>
-        ) : null}
+        <View className="flex-row flex-wrap gap-3">
+          <NavTile
+            title={t("home.tasksCard")}
+            hint={t("home.tasksHint")}
+            tone="bg-indigo-100"
+            onPress={() => router.push("/tasks")}
+          />
+          <NavTile
+            title={t("home.calendarCard")}
+            hint={t("home.calendarHint")}
+            tone="bg-emerald-100"
+            onPress={() => router.push("/calendar")}
+          />
+          <NavTile
+            title={t("home.kanbanCard")}
+            hint={t("home.kanbanHint")}
+            tone="bg-amber-100"
+            onPress={() => router.push("/kanban")}
+          />
+          {REPORTS_ROLES.includes(user.role) ? (
+            <NavTile
+              title={t("home.dashboardCard")}
+              hint={t("home.dashboardHint")}
+              tone="bg-sky-100"
+              onPress={() => router.push("/dashboard")}
+            />
+          ) : null}
+          {REPORTS_ROLES.includes(user.role) ? (
+            <NavTile
+              title={t("home.reportsCard")}
+              hint={t("home.reportsHint")}
+              tone="bg-rose-100"
+              onPress={() => router.push("/reports")}
+            />
+          ) : null}
+        </View>
       </View>
 
       <View className="px-4 pt-6 gap-2">
         <Text className="text-[11px] uppercase tracking-wide text-slate-500 px-1">
           {t("home.settings")}
         </Text>
-        <View className="rounded-xl bg-white border border-slate-200">
+        <View className="rounded-2xl bg-white border border-slate-200">
           <View className="flex-row items-center px-4 py-3">
             <View className="flex-1 pr-3">
               <Text className="text-sm font-medium text-slate-900">
@@ -154,14 +197,69 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      <View className="px-4 pt-6">
+      <View className="px-4 pt-4">
         <Pressable
           onPress={onLogout}
-          className="h-12 rounded-xl items-center justify-center border border-slate-200 bg-white active:bg-slate-50"
+          className="h-12 rounded-2xl items-center justify-center border border-slate-200 bg-white active:bg-slate-50"
         >
           <Text className="text-sm font-semibold text-rose-600">{t("home.logout")}</Text>
         </Pressable>
       </View>
     </ScrollView>
   );
+}
+
+function HeroStat({
+  value,
+  label,
+  tone,
+}: {
+  value: number;
+  label: string;
+  tone: "indigo" | "amber" | "rose";
+}) {
+  const accent =
+    tone === "indigo"
+      ? "text-indigo-300"
+      : tone === "amber"
+        ? "text-amber-300"
+        : "text-rose-300";
+  return (
+    <View className="flex-1 rounded-2xl bg-slate-800/80 px-3 py-3">
+      <Text className={`text-2xl font-bold ${accent}`}>{value}</Text>
+      <Text className="text-[11px] text-slate-300 mt-0.5">{label}</Text>
+    </View>
+  );
+}
+
+function NavTile({
+  title,
+  hint,
+  tone,
+  onPress,
+}: {
+  title: string;
+  hint: string;
+  tone: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      className="basis-[48%] grow rounded-2xl bg-white border border-slate-200 p-4 active:bg-slate-50"
+    >
+      <View className={`w-9 h-9 rounded-xl ${tone} mb-3`} />
+      <Text className="text-[15px] font-semibold text-slate-900">{title}</Text>
+      <Text className="text-xs text-slate-500 mt-0.5" numberOfLines={2}>
+        {hint}
+      </Text>
+    </Pressable>
+  );
+}
+
+function greetingFor(now: Date): "home.greetingMorning" | "home.greetingDay" | "home.greetingEvening" {
+  const h = now.getHours();
+  if (h < 12) return "home.greetingMorning";
+  if (h < 18) return "home.greetingDay";
+  return "home.greetingEvening";
 }

@@ -152,7 +152,7 @@ export default function TasksListScreen() {
         <FlatList
           data={items}
           keyExtractor={(t) => t.id}
-          contentContainerClassName="p-3 gap-2"
+          contentContainerClassName="p-3 gap-2 pb-28"
           refreshControl={
             <RefreshControl refreshing={isFetching && !isLoading} onRefresh={() => refetch()} />
           }

@@ -962,7 +962,7 @@ function Column({
       <FlatList
         data={tasks}
         keyExtractor={(x) => x.id}
-        contentContainerClassName="gap-2 pb-10"
+        contentContainerClassName="gap-2 pb-28"
         refreshing={refreshing}
         onRefresh={onRefresh}
         ListEmptyComponent={

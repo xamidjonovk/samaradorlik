@@ -32,6 +32,7 @@ export const en: Dict = {
     dashboard: "Dashboard",
     kanban: "Kanban",
     reports: "Reports",
+    quickAction: "Quick board",
   },
   common: {
     cancel: "Cancel",
@@ -97,6 +98,20 @@ export const en: Dict = {
     biometricToggle: "Biometric lock",
     biometricHint: "Require biometric auth when the app is backgrounded",
     logout: "Sign out",
+    greetingMorning: "Good morning, {name}",
+    greetingDay: "Hello, {name}",
+    greetingEvening: "Good evening, {name}",
+    heroHint: "{count} open tasks waiting for you",
+    statOpen: "Open",
+    statDueSoon: "Due soon",
+    statOverdue: "Overdue",
+  },
+  role: {
+    super_admin: "Super admin",
+    rahbar: "Director",
+    bolim_boshlighi: "Department head",
+    xodim: "Employee",
+    kuzatuvchi: "Observer",
   },
   kanban: {
     count: "{count}",

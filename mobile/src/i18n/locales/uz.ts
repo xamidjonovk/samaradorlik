@@ -31,6 +31,7 @@ export const uz = {
     dashboard: "Dashboard",
     kanban: "Kanban",
     reports: "Hisobotlar",
+    quickAction: "Tezkor doska",
   },
   common: {
     cancel: "Bekor",
@@ -96,6 +97,20 @@ export const uz = {
     biometricToggle: "Biometrik qulf",
     biometricHint: "Ilova fonda bo'lganda biometrik tasdiqlash talab qilinadi",
     logout: "Chiqish",
+    greetingMorning: "Xayrli tong, {name}",
+    greetingDay: "Salom, {name}",
+    greetingEvening: "Xayrli kech, {name}",
+    heroHint: "Bugun {count} ta ochiq topshiriq sizda",
+    statOpen: "Ochiq",
+    statDueSoon: "Muddat yaqin",
+    statOverdue: "Kechikkan",
+  },
+  role: {
+    super_admin: "Super admin",
+    rahbar: "Rahbar",
+    bolim_boshlighi: "Bo'lim boshlig'i",
+    xodim: "Xodim",
+    kuzatuvchi: "Kuzatuvchi",
   },
   kanban: {
     count: "{count} ta",

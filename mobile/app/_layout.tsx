@@ -5,10 +5,12 @@ import { Stack, router, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as SplashScreen from "expo-splash-screen";
 import { useIsRestoring } from "@tanstack/react-query";
 import { Providers } from "../src/providers/Providers";
 import { BiometricGate } from "../src/providers/BiometricGate";
+import { FloatingTabBar } from "../src/components/FloatingTabBar";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
 import { initLocale, t } from "../src/i18n";
@@ -71,32 +73,37 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-    <Providers>
-      <StatusBar style="auto" />
-      <AuthGuard>
-        <BiometricGate>
-          <Stack
-            screenOptions={{
-              headerStyle: { backgroundColor: "#ffffff" },
-              headerTintColor: "#0f172a",
-            }}
-          >
-            <Stack.Screen name="index" options={{ title: t("nav.home") }} />
-            <Stack.Screen name="login" options={{ headerShown: false }} />
-            <Stack.Screen
-              name="setup-2fa"
-              options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
-            />
-            <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
-            <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
-            <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
-            <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
-            <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
-            <Stack.Screen name="reports" options={{ title: t("nav.reports") }} />
-          </Stack>
-        </BiometricGate>
-      </AuthGuard>
-    </Providers>
+      <SafeAreaProvider>
+        <Providers>
+          <StatusBar style="auto" />
+          <AuthGuard>
+            <BiometricGate>
+              <View style={{ flex: 1 }}>
+                <Stack
+                  screenOptions={{
+                    headerStyle: { backgroundColor: "#ffffff" },
+                    headerTintColor: "#0f172a",
+                  }}
+                >
+                  <Stack.Screen name="index" options={{ title: t("nav.home") }} />
+                  <Stack.Screen name="login" options={{ headerShown: false }} />
+                  <Stack.Screen
+                    name="setup-2fa"
+                    options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
+                  />
+                  <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
+                  <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
+                  <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
+                  <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
+                  <Stack.Screen name="kanban" options={{ title: t("nav.kanban") }} />
+                  <Stack.Screen name="reports" options={{ title: t("nav.reports") }} />
+                </Stack>
+                <FloatingTabBar />
+              </View>
+            </BiometricGate>
+          </AuthGuard>
+        </Providers>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

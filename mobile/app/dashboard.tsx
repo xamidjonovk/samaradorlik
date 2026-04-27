@@ -115,7 +115,7 @@ export default function DashboardScreen() {
   return (
     <ScrollView
       className="flex-1 bg-slate-50"
-      contentContainerClassName="pb-8"
+      contentContainerClassName="pb-28"
     >
       <View className="bg-white px-5 pt-5 pb-4 border-b border-slate-200">
         <Text className="text-xl font-bold text-slate-900">
