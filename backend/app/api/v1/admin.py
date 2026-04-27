@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db.session import get_db
-from app.api.v1.auth import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.core.rbac import Permission, Role, has_permission
 from app.models.audit import AuditLog
 from app.models.department import Department

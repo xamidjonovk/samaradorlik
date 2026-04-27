@@ -16,8 +16,8 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 
-from app.api.v1 import users as users_router
-from app.api.v1.deps import get_current_user, get_redis_client
+from app.domains.users import api as users_router
+from app.domains.auth.deps import get_current_user, get_redis_client
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app

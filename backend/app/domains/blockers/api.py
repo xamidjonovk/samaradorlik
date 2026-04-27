@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.auth import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.domains.blockers.models import Blocker, BlockerStatus
 from app.domains.blockers.schemas import BlockerCreate, BlockerOut

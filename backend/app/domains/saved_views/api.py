@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.deps import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.domains.saved_views.models import SavedView
 from app.domains.saved_views.schemas import SavedViewCreate, SavedViewOut, SavedViewUpdate
 from app.models.user import User

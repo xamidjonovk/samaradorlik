@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.deps import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.celery.tasks.audit_export import export_audit_log
 from app.core.rbac import Permission, has_permission
 from app.models.user import User

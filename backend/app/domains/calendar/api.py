@@ -18,7 +18,7 @@ from app.domains.calendar.models import (
     SystemConfig,
 )
 from app.domains.calendar.schemas import HolidayOut, SystemConfigOut
-from app.api.v1.deps import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.domains.calendar.service import (
     DEFAULT_TIMEZONE,
     DEFAULT_WORK_DAYS,

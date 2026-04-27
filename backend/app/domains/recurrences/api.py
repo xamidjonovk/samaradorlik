@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.deps import get_current_user
+from app.domains.auth.deps import get_current_user
 from app.core.rbac import Permission, Role, has_permission
 from app.domains.recurrences.models import TaskRecurrence
 from app.domains.recurrences.schemas import (
