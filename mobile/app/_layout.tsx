@@ -12,6 +12,9 @@ import { BiometricGate } from "../src/providers/BiometricGate";
 import { primeTokenCache } from "../src/lib/storage";
 import { useAuthStore } from "../src/store/authStore";
 import { initLocale, t } from "../src/i18n";
+import { initSentry } from "../src/lib/sentry";
+
+initSentry();
 
 // Keep native splash visible until auth + query cache are restored.
 SplashScreen.preventAutoHideAsync().catch(() => {

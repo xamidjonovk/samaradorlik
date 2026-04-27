@@ -93,6 +93,13 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "appEnv": "production",
+      "sentryDsn": ""
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }
