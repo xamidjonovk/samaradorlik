@@ -8,11 +8,11 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.session import AsyncSessionLocal, engine, Base
+from app.shared.db.session import AsyncSessionLocal, engine, Base
 from app.domains.users.models import User
 from app.domains.departments.models import Department
-from app.core.security import hash_password
-from app.core.rbac import Role
+from app.shared.core.security import hash_password
+from app.shared.core.rbac import Role
 
 
 DEPARTMENTS = [

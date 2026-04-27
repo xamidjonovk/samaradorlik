@@ -5,11 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.auth.deps import get_current_user
-from app.core.rbac import Role
+from app.shared.core.rbac import Role
 from app.domains.blockers.models import Blocker, BlockerStatus
 from app.domains.blockers.schemas import BlockerCreate, BlockerOut
 from app.domains.blockers.service import finish_resolve, start_pause, utcnow
-from app.kafka.producer import publish_blocker_created, publish_blocker_resolved
+from app.shared.kafka.producer import publish_blocker_created, publish_blocker_resolved
 from app.domains.audit.models import AuditLog
 from app.domains.tasks.models import Task
 from app.domains.users.models import User

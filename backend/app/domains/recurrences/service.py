@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
-from app.core.rbac import Role
+from app.shared.core.rbac import Role
 from app.domains.recurrences.models import TaskRecurrence
 from app.domains.users.models import User
 

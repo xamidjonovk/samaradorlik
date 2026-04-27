@@ -13,8 +13,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import delete
 
-from app.core.rbac import Role
-from app.db.session import AsyncSessionLocal
+from app.shared.core.rbac import Role
+from app.shared.db.session import AsyncSessionLocal
 from app.domains.notifications.models import (
     DeviceToken,
     DevicePlatform,

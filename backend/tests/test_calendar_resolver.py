@@ -13,7 +13,7 @@ from datetime import date
 import pytest
 from sqlalchemy import delete
 
-from app.db.session import AsyncSessionLocal
+from app.shared.db.session import AsyncSessionLocal
 from app.domains.departments.models import Department
 from app.domains.calendar.models import (
     DepartmentHolidayOverride,

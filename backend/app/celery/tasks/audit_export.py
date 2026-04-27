@@ -11,7 +11,7 @@ from typing import Optional
 from celery import shared_task
 from minio import Minio
 
-from app.core.config import settings
+from app.shared.core.config import settings
 from app.domains.reports.audit_export import (
     AuditExportFilters,
     MAX_ROWS,
@@ -146,7 +146,7 @@ def export_audit_log(
 
 
 async def _fetch(filters: AuditExportFilters):
-    from app.db.session import AsyncSessionLocal
+    from app.shared.db.session import AsyncSessionLocal
 
     async with AsyncSessionLocal() as db:
         return await fetch_audit_logs(db, filters)
@@ -155,8 +155,8 @@ async def _fetch(filters: AuditExportFilters):
 async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) -> None:
     from sqlalchemy.dialects.postgresql import UUID  # noqa: F401  (ensure registered)
 
-    from app.db.session import AsyncSessionLocal
-    from app.kafka.producer import publish_notification
+    from app.shared.db.session import AsyncSessionLocal
+    from app.shared.kafka.producer import publish_notification
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,

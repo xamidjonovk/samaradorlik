@@ -33,7 +33,7 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
     advance_schedule=True bumps next_run_at via cron (used by beat). False is for run-now.
     """
     from app.domains.tasks.models import Task, TaskAssignee, TaskDependency, TaskStatus
-    from app.kafka.producer import publish_task_created
+    from app.shared.kafka.producer import publish_task_created
 
     template_q = await db.execute(
         select(Task)
@@ -103,7 +103,7 @@ def generate_recurring_tasks(self):
 
 
 async def _do_generate():
-    from app.db.session import AsyncSessionLocal
+    from app.shared.db.session import AsyncSessionLocal
     from app.domains.recurrences.models import TaskRecurrence
 
     now = datetime.now(timezone.utc)

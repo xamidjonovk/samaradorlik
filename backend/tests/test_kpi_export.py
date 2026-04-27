@@ -17,8 +17,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
 from app.domains.auth.deps import get_current_user
-from app.core.rbac import Role
-from app.db.session import AsyncSessionLocal
+from app.shared.core.rbac import Role
+from app.shared.db.session import AsyncSessionLocal
 from app.main import app
 from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
 from app.domains.departments.models import Department

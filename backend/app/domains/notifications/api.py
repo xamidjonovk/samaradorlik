@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update
 
 from app.domains.auth.deps import get_current_user
-from app.core.rbac import Role
+from app.shared.core.rbac import Role
 from app.domains.notifications.models import (
     DeviceToken,
     Notification,

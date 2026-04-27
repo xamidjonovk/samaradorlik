@@ -8,13 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.rbac import Permission, Role, has_permission
+from app.shared.core.rbac import Permission, Role, has_permission
 from app.domains.deadline_requests.models import (
     DeadlineChangeRequest,
     DeadlineRequestStatus,
 )
 from app.domains.deadline_requests.schemas import DeadlineRequestDecision
-from app.kafka.producer import publish_notification
+from app.shared.kafka.producer import publish_notification
 from app.domains.audit.models import AuditLog
 from app.domains.notifications.models import (
     Notification,

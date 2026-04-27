@@ -18,8 +18,8 @@ from sqlalchemy import delete
 
 from app.domains.users import api as users_router
 from app.domains.auth.deps import get_current_user, get_redis_client
-from app.core.rbac import Role
-from app.db.session import AsyncSessionLocal
+from app.shared.core.rbac import Role
+from app.shared.db.session import AsyncSessionLocal
 from app.main import app
 from app.domains.users.models import User
 

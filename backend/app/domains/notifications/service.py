@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.shared.core.config import settings
 from app.domains.notifications.models import (
     DevicePlatform,
     DeviceToken,

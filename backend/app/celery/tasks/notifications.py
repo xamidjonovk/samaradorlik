@@ -24,9 +24,9 @@ def send_deadline_reminders(hours_before: int):
 
 
 async def _do_deadline_reminders(hours_before: int):
-    from app.db.session import AsyncSessionLocal
+    from app.shared.db.session import AsyncSessionLocal
     from app.domains.tasks.models import Task, TaskStatus
-    from app.kafka.producer import publish_notification, Topics
+    from app.shared.kafka.producer import publish_notification, Topics
     from sqlalchemy import select, and_
 
     now = datetime.now(timezone.utc)
@@ -82,11 +82,11 @@ def send_weekly_digest():
 
 
 async def _do_weekly_digest():
-    from app.db.session import AsyncSessionLocal
+    from app.shared.db.session import AsyncSessionLocal
     from app.domains.users.models import User
     from app.domains.tasks.models import Task, TaskStatus
-    from app.core.rbac import Role
-    from app.kafka.producer import publish_notification
+    from app.shared.core.rbac import Role
+    from app.shared.kafka.producer import publish_notification
     from sqlalchemy import select, func
     from datetime import timedelta
 

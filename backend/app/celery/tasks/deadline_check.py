@@ -35,9 +35,9 @@ def check_overdue_tasks(self):
 
 
 async def _do_check_overdue():
-    from app.db.session import AsyncSessionLocal
+    from app.shared.db.session import AsyncSessionLocal
     from app.domains.tasks.models import Task, TaskStatus
-    from app.kafka.producer import publish_task_status_changed, publish
+    from app.shared.kafka.producer import publish_task_status_changed, publish
 
     now = datetime.now(timezone.utc)
 
@@ -67,7 +67,7 @@ async def _do_check_overdue():
             )
 
             # Publish overdue event for notification dispatch
-            from app.kafka.producer import Topics
+            from app.shared.kafka.producer import Topics
             assignee_ids = [str(a.user_id) for a in task.assignees]
             await publish(Topics.TASK_OVERDUE, {
                 "task_id": str(task.id),

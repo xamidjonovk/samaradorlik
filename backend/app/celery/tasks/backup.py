@@ -11,7 +11,7 @@ from celery import shared_task
 from minio import Minio
 from minio.commonconfig import CopySource
 
-from app.core.config import settings
+from app.shared.core.config import settings
 
 logger = logging.getLogger(__name__)
 

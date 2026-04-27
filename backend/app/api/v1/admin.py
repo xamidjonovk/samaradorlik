@@ -7,9 +7,9 @@ from sqlalchemy import and_, case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.db.session import get_db
+from app.shared.db.session import get_db
 from app.domains.auth.deps import get_current_user
-from app.core.rbac import Permission, Role, has_permission
+from app.shared.core.rbac import Permission, Role, has_permission
 from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
 from app.domains.calendar.models import (
