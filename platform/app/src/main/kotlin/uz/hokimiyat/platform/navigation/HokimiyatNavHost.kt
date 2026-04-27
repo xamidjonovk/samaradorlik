@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 
 /**
  * Root nav host. Real graph (auth → home → tasks/kanban/dashboard/...) lands in
@@ -19,7 +20,7 @@ import androidx.navigation.compose.rememberNavController
 @Composable
 fun HokimiyatNavHost() {
     val nav = rememberNavController()
-    MaterialTheme {
+    HokimiyatTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             NavHost(navController = nav, startDestination = "boot") {
                 composable("boot") { BootPlaceholder() }
