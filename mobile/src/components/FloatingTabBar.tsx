@@ -3,6 +3,9 @@ import { router, usePathname } from "expo-router";
 import Svg, { Path } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "../i18n";
+import { useAuthStore } from "../store/authStore";
+
+const TASK_CREATE_ROLES = new Set(["super_admin", "rahbar", "bolim_boshlighi"]);
 
 type IconProps = { color: string; size?: number };
 
@@ -71,9 +74,23 @@ function BoardIcon({ color, size = 26 }: IconProps) {
   );
 }
 
+function PlusIcon({ color, size = 28 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 5v14M5 12h14"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 const HIDDEN_PATTERNS: RegExp[] = [
   /^\/login$/,
   /^\/setup-2fa$/,
+  /^\/tasks\/new$/,
   /^\/tasks\/[^/]+$/, // task detail
 ];
 
@@ -127,9 +144,11 @@ function buildTabs(): Tab[] {
 export function FloatingTabBar() {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const userRole = useAuthStore((s) => s.user?.role);
 
   if (!shouldShowTabBar(pathname)) return null;
 
+  const canCreateTask = !!userRole && TASK_CREATE_ROLES.has(userRole);
   const tabs = buildTabs();
   const left = tabs.slice(0, 2);
   const right = tabs.slice(2);
@@ -147,14 +166,25 @@ export function FloatingTabBar() {
           <TabButton key={tab.key} tab={tab} active={tab.match(pathname)} />
         ))}
         <View className="flex-1 items-center">
-          <Pressable
-            onPress={() => router.push("/kanban")}
-            className="-mt-7 h-14 w-14 rounded-full bg-indigo-500 items-center justify-center shadow-lg shadow-indigo-900/40 active:bg-indigo-600"
-            accessibilityRole="button"
-            accessibilityLabel={t("nav.quickAction")}
-          >
-            <BoardIcon color="#ffffff" />
-          </Pressable>
+          {canCreateTask ? (
+            <Pressable
+              onPress={() => router.push("/tasks/new")}
+              className="-mt-7 h-14 w-14 rounded-full bg-indigo-500 items-center justify-center shadow-lg shadow-indigo-900/40 active:bg-indigo-600"
+              accessibilityRole="button"
+              accessibilityLabel={t("nav.taskNew")}
+            >
+              <PlusIcon color="#ffffff" />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => router.push("/kanban")}
+              className="-mt-7 h-14 w-14 rounded-full bg-indigo-500 items-center justify-center shadow-lg shadow-indigo-900/40 active:bg-indigo-600"
+              accessibilityRole="button"
+              accessibilityLabel={t("nav.quickAction")}
+            >
+              <BoardIcon color="#ffffff" />
+            </Pressable>
+          )}
         </View>
         {right.map((tab) => (
           <TabButton key={tab.key} tab={tab} active={tab.match(pathname)} />

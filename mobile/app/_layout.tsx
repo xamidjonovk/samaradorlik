@@ -92,6 +92,7 @@ export default function RootLayout() {
                     options={{ title: t("nav.setup2fa"), headerBackVisible: false }}
                   />
                   <Stack.Screen name="tasks/index" options={{ title: t("nav.tasks") }} />
+                  <Stack.Screen name="tasks/new" options={{ title: t("nav.taskNew") }} />
                   <Stack.Screen name="tasks/[id]" options={{ title: t("nav.task") }} />
                   <Stack.Screen name="calendar" options={{ title: t("nav.calendar") }} />
                   <Stack.Screen name="dashboard" options={{ title: t("nav.dashboard") }} />
