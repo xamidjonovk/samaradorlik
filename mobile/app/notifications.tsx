@@ -16,6 +16,7 @@ import {
 } from "@tanstack/react-query";
 import Svg, { Path } from "react-native-svg";
 import { notificationsApi } from "../src/lib/api";
+import { dismissAllTrayNotifications } from "../src/lib/push";
 import { formatRelative } from "../src/lib/format";
 import { t } from "../src/i18n";
 import {
@@ -90,6 +91,7 @@ export default function NotificationsScreen() {
     mutationFn: () => notificationsApi.markAllRead(),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["notifications"] });
+      void dismissAllTrayNotifications();
     },
   });
 

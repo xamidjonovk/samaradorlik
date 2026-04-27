@@ -13,6 +13,7 @@ import {
 import {
   ErrorState,
   LoadingState,
+  ScreenErrorBoundary,
   extractErrorMessage,
 } from "../src/components/ScreenStatus";
 import { router } from "expo-router";
@@ -110,8 +111,19 @@ function nextInCycle<T>(arr: readonly T[], curr: T): T {
 }
 
 export default function KanbanScreen() {
-  const { width } = Dimensions.get("window");
-  const columnWidth = width - 32;
+  return (
+    <ScreenErrorBoundary>
+      <KanbanScreenInner />
+    </ScreenErrorBoundary>
+  );
+}
+
+function KanbanScreenInner() {
+  const { width: rawWidth } = Dimensions.get("window");
+  // Dimensions can return 0 on first mount under New Arch — fall back so
+  // FlatList horizontal snap doesn't get NaN/negative geometry and freeze.
+  const width = rawWidth > 0 ? rawWidth : 360;
+  const columnWidth = Math.max(0, width - 32);
   const snap = columnWidth + COLUMN_GAP;
   const qc = useQueryClient();
 

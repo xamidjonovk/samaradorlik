@@ -33,11 +33,34 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const isRestoringQueryCache = useIsRestoring();
 
   useEffect(() => {
+    let cancelled = false;
+    // Hard timeout: if SecureStore / locale init hangs on first cold start,
+    // unblock boot anyway so splash hides and app reaches login.
+    const fallback = setTimeout(() => {
+      if (!cancelled) {
+        try {
+          hydrate();
+        } catch {}
+        setReady(true);
+      }
+    }, 4000);
     (async () => {
-      await Promise.all([primeTokenCache(), initLocale()]);
-      hydrate();
+      try {
+        await Promise.all([primeTokenCache(), initLocale()]);
+      } catch {
+        // SecureStore / locale init may fail on first install — proceed.
+      }
+      if (cancelled) return;
+      try {
+        hydrate();
+      } catch {}
       setReady(true);
+      clearTimeout(fallback);
     })();
+    return () => {
+      cancelled = true;
+      clearTimeout(fallback);
+    };
   }, [hydrate]);
 
   useEffect(() => {
@@ -53,7 +76,14 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (booted) {
       SplashScreen.hideAsync().catch(() => {});
+      return;
     }
+    // Safety net: hide native splash after 6s regardless so a stuck boot
+    // shows the JS fallback (slate-900) instead of an indefinite white window.
+    const timer = setTimeout(() => {
+      SplashScreen.hideAsync().catch(() => {});
+    }, 6000);
+    return () => clearTimeout(timer);
   }, [booted]);
 
   if (!booted) {

@@ -191,6 +191,15 @@ export async function ensurePushRegistered(): Promise<string | null> {
   }
 }
 
+export async function dismissAllTrayNotifications(): Promise<void> {
+  try {
+    await Notifications.dismissAllNotificationsAsync();
+    await Notifications.setBadgeCountAsync(0);
+  } catch {
+    // Best-effort — tray may already be empty or permission revoked.
+  }
+}
+
 export async function unregisterPush(): Promise<void> {
   const id = getDeviceIdSync();
   if (id) {
