@@ -56,3 +56,4 @@ pytz==2024.2
 pytest==8.3.4
 pytest-asyncio==0.24.0
 httpx==0.28.1  # test client
+import-linter==2.3  # DDD bounded-context enforcement (see backend/.importlinter)
