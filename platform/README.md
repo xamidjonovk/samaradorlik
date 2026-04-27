@@ -53,8 +53,24 @@ platform/
 ./gradlew check
 ```
 
-A `./platform/build-android.sh` (parity with `./mobile/build-android.sh`)
-will land under issue `projects-yjc.14`.
+### Release builder (`./platform/build-android.sh`)
+
+Parity with `./mobile/build-android.sh`. Auto-detects the LAN IP and injects
+`API_BASE_URL` / `WS_BASE_URL` into `BuildConfig` via
+`-PapiBaseUrl=…` / `-PwsBaseUrl=…`.
+
+```bash
+./build-android.sh                       # auto LAN IP, incremental
+./build-android.sh --clean               # wipe build/ + project gradle cache
+./build-android.sh --host stage.example  # https/wss for a public host
+./build-android.sh --ip 10.0.0.5         # http/ws for a LAN IP
+./build-android.sh --api … --ws …        # explicit URL overrides
+```
+
+Precedence per URL: `--api`/`--ws` > `--host` > env (`PLATFORM_API_URL` /
+`PLATFORM_WS_URL`) > `--ip`/auto-LAN. On failure the script prints the
+failed Gradle task, the *What went wrong* block, distinct error lines, and
+hints for known footguns (keystore, NDK, R8, KSP, SDK location).
 
 ## Setup
 
