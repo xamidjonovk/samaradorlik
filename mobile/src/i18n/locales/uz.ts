@@ -43,6 +43,9 @@ export const uz = {
     yesterday: "Kecha",
     daysShort: "{count} kun",
     dash: "—",
+    unitDay: "k",
+    unitHour: "s",
+    unitMin: "d",
   },
   auth: {
     login: {
@@ -218,6 +221,16 @@ export const uz = {
       emptyHint: "Filterlarni o'zgartiring yoki qidiruvni tozalang",
     },
     detail: {
+      tabGoals: "Maqsadlar",
+      tabChat: "Suhbat",
+      chatComingSoon: "Suhbat tez orada",
+      chatComingSoonHint: "Topshiriq bo'yicha izohlar va xabarlar yaqinda mavjud bo'ladi",
+      tileDeadline: "Deadline",
+      tileNoDeadline: "Belgilanmagan",
+      tilePeople: "Ijrochilar",
+      tilePeopleEmpty: "Tayinlanmagan",
+      countdownLeft: "{value} qoldi",
+      countdownPast: "{value} kechikdi",
       deadline: "Deadline",
       description: "Tavsif",
       overdueReason: "Kechikish sababi",

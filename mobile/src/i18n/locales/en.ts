@@ -44,6 +44,9 @@ export const en: Dict = {
     yesterday: "Yesterday",
     daysShort: "{count}d",
     dash: "—",
+    unitDay: "d",
+    unitHour: "h",
+    unitMin: "m",
   },
   auth: {
     login: {
@@ -219,6 +222,16 @@ export const en: Dict = {
       emptyHint: "Change filters or clear the search",
     },
     detail: {
+      tabGoals: "Goals",
+      tabChat: "Chat",
+      chatComingSoon: "Chat coming soon",
+      chatComingSoonHint: "Comments and messages on this task will be available soon",
+      tileDeadline: "Deadline",
+      tileNoDeadline: "Not set",
+      tilePeople: "Assignees",
+      tilePeopleEmpty: "Unassigned",
+      countdownLeft: "{value} left",
+      countdownPast: "{value} overdue",
       deadline: "Deadline",
       description: "Description",
       overdueReason: "Overdue reason",

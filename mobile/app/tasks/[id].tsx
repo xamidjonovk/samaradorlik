@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -23,16 +23,34 @@ import {
   PRIORITY_FG,
   priorityLabel,
 } from "../../src/lib/taskLabels";
-import { formatDateTime } from "../../src/lib/format";
+import {
+  formatCountdown,
+  formatDateTime,
+  type CountdownTone,
+} from "../../src/lib/format";
 import { t } from "../../src/i18n";
 
-const PRIORITY_STRIPE: Record<TaskPriority, string> = {
+const PRIORITY_ACCENT: Record<TaskPriority, string> = {
   high: "bg-rose-500",
   medium: "bg-amber-500",
   low: "bg-emerald-500",
 };
 
+const COUNTDOWN_BG: Record<CountdownTone, string> = {
+  ok: "bg-emerald-50 border-emerald-200",
+  soon: "bg-amber-50 border-amber-200",
+  overdue: "bg-rose-50 border-rose-200",
+};
+
+const COUNTDOWN_FG: Record<CountdownTone, string> = {
+  ok: "text-emerald-700",
+  soon: "text-amber-700",
+  overdue: "text-rose-700",
+};
+
 const QUICK_EXTEND_DAYS = [1, 3, 7, 14];
+
+type TabKey = "goals" | "chat";
 
 function errorDetail(err: unknown, fallback = t("common.error")): string {
   const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
@@ -42,6 +60,7 @@ function errorDetail(err: unknown, fallback = t("common.error")): string {
 export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const qc = useQueryClient();
+  const [tab, setTab] = useState<TabKey>("goals");
   const [overduePrompt, setOverduePrompt] = useState<TaskStatus | null>(null);
   const [overdueReason, setOverdueReason] = useState("");
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -49,6 +68,13 @@ export default function TaskDetailScreen() {
   const [showDeadlineForm, setShowDeadlineForm] = useState(false);
   const [extendDays, setExtendDays] = useState<number>(3);
   const [deadlineReason, setDeadlineReason] = useState("");
+
+  // Live tick for countdown — re-render every 30s.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const h = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(h);
+  }, []);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", id],
@@ -96,7 +122,8 @@ export default function TaskDetailScreen() {
   }
 
   const deadline = task.deadline ? new Date(task.deadline) : null;
-  const isOverdue = deadline && deadline < new Date() && task.status !== "done";
+  const isOverdue = !!deadline && deadline < now && task.status !== "done";
+  const countdown = formatCountdown(task.deadline, now);
 
   function onTransition(next: TaskStatus) {
     setMutationError(null);
@@ -141,40 +168,243 @@ export default function TaskDetailScreen() {
   return (
     <ScrollView
       className="flex-1 bg-slate-50"
-      contentContainerClassName="pb-8"
+      contentContainerClassName="pb-10"
     >
-      <View className="flex-row bg-white border-b border-slate-200">
-        <View className={`w-1 ${PRIORITY_STRIPE[task.priority]}`} />
-        <View className="flex-1 p-4 gap-3">
-          <View className="flex-row flex-wrap gap-1.5">
-            <Badge bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
-              {statusLabel(task.status)}
-            </Badge>
-            <Badge bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
-              {priorityLabel(task.priority)}
-            </Badge>
-            {task.active_blocker_count > 0 && (
-              <Badge bg="bg-rose-100" fg="text-rose-700">
-                {t("tasks.detail.blockerCount", { count: task.active_blocker_count })}
-              </Badge>
-            )}
-          </View>
+      {/* Header card */}
+      <View className="px-3 pt-3">
+        <View className="rounded-3xl bg-white border border-slate-200 overflow-hidden shadow-sm shadow-black/5">
+          <View className="flex-row">
+            <View className={`w-1.5 ${PRIORITY_ACCENT[task.priority]}`} />
+            <View className="flex-1 px-5 pt-5 pb-4 gap-3">
+              <View className="flex-row items-center gap-1.5">
+                <Pill bg={STATUS_BG[task.status]} fg={STATUS_FG[task.status]}>
+                  {statusLabel(task.status)}
+                </Pill>
+                <Pill bg={PRIORITY_BG[task.priority]} fg={PRIORITY_FG[task.priority]}>
+                  {priorityLabel(task.priority)}
+                </Pill>
+                {task.active_blocker_count > 0 && (
+                  <Pill bg="bg-rose-100" fg="text-rose-700">
+                    {t("tasks.detail.blockerCount", {
+                      count: task.active_blocker_count,
+                    })}
+                  </Pill>
+                )}
+              </View>
 
-          <Text className="text-xl font-bold text-slate-900 leading-tight">
-            {task.title}
-          </Text>
-
-          <View className="flex-row gap-3 pt-1">
-            <MetaCell
-              label={t("tasks.detail.deadline")}
-              value={deadline ? formatDateTime(task.deadline) : t("common.dash")}
-              tone={isOverdue ? "danger" : "default"}
-              suffix={isOverdue ? " ⚠" : ""}
-            />
+              <Text className="text-2xl font-bold text-slate-900 leading-tight">
+                {task.title}
+              </Text>
+            </View>
           </View>
         </View>
       </View>
 
+      {/* Tile row */}
+      <View className="px-3 mt-3 flex-row gap-3">
+        <DeadlineTile
+          deadline={deadline}
+          countdown={countdown}
+          isOverdue={isOverdue}
+        />
+        <PeopleTile task={task} />
+      </View>
+
+      {/* Goals/Chat segmented toggle */}
+      <View className="px-3 mt-4">
+        <View className="flex-row p-1 rounded-2xl bg-slate-200/60">
+          <SegButton
+            label={t("tasks.detail.tabGoals")}
+            active={tab === "goals"}
+            onPress={() => setTab("goals")}
+          />
+          <SegButton
+            label={t("tasks.detail.tabChat")}
+            active={tab === "chat"}
+            onPress={() => setTab("chat")}
+          />
+        </View>
+      </View>
+
+      {tab === "chat" ? (
+        <ChatPlaceholder />
+      ) : (
+        <GoalsTab
+          task={task}
+          nextStatuses={nextStatuses}
+          overduePrompt={overduePrompt}
+          overdueReason={overdueReason}
+          setOverduePrompt={setOverduePrompt}
+          setOverdueReason={setOverdueReason}
+          onTransition={onTransition}
+          statusMutation={statusMutation}
+          submitOverdue={submitOverdue}
+          showDeadlineForm={showDeadlineForm}
+          setShowDeadlineForm={setShowDeadlineForm}
+          extendDays={extendDays}
+          setExtendDays={setExtendDays}
+          deadline={deadline}
+          deadlineReason={deadlineReason}
+          setDeadlineReason={setDeadlineReason}
+          deadlineMutation={deadlineMutation}
+          submitDeadline={submitDeadline}
+          mutationError={mutationError}
+        />
+      )}
+    </ScrollView>
+  );
+}
+
+function DeadlineTile({
+  deadline,
+  countdown,
+  isOverdue,
+}: {
+  deadline: Date | null;
+  countdown: ReturnType<typeof formatCountdown>;
+  isOverdue: boolean;
+}) {
+  const tone = countdown?.tone ?? "ok";
+  const bg = countdown ? COUNTDOWN_BG[tone] : "bg-slate-50 border-slate-200";
+  const fg = countdown ? COUNTDOWN_FG[tone] : "text-slate-500";
+  return (
+    <View className={`flex-1 rounded-2xl border ${bg} p-3 gap-1.5`}>
+      <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+        {t("tasks.detail.tileDeadline")}
+      </Text>
+      <Text className="text-sm font-semibold text-slate-900" numberOfLines={1}>
+        {deadline ? formatDateTime(deadline.toISOString()) : t("tasks.detail.tileNoDeadline")}
+      </Text>
+      {countdown ? (
+        <Text className={`text-xs font-semibold ${fg}`} numberOfLines={1}>
+          {isOverdue
+            ? t("tasks.detail.countdownPast", { value: countdown.value })
+            : t("tasks.detail.countdownLeft", { value: countdown.value })}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function PeopleTile({ task }: { task: Task }) {
+  const items = task.assignees;
+  return (
+    <View className="flex-1 rounded-2xl border border-slate-200 bg-white p-3 gap-2">
+      <View className="flex-row items-baseline justify-between">
+        <Text className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          {t("tasks.detail.tilePeople")}
+        </Text>
+        {items.length > 0 ? (
+          <Text className="text-[10px] text-slate-500">{items.length}</Text>
+        ) : null}
+      </View>
+      {items.length === 0 ? (
+        <Text className="text-xs text-slate-500">
+          {t("tasks.detail.tilePeopleEmpty")}
+        </Text>
+      ) : (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerClassName="gap-2"
+        >
+          {items.slice(0, 6).map((a) => (
+            <View key={a.user_id} className="items-center w-14">
+              <View
+                className={`w-9 h-9 rounded-full items-center justify-center ${
+                  a.is_responsible ? "bg-indigo-600" : "bg-slate-400"
+                }`}
+              >
+                <Text className="text-xs font-bold text-white">
+                  {a.full_name[0]}
+                </Text>
+              </View>
+              <Text
+                className="text-[10px] text-slate-700 mt-1"
+                numberOfLines={1}
+              >
+                {a.full_name.split(" ")[0]}
+              </Text>
+            </View>
+          ))}
+          {items.length > 6 ? (
+            <View className="items-center w-14 justify-start">
+              <View className="w-9 h-9 rounded-full bg-slate-200 items-center justify-center">
+                <Text className="text-[11px] font-semibold text-slate-700">
+                  +{items.length - 6}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function ChatPlaceholder() {
+  return (
+    <View className="mx-3 mt-3 rounded-2xl bg-white border border-slate-200 px-5 py-10 items-center">
+      <View className="w-12 h-12 rounded-full bg-slate-100 items-center justify-center mb-3">
+        <Text className="text-xl">💬</Text>
+      </View>
+      <Text className="text-sm font-semibold text-slate-700">
+        {t("tasks.detail.chatComingSoon")}
+      </Text>
+      <Text className="text-xs text-slate-500 mt-1 text-center">
+        {t("tasks.detail.chatComingSoonHint")}
+      </Text>
+    </View>
+  );
+}
+
+interface GoalsTabProps {
+  task: Task;
+  nextStatuses: TaskStatus[];
+  overduePrompt: TaskStatus | null;
+  overdueReason: string;
+  setOverduePrompt: (s: TaskStatus | null) => void;
+  setOverdueReason: (s: string) => void;
+  onTransition: (s: TaskStatus) => void;
+  statusMutation: { isPending: boolean };
+  submitOverdue: () => void;
+  showDeadlineForm: boolean;
+  setShowDeadlineForm: (b: boolean) => void;
+  extendDays: number;
+  setExtendDays: (n: number) => void;
+  deadline: Date | null;
+  deadlineReason: string;
+  setDeadlineReason: (s: string) => void;
+  deadlineMutation: { isPending: boolean };
+  submitDeadline: () => void;
+  mutationError: string | null;
+}
+
+function GoalsTab(props: GoalsTabProps) {
+  const {
+    task,
+    nextStatuses,
+    overduePrompt,
+    overdueReason,
+    setOverduePrompt,
+    setOverdueReason,
+    onTransition,
+    statusMutation,
+    submitOverdue,
+    showDeadlineForm,
+    setShowDeadlineForm,
+    extendDays,
+    setExtendDays,
+    deadline,
+    deadlineReason,
+    setDeadlineReason,
+    deadlineMutation,
+    submitDeadline,
+    mutationError,
+  } = props;
+
+  return (
+    <View>
       {task.description ? (
         <Card>
           <SectionTitle>{t("tasks.detail.description")}</SectionTitle>
@@ -200,9 +430,9 @@ export default function TaskDetailScreen() {
           <SectionTitle>{t("tasks.detail.tags")}</SectionTitle>
           <View className="flex-row flex-wrap gap-1.5">
             {task.tags.map((tag) => (
-              <Badge key={tag} bg="bg-slate-100" fg="text-slate-700">
+              <Pill key={tag} bg="bg-slate-100" fg="text-slate-700">
                 {tag}
-              </Badge>
+              </Pill>
             ))}
           </View>
         </Card>
@@ -218,7 +448,11 @@ export default function TaskDetailScreen() {
               key={a.user_id}
               className="flex-row items-center gap-3 py-2"
             >
-              <View className="w-9 h-9 rounded-full bg-indigo-500 items-center justify-center">
+              <View
+                className={`w-9 h-9 rounded-full items-center justify-center ${
+                  a.is_responsible ? "bg-indigo-600" : "bg-slate-400"
+                }`}
+              >
                 <Text className="text-xs font-bold text-white">
                   {a.full_name[0]}
                 </Text>
@@ -233,13 +467,13 @@ export default function TaskDetailScreen() {
               </View>
               <View className="items-end gap-1">
                 {a.is_responsible && (
-                  <Badge bg="bg-indigo-100" fg="text-indigo-700">
+                  <Pill bg="bg-indigo-100" fg="text-indigo-700">
                     {t("tasks.detail.responsible")}
-                  </Badge>
+                  </Pill>
                 )}
-                <Badge bg={STATUS_BG[a.status]} fg={STATUS_FG[a.status]}>
+                <Pill bg={STATUS_BG[a.status]} fg={STATUS_FG[a.status]}>
                   {statusLabel(a.status)}
-                </Badge>
+                </Pill>
               </View>
             </View>
           ))}
@@ -406,13 +640,13 @@ export default function TaskDetailScreen() {
           </Text>
         ) : null}
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
-    <View className="mx-3 mt-3 rounded-xl bg-white border border-slate-200 p-4 gap-2">
+    <View className="mx-3 mt-3 rounded-2xl bg-white border border-slate-200 p-4 gap-2">
       {children}
     </View>
   );
@@ -434,35 +668,36 @@ function Label({ children }: { children: React.ReactNode }) {
   );
 }
 
-function MetaCell({
+function SegButton({
   label,
-  value,
-  tone,
-  suffix,
+  active,
+  onPress,
 }: {
   label: string;
-  value: string;
-  tone?: "default" | "danger";
-  suffix?: string;
+  active: boolean;
+  onPress: () => void;
 }) {
   return (
-    <View className="flex-1">
-      <Text className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-        {label}
-      </Text>
+    <Pressable
+      onPress={onPress}
+      className={`flex-1 h-10 rounded-xl items-center justify-center ${
+        active ? "bg-white shadow-sm shadow-black/10" : ""
+      }`}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+    >
       <Text
-        className={`text-sm font-mono mt-0.5 ${
-          tone === "danger" ? "text-rose-700 font-bold" : "text-slate-800"
+        className={`text-sm font-semibold ${
+          active ? "text-slate-900" : "text-slate-500"
         }`}
       >
-        {value}
-        {suffix}
+        {label}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
-function Badge({
+function Pill({
   children,
   bg,
   fg,
