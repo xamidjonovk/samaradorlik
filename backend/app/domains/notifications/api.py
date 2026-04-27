@@ -27,7 +27,7 @@ from app.domains.notifications.schemas import (
     PreferenceUpdate,
 )
 from app.domains.notifications.service import enqueue_push
-from app.models.user import User
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])

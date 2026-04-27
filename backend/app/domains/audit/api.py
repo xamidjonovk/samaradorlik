@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.auth.deps import get_current_user
 from app.celery.tasks.audit_export import export_audit_log
 from app.core.rbac import Permission, has_permission
-from app.models.user import User
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])

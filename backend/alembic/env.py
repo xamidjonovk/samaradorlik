@@ -7,7 +7,17 @@ from alembic import context
 
 from app.core.config import settings
 from app.db.session import Base
-import app.models  # noqa — ensure all models are imported
+# Import each domain's models so SQLAlchemy registers them with Base.metadata.
+import app.domains.audit.models  # noqa: F401
+import app.domains.blockers.models  # noqa: F401
+import app.domains.calendar.models  # noqa: F401
+import app.domains.deadline_requests.models  # noqa: F401
+import app.domains.departments.models  # noqa: F401
+import app.domains.notifications.models  # noqa: F401
+import app.domains.recurrences.models  # noqa: F401
+import app.domains.saved_views.models  # noqa: F401
+import app.domains.tasks.models  # noqa: F401
+import app.domains.users.models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("+asyncpg", ""))

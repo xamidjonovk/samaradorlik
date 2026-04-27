@@ -105,8 +105,8 @@ async def _do_send(
     from sqlalchemy.pool import NullPool
 
     from app.core.config import settings
-    from app.models.notification_send_log import NotificationSendSource
-    from app.services import push as push_svc
+    from app.domains.notifications.models import NotificationSendSource
+    from app.domains.notifications import service as push_svc
 
     engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
     Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

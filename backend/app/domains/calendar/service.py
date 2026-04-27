@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.department import Department
+from app.domains.departments.models import Department
 from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,

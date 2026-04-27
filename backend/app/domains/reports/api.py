@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.auth.deps import get_current_user
 from app.core.rbac import Permission, has_permission
 from app.domains.reports.kpi import build_kpi_report, report_to_xlsx_bytes
-from app.models.user import User
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/reports", tags=["reports"])

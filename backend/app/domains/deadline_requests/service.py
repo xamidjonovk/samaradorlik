@@ -15,15 +15,15 @@ from app.domains.deadline_requests.models import (
 )
 from app.domains.deadline_requests.schemas import DeadlineRequestDecision
 from app.kafka.producer import publish_notification
-from app.models.audit import AuditLog
-from app.models.notification import (
+from app.domains.audit.models import AuditLog
+from app.domains.notifications.models import (
     Notification,
     NotificationChannel,
     NotificationType,
 )
-from app.models.task import Task, TaskAssignee
-from app.models.user import User
-from app.services.push import enqueue_push
+from app.domains.tasks.models import Task, TaskAssignee
+from app.domains.users.models import User
+from app.domains.notifications.service import enqueue_push
 
 
 def load_request_query():

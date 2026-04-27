@@ -12,7 +12,7 @@ from celery import shared_task
 from minio import Minio
 
 from app.core.config import settings
-from app.services.audit_export import (
+from app.domains.reports.audit_export import (
     AuditExportFilters,
     MAX_ROWS,
     PDF_MIME,
@@ -157,7 +157,7 @@ async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) 
 
     from app.db.session import AsyncSessionLocal
     from app.kafka.producer import publish_notification
-    from app.models.notification import (
+    from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
         NotificationType,
@@ -204,7 +204,7 @@ async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) 
         channels=["push", "email"],
     )
 
-    from app.services.push import enqueue_push
+    from app.domains.notifications.service import enqueue_push
     enqueue_push(
         user_id=requester_id,
         event_type="report.ready",

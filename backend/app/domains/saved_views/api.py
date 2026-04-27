@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.auth.deps import get_current_user
 from app.domains.saved_views.models import SavedView
 from app.domains.saved_views.schemas import SavedViewCreate, SavedViewOut, SavedViewUpdate
-from app.models.user import User
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/saved-views", tags=["saved-views"])

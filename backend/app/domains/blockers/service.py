@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from app.domains.blockers.models import Blocker
-from app.models.task import Task, TaskStatus
+from app.domains.tasks.models import Task, TaskStatus
 
 
 def start_pause(blocker: Blocker, task: Task, *, now: datetime) -> None:

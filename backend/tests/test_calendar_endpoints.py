@@ -16,18 +16,17 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.department import Department
-from app.models.department_calendar import (
+from app.domains.departments.models import Department
+from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,
     DeptHolidayOverrideKind,
+    Holiday,
 )
-from app.models.system_config import Holiday
-from app.models.user import User
 
+from app.domains.users.models import User
 
 pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture
 async def tree():
@@ -89,11 +88,9 @@ async def tree():
         await db.execute(delete(Department).where(Department.id.in_([leaf_id, root_id])))
         await db.commit()
 
-
 async def _client_for(user: User):
     app.dependency_overrides[get_current_user] = lambda: user
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
 
 async def test_work_config_uses_explicit_dept(tree):
     async with AsyncSessionLocal() as db:
@@ -110,7 +107,6 @@ async def test_work_config_uses_explicit_dept(tree):
     assert body["work_start_hour"] == 7
     assert set(body["work_days"]) == {0, 1, 2, 3, 4, 5}
 
-
 async def test_work_config_defaults_to_user_dept(tree):
     async with AsyncSessionLocal() as db:
         user = await db.get(User, tree["user_id"])  # leaf dept
@@ -124,7 +120,6 @@ async def test_work_config_defaults_to_user_dept(tree):
     assert r.status_code == 200
     # leaf has no override; inherits root.start_hour=7 and root.work_days
     assert r.json()["work_start_hour"] == 7
-
 
 async def test_holidays_merge_add_and_skip(tree):
     async with AsyncSessionLocal() as db:
@@ -142,7 +137,6 @@ async def test_holidays_merge_add_and_skip(tree):
     assert tree["custom"].isoformat() in dates
     assert tree["g_fixed"].isoformat() not in dates
     assert tree["g_recurring"].isoformat() in dates
-
 
 async def test_holidays_global_when_user_has_no_dept(tree):
     no_dept_id = uuid.uuid4()

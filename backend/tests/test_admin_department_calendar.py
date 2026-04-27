@@ -16,13 +16,13 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.department import Department
-from app.models.department_calendar import (
+from app.domains.departments.models import Department
+from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,
     DeptHolidayOverrideKind,
 )
-from app.models.user import User
+from app.domains.users.models import User
 
 
 pytestmark = pytest.mark.asyncio

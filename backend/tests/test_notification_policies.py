@@ -11,9 +11,9 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.audit import AuditLog
-from app.models.notification_policy import NotificationPolicy
-from app.models.user import User
+from app.domains.audit.models import AuditLog
+from app.domains.notifications.models import NotificationPolicy
+from app.domains.users.models import User
 
 
 pytestmark = pytest.mark.asyncio
@@ -179,7 +179,7 @@ async def test_put_updates_existing_and_audits_old_new(users):
             )
         )
         p = res.scalar_one()
-        from app.models.notification_policy import IOSInterruptionLevel, PushPriority
+        from app.domains.notifications.models import IOSInterruptionLevel, PushPriority
         p.enabled = True
         p.priority = PushPriority.HIGH
         p.ttl_seconds = 86400

@@ -20,9 +20,9 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.audit import AuditLog
-from app.models.user import User
-from app.services.audit_export import (
+from app.domains.audit.models import AuditLog
+from app.domains.users.models import User
+from app.domains.reports.audit_export import (
     AuditExportFilters,
     fetch_audit_logs,
     logs_to_pdf_bytes,

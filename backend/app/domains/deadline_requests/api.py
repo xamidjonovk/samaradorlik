@@ -27,9 +27,9 @@ from app.domains.deadline_requests.service import (
     load_request_query,
     notify_approvers,
 )
-from app.models.audit import AuditLog
-from app.models.task import Task
-from app.models.user import User
+from app.domains.audit.models import AuditLog
+from app.domains.tasks.models import Task
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 task_router = APIRouter(prefix="/tasks", tags=["deadline-requests"])

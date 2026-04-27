@@ -18,9 +18,9 @@ from uuid import UUID
 from sqlalchemy import select, func, and_, case
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.blocker import Blocker
-from app.models.task import Task, TaskAssignee, TaskStatus
-from app.models.user import User
+from app.domains.blockers.models import Blocker
+from app.domains.tasks.models import Task, TaskAssignee, TaskStatus
+from app.domains.users.models import User
 
 
 @dataclass

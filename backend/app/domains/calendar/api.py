@@ -8,8 +8,8 @@ from sqlalchemy import select, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.db.session import get_db
-from app.models.user import User
-from app.models.task import Task, TaskAssignee, TaskStatus, TaskPriority
+from app.domains.users.models import User
+from app.domains.tasks.models import Task, TaskAssignee, TaskStatus, TaskPriority
 from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DeptHolidayOverrideKind,

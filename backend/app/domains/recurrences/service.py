@@ -7,7 +7,7 @@ from croniter import croniter
 
 from app.core.rbac import Role
 from app.domains.recurrences.models import TaskRecurrence
-from app.models.user import User
+from app.domains.users.models import User
 
 
 def can_manage(user: User, rec: TaskRecurrence) -> bool:

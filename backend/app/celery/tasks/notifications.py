@@ -25,7 +25,7 @@ def send_deadline_reminders(hours_before: int):
 
 async def _do_deadline_reminders(hours_before: int):
     from app.db.session import AsyncSessionLocal
-    from app.models.task import Task, TaskStatus
+    from app.domains.tasks.models import Task, TaskStatus
     from app.kafka.producer import publish_notification, Topics
     from sqlalchemy import select, and_
 
@@ -49,7 +49,7 @@ async def _do_deadline_reminders(hours_before: int):
         notif_type = "deadline_48h" if hours_before == 48 else "deadline_24h"
         event_type = "task.deadline_48h" if hours_before == 48 else "task.deadline_24h"
 
-        from app.services.push import enqueue_push
+        from app.domains.notifications.service import enqueue_push
 
         for task in tasks:
             for assignee in task.assignees:
@@ -83,8 +83,8 @@ def send_weekly_digest():
 
 async def _do_weekly_digest():
     from app.db.session import AsyncSessionLocal
-    from app.models.user import User
-    from app.models.task import Task, TaskStatus
+    from app.domains.users.models import User
+    from app.domains.tasks.models import Task, TaskStatus
     from app.core.rbac import Role
     from app.kafka.producer import publish_notification
     from sqlalchemy import select, func
@@ -100,7 +100,7 @@ async def _do_weekly_digest():
         )
         managers = result.scalars().all()
 
-        from app.services.push import enqueue_push
+        from app.domains.notifications.service import enqueue_push
 
         for manager in managers:
             title = "Haftalik samaradorlik xulosasi"

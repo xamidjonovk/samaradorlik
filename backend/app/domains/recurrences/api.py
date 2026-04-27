@@ -15,9 +15,9 @@ from app.domains.recurrences.schemas import (
     TaskRecurrenceUpdate,
 )
 from app.domains.recurrences.service import can_manage, compute_next
-from app.models.audit import AuditLog
-from app.models.task import Task
-from app.models.user import User
+from app.domains.audit.models import AuditLog
+from app.domains.tasks.models import Task
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/recurrences", tags=["recurrences"])

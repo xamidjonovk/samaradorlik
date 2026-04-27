@@ -10,51 +10,49 @@ from sqlalchemy.orm import aliased
 from app.db.session import get_db
 from app.domains.auth.deps import get_current_user
 from app.core.rbac import Permission, Role, has_permission
-from app.models.audit import AuditLog
-from app.models.department import Department
-from app.models.department_calendar import (
+from app.domains.audit.models import AuditLog
+from app.domains.departments.models import Department
+from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,
     DeptHolidayOverrideKind,
+    SystemConfig,
+    Holiday,
+    SYSTEM_CONFIG_SINGLETON_ID,
 )
-from app.models.notification_policy import NotificationPolicy
-from app.models.notification_send_log import (
+from app.domains.notifications.models import (
+    NotificationPolicy,
     NotificationSendLog,
     NotificationSendOutcome,
     NotificationSendSource,
 )
-from app.models.user import User
-from app.models.system_config import SystemConfig, Holiday, SYSTEM_CONFIG_SINGLETON_ID
-from app.schemas.department_calendar import (
+
+from app.domains.users.models import User
+
+from app.domains.calendar.schemas import (
     DepartmentHolidayOverrideCreate,
     DepartmentHolidayOverrideOut,
     DepartmentWorkConfigOut,
     DepartmentWorkConfigUpdate,
-)
-from app.schemas.notification_policy import (
-    NotificationPolicyOut,
-    NotificationPolicyUpdate,
-)
-from app.schemas.notification_send_log import (
-    EventTypeBreakdown,
-    NotificationSendLogListOut,
-    NotificationSendLogOut,
-    NotificationSendMetricsOut,
-)
-from app.schemas.system_config import (
     SystemConfigOut,
     SystemConfigUpdate,
     HolidayCreate,
     HolidayOut,
 )
+from app.domains.notifications.schemas import (
+    NotificationPolicyOut,
+    NotificationPolicyUpdate,
+    EventTypeBreakdown,
+    NotificationSendLogListOut,
+    NotificationSendLogOut,
+    NotificationSendMetricsOut,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
 
 def _require_settings(user: User):
     if not has_permission(user.role, Permission.ADMIN_SETTINGS):
         raise HTTPException(status_code=403, detail="Permission denied")
-
 
 async def _get_or_create_config(db: AsyncSession) -> SystemConfig:
     result = await db.execute(select(SystemConfig).where(SystemConfig.id == SYSTEM_CONFIG_SINGLETON_ID))
@@ -65,7 +63,6 @@ async def _get_or_create_config(db: AsyncSession) -> SystemConfig:
         await db.flush()
     return cfg
 
-
 @router.get("/system-config", response_model=SystemConfigOut)
 async def get_system_config(
     db: AsyncSession = Depends(get_db),
@@ -75,7 +72,6 @@ async def get_system_config(
     cfg = await _get_or_create_config(db)
     await db.commit()
     return SystemConfigOut.model_validate(cfg)
-
 
 @router.put("/system-config", response_model=SystemConfigOut)
 async def update_system_config(
@@ -96,7 +92,6 @@ async def update_system_config(
     await db.refresh(cfg)
     return SystemConfigOut.model_validate(cfg)
 
-
 @router.get("/holidays", response_model=List[HolidayOut])
 async def list_holidays(
     db: AsyncSession = Depends(get_db),
@@ -105,7 +100,6 @@ async def list_holidays(
     _require_settings(current_user)
     result = await db.execute(select(Holiday).order_by(Holiday.holiday_date))
     return [HolidayOut.model_validate(h) for h in result.scalars().all()]
-
 
 @router.post("/holidays", response_model=HolidayOut, status_code=status.HTTP_201_CREATED)
 async def create_holiday(
@@ -123,7 +117,6 @@ async def create_holiday(
     await db.refresh(h)
     return HolidayOut.model_validate(h)
 
-
 @router.delete("/holidays/{holiday_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_holiday(
     holiday_id: UUID,
@@ -138,9 +131,7 @@ async def delete_holiday(
     await db.delete(h)
     await db.commit()
 
-
 # ---------------- Per-department calendar overrides ----------------
-
 
 async def _require_dept(db: AsyncSession, department_id: UUID) -> Department:
     res = await db.execute(select(Department).where(Department.id == department_id))
@@ -148,7 +139,6 @@ async def _require_dept(db: AsyncSession, department_id: UUID) -> Department:
     if dept is None:
         raise HTTPException(status_code=404, detail="Department not found")
     return dept
-
 
 @router.get(
     "/departments/{department_id}/work-config",
@@ -177,7 +167,6 @@ async def get_department_work_config(
             updated_at=None,
         )
     return DepartmentWorkConfigOut.model_validate(ov)
-
 
 @router.put(
     "/departments/{department_id}/work-config",
@@ -220,7 +209,6 @@ async def upsert_department_work_config(
     await db.refresh(ov)
     return DepartmentWorkConfigOut.model_validate(ov)
 
-
 @router.delete(
     "/departments/{department_id}/work-config",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -242,7 +230,6 @@ async def clear_department_work_config(
         await db.delete(ov)
         await db.commit()
 
-
 @router.get(
     "/departments/{department_id}/holidays",
     response_model=List[DepartmentHolidayOverrideOut],
@@ -260,7 +247,6 @@ async def list_department_holiday_overrides(
         .order_by(DepartmentHolidayOverride.holiday_date)
     )
     return [DepartmentHolidayOverrideOut.model_validate(o) for o in res.scalars().all()]
-
 
 @router.post(
     "/departments/{department_id}/holidays",
@@ -302,7 +288,6 @@ async def create_department_holiday_override(
     await db.refresh(ov)
     return DepartmentHolidayOverrideOut.model_validate(ov)
 
-
 @router.delete(
     "/departments/{department_id}/holidays/{holiday_date}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -331,9 +316,7 @@ async def delete_department_holiday_override(
     await db.delete(ov)
     await db.commit()
 
-
 # ---------------- Notification policies ----------------
-
 
 def _policy_snapshot(p: NotificationPolicy) -> dict:
     return {
@@ -349,7 +332,6 @@ def _policy_snapshot(p: NotificationPolicy) -> dict:
         "quiet_hours_respect": p.quiet_hours_respect,
     }
 
-
 def _last_modifier_email_subq():
     return (
         select(AuditLog.user_email)
@@ -363,12 +345,10 @@ def _last_modifier_email_subq():
         .scalar_subquery()
     )
 
-
 def _policy_out(p: NotificationPolicy, last_email: str | None) -> NotificationPolicyOut:
     out = NotificationPolicyOut.model_validate(p)
     out.last_modified_by_email = last_email
     return out
-
 
 @router.get("/notification-policies", response_model=List[NotificationPolicyOut])
 async def list_notification_policies(
@@ -381,7 +361,6 @@ async def list_notification_policies(
         .order_by(NotificationPolicy.event_type)
     )
     return [_policy_out(p, last_email) for p, last_email in res.all()]
-
 
 @router.get(
     "/notification-policies/{event_type}",
@@ -402,7 +381,6 @@ async def get_notification_policy(
         raise HTTPException(status_code=404, detail="Policy not found")
     p, last_email = row
     return _policy_out(p, last_email)
-
 
 @router.put(
     "/notification-policies/{event_type}",
@@ -456,14 +434,11 @@ async def upsert_notification_policy(
     await db.refresh(p)
     return _policy_out(p, current_user.email)
 
-
 # ---------------- Notification send log + monitoring (projects-nk1) ----------
-
 
 def _require_super_admin(user: User) -> None:
     if user.role != Role.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="super_admin required")
-
 
 def _row_to_send_log_out(
     row: NotificationSendLog,
@@ -490,7 +465,6 @@ def _row_to_send_log_out(
         error_summary=row.error_summary,
         triggered_at=row.triggered_at,
     )
-
 
 @router.get(
     "/notification-sends",
@@ -560,7 +534,6 @@ async def list_notification_sends(
         page=page,
         page_size=page_size,
     )
-
 
 @router.get(
     "/notification-sends/metrics",

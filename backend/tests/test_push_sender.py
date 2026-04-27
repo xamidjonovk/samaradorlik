@@ -15,22 +15,21 @@ from sqlalchemy import delete
 
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
-from app.models.device_token import DeviceToken, DevicePlatform
-from app.models.notification_policy import (
+from app.domains.notifications.models import (
+    DeviceToken,
+    DevicePlatform,
     IOSInterruptionLevel,
     NotificationPolicy,
     PushPriority,
 )
-from app.models.user import User
 
+from app.domains.users.models import User
 
 pytestmark = pytest.mark.asyncio
-
 
 # ---------------------------------------------------------------------------
 # Stub firebase_admin so tests don't need real credentials.
 # ---------------------------------------------------------------------------
-
 
 class _StubResp:
     def __init__(self, success: bool, exception=None):
@@ -38,28 +37,22 @@ class _StubResp:
         self.exception = exception
         self.message_id = "msg" if success else None
 
-
 class _StubBatch:
     def __init__(self, responses):
         self.responses = responses
         self.success_count = sum(1 for r in responses if r.success)
         self.failure_count = sum(1 for r in responses if not r.success)
 
-
 class _StubUnregistered(Exception):
     code = "UNREGISTERED"
-
 
 class _StubInvalidArg(Exception):
     code = "INVALID_ARGUMENT"
 
-
 class _StubInternalError(Exception):
     code = "INTERNAL"
 
-
 _capture = {"msg": None}
-
 
 def _install_firebase_stub(responses):
     """Install a fake firebase_admin.messaging module.
@@ -151,11 +144,10 @@ def _install_firebase_stub(responses):
     sys.modules["firebase_admin.exceptions"] = exceptions
     return messaging
 
-
 @pytest.fixture
 def firebase_stub(monkeypatch):
     """Default stub: send returns whatever responses the test sets."""
-    from app.services import push as push_svc
+    from app.domains.notifications import service as push_svc
 
     # Force _ensure_firebase to succeed without creds
     monkeypatch.setattr(push_svc, "_ensure_firebase", lambda: True)
@@ -178,11 +170,9 @@ def firebase_stub(monkeypatch):
     for mod in ("firebase_admin", "firebase_admin.messaging", "firebase_admin.exceptions"):
         sys.modules.pop(mod, None)
 
-
 # ---------------------------------------------------------------------------
 # DB fixtures
 # ---------------------------------------------------------------------------
-
 
 @pytest.fixture
 async def user():
@@ -199,7 +189,6 @@ async def user():
         await db.execute(delete(DeviceToken).where(DeviceToken.user_id == uid))
         await db.execute(delete(User).where(User.id == uid))
         await db.commit()
-
 
 @pytest.fixture
 async def scratch_policy():
@@ -220,7 +209,6 @@ async def scratch_policy():
         await db.execute(delete(NotificationPolicy).where(NotificationPolicy.event_type == ev))
         await db.commit()
 
-
 async def _add_tokens(user_id: uuid.UUID, n: int = 2) -> list[uuid.UUID]:
     ids = []
     async with AsyncSessionLocal() as db:
@@ -236,14 +224,12 @@ async def _add_tokens(user_id: uuid.UUID, n: int = 2) -> list[uuid.UUID]:
         await db.commit()
     return ids
 
-
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 
-
 async def test_disabled_policy_skips_send(user, scratch_policy, firebase_stub):
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([])
     async with AsyncSessionLocal() as db:
@@ -261,9 +247,8 @@ async def test_disabled_policy_skips_send(user, scratch_policy, firebase_stub):
     assert result == {"skipped": True, "reason": "policy_disabled"}
     assert firebase_stub.captured is None
 
-
 async def test_no_devices_skips_send(user, scratch_policy, firebase_stub):
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([])
     async with AsyncSessionLocal() as db:
@@ -274,9 +259,8 @@ async def test_no_devices_skips_send(user, scratch_policy, firebase_stub):
     assert result["skipped"] is True
     assert result["reason"] == "no_devices"
 
-
 async def test_multicast_applies_policy_fields(user, scratch_policy, firebase_stub):
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([_StubResp(True), _StubResp(True)])
     await _add_tokens(user, 2)
@@ -300,9 +284,8 @@ async def test_multicast_applies_policy_fields(user, scratch_policy, firebase_st
     assert msg.data["event_type"] == scratch_policy
     assert msg.data["task_id"] == "abc"
 
-
 async def test_invalid_token_revokes_device(user, scratch_policy, firebase_stub):
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([
         _StubResp(True),
@@ -326,10 +309,9 @@ async def test_invalid_token_revokes_device(user, scratch_policy, firebase_stub)
         dev1 = await db.get(DeviceToken, token_ids[0])
         assert dev1.revoked_at is None
 
-
 async def test_quiet_hours_delays_via_celery(user, scratch_policy, firebase_stub, monkeypatch):
     """When inside quiet hours, no FCM call is made and the task is re-enqueued."""
-    from app.services import push as push_svc
+    from app.domains.notifications import service as push_svc
     from app.celery.tasks import push as push_task_mod
 
     firebase_stub.set_responses([_StubResp(True)])
@@ -367,10 +349,9 @@ async def test_quiet_hours_delays_via_celery(user, scratch_policy, firebase_stub
     # No direct FCM call
     assert firebase_stub.captured is None
 
-
 async def test_quiet_hours_skip_when_disabled(user, scratch_policy, firebase_stub):
     """skip_quiet_hours=True (set by delayed re-enqueue) sends immediately."""
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([_StubResp(True)])
     await _add_tokens(user, 1)
@@ -393,9 +374,8 @@ async def test_quiet_hours_skip_when_disabled(user, scratch_policy, firebase_stu
 
     assert result == {"skipped": False, "sent": 1, "failed": 0, "revoked": 0}
 
-
 async def test_in_quiet_hours_wrap_logic():
-    from app.services.push import _in_quiet_hours
+    from app.domains.notifications.policy import in_quiet_hours as _in_quiet_hours
 
     # 22→7 wrap window
     assert _in_quiet_hours(23, 22, 7) is True
@@ -407,10 +387,9 @@ async def test_in_quiet_hours_wrap_logic():
     assert _in_quiet_hours(18, 12, 18) is False
     assert _in_quiet_hours(11, 12, 18) is False
 
-
 async def test_unknown_event_type_uses_defaults(user, firebase_stub):
     """No policy row → deliver with defaults (enabled True, normal priority)."""
-    from app.services.push import send_to_user
+    from app.domains.notifications.service import send_to_user
 
     firebase_stub.set_responses([_StubResp(True)])
     await _add_tokens(user, 1)
@@ -425,25 +404,22 @@ async def test_unknown_event_type_uses_defaults(user, firebase_stub):
     assert msg.android.priority == "normal"
     assert msg.apns.headers["apns-priority"] == "5"
 
-
 # ---------------------------------------------------------------------------
 # Per-user notification prefs (projects-r7p)
 # ---------------------------------------------------------------------------
 
-
 @pytest.fixture
 async def user_prefs_cleanup(user):
-    from app.models.user_notification_prefs import UserNotificationPrefs
+    from app.domains.notifications.models import UserNotificationPrefs
     yield user
     async with AsyncSessionLocal() as db:
         await db.execute(delete(UserNotificationPrefs).where(UserNotificationPrefs.user_id == user))
         await db.commit()
 
-
 async def test_user_mute_short_circuits_send(user_prefs_cleanup, scratch_policy, firebase_stub):
     """muted_events contains event_type → skip with user_muted, no FCM, no delay."""
-    from app.services.push import send_to_user
-    from app.models.user_notification_prefs import UserNotificationPrefs
+    from app.domains.notifications.service import send_to_user
+    from app.domains.notifications.models import UserNotificationPrefs
 
     firebase_stub.set_responses([_StubResp(True)])
     await _add_tokens(user_prefs_cleanup, 1)
@@ -463,14 +439,13 @@ async def test_user_mute_short_circuits_send(user_prefs_cleanup, scratch_policy,
     assert result == {"skipped": True, "reason": "user_muted"}
     assert firebase_stub.captured is None
 
-
 async def test_user_quiet_hours_delays_even_without_policy_window(
     user_prefs_cleanup, scratch_policy, firebase_stub, monkeypatch,
 ):
     """User-set quiet window alone triggers delay, even if policy has no window."""
-    from app.services import push as push_svc
+    from app.domains.notifications import service as push_svc
     from app.celery.tasks import push as push_task_mod
-    from app.models.user_notification_prefs import UserNotificationPrefs
+    from app.domains.notifications.models import UserNotificationPrefs
     from zoneinfo import ZoneInfo
 
     firebase_stub.set_responses([_StubResp(True)])
@@ -507,14 +482,13 @@ async def test_user_quiet_hours_delays_even_without_policy_window(
     assert len(calls) == 1
     assert firebase_stub.captured is None
 
-
 async def test_both_quiet_windows_take_later_end(
     user_prefs_cleanup, scratch_policy, firebase_stub, monkeypatch,
 ):
     """Policy + user both in quiet → delay picks the LATER of the two ends."""
-    from app.services import push as push_svc
+    from app.domains.notifications import service as push_svc
     from app.celery.tasks import push as push_task_mod
-    from app.models.user_notification_prefs import UserNotificationPrefs
+    from app.domains.notifications.models import UserNotificationPrefs
     from zoneinfo import ZoneInfo
 
     firebase_stub.set_responses([_StubResp(True)])

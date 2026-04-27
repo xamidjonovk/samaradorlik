@@ -14,22 +14,21 @@ import pytest
 from sqlalchemy import delete
 
 from app.db.session import AsyncSessionLocal
-from app.models.department import Department
-from app.models.department_calendar import (
+from app.domains.departments.models import Department
+from app.domains.calendar.models import (
     DepartmentHolidayOverride,
     DepartmentWorkConfig,
     DeptHolidayOverrideKind,
+    Holiday,
 )
-from app.models.system_config import Holiday
-from app.services.business_calendar import (
+
+from app.domains.calendar.service import (
     load_calendar,
     resolve_holidays,
     resolve_work_config,
 )
 
-
 pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture
 async def tree():
@@ -73,7 +72,6 @@ async def tree():
         await db.execute(delete(Department).where(Department.id.in_([leaf_id, mid_id, root_id])))
         await db.commit()
 
-
 async def test_inherits_from_global_when_no_overrides(tree):
     async with AsyncSessionLocal() as db:
         cal_leaf = await load_calendar(db, tree["leaf_id"])
@@ -82,7 +80,6 @@ async def test_inherits_from_global_when_no_overrides(tree):
     assert cal_leaf.work_end_hour == cal_global.work_end_hour
     assert cal_leaf.work_days == cal_global.work_days
     assert cal_leaf.timezone == cal_global.timezone
-
 
 async def test_child_field_wins_over_parent(tree):
     async with AsyncSessionLocal() as db:
@@ -97,7 +94,6 @@ async def test_child_field_wins_over_parent(tree):
     assert start == 10  # leaf wins over root
     assert set(work_days) == {0, 1, 2, 3, 4, 5}
 
-
 async def test_leaf_inherits_parent_for_unset_field(tree):
     async with AsyncSessionLocal() as db:
         db.add(DepartmentWorkConfig(department_id=tree["mid_id"], work_start_hour=8))
@@ -107,7 +103,6 @@ async def test_leaf_inherits_parent_for_unset_field(tree):
         start, _end, _days, _tz = await resolve_work_config(db, tree["leaf_id"])
 
     assert start == 8  # inherited from mid
-
 
 async def test_holiday_add_and_skip(tree):
     custom_date = date(2099, 7, 16)
@@ -127,7 +122,6 @@ async def test_holiday_add_and_skip(tree):
     assert custom_date in fixed  # local add
     assert tree["g_fixed"] not in fixed  # ancestor skip removes global
     assert (tree["g_recurring"].month, tree["g_recurring"].day) in recurring
-
 
 async def test_load_calendar_none_returns_global(tree):
     async with AsyncSessionLocal() as db:

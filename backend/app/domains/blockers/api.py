@@ -10,9 +10,9 @@ from app.domains.blockers.models import Blocker, BlockerStatus
 from app.domains.blockers.schemas import BlockerCreate, BlockerOut
 from app.domains.blockers.service import finish_resolve, start_pause, utcnow
 from app.kafka.producer import publish_blocker_created, publish_blocker_resolved
-from app.models.audit import AuditLog
-from app.models.task import Task
-from app.models.user import User
+from app.domains.audit.models import AuditLog
+from app.domains.tasks.models import Task
+from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/blockers", tags=["blockers"])

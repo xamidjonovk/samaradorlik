@@ -20,22 +20,19 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.blocker import Blocker, BlockerStatus, BlockerType
-from app.models.department import Department
-from app.models.score import ScoreHistory
-from app.models.task import Task, TaskAssignee, TaskStatus
-from app.models.user import User
-from app.services.kpi import build_kpi_report, report_to_xlsx_bytes
+from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
+from app.domains.departments.models import Department
+from app.domains.users.models import ScoreHistory, User
+from app.domains.tasks.models import Task, TaskAssignee, TaskStatus
 
+from app.domains.reports.kpi import build_kpi_report, report_to_xlsx_bytes
 
 pytestmark = pytest.mark.asyncio
-
 
 # ---- fixtures ---------------------------------------------------------------
 
 WIN_FROM = datetime(2026, 1, 1, tzinfo=timezone.utc)
 WIN_TO = datetime(2026, 4, 1, tzinfo=timezone.utc)
-
 
 @pytest.fixture
 async def seeded():
@@ -154,9 +151,7 @@ async def seeded():
         await db.execute(delete(Department).where(Department.id == dept_id))
         await db.commit()
 
-
 # ---- unit tests: service layer ---------------------------------------------
-
 
 async def test_completion_and_delay(seeded):
     async with AsyncSessionLocal() as db:
@@ -175,14 +170,12 @@ async def test_completion_and_delay(seeded):
     assert beta.done == 1
     assert beta.completion_pct == 50.0
 
-
 async def test_blocker_frequency(seeded):
     async with AsyncSessionLocal() as db:
         rep = await build_kpi_report(db, WIN_FROM, WIN_TO, department_id=seeded["dept_id"])
     beta = next(r for r in rep.current if r.user_id == seeded["beta_id"])
     assert beta.blockers == 1
     assert beta.blocker_freq == 0.5  # 1/2
-
 
 async def test_yoy_window(seeded):
     async with AsyncSessionLocal() as db:
@@ -198,12 +191,10 @@ async def test_yoy_window(seeded):
     # YoY rows must NOT leak into current
     assert alpha_cur.assigned == 4
 
-
 async def test_window_validation(seeded):
     async with AsyncSessionLocal() as db:
         with pytest.raises(ValueError):
             await build_kpi_report(db, WIN_TO, WIN_FROM)
-
 
 async def test_xlsx_render(seeded):
     async with AsyncSessionLocal() as db:
@@ -219,14 +210,11 @@ async def test_xlsx_render(seeded):
     assert "YoY completion %" in headers
     assert "Δ completion %" in headers
 
-
 # ---- endpoint tests ---------------------------------------------------------
-
 
 async def _client_for(user: User):
     app.dependency_overrides[get_current_user] = lambda: user
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
 
 async def test_endpoint_json(seeded):
     async with AsyncSessionLocal() as db:
@@ -254,7 +242,6 @@ async def test_endpoint_json(seeded):
     assert str(seeded["alpha_id"]) in user_ids
     assert str(seeded["beta_id"]) in user_ids
 
-
 async def test_endpoint_xlsx(seeded):
     async with AsyncSessionLocal() as db:
         admin = await db.get(User, seeded["admin_id"])
@@ -280,7 +267,6 @@ async def test_endpoint_xlsx(seeded):
     assert r.content[:2] == b"PK"
     assert "attachment" in r.headers["content-disposition"]
 
-
 async def test_endpoint_permission_denied(seeded):
     async with AsyncSessionLocal() as db:
         # XODIM does not have REPORT_EXPORT
@@ -297,7 +283,6 @@ async def test_endpoint_permission_denied(seeded):
         app.dependency_overrides.pop(get_current_user, None)
 
     assert r.status_code == 403
-
 
 async def test_endpoint_bad_window(seeded):
     async with AsyncSessionLocal() as db:

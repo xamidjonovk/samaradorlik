@@ -11,8 +11,8 @@ from app.domains.auth.deps import get_current_user
 from app.core.rbac import Role
 from app.db.session import AsyncSessionLocal
 from app.main import app
-from app.models.device_token import DeviceToken, DevicePlatform
-from app.models.user import User
+from app.domains.notifications.models import DeviceToken, DevicePlatform
+from app.domains.users.models import User
 
 
 pytestmark = pytest.mark.asyncio
