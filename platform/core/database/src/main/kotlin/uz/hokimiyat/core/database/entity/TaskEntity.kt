@@ -1,0 +1,44 @@
+package uz.hokimiyat.core.database.entity
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import java.time.Instant
+
+/**
+ * Cached projection of `Task` from shared/src/types. Domain mapping happens
+ * in the repository layer — entities stay close to backend wire shape so a
+ * schema change is one Room migration rather than a domain refactor.
+ */
+@Entity(
+    tableName = "tasks",
+    indices = [
+        Index("status"),
+        Index("priority"),
+        Index("department_id"),
+        Index("deadline"),
+        Index("creator_id"),
+    ],
+)
+data class TaskEntity(
+    @PrimaryKey
+    val id: String,
+    val title: String,
+    val description: String?,
+    val type: String,
+    val priority: String,
+    val status: String,
+    @ColumnInfo(name = "creator_id") val creatorId: String,
+    @ColumnInfo(name = "department_id") val departmentId: String?,
+    val deadline: Instant?,
+    val tags: List<String>,
+    @ColumnInfo(name = "total_paused_minutes") val totalPausedMinutes: Int,
+    @ColumnInfo(name = "overdue_reason") val overdueReason: String?,
+    @ColumnInfo(name = "completed_at") val completedAt: Instant?,
+    @ColumnInfo(name = "created_at") val createdAt: Instant,
+    @ColumnInfo(name = "updated_at") val updatedAt: Instant,
+    @ColumnInfo(name = "active_blocker_count") val activeBlockerCount: Int,
+    /** Last sync timestamp — drives stale-while-revalidate in projects-yjc.12.2. */
+    @ColumnInfo(name = "cached_at") val cachedAt: Instant,
+)
