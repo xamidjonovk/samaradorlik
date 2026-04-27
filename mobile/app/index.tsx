@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useAuthStore } from "../src/store/authStore";
+import type { Role } from "@hokimiyat/shared/types";
 import { isBiometricAvailable } from "../src/lib/biometric";
 import { t } from "../src/i18n";
+
+const REPORTS_ROLES: Role[] = ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"];
 
 export default function HomeScreen() {
   const user = useAuthStore((s) => s.user);
@@ -117,6 +120,19 @@ export default function HomeScreen() {
             {t("home.kanbanHint")}
           </Text>
         </Pressable>
+        {REPORTS_ROLES.includes(user.role) ? (
+          <Pressable
+            onPress={() => router.push("/reports")}
+            className="rounded-xl bg-white border border-slate-200 p-4 active:bg-slate-50"
+          >
+            <Text className="text-base font-semibold text-slate-900">
+              {t("home.reportsCard")}
+            </Text>
+            <Text className="text-xs text-slate-500 mt-0.5">
+              {t("home.reportsHint")}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <View className="px-4 pt-6 gap-2">
