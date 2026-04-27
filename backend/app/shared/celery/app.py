@@ -2,6 +2,10 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.shared.core.config import settings
+# Side-effect import: register every domain's mapped models so SQLAlchemy
+# can resolve string-based relationships ('User', 'Task', etc.) inside
+# Celery tasks. Without this, push.send_to_user crashes on first DB call.
+from app.shared.db import register_models  # noqa: F401
 
 celery_app = Celery(
     "hokimiyat",
