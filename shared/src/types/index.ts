@@ -301,3 +301,62 @@ export interface SavedView {
   created_at: string;
   updated_at: string;
 }
+
+export type NotificationSendSource = "manual" | "system" | "scheduled";
+export type NotificationSendOutcome =
+  | "sent"
+  | "partial"
+  | "failed"
+  | "skipped"
+  | "no_devices";
+
+export interface NotificationSendLogItem {
+  id: string;
+  event_type: string;
+  source: NotificationSendSource;
+  sender_id: string | null;
+  sender_email: string | null;
+  sender_full_name: string | null;
+  recipient_user_id: string | null;
+  recipient_email: string | null;
+  recipient_full_name: string | null;
+  recipient_count: number;
+  success_count: number;
+  failed_count: number;
+  revoked_count: number;
+  outcome: NotificationSendOutcome;
+  skip_reason: string | null;
+  delayed_seconds: number | null;
+  error_summary: string | null;
+  triggered_at: string;
+}
+
+export interface NotificationSendLogList {
+  items: NotificationSendLogItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface EventTypeBreakdown {
+  event_type: string;
+  sends: number;
+  success: number;
+  failed: number;
+  revoked: number;
+}
+
+export interface NotificationSendMetrics {
+  window_hours: number;
+  total_sends: number;
+  delivered: number;
+  failed: number;
+  skipped: number;
+  no_devices: number;
+  quiet_hours_skips: number;
+  revoked_tokens: number;
+  failure_rate: number;
+  revoked_token_rate: number;
+  top_failing_events: EventTypeBreakdown[];
+  recent_failures: NotificationSendLogItem[];
+}

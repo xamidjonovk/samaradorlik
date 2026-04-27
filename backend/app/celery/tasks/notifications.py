@@ -70,6 +70,7 @@ async def _do_deadline_reminders(hours_before: int):
                     title=title,
                     body=body,
                     data=reminder_data,
+                    source="scheduled",
                 )
 
     logger.info(f"Sent {hours_before}h reminders for {len(tasks)} tasks")
@@ -119,6 +120,7 @@ async def _do_weekly_digest():
                 title=title,
                 body=body,
                 data=digest_data,
+                source="scheduled",
             )
 
     logger.info(f"Sent weekly digest to {len(managers)} managers")

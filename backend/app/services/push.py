@@ -23,6 +23,11 @@ from app.models.notification_policy import (
     NotificationPolicy,
     PushPriority,
 )
+from app.models.notification_send_log import (
+    NotificationSendLog,
+    NotificationSendOutcome,
+    NotificationSendSource,
+)
 from app.models.user_notification_prefs import UserNotificationPrefs
 
 logger = logging.getLogger(__name__)
@@ -194,6 +199,53 @@ def _is_unregistered(exc) -> bool:
     return False
 
 
+async def _write_send_log(
+    db: AsyncSession,
+    *,
+    event_type: str,
+    source: NotificationSendSource,
+    sender_id: uuid.UUID | None,
+    recipient_user_id: uuid.UUID,
+    recipient_count: int = 0,
+    success_count: int = 0,
+    failed_count: int = 0,
+    revoked_count: int = 0,
+    outcome: NotificationSendOutcome,
+    skip_reason: str | None = None,
+    delayed_seconds: int | None = None,
+    error_summary: str | None = None,
+) -> None:
+    """Persist one audit row per send_to_user call.
+
+    Best-effort: log failures here must not break send. Caller commits.
+    """
+    try:
+        db.add(
+            NotificationSendLog(
+                event_type=event_type,
+                source=source,
+                sender_id=sender_id,
+                recipient_user_id=recipient_user_id,
+                recipient_count=recipient_count,
+                success_count=success_count,
+                failed_count=failed_count,
+                revoked_count=revoked_count,
+                outcome=outcome,
+                skip_reason=skip_reason,
+                delayed_seconds=delayed_seconds,
+                error_summary=(error_summary or None) and error_summary[:512],
+            )
+        )
+        await db.commit()
+    except Exception:
+        logger.exception(
+            "notification_send_log write failed user=%s event=%s",
+            recipient_user_id,
+            event_type,
+        )
+        await db.rollback()
+
+
 async def send_to_user(
     db: AsyncSession,
     *,
@@ -203,6 +255,8 @@ async def send_to_user(
     body: str,
     data: dict | None = None,
     skip_quiet_hours: bool = False,
+    source: NotificationSendSource = NotificationSendSource.SYSTEM,
+    sender_id: uuid.UUID | None = None,
 ) -> dict:
     """Multicast a push to every active device token of `user_id`.
 
@@ -231,10 +285,28 @@ async def send_to_user(
         )
 
     if not policy.enabled:
+        await _write_send_log(
+            db,
+            event_type=event_type,
+            source=source,
+            sender_id=sender_id,
+            recipient_user_id=user_id,
+            outcome=NotificationSendOutcome.SKIPPED,
+            skip_reason="policy_disabled",
+        )
         return {"skipped": True, "reason": "policy_disabled"}
 
     prefs = await _load_user_prefs(db, user_id)
     if prefs is not None and event_type in (prefs.muted_events or []):
+        await _write_send_log(
+            db,
+            event_type=event_type,
+            source=source,
+            sender_id=sender_id,
+            recipient_user_id=user_id,
+            outcome=NotificationSendOutcome.SKIPPED,
+            skip_reason="user_muted",
+        )
         return {"skipped": True, "reason": "user_muted"}
 
     now = datetime.now(timezone.utc)
@@ -276,21 +348,53 @@ async def send_to_user(
                     "body": body,
                     "data": data,
                     "_bypass_quiet_hours": True,
+                    "source": source.value,
+                    "sender_id": str(sender_id) if sender_id else None,
                 },
                 eta=now + delay,
+            )
+            delayed_s = int(delay.total_seconds())
+            await _write_send_log(
+                db,
+                event_type=event_type,
+                source=source,
+                sender_id=sender_id,
+                recipient_user_id=user_id,
+                outcome=NotificationSendOutcome.SKIPPED,
+                skip_reason="quiet_hours",
+                delayed_seconds=delayed_s,
             )
             return {
                 "skipped": True,
                 "reason": "quiet_hours",
-                "delayed_seconds": int(delay.total_seconds()),
+                "delayed_seconds": delayed_s,
             }
 
     tokens = await _active_tokens(db, user_id)
     if not tokens:
+        await _write_send_log(
+            db,
+            event_type=event_type,
+            source=source,
+            sender_id=sender_id,
+            recipient_user_id=user_id,
+            outcome=NotificationSendOutcome.NO_DEVICES,
+            skip_reason="no_devices",
+        )
         return {"skipped": True, "reason": "no_devices"}
 
     if not _ensure_firebase():
         logger.info("FCM not configured; skipping send to user=%s event=%s", user_id, event_type)
+        await _write_send_log(
+            db,
+            event_type=event_type,
+            source=source,
+            sender_id=sender_id,
+            recipient_user_id=user_id,
+            recipient_count=len(tokens),
+            outcome=NotificationSendOutcome.SKIPPED,
+            skip_reason="fcm_not_configured",
+        )
         return {"skipped": True, "reason": "fcm_not_configured"}
 
     from firebase_admin import messaging
@@ -311,19 +415,33 @@ async def send_to_user(
 
     try:
         batch = messaging.send_each_for_multicast(msg)
-    except Exception:
+    except Exception as exc:
         logger.exception("FCM multicast failed user=%s event=%s", user_id, event_type)
+        await _write_send_log(
+            db,
+            event_type=event_type,
+            source=source,
+            sender_id=sender_id,
+            recipient_user_id=user_id,
+            recipient_count=len(tokens),
+            failed_count=len(tokens),
+            outcome=NotificationSendOutcome.FAILED,
+            error_summary=str(exc),
+        )
         raise
 
     sent = 0
     failed = 0
     revoked = 0
+    last_err: str | None = None
     for tok, resp in zip(tokens, batch.responses):
         if resp.success:
             sent += 1
             continue
         failed += 1
         exc = resp.exception
+        if exc is not None:
+            last_err = f"{type(exc).__name__}: {exc}"
         logger.warning(
             "FCM send failure user=%s token=%s err=%s", user_id, tok.id, exc
         )
@@ -333,6 +451,27 @@ async def send_to_user(
 
     if revoked:
         await db.commit()
+
+    if failed == 0:
+        outcome = NotificationSendOutcome.SENT
+    elif sent > 0:
+        outcome = NotificationSendOutcome.PARTIAL
+    else:
+        outcome = NotificationSendOutcome.FAILED
+
+    await _write_send_log(
+        db,
+        event_type=event_type,
+        source=source,
+        sender_id=sender_id,
+        recipient_user_id=user_id,
+        recipient_count=len(tokens),
+        success_count=sent,
+        failed_count=failed,
+        revoked_count=revoked,
+        outcome=outcome,
+        error_summary=last_err,
+    )
 
     return {"skipped": False, "sent": sent, "failed": failed, "revoked": revoked}
 
@@ -344,6 +483,8 @@ def enqueue_push(
     title: str,
     body: str,
     data: dict | None = None,
+    source: NotificationSendSource | str = NotificationSendSource.SYSTEM,
+    sender_id: uuid.UUID | str | None = None,
 ) -> None:
     """Fire-and-forget hook from notification-creating code paths.
 
@@ -352,10 +493,13 @@ def enqueue_push(
     """
     from app.celery.tasks.push import send_push_task
 
+    src_value = source.value if isinstance(source, NotificationSendSource) else str(source)
     send_push_task.delay(
         user_id=str(user_id),
         event_type=event_type,
         title=title,
         body=body,
         data=data or {},
+        source=src_value,
+        sender_id=str(sender_id) if sender_id else None,
     )

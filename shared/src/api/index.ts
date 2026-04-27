@@ -291,6 +291,23 @@ export const createReportsApi = (api: AxiosInstance) => ({
     }),
 });
 
+export const createNotificationMonitoringApi = (api: AxiosInstance) => ({
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    event_type?: string;
+    source?: "manual" | "system" | "scheduled";
+    outcome?: "sent" | "partial" | "failed" | "skipped" | "no_devices";
+    sender_id?: string;
+    recipient_user_id?: string;
+    since_hours?: number;
+  }) => api.get("/admin/notification-sends", { params }),
+  metrics: (windowHours: number = 24) =>
+    api.get("/admin/notification-sends/metrics", {
+      params: { window_hours: windowHours },
+    }),
+});
+
 export const createNotificationPoliciesApi = (api: AxiosInstance) => ({
   list: () => api.get("/admin/notification-policies"),
   get: (eventType: string) =>
@@ -399,4 +416,5 @@ export const recurrencesApi = createRecurrencesApi(api);
 export const calendarApi = createCalendarApi(api);
 export const reportsApi = createReportsApi(api);
 export const notificationPoliciesApi = createNotificationPoliciesApi(api);
+export const notificationMonitoringApi = createNotificationMonitoringApi(api);
 export const adminApi = createAdminApi(api);

@@ -60,6 +60,8 @@ def send_push_task(
     body: str,
     data: dict | None = None,
     _bypass_quiet_hours: bool = False,
+    source: str | None = None,
+    sender_id: str | None = None,
 ):
     try:
         return _run_async(
@@ -70,6 +72,8 @@ def send_push_task(
                 body=body,
                 data=data or {},
                 bypass_quiet_hours=_bypass_quiet_hours,
+                source=source,
+                sender_id=uuid.UUID(sender_id) if sender_id else None,
             )
         )
     except Exception as exc:
@@ -91,6 +95,8 @@ async def _do_send(
     body: str,
     data: dict,
     bypass_quiet_hours: bool,
+    source: str | None,
+    sender_id: uuid.UUID | None,
 ):
     # Celery prefork + fresh asyncio loop per task means the module-level
     # engine's asyncpg pool is pinned to the wrong loop. Build a task-local
@@ -99,11 +105,18 @@ async def _do_send(
     from sqlalchemy.pool import NullPool
 
     from app.core.config import settings
+    from app.models.notification_send_log import NotificationSendSource
     from app.services import push as push_svc
 
     engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
     Session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     try:
+        src = NotificationSendSource.SYSTEM
+        if source:
+            try:
+                src = NotificationSendSource(source)
+            except ValueError:
+                src = NotificationSendSource.SYSTEM
         async with Session() as db:
             return await push_svc.send_to_user(
                 db,
@@ -113,6 +126,8 @@ async def _do_send(
                 body=body,
                 data=data,
                 skip_quiet_hours=bypass_quiet_hours,
+                source=src,
+                sender_id=sender_id,
             )
     finally:
         await engine.dispose()

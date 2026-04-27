@@ -1,14 +1,15 @@
-from datetime import date as date_type
+from datetime import date as date_type, datetime, timedelta, timezone
 from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.db.session import get_db
 from app.api.v1.auth import get_current_user
-from app.core.rbac import Permission, has_permission
+from app.core.rbac import Permission, Role, has_permission
 from app.models.audit import AuditLog
 from app.models.department import Department
 from app.models.department_calendar import (
@@ -17,6 +18,11 @@ from app.models.department_calendar import (
     DeptHolidayOverrideKind,
 )
 from app.models.notification_policy import NotificationPolicy
+from app.models.notification_send_log import (
+    NotificationSendLog,
+    NotificationSendOutcome,
+    NotificationSendSource,
+)
 from app.models.user import User
 from app.models.system_config import SystemConfig, Holiday, SYSTEM_CONFIG_SINGLETON_ID
 from app.schemas.department_calendar import (
@@ -28,6 +34,12 @@ from app.schemas.department_calendar import (
 from app.schemas.notification_policy import (
     NotificationPolicyOut,
     NotificationPolicyUpdate,
+)
+from app.schemas.notification_send_log import (
+    EventTypeBreakdown,
+    NotificationSendLogListOut,
+    NotificationSendLogOut,
+    NotificationSendMetricsOut,
 )
 from app.schemas.system_config import (
     SystemConfigOut,
@@ -443,3 +455,243 @@ async def upsert_notification_policy(
     await db.commit()
     await db.refresh(p)
     return _policy_out(p, current_user.email)
+
+
+# ---------------- Notification send log + monitoring (projects-nk1) ----------
+
+
+def _require_super_admin(user: User) -> None:
+    if user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="super_admin required")
+
+
+def _row_to_send_log_out(
+    row: NotificationSendLog,
+    sender: User | None,
+    recipient: User | None,
+) -> NotificationSendLogOut:
+    return NotificationSendLogOut(
+        id=row.id,
+        event_type=row.event_type,
+        source=row.source,
+        sender_id=row.sender_id,
+        sender_email=sender.email if sender else None,
+        sender_full_name=sender.full_name if sender else None,
+        recipient_user_id=row.recipient_user_id,
+        recipient_email=recipient.email if recipient else None,
+        recipient_full_name=recipient.full_name if recipient else None,
+        recipient_count=row.recipient_count,
+        success_count=row.success_count,
+        failed_count=row.failed_count,
+        revoked_count=row.revoked_count,
+        outcome=row.outcome,
+        skip_reason=row.skip_reason,
+        delayed_seconds=row.delayed_seconds,
+        error_summary=row.error_summary,
+        triggered_at=row.triggered_at,
+    )
+
+
+@router.get(
+    "/notification-sends",
+    response_model=NotificationSendLogListOut,
+)
+async def list_notification_sends(
+    page: int = 1,
+    page_size: int = 30,
+    event_type: str | None = None,
+    source: NotificationSendSource | None = None,
+    outcome: NotificationSendOutcome | None = None,
+    sender_id: UUID | None = None,
+    recipient_user_id: UUID | None = None,
+    since_hours: int | None = Query(default=None, ge=1, le=24 * 30),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Paginated FCM send audit log (super_admin)."""
+    _require_super_admin(current_user)
+
+    page = max(page, 1)
+    page_size = min(max(page_size, 1), 100)
+
+    Sender = aliased(User)
+    Recipient = aliased(User)
+
+    base = (
+        select(NotificationSendLog, Sender, Recipient)
+        .outerjoin(Sender, NotificationSendLog.sender_id == Sender.id)
+        .outerjoin(Recipient, NotificationSendLog.recipient_user_id == Recipient.id)
+    )
+    count_q = select(func.count(NotificationSendLog.id))
+
+    filters = []
+    if event_type:
+        filters.append(NotificationSendLog.event_type == event_type)
+    if source is not None:
+        filters.append(NotificationSendLog.source == source)
+    if outcome is not None:
+        filters.append(NotificationSendLog.outcome == outcome)
+    if sender_id is not None:
+        filters.append(NotificationSendLog.sender_id == sender_id)
+    if recipient_user_id is not None:
+        filters.append(NotificationSendLog.recipient_user_id == recipient_user_id)
+    if since_hours is not None:
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=since_hours)
+        filters.append(NotificationSendLog.triggered_at >= cutoff)
+
+    if filters:
+        base = base.where(*filters)
+        count_q = count_q.where(*filters)
+
+    total = await db.scalar(count_q) or 0
+
+    q = (
+        base.order_by(NotificationSendLog.triggered_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    rows = (await db.execute(q)).all()
+
+    items = [_row_to_send_log_out(log, sender, recipient) for (log, sender, recipient) in rows]
+
+    return NotificationSendLogListOut(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get(
+    "/notification-sends/metrics",
+    response_model=NotificationSendMetricsOut,
+)
+async def notification_send_metrics(
+    window_hours: int = Query(default=24, ge=1, le=24 * 30),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """FCM pipeline health snapshot for super_admin dashboard."""
+    _require_super_admin(current_user)
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=window_hours)
+    base = NotificationSendLog
+    in_window = base.triggered_at >= cutoff
+
+    delivered_outcomes = (
+        NotificationSendOutcome.SENT,
+        NotificationSendOutcome.PARTIAL,
+    )
+
+    totals = (
+        await db.execute(
+            select(
+                func.count(base.id),
+                func.coalesce(func.sum(base.recipient_count), 0),
+                func.coalesce(func.sum(base.success_count), 0),
+                func.coalesce(func.sum(base.failed_count), 0),
+                func.coalesce(func.sum(base.revoked_count), 0),
+                func.coalesce(
+                    func.sum(case((base.outcome.in_(delivered_outcomes), 1), else_=0)), 0
+                ),
+                func.coalesce(
+                    func.sum(case((base.outcome == NotificationSendOutcome.FAILED, 1), else_=0)),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(case((base.outcome == NotificationSendOutcome.SKIPPED, 1), else_=0)),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(case((base.outcome == NotificationSendOutcome.NO_DEVICES, 1), else_=0)),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(case((base.skip_reason == "quiet_hours", 1), else_=0)), 0
+                ),
+            ).where(in_window)
+        )
+    ).one()
+
+    (
+        total_sends,
+        total_recipients,
+        total_success,
+        total_failed_tokens,
+        total_revoked,
+        delivered,
+        failed,
+        skipped,
+        no_devices,
+        quiet_hours_skips,
+    ) = totals
+
+    denom = max(total_sends - skipped - no_devices, 0)
+    failure_rate = (failed / denom) if denom > 0 else 0.0
+    revoked_rate = (total_revoked / total_recipients) if total_recipients else 0.0
+
+    breakdown_q = (
+        select(
+            base.event_type,
+            func.count(base.id).label("sends"),
+            func.coalesce(func.sum(base.success_count), 0).label("success"),
+            func.coalesce(func.sum(base.failed_count), 0).label("failed"),
+            func.coalesce(func.sum(base.revoked_count), 0).label("revoked"),
+        )
+        .where(
+            in_window,
+            base.outcome.in_(
+                (NotificationSendOutcome.FAILED, NotificationSendOutcome.PARTIAL)
+            ),
+        )
+        .group_by(base.event_type)
+        .order_by(desc("failed"))
+        .limit(5)
+    )
+    breakdown_rows = (await db.execute(breakdown_q)).all()
+    top_failing = [
+        EventTypeBreakdown(
+            event_type=r.event_type,
+            sends=int(r.sends),
+            success=int(r.success),
+            failed=int(r.failed),
+            revoked=int(r.revoked),
+        )
+        for r in breakdown_rows
+    ]
+
+    Sender = aliased(User)
+    Recipient = aliased(User)
+    recent_q = (
+        select(base, Sender, Recipient)
+        .outerjoin(Sender, base.sender_id == Sender.id)
+        .outerjoin(Recipient, base.recipient_user_id == Recipient.id)
+        .where(
+            in_window,
+            base.outcome.in_(
+                (NotificationSendOutcome.FAILED, NotificationSendOutcome.PARTIAL)
+            ),
+        )
+        .order_by(base.triggered_at.desc())
+        .limit(10)
+    )
+    recent_rows = (await db.execute(recent_q)).all()
+    recent_failures = [
+        _row_to_send_log_out(log, sender, recipient)
+        for (log, sender, recipient) in recent_rows
+    ]
+
+    return NotificationSendMetricsOut(
+        window_hours=window_hours,
+        total_sends=int(total_sends),
+        delivered=int(delivered),
+        failed=int(failed),
+        skipped=int(skipped),
+        no_devices=int(no_devices),
+        quiet_hours_skips=int(quiet_hours_skips),
+        revoked_tokens=int(total_revoked),
+        failure_rate=round(failure_rate, 4),
+        revoked_token_rate=round(revoked_rate, 4),
+        top_failing_events=top_failing,
+        recent_failures=recent_failures,
+    )

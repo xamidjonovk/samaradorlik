@@ -9,6 +9,7 @@ import {
   Inbox,
   Building2,
   Users,
+  Activity,
 } from "lucide-react";
 
 const SECTIONS = [
@@ -54,6 +55,13 @@ const SECTIONS = [
     title: "Bildirishnomalar jurnali",
     description: "Tizim bo'yicha yuborilgan barcha bildirishnomalar + o'qilish holati",
     icon: Inbox,
+  },
+  {
+    href: "/admin/notification-monitoring",
+    title: "Push monitoringi",
+    description:
+      "FCM yuborish jurnali, xatoliklar, tinch soatlar va bekor qilingan tokenlar statistikasi",
+    icon: Activity,
   },
 ];
 

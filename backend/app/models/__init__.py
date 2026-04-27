@@ -22,6 +22,11 @@ from app.models.notification_policy import (
 )
 from app.models.device_token import DeviceToken, DevicePlatform
 from app.models.user_notification_prefs import UserNotificationPrefs
+from app.models.notification_send_log import (
+    NotificationSendLog,
+    NotificationSendSource,
+    NotificationSendOutcome,
+)
 
 __all__ = [
     "User", "UserDevice",
@@ -40,4 +45,5 @@ __all__ = [
     "NotificationPolicy", "PushPriority", "IOSInterruptionLevel",
     "DeviceToken", "DevicePlatform",
     "UserNotificationPrefs",
+    "NotificationSendLog", "NotificationSendSource", "NotificationSendOutcome",
 ]

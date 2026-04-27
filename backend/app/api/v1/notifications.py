@@ -431,6 +431,8 @@ async def manual_send(
             title=body.title,
             body=body.body,
             data=extra,
+            source="manual",
+            sender_id=current_user.id,
         )
 
     return ManualSendResponse(
