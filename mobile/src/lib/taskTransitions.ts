@@ -43,3 +43,7 @@ export const STATUS_FG: Record<TaskStatus, string> = {
 export function transitionNeedsReason(from: TaskStatus, to: TaskStatus): boolean {
   return to === "overdue" || from === "overdue";
 }
+
+export function canTransition(from: TaskStatus, to: TaskStatus): boolean {
+  return STATUS_TRANSITIONS[from]?.includes(to) ?? false;
+}

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Stack, router, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ActivityIndicator, Text, View } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import * as SplashScreen from "expo-splash-screen";
 import { useIsRestoring } from "@tanstack/react-query";
 import { Providers } from "../src/providers/Providers";
@@ -66,6 +67,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
 export default function RootLayout() {
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <Providers>
       <StatusBar style="auto" />
       <AuthGuard>
@@ -91,5 +93,6 @@ export default function RootLayout() {
         </BiometricGate>
       </AuthGuard>
     </Providers>
+    </GestureHandlerRootView>
   );
 }
