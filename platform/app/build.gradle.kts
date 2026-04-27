@@ -15,11 +15,14 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // API base URL — overridable by ./platform/build-android.sh (projects-yjc.14)
-        // via `-PapiBaseUrl=...`. Empty string here means: fall back to the
-        // emulator default at runtime (see NetworkConfigModule).
+        // API + WS base URLs — overridable by ./platform/build-android.sh
+        // (projects-yjc.14) via `-PapiBaseUrl=...` / `-PwsBaseUrl=...`. Empty
+        // string here means: fall back to the emulator default at runtime
+        // (see NetworkConfigModule).
         val apiBaseUrl = (project.findProperty("apiBaseUrl") as String?).orEmpty()
+        val wsBaseUrl = (project.findProperty("wsBaseUrl") as String?).orEmpty()
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "WS_BASE_URL", "\"$wsBaseUrl\"")
     }
 
     buildTypes {

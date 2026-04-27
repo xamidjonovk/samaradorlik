@@ -14,4 +14,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.timber)
+
+    // ProcessLifecycleOwner — gates socket open on app foreground state.
+    implementation(libs.androidx.lifecycle.process)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
 }

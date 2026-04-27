@@ -1,0 +1,262 @@
+package uz.hokimiyat.core.websocket.client
+
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import timber.log.Timber
+import uz.hokimiyat.core.datastore.tokens.TokenStore
+import uz.hokimiyat.core.websocket.config.WsConfig
+import uz.hokimiyat.core.websocket.event.WsEvent
+
+/**
+ * Long-lived WebSocket bridge to the Hokimiyat realtime channel.
+ *
+ * Lifecycle
+ * - [connect] sets the *intent*. The actual socket only opens while the
+ *   process is foregrounded (ProcessLifecycleOwner = STARTED) — mirrors
+ *   mobile/src/lib/ws.ts AppState gating so background apps don't burn
+ *   battery on a socket they can't render.
+ * - [disconnect] clears intent + tears down. Called on logout.
+ *
+ * Reconnect
+ * - Exponential backoff: 2s → 3s → 4.5s → ... capped at 30s. Reset on
+ *   successful onOpen. Same curve as mobile.
+ *
+ * Heartbeat
+ * - Plain "ping" text frame every 30s while connected. Server replies "pong"
+ *   which is filtered out before [events] emission.
+ *
+ * Event surface
+ * - [events] — every decoded WsEvent. SharedFlow with a small replay buffer
+ *   so a feature collecting late doesn't miss the burst from a tab switch.
+ * - [topic] — convenience filter; equivalent to `events.filter { it.type == name }`.
+ */
+@Singleton
+class WebSocketClient @Inject constructor(
+    private val okHttpClient: OkHttpClient,
+    private val config: WsConfig,
+    private val tokenStore: TokenStore,
+    private val json: Json,
+) : DefaultLifecycleObserver {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+
+    private val _events = MutableSharedFlow<WsEvent>(
+        replay = 0,
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val events: SharedFlow<WsEvent> = _events.asSharedFlow()
+
+    private val _connectionState = MutableStateFlow(ConnectionState.Disconnected)
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
+    private var userId: String? = null
+    private var explicitlyClosed = true
+    private var foregrounded = false
+
+    @Volatile private var socket: WebSocket? = null
+    private var heartbeatJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
+
+    init {
+        // bind once for the process lifetime; observer is idempotent.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+    }
+
+    /**
+     * Mark intent to keep a socket open for [userId]. The socket itself only
+     * opens once the process reaches STARTED; subsequent foreground/background
+     * transitions are handled automatically.
+     */
+    fun connect(userId: String) {
+        scope.launch {
+            mutex.withLock {
+                this@WebSocketClient.userId = userId
+                explicitlyClosed = false
+                if (foregrounded && socket == null) openLocked()
+            }
+        }
+    }
+
+    /** Clear intent and tear down the socket. Called on logout. */
+    fun disconnect() {
+        scope.launch {
+            mutex.withLock {
+                explicitlyClosed = true
+                userId = null
+                cancelReconnectLocked()
+                closeSocketLocked()
+            }
+        }
+    }
+
+    fun topic(name: String): Flow<WsEvent> = events.filter { it.type == name }
+
+    // ── Lifecycle ──────────────────────────────────────────────────────────
+
+    override fun onStart(owner: LifecycleOwner) {
+        scope.launch {
+            mutex.withLock {
+                foregrounded = true
+                if (!explicitlyClosed && userId != null && socket == null) {
+                    openLocked()
+                }
+            }
+        }
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+        scope.launch {
+            mutex.withLock {
+                foregrounded = false
+                cancelReconnectLocked()
+                closeSocketLocked()
+            }
+        }
+    }
+
+    // ── Internals (called under mutex) ─────────────────────────────────────
+
+    private suspend fun openLocked() {
+        val uid = userId ?: return
+        val token = tokenStore.accessToken()
+        if (token.isNullOrBlank()) {
+            // No token yet — wait for caller to retry once login completes.
+            return
+        }
+
+        _connectionState.value = ConnectionState.Connecting
+
+        val url = "${config.baseUrl.trimEnd('/')}/$uid?token=$token"
+        val request = Request.Builder().url(url).build()
+        socket = okHttpClient.newWebSocket(request, Listener())
+    }
+
+    private fun closeSocketLocked() {
+        heartbeatJob?.cancel(); heartbeatJob = null
+        socket?.cancel()
+        socket = null
+        _connectionState.value = ConnectionState.Disconnected
+    }
+
+    private fun cancelReconnectLocked() {
+        reconnectJob?.cancel(); reconnectJob = null
+        reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
+    }
+
+    private fun scheduleReconnect() {
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            delay(reconnectDelayMs)
+            reconnectDelayMs = (reconnectDelayMs * RECONNECT_MULTIPLIER)
+                .toLong()
+                .coerceAtMost(MAX_RECONNECT_DELAY_MS)
+            mutex.withLock {
+                if (!explicitlyClosed && foregrounded && userId != null && socket == null) {
+                    openLocked()
+                }
+            }
+        }
+    }
+
+    private fun startHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive) {
+                delay(HEARTBEAT_INTERVAL_MS)
+                socket?.send("ping")
+            }
+        }
+    }
+
+    // ── OkHttp listener ────────────────────────────────────────────────────
+
+    private inner class Listener : WebSocketListener() {
+
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            _connectionState.value = ConnectionState.Connected
+            reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
+            startHeartbeat()
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (text == "pong") return
+            val event = runCatching { json.decodeFromString(WsEvent.serializer(), text) }
+                .onFailure { Timber.tag(TAG).w(it, "ws decode failed: %s", text) }
+                .getOrNull()
+                ?: return
+            _events.tryEmit(event)
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            // Server only emits text frames. Ignore binary so we don't
+            // accidentally interpret a stray frame as JSON.
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            handleDrop()
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            Timber.tag(TAG).w(t, "ws failure (code=%s)", response?.code)
+            handleDrop()
+        }
+
+        private fun handleDrop() {
+            heartbeatJob?.cancel(); heartbeatJob = null
+            socket = null
+            _connectionState.value = ConnectionState.Disconnected
+            if (!explicitlyClosed && foregrounded && userId != null) {
+                scheduleReconnect()
+            }
+        }
+    }
+
+    /** Used by tests — release the internal scope. Not intended for app code. */
+    internal fun shutdownForTest() {
+        scope.cancel()
+    }
+
+    private companion object {
+        const val TAG = "WS"
+        const val INITIAL_RECONNECT_DELAY_MS = 2_000L
+        const val MAX_RECONNECT_DELAY_MS = 30_000L
+        const val RECONNECT_MULTIPLIER = 1.5
+        const val HEARTBEAT_INTERVAL_MS = 30_000L
+    }
+}

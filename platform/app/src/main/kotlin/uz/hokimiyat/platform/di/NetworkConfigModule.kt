@@ -6,6 +6,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import uz.hokimiyat.core.network.config.NetworkConfig
+import uz.hokimiyat.core.websocket.config.WsConfig
 import uz.hokimiyat.platform.BuildConfig
 
 /**
@@ -25,11 +26,21 @@ object NetworkConfigModule {
         isDebug = BuildConfig.DEBUG,
     )
 
+    @Provides
+    @Singleton
+    fun provideWsConfig(): WsConfig = WsConfig(baseUrl = resolveWsBaseUrl())
+
     private fun resolveBaseUrl(): String {
         val configured = BuildConfig.API_BASE_URL
         return if (configured.isNotBlank()) configured else DEFAULT_EMULATOR_BASE_URL
     }
 
+    private fun resolveWsBaseUrl(): String {
+        val configured = BuildConfig.WS_BASE_URL
+        return if (configured.isNotBlank()) configured else DEFAULT_EMULATOR_WS_URL
+    }
+
     // 10.0.2.2 is the Android emulator's alias for the host loopback.
     private const val DEFAULT_EMULATOR_BASE_URL = "http://10.0.2.2/api/v1/"
+    private const val DEFAULT_EMULATOR_WS_URL = "ws://10.0.2.2/ws"
 }
