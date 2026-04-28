@@ -8,6 +8,7 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -114,11 +115,57 @@ class WorkConfigRepositoryTest {
             val failure = awaitItem()
             assertThat(failure).isInstanceOf(Result.Failure::class.java)
             assertThat((failure as Result.Failure).error).isInstanceOf(AppError::class.java)
-            assertThat(awaitItem()).isEqualTo(Result.Success<WorkConfigEntity?>(cached))
+            // SWR keeps the live observer running but never replays the cached
+            // row after a failure — the collector already received it as the
+            // first emission. The next mutation would flow through unchanged
+            // (covered by the SWR concurrency test below).
             cancelAndIgnoreRemainingEvents()
         }
 
         coVerify(exactly = 0) { dao.upsert(any()) }
+    }
+
+    @Test
+    fun `concurrent DB mutation during fetch streams through immediately (SWR)`() = runTest {
+        val cached = expectedEntity.copy(workEndHour = 16)
+        val pushed = expectedEntity.copy(workEndHour = 19, timezone = "Asia/Tashkent")
+
+        val state = MutableStateFlow<WorkConfigEntity?>(cached)
+        // Block the fetch until we manually release it — that lets us drive
+        // a Room mutation (simulating a WS-triggered upsert per P10.2) while
+        // the network call is still in flight.
+        val fetchGate = CompletableDeferred<Unit>()
+
+        val api: WorkConfigApi = mockk {
+            coEvery { get(any()) } coAnswers {
+                fetchGate.await()
+                dto
+            }
+        }
+        val dao: WorkConfigDao = mockk(relaxed = true) {
+            every { observe(any()) } returns state
+            coEvery { upsert(any()) } answers {
+                state.value = firstArg()
+            }
+        }
+        val repo = WorkConfigRepository(api, dao)
+
+        repo.observe().test {
+            assertThat(awaitItem()).isEqualTo(Result.Success<WorkConfigEntity?>(cached))
+
+            // Concurrent writer — e.g. WsRepositoryBridge persisting after a
+            // task.* push. Must surface to the collector before the in-flight
+            // fetch resolves.
+            state.value = pushed
+            assertThat(awaitItem()).isEqualTo(Result.Success<WorkConfigEntity?>(pushed))
+
+            // Release the fetch — saveNetworkResult writes through and the
+            // observer re-emits the post-fetch state.
+            fetchGate.complete(Unit)
+            assertThat(awaitItem()).isEqualTo(Result.Success<WorkConfigEntity?>(expectedEntity))
+
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test

@@ -15,4 +15,5 @@ dependencies {
     implementation(project(":core:websocket"))
 
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.timber)
 }
