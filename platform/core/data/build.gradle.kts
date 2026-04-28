@@ -1,0 +1,17 @@
+plugins {
+    id("hokimiyat.android.library")
+    id("hokimiyat.android.hilt")
+}
+
+android {
+    namespace = "uz.hokimiyat.core.data"
+}
+
+dependencies {
+    implementation(project(":core:common"))
+    implementation(project(":core:network"))
+    implementation(project(":core:database"))
+    implementation(project(":core:datastore"))
+
+    implementation(libs.kotlinx.serialization.json)
+}

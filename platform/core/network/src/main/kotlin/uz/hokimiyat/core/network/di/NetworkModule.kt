@@ -13,7 +13,13 @@ import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.create
+import uz.hokimiyat.core.network.api.AuthApi
+import uz.hokimiyat.core.network.api.DepartmentApi
+import uz.hokimiyat.core.network.api.KanbanViewApi
+import uz.hokimiyat.core.network.api.NotificationApi
 import uz.hokimiyat.core.network.api.RefreshApi
+import uz.hokimiyat.core.network.api.ReportApi
+import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.auth.AuthInterceptor
 import uz.hokimiyat.core.network.auth.TokenAuthenticator
 import uz.hokimiyat.core.network.config.NetworkConfig
@@ -71,6 +77,30 @@ object NetworkModule {
     @Provides
     @Singleton
     internal fun provideRefreshApi(retrofit: Retrofit): RefreshApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideTaskApi(retrofit: Retrofit): TaskApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideNotificationApi(retrofit: Retrofit): NotificationApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideDepartmentApi(retrofit: Retrofit): DepartmentApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideAuthApi(retrofit: Retrofit): AuthApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideReportApi(retrofit: Retrofit): ReportApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideKanbanViewApi(retrofit: Retrofit): KanbanViewApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

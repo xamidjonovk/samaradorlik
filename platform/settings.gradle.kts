@@ -34,6 +34,7 @@ include(":core:datastore")
 include(":core:websocket")
 include(":core:push")
 include(":core:i18n")
+include(":core:data")
 
 include(":feature:auth")
 include(":feature:home")

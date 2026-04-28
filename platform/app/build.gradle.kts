@@ -56,6 +56,7 @@ dependencies {
     implementation(project(":core:websocket"))
     implementation(project(":core:push"))
     implementation(project(":core:i18n"))
+    implementation(project(":core:data"))
 
     implementation(project(":feature:auth"))
     implementation(project(":feature:home"))
