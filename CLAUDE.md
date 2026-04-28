@@ -83,4 +83,34 @@ _Add your build and test commands here_
 
 ## Conventions & Patterns
 
-_Add your project-specific conventions here_
+## Quick Memo
+
+### `DAY_REPORT` trigger
+
+When the user types **`DAY_REPORT`**, generate a daily report for that day (today by default, unless the user specifies a date) and save it to `./day_by_day/{YYYY-MM-DD}.txt`.
+
+**Source of truth:** that day's `git log` commits + relevant `bd` closed/updated issues.
+
+**Language:** Uzbek (latin).
+
+**Format (template):**
+
+```
+Sana: {YYYY-MM-DD}
+Kunlik hisobot
+
+{Section by area — Backend, Frontend, Mobile, Native Android, Admin, Infra, etc.}:
+- {Short description per commit, grouped by feature/area, in Uzbek}.
+
+Beads (yopilgan masalalar bilan bog‘liq):
+- {projects-XXX: short note} — only if closed that day.
+
+Jami: {N} commit ({one-line theme of the day}).
+```
+
+**Rules:**
+
+- One file per day, overwrite if exists.
+- Group commits by area/feature, not chronologically.
+- Keep each line concise; preserve issue IDs (`projects-XXX`) and phase tags (e.g. `P1.4`) verbatim.
+- Skip merge/chore commits unless they carry real substance.

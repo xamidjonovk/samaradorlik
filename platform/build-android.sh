@@ -23,6 +23,11 @@ cd "$SCRIPT_DIR"
 JDK_HOME="${JDK_HOME:-$HOME/.local/opt/jdk17}"
 SDK_HOME="${SDK_HOME:-$HOME/.local/opt/android-sdk}"
 
+# Gradle version pinned to AGP 8.7.x compat (see libs.versions.toml).
+# Used only when ./gradlew is missing — bootstrap fetches this distribution
+# once, generates the wrapper, then exits the bootstrap path.
+WRAPPER_GRADLE_VERSION="${WRAPPER_GRADLE_VERSION:-8.11.1}"
+
 CLEAN=0
 IP_OVERRIDE=""
 HOST_OVERRIDE=""
@@ -66,7 +71,135 @@ fi
 [[ -d "$JDK_HOME" ]]    || die "JDK17 missing at $JDK_HOME (override with JDK_HOME=...)"
 [[ -d "$SDK_HOME" ]]    || die "Android SDK missing at $SDK_HOME (override with SDK_HOME=...)"
 [[ -f settings.gradle.kts ]] || die "run from ./platform (no settings.gradle.kts here)"
-[[ -x ./gradlew ]]      || die "missing executable ./gradlew (run 'gradle wrapper' once)"
+
+# Gradle wrapper bootstrap (one-shot). Runs only when ./gradlew is absent.
+#
+# Resolution order:
+#   1. Local cache hit at ~/.gradle/caches/wrapper/dists/gradle-${ver}-bin —
+#      reuse a previously-downloaded distribution, no network.
+#   2. Mirror chain — find the FIRST mirror that serves the .zip with a
+#      plausible size, then independently locate the matching .sha256 on any
+#      reachable mirror (canonical mirrors publish it; CDN mirrors often do
+#      not).
+#   3. Checksum decision: prefer a real .sha256 fetched in step 2; fall back
+#      to WRAPPER_GRADLE_SHA256 if the user pins one; last resort, allow
+#      WRAPPER_INSECURE=1 to skip verification (HTTPS still applies).
+#
+# Override mirror order via GRADLE_MIRRORS='url1 url2 ...' (space-separated
+# base URLs, no trailing slash). Idempotent: later runs short-circuit on
+# ./gradlew and skip everything below.
+GRADLE_MIRRORS_DEFAULT=(
+  "https://services.gradle.org/distributions"
+  "https://downloads.gradle-dn.com/distributions"
+  "https://downloads.gradle.org/distributions"
+  "https://mirrors.cloud.tencent.com/gradle"
+  "https://mirrors.tuna.tsinghua.edu.cn/gradle/distributions"
+)
+
+bootstrap_wrapper() {
+  command -v curl      >/dev/null || die "curl required to bootstrap gradle wrapper"
+  command -v unzip     >/dev/null || die "unzip required to bootstrap gradle wrapper"
+  command -v sha256sum >/dev/null || die "sha256sum required to bootstrap gradle wrapper"
+
+  local ver="$WRAPPER_GRADLE_VERSION"
+  local tmp zip sum gradle_bin=""
+  tmp="$(mktemp -d -t gradle-bootstrap.XXXXXX)"
+  zip="$tmp/gradle.zip"
+  sum="$tmp/gradle.zip.sha256"
+
+  # 1) reuse cached distribution if present (set by any prior gradle wrapper run).
+  local cache_root="$HOME/.gradle/caches/wrapper/dists/gradle-${ver}-bin"
+  if [[ -d "$cache_root" ]]; then
+    local cached
+    cached="$(find "$cache_root" -maxdepth 4 -type f \
+                -path "*/gradle-${ver}/bin/gradle" 2>/dev/null | head -n1)"
+    if [[ -n "$cached" && -x "$cached" ]]; then
+      say "bootstrap reusing cached gradle ${ver} → $cached"
+      gradle_bin="$cached"
+    fi
+  fi
+
+  if [[ -z "$gradle_bin" ]]; then
+    local mirrors=()
+    if [[ -n "${GRADLE_MIRRORS:-}" ]]; then
+      read -r -a mirrors <<<"$GRADLE_MIRRORS"
+    else
+      mirrors=("${GRADLE_MIRRORS_DEFAULT[@]}")
+    fi
+
+    # 2a) zip from any reachable mirror. Treat <10MB responses as fake-200
+    # (HTML index pages, redirect bodies, throttling).
+    local m url got_zip=""
+    for m in "${mirrors[@]}"; do
+      url="${m%/}/gradle-${ver}-bin.zip"
+      say "bootstrap dist try ${m}"
+      if curl -fsSL --connect-timeout 8 --max-time 600 "$url" -o "$zip"; then
+        local zsize; zsize="$(wc -c <"$zip" 2>/dev/null || echo 0)"
+        if [[ "$zsize" -gt 10000000 ]]; then
+          got_zip="${m%/}"; break
+        fi
+        warn "dist from ${m} too small (${zsize}B), trying next"
+      else
+        warn "dist fetch failed at ${m}"
+      fi
+      rm -f "$zip"
+    done
+    if [[ -z "$got_zip" ]]; then
+      rm -rf "$tmp"
+      die "all gradle mirrors unreachable for gradle-${ver}-bin.zip; set GRADLE_MIRRORS='url1 url2 ...' or pre-seed ~/.gradle/caches/wrapper/dists/gradle-${ver}-bin/<hash>/gradle-${ver}/"
+    fi
+
+    # 2b) sha256 — independent search. CDN mirrors (e.g. Tencent) host the
+    # zip but no sibling .sha256, so we ask each mirror in turn rather than
+    # tying the checksum to the binary's source.
+    local sm sum_src="" raw=""
+    for sm in "${mirrors[@]}"; do
+      if curl -fsSL --connect-timeout 5 --max-time 30 \
+          "${sm%/}/gradle-${ver}-bin.zip.sha256" -o "$sum" 2>/dev/null; then
+        raw="$(tr -d '[:space:]' <"$sum")"
+        if [[ "$raw" =~ ^[0-9a-fA-F]{64}$ ]]; then
+          sum_src="${sm%/}"; break
+        fi
+      fi
+    done
+
+    # 3) checksum decision.
+    if [[ -n "$sum_src" ]]; then
+      printf '%s  %s\n' "$raw" "$zip" | sha256sum -c --status \
+        || { rm -rf "$tmp"; die "checksum mismatch — zip from ${got_zip}, sum from ${sum_src}"; }
+      ok "checksum verified (zip: ${got_zip}, sum: ${sum_src})"
+    elif [[ -n "${WRAPPER_GRADLE_SHA256:-}" ]]; then
+      printf '%s  %s\n' "$WRAPPER_GRADLE_SHA256" "$zip" | sha256sum -c --status \
+        || { rm -rf "$tmp"; die "checksum mismatch against WRAPPER_GRADLE_SHA256"; }
+      ok "checksum verified (zip: ${got_zip}, sum: WRAPPER_GRADLE_SHA256)"
+    elif [[ "${WRAPPER_INSECURE:-0}" = "1" ]]; then
+      warn "no .sha256 reachable on any mirror — proceeding without checksum (WRAPPER_INSECURE=1, zip: ${got_zip})"
+    else
+      rm -rf "$tmp"
+      die "no .sha256 reachable for gradle-${ver}-bin.zip. Resolve by one of:
+  • WRAPPER_GRADLE_SHA256=<hex>  (canonical sum from gradle.org/release-checksums)
+  • WRAPPER_INSECURE=1            (trust HTTPS mirror, zip from ${got_zip})
+  • GRADLE_MIRRORS='url ...'      (point at a mirror that publishes .sha256)"
+    fi
+
+    unzip -q "$zip" -d "$tmp" || { rm -rf "$tmp"; die "unzip failed"; }
+    gradle_bin="$tmp/gradle-${ver}/bin/gradle"
+  fi
+
+  # JAVA_HOME must be on PATH for `gradle wrapper`; the main env block below
+  # exports it too, but the bootstrap runs first.
+  PATH="$JDK_HOME/bin:$PATH" JAVA_HOME="$JDK_HOME" \
+    "$gradle_bin" --quiet --no-daemon \
+    -p "$SCRIPT_DIR" wrapper \
+    --gradle-version "$ver" --distribution-type bin \
+    || { rm -rf "$tmp"; die "gradle wrapper task failed"; }
+
+  rm -rf "$tmp"
+  [[ -x ./gradlew ]] || die "gradlew still missing after bootstrap"
+  ok "wrapper installed (gradle ${ver})"
+}
+
+[[ -x ./gradlew ]] || bootstrap_wrapper
 
 # LAN IP detect — mirrors mobile/build-android.sh.
 detect_lan_ip() {
