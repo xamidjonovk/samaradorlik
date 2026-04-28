@@ -25,6 +25,7 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.calendar.ui.CalendarRoute
+import uz.hokimiyat.feature.kanban.ui.KanbanRoute
 import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
@@ -113,7 +114,13 @@ fun HokimiyatNavHost(
                             },
                         )
                     }
-                    composable<Route.Kanban> { Placeholder("Kanban") }
+                    composable<Route.Kanban> {
+                        KanbanRoute(
+                            onTaskClick = { id ->
+                                navController.navigate(Route.TaskDetail(id = id))
+                            },
+                        )
+                    }
                     composable<Route.Calendar> {
                         CalendarRoute(
                             onTaskClick = { id ->

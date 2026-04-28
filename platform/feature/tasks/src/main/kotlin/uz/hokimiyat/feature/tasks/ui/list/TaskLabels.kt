@@ -14,11 +14,11 @@ import uz.hokimiyat.core.i18n.R as I18nR
  * `mobile/src/lib/taskLabels.ts` + `mobile/src/lib/taskTransitions.ts` so the
  * same color encodes the same state on both clients.
  */
-internal data class ChipColors(val background: Color, val foreground: Color)
+data class ChipColors(val background: Color, val foreground: Color)
 
 @Composable
 @ReadOnlyComposable
-internal fun statusChipColors(status: TaskStatus): ChipColors {
+fun statusChipColors(status: TaskStatus): ChipColors {
     val sem = HokimiyatColors.semantic
     return when (status) {
         TaskStatus.Created -> ChipColors(SlateContainer, SlateOn)
@@ -43,7 +43,7 @@ internal fun priorityChipColors(priority: TaskPriority): ChipColors {
     }
 }
 
-internal fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
+fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
     TaskPriority.High -> Color(0xFFF43F5E)
     TaskPriority.Medium -> Color(0xFFF59E0B)
     TaskPriority.Low -> Color(0xFF10B981)
@@ -51,7 +51,7 @@ internal fun priorityStripeColor(priority: TaskPriority): Color = when (priority
 
 @Composable
 @ReadOnlyComposable
-internal fun statusLabel(status: TaskStatus): String = stringResource(
+fun statusLabel(status: TaskStatus): String = stringResource(
     when (status) {
         TaskStatus.Created -> I18nR.string.task_status_created
         TaskStatus.Assigned -> I18nR.string.task_status_assigned
@@ -66,7 +66,7 @@ internal fun statusLabel(status: TaskStatus): String = stringResource(
 
 @Composable
 @ReadOnlyComposable
-internal fun priorityLabel(priority: TaskPriority): String = stringResource(
+fun priorityLabel(priority: TaskPriority): String = stringResource(
     when (priority) {
         TaskPriority.High -> I18nR.string.task_priority_high
         TaskPriority.Medium -> I18nR.string.task_priority_medium
