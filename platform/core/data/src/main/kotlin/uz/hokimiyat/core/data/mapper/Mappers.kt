@@ -1,12 +1,15 @@
 package uz.hokimiyat.core.data.mapper
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import uz.hokimiyat.core.database.entity.DepartmentEntity
+import uz.hokimiyat.core.database.entity.HolidayEntity
 import uz.hokimiyat.core.database.entity.NotificationEntity
 import uz.hokimiyat.core.database.entity.TaskAssigneeEntity
 import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.network.api.DepartmentDto
+import uz.hokimiyat.core.network.api.HolidayDto
 import uz.hokimiyat.core.network.api.NotificationDto
 import uz.hokimiyat.core.network.api.TaskAssigneeDto
 import uz.hokimiyat.core.network.api.TaskDto
@@ -70,6 +73,20 @@ internal fun DepartmentDto.toEntity(): DepartmentEntity = DepartmentEntity(
     headId = headId,
 )
 
+/**
+ * Recurring holidays ride on an arbitrary anchor year — the consuming
+ * domain code matches them by [java.time.MonthDay], so the year column
+ * is informational. Unparseable dates fall back to epoch start so a single
+ * malformed payload row doesn't drop the rest of the list.
+ */
+internal fun HolidayDto.toEntity(deptId: String?): HolidayEntity = HolidayEntity(
+    id = id,
+    holidayDate = holidayDate.toLocalDateOrEpoch(),
+    name = name,
+    isRecurring = isRecurring,
+    departmentId = deptId,
+)
+
 private fun String.toInstantOrNull(): Instant? = try {
     Instant.parse(this)
 } catch (_: DateTimeParseException) {
@@ -77,3 +94,9 @@ private fun String.toInstantOrNull(): Instant? = try {
 }
 
 private fun String.toInstantOrEpoch(): Instant = toInstantOrNull() ?: Instant.EPOCH
+
+private fun String.toLocalDateOrEpoch(): LocalDate = try {
+    LocalDate.parse(this)
+} catch (_: DateTimeParseException) {
+    LocalDate.EPOCH
+}

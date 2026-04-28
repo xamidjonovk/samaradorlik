@@ -15,6 +15,7 @@ import retrofit2.Retrofit
 import retrofit2.create
 import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.DepartmentApi
+import uz.hokimiyat.core.network.api.HolidayApi
 import uz.hokimiyat.core.network.api.KanbanViewApi
 import uz.hokimiyat.core.network.api.NotificationApi
 import uz.hokimiyat.core.network.api.RefreshApi
@@ -106,6 +107,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideUserApi(retrofit: Retrofit): UserApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideHolidayApi(retrofit: Retrofit): HolidayApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

@@ -10,6 +10,7 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import uz.hokimiyat.core.database.HokimiyatDatabase
 import uz.hokimiyat.core.database.dao.DepartmentDao
+import uz.hokimiyat.core.database.dao.HolidayDao
 import uz.hokimiyat.core.database.dao.NotificationDao
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.dao.WorkConfigDao
@@ -38,4 +39,7 @@ object DatabaseModule {
 
     @Provides
     fun provideNotificationDao(db: HokimiyatDatabase): NotificationDao = db.notificationDao()
+
+    @Provides
+    fun provideHolidayDao(db: HokimiyatDatabase): HolidayDao = db.holidayDao()
 }

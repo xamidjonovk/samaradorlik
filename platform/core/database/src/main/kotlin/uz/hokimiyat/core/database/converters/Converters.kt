@@ -2,6 +2,7 @@ package uz.hokimiyat.core.database.converters
 
 import androidx.room.TypeConverter
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -30,6 +31,20 @@ internal object Converters {
     fun toInstant(value: String?): Instant? = value?.let {
         try {
             Instant.parse(it)
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+
+    @TypeConverter
+    @JvmStatic
+    fun fromLocalDate(value: LocalDate?): String? = value?.toString()
+
+    @TypeConverter
+    @JvmStatic
+    fun toLocalDate(value: String?): LocalDate? = value?.let {
+        try {
+            LocalDate.parse(it)
         } catch (_: DateTimeParseException) {
             null
         }

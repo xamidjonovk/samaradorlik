@@ -12,16 +12,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.core.common.result.Result
+import uz.hokimiyat.core.data.repository.AuthRepository
+import uz.hokimiyat.core.data.repository.HolidayRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.dao.WorkConfigDao
+import uz.hokimiyat.core.database.entity.HolidayEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.core.database.entity.WorkConfigEntity
 import uz.hokimiyat.feature.calendar.domain.BusinessCalendar
@@ -33,6 +37,8 @@ import uz.hokimiyat.feature.tasks.domain.TaskStatus
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
+    private val holidayRepository: HolidayRepository,
+    private val authRepository: AuthRepository,
     workConfigDao: WorkConfigDao,
     private val businessCalendar: BusinessCalendar,
 ) : ViewModel() {
@@ -42,13 +48,26 @@ class CalendarViewModel @Inject constructor(
     private val cachedTasks = MutableStateFlow<List<TaskWithAssignees>?>(null)
     private val errorState = MutableStateFlow<AppError?>(null)
 
+    // Resolved once on init from the cached session user. `null` is a valid
+    // value — super-admins without a department fall back to the global set.
+    private val departmentId = MutableStateFlow<String?>(null)
+
     private val workConfigFlow: Flow<WorkConfig> = workConfigDao.observe()
         .map { it?.toDomain() ?: WorkConfig.Default }
 
-    // No HolidayApi/Dao yet — tracked under projects-yjc.8.3. Empty list keeps
-    // the grid renderable; swap this for a repo flow when the data path lands
-    // and shading lights up automatically.
-    private val holidaysFlow: Flow<List<Holiday>> = flowOf(emptyList())
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val holidaysFlow: Flow<List<Holiday>> = departmentId
+        .flatMapLatest { deptId ->
+            holidayRepository.observeForDepartment(deptId).onEach { result ->
+                if (result is Result.Failure) errorState.value = result.error
+            }
+        }
+        .map { result ->
+            when (result) {
+                is Result.Success -> result.data.map(HolidayEntity::toDomain)
+                is Result.Failure -> emptyList()
+            }
+        }
 
     init {
         // Same hot-subscription pattern as TaskListViewModel — Room emits the
@@ -65,6 +84,10 @@ class CalendarViewModel @Inject constructor(
                 }
             }
             .launchIn(viewModelScope)
+
+        viewModelScope.launch {
+            departmentId.value = authRepository.currentUser()?.departmentId
+        }
     }
 
     val state: StateFlow<CalendarUiState> = combine(
@@ -145,3 +168,10 @@ class CalendarViewModel @Inject constructor(
         const val STOP_TIMEOUT_MS = 5_000L
     }
 }
+
+private fun HolidayEntity.toDomain(): Holiday = Holiday(
+    id = id,
+    date = holidayDate,
+    name = name,
+    isRecurring = isRecurring,
+)
