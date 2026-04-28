@@ -2,13 +2,15 @@ package uz.hokimiyat.core.network.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
 
 /**
- * Read surface used by `TaskRepository`. Mutations (create / status transitions
- * / blockers) land in feature:tasks where the request shapes are richer.
+ * Read + status-mutation surface used by `TaskRepository`. Richer mutations
+ * (create, blockers, deadline requests) live in dedicated APIs.
  */
 interface TaskApi {
 
@@ -20,7 +22,25 @@ interface TaskApi {
 
     @GET("tasks/{id}")
     suspend fun get(@Path("id") id: String): TaskDto
+
+    /**
+     * Drive the backend `STATUS_TRANSITIONS` gate. Server returns the freshly
+     * persisted task — the repository upserts it so cache + UI converge in
+     * one round trip. `overdue_reason` is required for transitions to or
+     * from `overdue` (see `TaskTransitionsUseCase.needsReason`).
+     */
+    @POST("tasks/{id}/status")
+    suspend fun updateStatus(
+        @Path("id") id: String,
+        @Body body: TaskStatusUpdateBody,
+    ): TaskDto
 }
+
+@Serializable
+data class TaskStatusUpdateBody(
+    val status: String,
+    @SerialName("overdue_reason") val overdueReason: String? = null,
+)
 
 @Serializable
 data class TaskDto(

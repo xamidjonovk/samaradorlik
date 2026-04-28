@@ -31,6 +31,10 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY deadline IS NULL, deadline ASC, created_at DESC")
     fun observeAllWithAssignees(): Flow<List<TaskWithAssignees>>
 
+    @Transaction
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    fun observeByIdWithAssignees(id: String): Flow<TaskWithAssignees?>
+
     @Query("SELECT * FROM task_assignees WHERE task_id = :taskId")
     fun observeAssigneesForTask(taskId: String): Flow<List<TaskAssigneeEntity>>
 

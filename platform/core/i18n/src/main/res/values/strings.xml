@@ -298,6 +298,7 @@
     <string name="tasks_detail_blocker_count">⚠ {count} bloker</string>
     <string name="tasks_detail_created_at">Yaratildi: {value}</string>
     <string name="tasks_detail_completed_at">Bajarilgan: {value}</string>
+    <string name="tasks_detail_title">Topshiriq</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>

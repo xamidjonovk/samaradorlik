@@ -296,6 +296,7 @@
     <string name="tasks_detail_blocker_count">⚠ {count} blocker</string>
     <string name="tasks_detail_created_at">Created: {value}</string>
     <string name="tasks_detail_completed_at">Completed: {value}</string>
+    <string name="tasks_detail_title">Task</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>

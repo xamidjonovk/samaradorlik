@@ -1,0 +1,763 @@
+package uz.hokimiyat.feature.tasks.ui.detail
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.ui.error.userMessage
+import uz.hokimiyat.feature.tasks.domain.TaskPriority
+import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import uz.hokimiyat.feature.tasks.ui.list.priorityChipColors
+import uz.hokimiyat.feature.tasks.ui.list.priorityLabel
+import uz.hokimiyat.feature.tasks.ui.list.priorityStripeColor
+import uz.hokimiyat.feature.tasks.ui.list.statusChipColors
+import uz.hokimiyat.feature.tasks.ui.list.statusLabel
+import uz.hokimiyat.core.i18n.R as I18nR
+
+/**
+ * Stateless task detail. Mirrors the read-only scope of
+ * `mobile/app/tasks/[id].tsx`: header card, deadline tile, description,
+ * assignees list, status-transition row. Status changes that require a
+ * reason (overdue in/out) inline-replace the chip row with a reason field
+ * + cancel/confirm buttons — no modal sheet, same layout shift as the RN
+ * client so users don't lose context.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskDetailScreen(
+    state: TaskDetailUiState,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onTransitionRequested: (TaskStatus) -> Unit,
+    onReasonChanged: (String) -> Unit,
+    onTransitionCancel: () -> Unit,
+    onTransitionSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TopAppBar(
+                title = { Text(stringResource(I18nR.string.tasks_detail_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(I18nR.string.common_go_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (state.isRefreshing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .padding(end = 16.dp)
+                                .size(18.dp),
+                        )
+                    }
+                },
+            )
+
+            when {
+                state.isLoading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+                state.task == null -> {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    NotFoundOrError(
+                        message = state.error?.userMessage() ?: fallback,
+                        onRetry = onRefresh,
+                    )
+                }
+                else -> DetailBody(
+                    task = state.task,
+                    softError = state.error,
+                    transition = state.transition,
+                    transitionError = state.transitionError,
+                    onTransitionRequested = onTransitionRequested,
+                    onReasonChanged = onReasonChanged,
+                    onTransitionCancel = onTransitionCancel,
+                    onTransitionSubmit = onTransitionSubmit,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailBody(
+    task: TaskDetailModel,
+    softError: uz.hokimiyat.core.common.error.AppError?,
+    transition: PendingTransition?,
+    transitionError: uz.hokimiyat.core.common.error.AppError?,
+    onTransitionRequested: (TaskStatus) -> Unit,
+    onReasonChanged: (String) -> Unit,
+    onTransitionCancel: () -> Unit,
+    onTransitionSubmit: () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (softError != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            ErrorBanner(message = softError.userMessage() ?: fallback)
+        }
+
+        HeaderCard(task = task)
+
+        DeadlineCard(deadline = task.deadline, isOverdue = task.isOverdue())
+
+        if (task.description != null) {
+            SectionCard(title = stringResource(I18nR.string.tasks_detail_description)) {
+                Text(
+                    text = task.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        if (task.overdueReason != null) {
+            SectionCard(title = stringResource(I18nR.string.tasks_detail_overdue_reason)) {
+                val sem = HokimiyatColors.semantic
+                Surface(
+                    color = sem.dangerContainer,
+                    contentColor = sem.danger,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = task.overdueReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+
+        if (task.tags.isNotEmpty()) {
+            SectionCard(title = stringResource(I18nR.string.tasks_detail_tags)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    task.tags.forEach { tag ->
+                        Pill(
+                            text = tag,
+                            background = MaterialTheme.colorScheme.surfaceVariant,
+                            foreground = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        SectionCard(
+            title = stringResource(I18nR.string.tasks_detail_assignees)
+                .replace("{count}", task.assignees.size.toString()),
+        ) {
+            if (task.assignees.isEmpty()) {
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_tile_people_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                task.assignees.forEach { a -> AssigneeRow(assignee = a) }
+            }
+        }
+
+        if (task.allowedTransitions.isNotEmpty()) {
+            SectionCard(title = stringResource(I18nR.string.tasks_detail_change_status)) {
+                if (transition?.needsReason == true) {
+                    ReasonForm(
+                        transition = transition,
+                        onReasonChanged = onReasonChanged,
+                        onCancel = onTransitionCancel,
+                        onSubmit = onTransitionSubmit,
+                    )
+                } else {
+                    TransitionRow(
+                        statuses = task.allowedTransitions,
+                        isSubmitting = transition?.isSubmitting == true,
+                        onClick = onTransitionRequested,
+                    )
+                }
+                if (transitionError != null) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(message = transitionError.userMessage() ?: fallback)
+                }
+            }
+        }
+
+        TimestampFooter(task = task)
+        Spacer(Modifier.height(72.dp)) // breathing room above the floating tab bar
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeaderCard(task: TaskDetailModel) {
+    Card {
+        Row {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .heightIn(min = 96.dp)
+                    .background(priorityStripeColor(task.priority)),
+            )
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val statusColors = statusChipColors(task.status)
+                    Pill(
+                        text = statusLabel(task.status),
+                        background = statusColors.background,
+                        foreground = statusColors.foreground,
+                    )
+                    val priorityColors = priorityChipColors(task.priority)
+                    Pill(
+                        text = priorityLabel(task.priority),
+                        background = priorityColors.background,
+                        foreground = priorityColors.foreground,
+                    )
+                    if (task.activeBlockerCount > 0) {
+                        val sem = HokimiyatColors.semantic
+                        Pill(
+                            text = stringResource(I18nR.string.tasks_detail_blocker_count)
+                                .replace("{count}", task.activeBlockerCount.toString()),
+                            background = sem.dangerContainer,
+                            foreground = sem.danger,
+                        )
+                    }
+                }
+
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
+    val sem = HokimiyatColors.semantic
+    val container = when {
+        deadline == null -> MaterialTheme.colorScheme.surface
+        isOverdue -> sem.dangerContainer
+        else -> sem.successContainer
+    }
+    val foreground = when {
+        deadline == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        isOverdue -> sem.danger
+        else -> sem.success
+    }
+    Surface(
+        color = container,
+        contentColor = foreground,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_tile_deadline),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = deadline?.let(::formatLongDateTime)
+                    ?: stringResource(I18nR.string.tasks_detail_tile_no_deadline),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (deadline != null) {
+                val countdown = formatCountdown(deadline)
+                val template = if (isOverdue) {
+                    stringResource(I18nR.string.tasks_detail_countdown_past)
+                } else {
+                    stringResource(I18nR.string.tasks_detail_countdown_left)
+                }
+                Text(
+                    text = template.replace("{value}", countdown),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun AssigneeRow(assignee: TaskDetailAssignee) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(
+                    if (assignee.isResponsible) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = assignee.initial,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (assignee.isResponsible) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = assignee.fullName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = assignee.email,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (assignee.isResponsible) {
+            Pill(
+                text = stringResource(I18nR.string.tasks_detail_responsible),
+                background = MaterialTheme.colorScheme.primaryContainer,
+                foreground = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TransitionRow(
+    statuses: List<TaskStatus>,
+    isSubmitting: Boolean,
+    onClick: (TaskStatus) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        statuses.forEach { status ->
+            val colors = statusChipColors(status)
+            Surface(
+                color = colors.background,
+                contentColor = colors.foreground,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable(enabled = !isSubmitting) { onClick(status) },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "→ ${statusLabel(status)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+        if (isSubmitting) {
+            CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReasonForm(
+    transition: PendingTransition,
+    onReasonChanged: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val canSubmit = transition.reason.trim().length >= REASON_MIN_LEN && !transition.isSubmitting
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(I18nR.string.tasks_detail_overdue_reason_required),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = transition.reason,
+            onValueChange = onReasonChanged,
+            placeholder = { Text(stringResource(I18nR.string.tasks_detail_overdue_reason_placeholder)) },
+            shape = RoundedCornerShape(10.dp),
+            minLines = 3,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !transition.isSubmitting, onClick = onCancel),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = stringResource(I18nR.string.common_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            val sem = HokimiyatColors.semantic
+            val confirmBg = if (canSubmit) sem.danger else sem.dangerContainer
+            val confirmFg = if (canSubmit) Color.White else sem.danger
+            Surface(
+                color = confirmBg,
+                contentColor = confirmFg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = canSubmit, onClick = onSubmit),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (transition.isSubmitting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = confirmFg,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(I18nR.string.common_confirm),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimestampFooter(task: TaskDetailModel) {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = stringResource(I18nR.string.tasks_detail_created_at)
+                .replace("{value}", formatLongDateTime(task.createdAt)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (task.completedAt != null) {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_completed_at)
+                    .replace("{value}", formatLongDateTime(task.completedAt)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, background: Color, foreground: Color) {
+    Surface(
+        color = background,
+        contentColor = foreground,
+        shape = RoundedCornerShape(50),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String) {
+    val sem = HokimiyatColors.semantic
+    Surface(
+        color = sem.dangerContainer,
+        contentColor = sem.danger,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun NotFoundOrError(message: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable(onClick = onRetry),
+            ) {
+                Text(
+                    text = stringResource(I18nR.string.common_retry),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun TaskDetailModel.isOverdue(): Boolean {
+    val dl = deadline ?: return false
+    return status != TaskStatus.Done && dl.isBefore(Instant.now())
+}
+
+private fun formatLongDateTime(instant: Instant): String =
+    instant.atZone(ZoneId.systemDefault()).format(LONG_DT_FMT)
+
+private fun formatCountdown(deadline: Instant): String {
+    val diff = Duration.between(Instant.now(), deadline)
+    val abs = diff.abs()
+    return when {
+        abs.toDays() >= 1 -> "${abs.toDays()}d"
+        abs.toHours() >= 1 -> "${abs.toHours()}h"
+        else -> "${abs.toMinutes()}m"
+    }
+}
+
+private val LONG_DT_FMT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.getDefault())
+
+private const val REASON_MIN_LEN = 3
+
+@Preview(showBackground = true)
+@Composable
+private fun TaskDetailScreenPreview() {
+    HokimiyatTheme {
+        TaskDetailScreen(
+            state = TaskDetailUiState(
+                isLoading = false,
+                task = TaskDetailModel(
+                    id = "t1",
+                    title = "Sentyabr oyiga hisobot tayyorlash",
+                    description = "Bo'lim ish faoliyati bo'yicha hisobot. Statistik ma'lumotlar va xulosalar.",
+                    status = TaskStatus.InProgress,
+                    priority = TaskPriority.High,
+                    deadline = Instant.now().plus(Duration.ofHours(8)),
+                    activeBlockerCount = 1,
+                    overdueReason = null,
+                    tags = listOf("hisobot", "moliya"),
+                    createdAt = Instant.now().minus(Duration.ofDays(2)),
+                    completedAt = null,
+                    assignees = listOf(
+                        TaskDetailAssignee("u1", "Anvar Karimov", "anvar@hokimiyat.uz", true, "A"),
+                        TaskDetailAssignee("u2", "Bobur Yusupov", "bobur@hokimiyat.uz", false, "B"),
+                    ),
+                    allowedTransitions = listOf(
+                        TaskStatus.Blocker, TaskStatus.Review, TaskStatus.Overdue,
+                    ),
+                ),
+            ),
+            onBack = {},
+            onRefresh = {},
+            onTransitionRequested = {},
+            onReasonChanged = {},
+            onTransitionCancel = {},
+            onTransitionSubmit = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun TaskDetailScreenReasonPreview() {
+    HokimiyatTheme {
+        TaskDetailScreen(
+            state = TaskDetailUiState(
+                isLoading = false,
+                task = TaskDetailModel(
+                    id = "t1",
+                    title = "Sentyabr oyiga hisobot",
+                    description = null,
+                    status = TaskStatus.InProgress,
+                    priority = TaskPriority.Medium,
+                    deadline = Instant.now().minus(Duration.ofHours(2)),
+                    activeBlockerCount = 0,
+                    overdueReason = null,
+                    tags = emptyList(),
+                    createdAt = Instant.now().minus(Duration.ofDays(2)),
+                    completedAt = null,
+                    assignees = emptyList(),
+                    allowedTransitions = listOf(TaskStatus.Overdue, TaskStatus.Blocker),
+                ),
+                transition = PendingTransition(
+                    to = TaskStatus.Overdue,
+                    needsReason = true,
+                    reason = "Boshqa bo'limdan",
+                ),
+            ),
+            onBack = {},
+            onRefresh = {},
+            onTransitionRequested = {},
+            onReasonChanged = {},
+            onTransitionCancel = {},
+            onTransitionSubmit = {},
+        )
+    }
+}

@@ -15,10 +15,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
+import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 
 @Composable
@@ -83,9 +83,8 @@ fun HokimiyatNavHost(
                             },
                         )
                     }
-                    composable<Route.TaskDetail> { entry ->
-                        val args = entry.toRoute<Route.TaskDetail>()
-                        Placeholder("Task #${args.id}")
+                    composable<Route.TaskDetail> {
+                        TaskDetailRoute(onBack = { navController.popBackStack() })
                     }
                     composable<Route.TaskNew> { Placeholder("New Task") }
                     composable<Route.Kanban> { Placeholder("Kanban") }

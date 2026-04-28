@@ -13,6 +13,7 @@ import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskDto
+import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
 @Singleton
 class TaskRepository @Inject constructor(
@@ -75,5 +76,59 @@ class TaskRepository @Inject constructor(
                 assignees = dto.assignees.map { it.toEntity(dto.id) },
             )
         }
+    }
+
+    /**
+     * Cache-then-network stream of one task aggregated with its assignees.
+     * Powers the detail screen (P4.3): cached row renders immediately; a
+     * background fetch replaces it with the freshest server state.
+     */
+    fun observeByIdWithAssignees(id: String): Flow<Result<TaskWithAssignees?>> =
+        object : NetworkBoundResource<TaskWithAssignees?, TaskDto>() {
+            override fun loadFromDb(): Flow<TaskWithAssignees?> =
+                taskDao.observeByIdWithAssignees(id)
+
+            override suspend fun fetchFromNetwork(): TaskDto = taskApi.get(id)
+
+            override suspend fun saveNetworkResult(api: TaskDto) {
+                persist(api)
+            }
+        }.asFlow()
+
+    /**
+     * Single-shot refetch of one task. Used after a status mutation and on
+     * pull-to-refresh inside the detail screen.
+     */
+    suspend fun refreshOne(id: String): Result<Unit> = resultOf {
+        persist(taskApi.get(id))
+    }
+
+    /**
+     * Drive a backend status transition. The server enforces
+     * `STATUS_TRANSITIONS`; the client gates illegal moves earlier through
+     * `TaskTransitionsUseCase`. The returned task is persisted so the
+     * detail + list screens both pick up the new state from Room.
+     */
+    suspend fun updateStatus(
+        id: String,
+        wireStatus: String,
+        overdueReason: String? = null,
+    ): Result<Unit> = resultOf {
+        val dto = taskApi.updateStatus(
+            id = id,
+            body = TaskStatusUpdateBody(
+                status = wireStatus,
+                overdueReason = overdueReason?.takeIf { it.isNotBlank() },
+            ),
+        )
+        persist(dto)
+    }
+
+    private suspend fun persist(dto: TaskDto) {
+        val now = Instant.now()
+        taskDao.upsertTaskWithAssignees(
+            task = dto.toEntity(now),
+            assignees = dto.assignees.map { it.toEntity(dto.id) },
+        )
     }
 }
