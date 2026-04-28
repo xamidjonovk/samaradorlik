@@ -13,4 +13,7 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:database"))
     implementation(project(":core:i18n"))
+
+    testImplementation(libs.junit)
+    testImplementation(libs.truth)
 }
