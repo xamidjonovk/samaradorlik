@@ -31,7 +31,7 @@ import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
-import uz.hokimiyat.feature.tasks.ui.new.TaskNewRoute
+import uz.hokimiyat.feature.tasks.ui.create.TaskNewRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -147,6 +147,12 @@ fun HokimiyatNavHost(
                             onOpenDashboard = { navController.navigateTopLevel(Route.Dashboard) },
                         )
                     }
+                    composable<Route.More> {
+                        MoreScreen(
+                            modules = DynamicModules.empty(),
+                            onOpen = { route -> navController.navigateTopLevel(route) },
+                        )
+                    }
                 }
 
                 FloatingTabBar(
@@ -154,12 +160,6 @@ fun HokimiyatNavHost(
                     canCreateTask = canCreateTask(userRole),
                     onNavigate = { route -> navController.navigateTopLevel(route) },
                     modifier = Modifier.align(Alignment.BottomCenter),
-                )
-
-                FloatingNotificationsBell(
-                    destination = destination,
-                    onClick = { navController.navigateTopLevel(Route.Notifications) },
-                    modifier = Modifier.align(Alignment.TopEnd),
                 )
             }
         }
@@ -218,6 +218,6 @@ private fun NavDestination.isPastAuth(): Boolean =
 
 private fun Route.isTopLevel(): Boolean = when (this) {
     Route.Home, Route.Tasks, Route.Kanban, Route.Calendar,
-    Route.Dashboard, Route.Reports, Route.Notifications -> true
+    Route.Dashboard, Route.Reports, Route.Notifications, Route.More -> true
     else -> false
 }

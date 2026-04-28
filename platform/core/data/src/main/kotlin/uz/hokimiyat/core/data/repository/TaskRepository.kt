@@ -30,7 +30,7 @@ class TaskRepository @Inject constructor(
         object : NetworkBoundResource<List<TaskEntity>, List<TaskDto>>() {
             override fun loadFromDb(): Flow<List<TaskEntity>> = taskDao.observeAll()
 
-            override suspend fun fetchFromNetwork(): List<TaskDto> = taskApi.list()
+            override suspend fun fetchFromNetwork(): List<TaskDto> = taskApi.list().items
 
             override suspend fun saveNetworkResult(api: List<TaskDto>) {
                 val now = Instant.now()
@@ -55,7 +55,7 @@ class TaskRepository @Inject constructor(
             override fun loadFromDb(): Flow<List<TaskWithAssignees>> =
                 taskDao.observeAllWithAssignees()
 
-            override suspend fun fetchFromNetwork(): List<TaskDto> = taskApi.list()
+            override suspend fun fetchFromNetwork(): List<TaskDto> = taskApi.list().items
 
             override suspend fun saveNetworkResult(api: List<TaskDto>) {
                 val now = Instant.now()
@@ -70,7 +70,7 @@ class TaskRepository @Inject constructor(
 
     suspend fun refresh(): Result<Unit> = resultOf {
         val now = Instant.now()
-        val dtos = taskApi.list()
+        val dtos = taskApi.list().items
         dtos.forEach { dto ->
             taskDao.upsertTaskWithAssignees(
                 task = dto.toEntity(now),

@@ -23,6 +23,16 @@
     <string name="nav_reports">Reports</string>
     <string name="nav_quick_action">Quick board</string>
     <string name="nav_notifications">Notifications</string>
+    <string name="nav_more">More</string>
+    <string name="more_title">More</string>
+    <string name="more_section_modules">Modules</string>
+    <string name="more_section_admin">Admin</string>
+    <string name="more_kanban">Kanban board</string>
+    <string name="more_reports">Reports</string>
+    <string name="more_dashboard">Dashboard</string>
+    <string name="more_messages">Messages</string>
+    <string name="more_admin_panel">Admin panel</string>
+    <string name="more_module_disabled">Module not enabled</string>
 
     <!-- ===== Common ===== -->
     <string name="common_cancel">Cancel</string>

@@ -14,11 +14,19 @@ import retrofit2.http.Query
  */
 interface TaskApi {
 
+    /**
+     * Backend now returns a paginated envelope (`{items, total, page, page_size}`)
+     * — pre-pagination clients that decoded `List<TaskDto>` failed with
+     * `Unexpected JSON token … expected start of array`. Mirrors
+     * `NotificationListDto`.
+     */
     @GET("tasks")
     suspend fun list(
         @Query("status") status: String? = null,
         @Query("department_id") departmentId: String? = null,
-    ): List<TaskDto>
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = DEFAULT_PAGE_SIZE,
+    ): TaskListDto
 
     @GET("tasks/{id}")
     suspend fun get(@Path("id") id: String): TaskDto
@@ -43,7 +51,26 @@ interface TaskApi {
      */
     @POST("tasks")
     suspend fun create(@Body body: TaskCreateBody): TaskDto
+
+    companion object {
+        const val DEFAULT_PAGE_SIZE: Int = 100
+    }
 }
+
+/**
+ * Wire shape for `GET /v1/tasks`. Server-side pagination envelope —
+ * matches `NotificationListDto`. The list screen consumes [items] and
+ * ignores the page metadata for now (P4.x stays single-page; pagination
+ * lands later). Defaulted fields keep us forward-compatible with servers
+ * that may rename or drop counters.
+ */
+@Serializable
+data class TaskListDto(
+    val items: List<TaskDto> = emptyList(),
+    val total: Int = 0,
+    val page: Int = 1,
+    @SerialName("page_size") val pageSize: Int = 0,
+)
 
 @Serializable
 data class TaskStatusUpdateBody(
