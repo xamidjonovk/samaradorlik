@@ -24,7 +24,7 @@ import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.HolidayRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
-import uz.hokimiyat.core.database.dao.WorkConfigDao
+import uz.hokimiyat.core.data.repository.WorkConfigRepository
 import uz.hokimiyat.core.database.entity.HolidayEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.core.database.entity.WorkConfigEntity
@@ -39,7 +39,7 @@ class CalendarViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
     private val holidayRepository: HolidayRepository,
     private val authRepository: AuthRepository,
-    workConfigDao: WorkConfigDao,
+    workConfigRepository: WorkConfigRepository,
     private val businessCalendar: BusinessCalendar,
 ) : ViewModel() {
 
@@ -52,8 +52,17 @@ class CalendarViewModel @Inject constructor(
     // value — super-admins without a department fall back to the global set.
     private val departmentId = MutableStateFlow<String?>(null)
 
-    private val workConfigFlow: Flow<WorkConfig> = workConfigDao.observe()
-        .map { it?.toDomain() ?: WorkConfig.Default }
+    // Cache-then-network: NetworkBoundResource emits the cached row first
+    // (or null on first cold start) and re-emits once the fetch lands. A
+    // failure leaves the cached/Default value in place rather than blanking
+    // the calendar — the soft error banner already covers the holiday flow.
+    private val workConfigFlow: Flow<WorkConfig> = workConfigRepository.observe()
+        .map { result ->
+            when (result) {
+                is Result.Success -> result.data?.toDomain() ?: WorkConfig.Default
+                is Result.Failure -> WorkConfig.Default
+            }
+        }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val holidaysFlow: Flow<List<Holiday>> = departmentId

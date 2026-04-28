@@ -22,6 +22,7 @@ import uz.hokimiyat.core.network.api.RefreshApi
 import uz.hokimiyat.core.network.api.ReportApi
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.UserApi
+import uz.hokimiyat.core.network.api.WorkConfigApi
 import uz.hokimiyat.core.network.auth.AuthInterceptor
 import uz.hokimiyat.core.network.auth.TokenAuthenticator
 import uz.hokimiyat.core.network.config.NetworkConfig
@@ -111,6 +112,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideHolidayApi(retrofit: Retrofit): HolidayApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideWorkConfigApi(retrofit: Retrofit): WorkConfigApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

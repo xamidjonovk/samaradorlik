@@ -8,11 +8,13 @@ import uz.hokimiyat.core.database.entity.HolidayEntity
 import uz.hokimiyat.core.database.entity.NotificationEntity
 import uz.hokimiyat.core.database.entity.TaskAssigneeEntity
 import uz.hokimiyat.core.database.entity.TaskEntity
+import uz.hokimiyat.core.database.entity.WorkConfigEntity
 import uz.hokimiyat.core.network.api.DepartmentDto
 import uz.hokimiyat.core.network.api.HolidayDto
 import uz.hokimiyat.core.network.api.NotificationDto
 import uz.hokimiyat.core.network.api.TaskAssigneeDto
 import uz.hokimiyat.core.network.api.TaskDto
+import uz.hokimiyat.core.network.api.WorkConfigDto
 
 /**
  * DTO ↔ Entity converters. Lives in core:data so the wire layer stays free of
@@ -85,6 +87,14 @@ internal fun HolidayDto.toEntity(deptId: String?): HolidayEntity = HolidayEntity
     name = name,
     isRecurring = isRecurring,
     departmentId = deptId,
+)
+
+internal fun WorkConfigDto.toEntity(): WorkConfigEntity = WorkConfigEntity(
+    workStartHour = workStartHour,
+    workEndHour = workEndHour,
+    workDays = workDays,
+    timezone = timezone,
+    updatedAt = updatedAt?.toInstantOrNull(),
 )
 
 private fun String.toInstantOrNull(): Instant? = try {
