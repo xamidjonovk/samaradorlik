@@ -10,6 +10,7 @@ import uz.hokimiyat.core.data.cache.NetworkBoundResource
 import uz.hokimiyat.core.data.mapper.toEntity
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.entity.TaskEntity
+import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskDto
 
@@ -41,6 +42,29 @@ class TaskRepository @Inject constructor(
         }.asFlow()
 
     fun observeById(id: String): Flow<TaskEntity?> = taskDao.observeById(id)
+
+    /**
+     * Cache-then-network stream of tasks aggregated with their assignees.
+     * Powers the list screen (P4.2) where each row renders avatar stack +
+     * blocker pill alongside the task title.
+     */
+    fun observeAllWithAssignees(): Flow<Result<List<TaskWithAssignees>>> =
+        object : NetworkBoundResource<List<TaskWithAssignees>, List<TaskDto>>() {
+            override fun loadFromDb(): Flow<List<TaskWithAssignees>> =
+                taskDao.observeAllWithAssignees()
+
+            override suspend fun fetchFromNetwork(): List<TaskDto> = taskApi.list()
+
+            override suspend fun saveNetworkResult(api: List<TaskDto>) {
+                val now = Instant.now()
+                api.forEach { dto ->
+                    taskDao.upsertTaskWithAssignees(
+                        task = dto.toEntity(now),
+                        assignees = dto.assignees.map { it.toEntity(dto.id) },
+                    )
+                }
+            }
+        }.asFlow()
 
     suspend fun refresh(): Result<Unit> = resultOf {
         val now = Instant.now()

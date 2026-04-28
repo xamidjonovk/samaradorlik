@@ -19,6 +19,7 @@ import androidx.navigation.toRoute
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
+import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -75,7 +76,13 @@ fun HokimiyatNavHost(
                         )
                     }
                     composable<Route.Home> { Placeholder("Home") }
-                    composable<Route.Tasks> { Placeholder("Tasks") }
+                    composable<Route.Tasks> {
+                        TaskListRoute(
+                            onTaskClick = { id ->
+                                navController.navigate(Route.TaskDetail(id = id))
+                            },
+                        )
+                    }
                     composable<Route.TaskDetail> { entry ->
                         val args = entry.toRoute<Route.TaskDetail>()
                         Placeholder("Task #${args.id}")

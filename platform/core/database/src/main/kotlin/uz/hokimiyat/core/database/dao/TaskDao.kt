@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import uz.hokimiyat.core.database.entity.TaskAssigneeEntity
 import uz.hokimiyat.core.database.entity.TaskEntity
+import uz.hokimiyat.core.database.entity.TaskWithAssignees
 
 /**
  * Tasks + assignees behave as one aggregate from the consumer's perspective.
@@ -25,6 +26,10 @@ interface TaskDao {
 
     @Query("SELECT * FROM tasks WHERE id = :id")
     fun observeById(id: String): Flow<TaskEntity?>
+
+    @Transaction
+    @Query("SELECT * FROM tasks ORDER BY deadline IS NULL, deadline ASC, created_at DESC")
+    fun observeAllWithAssignees(): Flow<List<TaskWithAssignees>>
 
     @Query("SELECT * FROM task_assignees WHERE task_id = :taskId")
     fun observeAssigneesForTask(taskId: String): Flow<List<TaskAssigneeEntity>>
