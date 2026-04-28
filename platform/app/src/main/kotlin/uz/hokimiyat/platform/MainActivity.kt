@@ -1,20 +1,27 @@
 package uz.hokimiyat.platform
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
+import uz.hokimiyat.feature.auth.ui.biometric.BiometricGate
 import uz.hokimiyat.platform.auth.AuthGuard
 import uz.hokimiyat.platform.auth.BootBridgeViewModel
 import uz.hokimiyat.platform.auth.BootState
 import uz.hokimiyat.platform.navigation.HokimiyatNavHost
 import uz.hokimiyat.platform.navigation.Route
 
+// FragmentActivity (not ComponentActivity) so AndroidX BiometricPrompt can
+// host its dialog fragment for the biometric gate (P3.4). LocaleManager's
+// pre-API 33 recreate path still works because FragmentActivity is not
+// AppCompat — see core:i18n LocaleManager kdoc.
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val bootViewModel: BootBridgeViewModel by viewModels()
 
@@ -28,10 +35,33 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AuthGuard(viewModel = bootViewModel) { authenticated, userRole ->
-                HokimiyatNavHost(
-                    startDestination = if (authenticated) Route.Home else Route.Login,
-                    userRole = userRole,
-                )
+                val navController = rememberNavController()
+                val startDestination = if (authenticated) Route.Home else Route.Login
+
+                if (authenticated) {
+                    BiometricGate(
+                        onLockedOut = {
+                            navController.navigate(Route.Login) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    inclusive = true
+                                }
+                                launchSingleTop = true
+                            }
+                        },
+                    ) {
+                        HokimiyatNavHost(
+                            startDestination = startDestination,
+                            userRole = userRole,
+                            navController = navController,
+                        )
+                    }
+                } else {
+                    HokimiyatNavHost(
+                        startDestination = startDestination,
+                        userRole = userRole,
+                        navController = navController,
+                    )
+                }
             }
         }
     }

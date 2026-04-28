@@ -23,8 +23,9 @@ import uz.hokimiyat.core.datastore.preferences.AppPreferences
  * Overrides are applied through [AppCompatDelegate.setApplicationLocales] so
  * API 33+ goes through the framework LocaleManager; below 33 we track the
  * foreground activity and call [Activity.recreate] ourselves because
- * MainActivity inherits from ComponentActivity, not AppCompatActivity, and
- * AppCompat's pre-33 fallback only re-attaches contexts for the latter.
+ * MainActivity inherits from FragmentActivity, not AppCompatActivity, and
+ * AppCompat's pre-33 fallback only re-attaches contexts for AppCompatActivity,
+ * which MainActivity (FragmentActivity) is not.
  */
 @Singleton
 class LocaleManager @Inject constructor(
