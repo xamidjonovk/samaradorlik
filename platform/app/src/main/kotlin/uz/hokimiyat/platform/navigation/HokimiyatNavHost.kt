@@ -28,6 +28,7 @@ import uz.hokimiyat.feature.calendar.ui.CalendarRoute
 import uz.hokimiyat.feature.dashboard.ui.DashboardRoute
 import uz.hokimiyat.feature.kanban.ui.KanbanRoute
 import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
+import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 import uz.hokimiyat.feature.tasks.ui.new.TaskNewRoute
@@ -136,7 +137,7 @@ fun HokimiyatNavHost(
                             },
                         )
                     }
-                    composable<Route.Reports> { Placeholder("Reports") }
+                    composable<Route.Reports> { ReportsRoute() }
                     composable<Route.Notifications> {
                         NotificationsRoute(
                             onTaskClick = { id ->
