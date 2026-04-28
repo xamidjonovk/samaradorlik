@@ -24,7 +24,7 @@ composeCompiler = "1.5.15"
 coroutines = "1.9.0"
 
 # DI
-hilt = "2.52"
+hilt = "2.53"
 hiltNavigationCompose = "1.2.0"
 
 # Network
@@ -47,6 +47,10 @@ zxing = "3.5.3"
 
 # Logging
 timber = "5.0.1"
+
+# Crash reporting
+sentry = "4.14.1"
+sentryAndroid = "7.18.0"
 
 # Testing
 junit = "4.13.2"
@@ -126,6 +130,9 @@ zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" 
 # Logging
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 
+# Crash reporting
+sentry-android = { group = "io.sentry", name = "sentry-android", version.ref = "sentryAndroid" }
+
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitExt" }
@@ -150,3 +157,4 @@ compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 google-services = { id = "com.google.gms.google-services", version = "4.4.2" }
+sentry-android-gradle = { id = "io.sentry.android.gradle", version.ref = "sentry" }

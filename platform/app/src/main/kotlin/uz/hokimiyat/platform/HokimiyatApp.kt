@@ -2,6 +2,7 @@ package uz.hokimiyat.platform
 
 import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
+import io.sentry.android.core.SentryAndroid
 import javax.inject.Inject
 import timber.log.Timber
 import uz.hokimiyat.core.data.realtime.WsRepositoryBridge
@@ -21,6 +22,19 @@ class HokimiyatApp : Application() {
         super.onCreate()
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+        }
+        // Sentry init — guarded on non-empty DSN so dev/CI builds with no
+        // crash reporting configured stay silent (parity with mobile/sentry.ts).
+        if (BuildConfig.SENTRY_DSN.isNotEmpty()) {
+            SentryAndroid.init(this) { options ->
+                options.dsn = BuildConfig.SENTRY_DSN
+                options.environment = if (BuildConfig.DEBUG) "development" else "production"
+                options.release = BuildConfig.VERSION_NAME
+                options.dist = BuildConfig.VERSION_CODE.toString()
+                options.isEnableAutoSessionTracking = true
+                options.tracesSampleRate = 0.2
+                options.isAttachStacktrace = true
+            }
         }
         // Locale must be applied before any activity inflates strings, so
         // bootstrap synchronously here (one DataStore read).

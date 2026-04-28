@@ -276,18 +276,32 @@ fi
 LOG="$(mktemp -t platform-android-build.XXXXXX.log)"
 say "gradle :app:assembleRelease → $LOG"
 set +e
+# Sentry — DSN flows in as a Gradle property; auth token / org / project stay
+# as env vars (the Sentry plugin reads them directly when uploading mapping).
+SENTRY_DSN_VALUE="${SENTRY_DSN:-}"
+[[ -n "$SENTRY_DSN_VALUE" ]] && say "SENTRY_DSN set (mapping upload: $([[ -n "${SENTRY_AUTH_TOKEN:-}" ]] && echo on || echo off))"
+
 ./gradlew :app:assembleRelease \
   --console=plain \
   -PapiBaseUrl="$PLATFORM_API_URL" \
   -PwsBaseUrl="$PLATFORM_WS_URL" \
+  -PsentryDsn="$SENTRY_DSN_VALUE" \
   2>&1 | tee "$LOG"
 STATUS=${PIPESTATUS[0]}
 set -e
 
 # ---------- result ----------
-APK="app/build/outputs/apk/release/app-release.apk"
-if [[ $STATUS -eq 0 && -f "$APK" ]]; then
+# Signed APK preferred; fall back to unsigned (no release keystore configured).
+APK_DIR="app/build/outputs/apk/release"
+APK=""
+for cand in "$APK_DIR/app-release.apk" "$APK_DIR/app-release-unsigned.apk"; do
+  [[ -f "$cand" ]] && { APK="$cand"; break; }
+done
+if [[ $STATUS -eq 0 && -n "$APK" ]]; then
   SIZE="$(du -h "$APK" | awk '{print $1}')"
+  if [[ "$APK" == *-unsigned.apk ]]; then
+    warn "release APK is unsigned (no release.keystore configured)"
+  fi
   ok "build succeeded: $SCRIPT_DIR/$APK ($SIZE)"
   exit 0
 fi

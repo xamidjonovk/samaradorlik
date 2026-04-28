@@ -4,6 +4,7 @@ plugins {
     id("hokimiyat.android.hilt")
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.google.services)
+    alias(libs.plugins.sentry.android.gradle)
 }
 
 android {
@@ -15,6 +16,11 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // AGP 8 removed VERSION_NAME / VERSION_CODE from BuildConfig — re-emit
+        // for crash reporters (Sentry release/dist) that need them at runtime.
+        buildConfigField("String", "VERSION_NAME", "\"$versionName\"")
+        buildConfigField("int", "VERSION_CODE", "$versionCode")
+
         // API + WS base URLs — overridable by ./platform/build-android.sh
         // (projects-yjc.14) via `-PapiBaseUrl=...` / `-PwsBaseUrl=...`. Empty
         // string here means: fall back to the emulator default at runtime
@@ -23,6 +29,23 @@ android {
         val wsBaseUrl = (project.findProperty("wsBaseUrl") as String?).orEmpty()
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "WS_BASE_URL", "\"$wsBaseUrl\"")
+
+        // Sentry DSN — empty = disabled. Pass via -PsentryDsn=... or env
+        // SENTRY_DSN (forwarded by ./platform/build-android.sh).
+        val sentryDsn = (project.findProperty("sentryDsn") as String?
+            ?: System.getenv("SENTRY_DSN")).orEmpty()
+        buildConfigField("String", "SENTRY_DSN", "\"$sentryDsn\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            // Dev keystore for sideload-installable release builds. Replace
+            // with a real keystore (release.keystore.properties) for Play.
+            storeFile = file("dev.keystore")
+            storePassword = "android"
+            keyAlias = "dev"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -34,6 +57,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -44,6 +68,26 @@ android {
     buildFeatures {
         buildConfig = true
     }
+}
+
+// Sentry Gradle plugin — uploads ProGuard/R8 mapping.txt on assembleRelease
+// when SENTRY_AUTH_TOKEN (+ SENTRY_ORG / SENTRY_PROJECT) are present in the
+// environment. Without those env vars the upload is a no-op so dev/CI builds
+// don't fail. The runtime SDK is auto-installed by the plugin (see
+// `autoInstallation`); we still pin the version via the catalog for parity.
+sentry {
+    autoUploadProguardMapping.set(
+        providers.environmentVariable("SENTRY_AUTH_TOKEN").isPresent,
+    )
+    includeProguardMapping.set(true)
+    autoInstallation {
+        enabled.set(true)
+        sentryVersion.set(libs.versions.sentryAndroid.get())
+    }
+    // Bytecode instrumentation adds build time + risks classpath surprises;
+    // mobile parity is plain capture only, so keep this off.
+    tracingInstrumentation { enabled.set(false) }
+    includeSourceContext.set(false)
 }
 
 dependencies {
@@ -77,6 +121,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.hilt.navigation.compose)
     implementation(libs.timber)
+    implementation(libs.kotlinx.serialization.json)
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
