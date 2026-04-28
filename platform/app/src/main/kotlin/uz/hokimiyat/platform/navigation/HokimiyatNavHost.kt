@@ -20,6 +20,7 @@ import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
+import uz.hokimiyat.feature.tasks.ui.new.TaskNewRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -86,7 +87,17 @@ fun HokimiyatNavHost(
                     composable<Route.TaskDetail> {
                         TaskDetailRoute(onBack = { navController.popBackStack() })
                     }
-                    composable<Route.TaskNew> { Placeholder("New Task") }
+                    composable<Route.TaskNew> {
+                        TaskNewRoute(
+                            onBack = { navController.popBackStack() },
+                            onTaskCreated = { id ->
+                                navController.navigate(Route.TaskDetail(id = id)) {
+                                    popUpTo<Route.TaskNew> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                     composable<Route.Kanban> { Placeholder("Kanban") }
                     composable<Route.Calendar> { Placeholder("Calendar") }
                     composable<Route.Dashboard> { Placeholder("Dashboard") }

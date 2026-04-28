@@ -33,6 +33,21 @@ class AuthRepository @Inject constructor(
     val accessTokenFlow: Flow<String?> = tokenStore.accessTokenFlow
     val userIdFlow: Flow<String?> = tokenStore.userIdFlow
 
+    /**
+     * Decode the cached session user from [TokenStore]. Returns null when
+     * the user JSON is absent or unparseable — feature screens guarding on
+     * role should treat that as "not allowed" rather than crashing.
+     */
+    suspend fun currentUser(): AuthUser? {
+        val raw = tokenStore.userJson() ?: return null
+        return try {
+            json.decodeFromString(AuthUser.serializer(), raw)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            null
+        }
+    }
+
     suspend fun login(
         email: String,
         password: String,

@@ -34,12 +34,40 @@ interface TaskApi {
         @Path("id") id: String,
         @Body body: TaskStatusUpdateBody,
     ): TaskDto
+
+    /**
+     * Create a task. Server enforces creator role + the urgent-deadline
+     * window; client gates the same constraints earlier (see
+     * `feature:tasks` validators) so users get inline errors before round
+     * trips. Returns the freshly persisted task with assignees populated.
+     */
+    @POST("tasks")
+    suspend fun create(@Body body: TaskCreateBody): TaskDto
 }
 
 @Serializable
 data class TaskStatusUpdateBody(
     val status: String,
     @SerialName("overdue_reason") val overdueReason: String? = null,
+)
+
+/**
+ * Wire shape for `POST /tasks`. Mirrors backend `TaskCreate` in
+ * `backend/app/domains/tasks/schemas.py`. Optional fields are omitted with
+ * `null` so the server applies its own defaults (e.g. business-day deadline,
+ * single-assignee responsibility, empty tag list).
+ */
+@Serializable
+data class TaskCreateBody(
+    val title: String,
+    val description: String? = null,
+    val type: String = "simple",
+    val priority: String = "medium",
+    @SerialName("assignee_ids") val assigneeIds: List<String>,
+    @SerialName("responsible_assignee_id") val responsibleAssigneeId: String? = null,
+    @SerialName("department_id") val departmentId: String? = null,
+    val deadline: String? = null,
+    val tags: List<String> = emptyList(),
 )
 
 @Serializable

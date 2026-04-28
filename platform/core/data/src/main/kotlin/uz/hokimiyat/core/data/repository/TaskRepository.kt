@@ -12,6 +12,7 @@ import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.core.network.api.TaskApi
+import uz.hokimiyat.core.network.api.TaskCreateBody
 import uz.hokimiyat.core.network.api.TaskDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
@@ -122,6 +123,17 @@ class TaskRepository @Inject constructor(
             ),
         )
         persist(dto)
+    }
+
+    /**
+     * Create a task on the server and persist the returned aggregate so
+     * the list/detail screens pick it up without an extra refresh. Returns
+     * the new task id so the caller can navigate straight into detail.
+     */
+    suspend fun create(body: TaskCreateBody): Result<String> = resultOf {
+        val dto = taskApi.create(body)
+        persist(dto)
+        dto.id
     }
 
     private suspend fun persist(dto: TaskDto) {
