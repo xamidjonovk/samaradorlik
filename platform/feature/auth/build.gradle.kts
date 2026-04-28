@@ -15,4 +15,5 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:i18n"))
     implementation(libs.androidx.biometric)
+    implementation(libs.zxing.core)
 }

@@ -35,7 +35,10 @@ fun HokimiyatNavHost(
                     startDestination = startDestination,
                 ) {
                     composable<Route.Login> { Placeholder("Login") }
-                    composable<Route.Setup2fa> { Placeholder("Setup 2FA") }
+                    composable<Route.Setup2fa> { entry ->
+                        val args = entry.toRoute<Route.Setup2fa>()
+                        Placeholder("Setup 2FA · ${args.bootstrapToken.take(6)}…")
+                    }
                     composable<Route.Home> { Placeholder("Home") }
                     composable<Route.Tasks> { Placeholder("Tasks") }
                     composable<Route.TaskDetail> { entry ->

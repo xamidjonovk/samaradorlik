@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 sealed interface Route {
     @Serializable data object Login : Route
-    @Serializable data object Setup2fa : Route
+    @Serializable data class Setup2fa(val bootstrapToken: String, val expiresInSeconds: Long) : Route
     @Serializable data object Home : Route
     @Serializable data object Tasks : Route
     @Serializable data class TaskDetail(val id: String) : Route
