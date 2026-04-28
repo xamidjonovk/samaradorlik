@@ -47,8 +47,8 @@ import uz.hokimiyat.core.websocket.event.WsEvent
  * - [disconnect] clears intent + tears down. Called on logout.
  *
  * Reconnect
- * - Exponential backoff: 2s → 3s → 4.5s → ... capped at 30s. Reset on
- *   successful onOpen. Same curve as mobile.
+ * - Exponential backoff: 1s → 2s → 4s → 8s → ... capped at 30s. Reset on
+ *   successful onOpen.
  *
  * Heartbeat
  * - Plain "ping" text frame every 30s while connected. Server replies "pong"
@@ -179,9 +179,7 @@ class WebSocketClient @Inject constructor(
         if (reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
             delay(reconnectDelayMs)
-            reconnectDelayMs = (reconnectDelayMs * RECONNECT_MULTIPLIER)
-                .toLong()
-                .coerceAtMost(MAX_RECONNECT_DELAY_MS)
+            reconnectDelayMs = nextBackoffMs(reconnectDelayMs)
             mutex.withLock {
                 if (!explicitlyClosed && foregrounded && userId != null && socket == null) {
                     openLocked()
@@ -252,11 +250,16 @@ class WebSocketClient @Inject constructor(
         scope.cancel()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "WS"
-        const val INITIAL_RECONNECT_DELAY_MS = 2_000L
+        const val INITIAL_RECONNECT_DELAY_MS = 1_000L
         const val MAX_RECONNECT_DELAY_MS = 30_000L
-        const val RECONNECT_MULTIPLIER = 1.5
+        const val RECONNECT_MULTIPLIER = 2.0
         const val HEARTBEAT_INTERVAL_MS = 30_000L
+
+        internal fun nextBackoffMs(currentMs: Long): Long =
+            (currentMs * RECONNECT_MULTIPLIER)
+                .toLong()
+                .coerceAtMost(MAX_RECONNECT_DELAY_MS)
     }
 }

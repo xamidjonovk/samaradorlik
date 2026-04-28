@@ -6,12 +6,14 @@ import javax.inject.Inject
 import timber.log.Timber
 import uz.hokimiyat.core.i18n.LocaleManager
 import uz.hokimiyat.core.push.channel.NotificationChannelManager
+import uz.hokimiyat.core.websocket.client.WsSessionController
 
 @HiltAndroidApp
 class HokimiyatApp : Application() {
 
     @Inject lateinit var channelManager: NotificationChannelManager
     @Inject lateinit var localeManager: LocaleManager
+    @Inject lateinit var wsSessionController: WsSessionController
 
     override fun onCreate() {
         super.onCreate()
@@ -24,5 +26,8 @@ class HokimiyatApp : Application() {
         // Default channel must exist before the first push lands; per-event
         // channels get created later when feature:notifications loads policies.
         channelManager.applyDefault()
+        // Bind WebSocket lifecycle to userIdFlow: connect on auth-resume,
+        // disconnect on logout. Process-lifetime observer; idempotent start.
+        wsSessionController.start()
     }
 }
