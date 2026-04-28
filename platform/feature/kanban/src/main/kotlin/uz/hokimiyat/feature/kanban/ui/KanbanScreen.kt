@@ -29,13 +29,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -74,6 +80,9 @@ import kotlinx.coroutines.launch
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.ui.error.userMessage
+import uz.hokimiyat.feature.kanban.domain.KANBAN_COLUMNS
+import uz.hokimiyat.feature.kanban.domain.KanbanSort
+import uz.hokimiyat.feature.kanban.domain.KanbanViewConfig
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
@@ -99,6 +108,17 @@ fun KanbanScreen(
     onCardDropped: (taskId: String, target: TaskStatus) -> Unit,
     onTaskClick: (String) -> Unit,
     onDismissMoveError: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSortChange: (KanbanSort) -> Unit,
+    onPriorityFilter: (TaskPriority?) -> Unit,
+    onTypeFilter: (TaskType?) -> Unit,
+    onToggleColumn: (TaskStatus) -> Unit,
+    onClearFilters: () -> Unit,
+    onApplyView: (String?) -> Unit,
+    onSaveCurrentAsView: (String) -> Unit,
+    onUpdateActiveView: () -> Unit,
+    onDeleteView: (String) -> Unit,
+    onDismissSaveError: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val columns = state.columns
@@ -108,6 +128,10 @@ fun KanbanScreen(
     var ghostX by remember { mutableFloatStateOf(0f) }
     var ghostY by remember { mutableFloatStateOf(0f) }
     var edgeDir by remember { mutableStateOf(0) }
+
+    var viewsSheetOpen by remember { mutableStateOf(false) }
+    var columnsSheetOpen by remember { mutableStateOf(false) }
+    var saveSheetOpen by remember { mutableStateOf(false) }
 
     val draggingCard by remember(state.columns) {
         derivedStateOf {
@@ -168,6 +192,26 @@ fun KanbanScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
+                ViewBar(
+                    config = state.viewConfig,
+                    activeView = state.savedViews.firstOrNull { it.id == state.activeViewId },
+                    isDirty = state.isDirty,
+                    onOpenViews = { viewsSheetOpen = true },
+                    onOpenColumns = { columnsSheetOpen = true },
+                    onOpenSave = { saveSheetOpen = true },
+                    onCycleSort = { onSortChange(nextSort(state.viewConfig.sort)) },
+                )
+                FilterChipsRow(
+                    config = state.viewConfig,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onCyclePriority = {
+                        onPriorityFilter(nextInCycle(PRIORITY_CYCLE, state.viewConfig.filters.priority))
+                    },
+                    onCycleType = {
+                        onTypeFilter(nextInCycle(TYPE_CYCLE, state.viewConfig.filters.type))
+                    },
+                    onClear = onClearFilters,
+                )
                 ColumnTabs(
                     columns = columns,
                     pagerState = pagerState,
@@ -264,6 +308,56 @@ fun KanbanScreen(
                 }
             }
         }
+    }
+
+    if (viewsSheetOpen) {
+        ViewsSheet(
+            views = state.savedViews,
+            activeViewId = state.activeViewId,
+            isDirty = state.isDirty,
+            onDismiss = { viewsSheetOpen = false },
+            onApply = { id ->
+                onApplyView(id)
+                viewsSheetOpen = false
+            },
+            onDelete = onDeleteView,
+            onUpdateActive = {
+                onUpdateActiveView()
+                viewsSheetOpen = false
+            },
+            onSaveCurrent = {
+                viewsSheetOpen = false
+                saveSheetOpen = true
+            },
+        )
+    }
+
+    if (columnsSheetOpen) {
+        ColumnsSheet(
+            visible = state.viewConfig.visibleColumns,
+            onToggle = onToggleColumn,
+            onDismiss = { columnsSheetOpen = false },
+        )
+    }
+
+    if (saveSheetOpen) {
+        // Close once VM publishes a new active view id — signals the create
+        // succeeded. Errors stay surfaced inside the sheet so the user can
+        // retry without losing their typed name.
+        val activeIdAtOpen = remember { state.activeViewId }
+        LaunchedEffect(state.activeViewId, state.savedViews.size) {
+            if (state.activeViewId != activeIdAtOpen && state.saveError == null) {
+                saveSheetOpen = false
+            }
+        }
+        SaveViewSheet(
+            saveError = state.saveError,
+            onDismiss = {
+                saveSheetOpen = false
+                onDismissSaveError()
+            },
+            onSave = onSaveCurrentAsView,
+        )
     }
 }
 
@@ -676,6 +770,461 @@ private const val EDGE_ZONE_DP = 56
 private const val EDGE_INTERVAL_MS = 650L
 private const val MOVE_ERROR_TIMEOUT_MS = 2_400L
 
+private val SORT_CYCLE: List<KanbanSort> = listOf(
+    KanbanSort.Priority,
+    KanbanSort.Deadline,
+    KanbanSort.CreatedAt,
+)
+
+private val PRIORITY_CYCLE: List<TaskPriority?> = listOf(
+    null,
+    TaskPriority.High,
+    TaskPriority.Medium,
+    TaskPriority.Low,
+)
+
+private val TYPE_CYCLE: List<TaskType?> = listOf(
+    null,
+    TaskType.Simple,
+    TaskType.Linked,
+    TaskType.Urgent,
+    TaskType.Recurring,
+    TaskType.Team,
+)
+
+private fun nextSort(current: KanbanSort): KanbanSort = nextInCycle(SORT_CYCLE, current)
+
+private fun <T> nextInCycle(cycle: List<T>, current: T): T {
+    val idx = cycle.indexOf(current).let { if (it < 0) -1 else it }
+    return cycle[(idx + 1) % cycle.size]
+}
+
+@Composable
+@androidx.compose.runtime.ReadOnlyComposable
+private fun sortLabel(sort: KanbanSort): String = stringResource(
+    when (sort) {
+        KanbanSort.Priority -> I18nR.string.kanban_sort_priority
+        KanbanSort.Deadline -> I18nR.string.kanban_sort_deadline
+        KanbanSort.CreatedAt -> I18nR.string.kanban_sort_created
+    },
+)
+
+@Composable
+@androidx.compose.runtime.ReadOnlyComposable
+private fun priorityChipLabel(priority: TaskPriority?): String =
+    priority?.let { priorityLabel(it) } ?: stringResource(I18nR.string.kanban_priority_all)
+
+@Composable
+@androidx.compose.runtime.ReadOnlyComposable
+private fun typeChipLabel(type: TaskType?): String = stringResource(
+    when (type) {
+        null -> I18nR.string.kanban_type_all
+        TaskType.Simple -> I18nR.string.kanban_type_simple
+        TaskType.Linked -> I18nR.string.kanban_type_linked
+        TaskType.Urgent -> I18nR.string.kanban_type_urgent
+        TaskType.Recurring -> I18nR.string.kanban_type_recurring
+        TaskType.Team -> I18nR.string.kanban_type_team
+    },
+)
+
+@Composable
+private fun ViewBar(
+    config: KanbanViewConfig,
+    activeView: KanbanSavedView?,
+    isDirty: Boolean,
+    onOpenViews: () -> Unit,
+    onOpenColumns: () -> Unit,
+    onOpenSave: () -> Unit,
+    onCycleSort: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ViewBarChip(
+                text = (activeView?.name ?: stringResource(I18nR.string.kanban_saved_views_default))
+                    .let { if (isDirty) "$it *" else it },
+                onClick = onOpenViews,
+                emphasized = activeView != null,
+            )
+            ViewBarChip(
+                text = "↕ ${sortLabel(config.sort)}",
+                onClick = onCycleSort,
+            )
+            ViewBarChip(
+                text = stringResource(I18nR.string.kanban_columns) +
+                    " (${config.visibleColumns.size})",
+                onClick = onOpenColumns,
+            )
+            Spacer(Modifier.weight(1f))
+            ViewBarChip(
+                text = stringResource(I18nR.string.kanban_save),
+                onClick = onOpenSave,
+                accent = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ViewBarChip(
+    text: String,
+    onClick: () -> Unit,
+    emphasized: Boolean = false,
+    accent: Boolean = false,
+) {
+    val bg = when {
+        accent -> MaterialTheme.colorScheme.primaryContainer
+        emphasized -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val fg = when {
+        accent -> MaterialTheme.colorScheme.onPrimaryContainer
+        emphasized -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        color = bg,
+        contentColor = fg,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterChipsRow(
+    config: KanbanViewConfig,
+    onSearchQueryChange: (String) -> Unit,
+    onCyclePriority: () -> Unit,
+    onCycleType: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val sem = HokimiyatColors.semantic
+    val filtersActive = config.filters.priority != null ||
+        config.filters.type != null ||
+        config.filters.search.isNotEmpty()
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = config.filters.search,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text(stringResource(I18nR.string.kanban_search)) },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp),
+            )
+            ViewBarChip(
+                text = priorityChipLabel(config.filters.priority),
+                onClick = onCyclePriority,
+                emphasized = config.filters.priority != null,
+            )
+            ViewBarChip(
+                text = typeChipLabel(config.filters.type),
+                onClick = onCycleType,
+                emphasized = config.filters.type != null,
+            )
+            if (filtersActive) {
+                Surface(
+                    color = sem.dangerContainer,
+                    contentColor = sem.danger,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.clickable(onClick = onClear),
+                ) {
+                    Text(
+                        text = "×",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ViewsSheet(
+    views: List<KanbanSavedView>,
+    activeViewId: String?,
+    isDirty: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (String?) -> Unit,
+    onDelete: (String) -> Unit,
+    onUpdateActive: () -> Unit,
+    onSaveCurrent: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(I18nR.string.kanban_saved_views),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            // Default — clears active view + resets config.
+            SavedViewRow(
+                name = stringResource(I18nR.string.kanban_saved_views_default),
+                checked = activeViewId == null,
+                onApply = { onApply(null) },
+                onDelete = null,
+            )
+
+            views.forEach { view ->
+                SavedViewRow(
+                    name = view.name,
+                    checked = view.id == activeViewId,
+                    onApply = { onApply(view.id) },
+                    onDelete = { onDelete(view.id) },
+                )
+            }
+
+            if (activeViewId != null && isDirty) {
+                Button(
+                    onClick = onUpdateActive,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HokimiyatColors.semantic.success,
+                        contentColor = MaterialTheme.colorScheme.surface,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(I18nR.string.kanban_update_view)
+                            .replace(
+                                "{name}",
+                                views.firstOrNull { it.id == activeViewId }?.name.orEmpty(),
+                            ),
+                    )
+                }
+            }
+            Button(
+                onClick = onSaveCurrent,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(text = stringResource(I18nR.string.kanban_save_current))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedViewRow(
+    name: String,
+    checked: Boolean,
+    onApply: () -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onApply)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (checked) {
+            Text(
+                text = "✓",
+                style = MaterialTheme.typography.titleSmall,
+                color = HokimiyatColors.semantic.success,
+            )
+        }
+        if (onDelete != null) {
+            TextButton(onClick = onDelete) {
+                Text(
+                    text = stringResource(I18nR.string.kanban_delete_view),
+                    color = HokimiyatColors.semantic.danger,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColumnsSheet(
+    visible: List<TaskStatus>,
+    onToggle: (TaskStatus) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = stringResource(I18nR.string.kanban_columns),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            KANBAN_COLUMNS.forEach { status ->
+                val checked = status in visible
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggle(status) }
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (checked) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (checked) {
+                            Text(
+                                text = "✓",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Text(
+                        text = statusLabel(status),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SaveViewSheet(
+    saveError: KanbanSaveError?,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var name by remember { mutableStateOf("") }
+    val sem = HokimiyatColors.semantic
+    val duplicateMsg = stringResource(I18nR.string.kanban_save_duplicate)
+    val genericMsg = stringResource(I18nR.string.kanban_save_error)
+    val errorText = when (saveError) {
+        KanbanSaveError.Duplicate -> duplicateMsg
+        is KanbanSaveError.Other -> saveError.cause.userMessage() ?: genericMsg
+        null -> null
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(I18nR.string.kanban_save_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(I18nR.string.kanban_save_name),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = {
+                    Text(stringResource(I18nR.string.kanban_save_name_placeholder))
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (errorText != null) {
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = sem.danger,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(I18nR.string.kanban_cancel))
+                }
+                Button(
+                    onClick = { onSave(name) },
+                    enabled = name.trim().isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(I18nR.string.kanban_save))
+                }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun KanbanScreenPopulatedPreview() {
@@ -728,6 +1277,17 @@ private fun KanbanScreenPopulatedPreview() {
             onCardDropped = { _, _ -> },
             onTaskClick = {},
             onDismissMoveError = {},
+            onSearchQueryChange = {},
+            onSortChange = {},
+            onPriorityFilter = {},
+            onTypeFilter = {},
+            onToggleColumn = {},
+            onClearFilters = {},
+            onApplyView = {},
+            onSaveCurrentAsView = {},
+            onUpdateActiveView = {},
+            onDeleteView = {},
+            onDismissSaveError = {},
         )
     }
 }

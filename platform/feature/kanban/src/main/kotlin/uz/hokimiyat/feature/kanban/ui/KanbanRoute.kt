@@ -22,5 +22,16 @@ fun KanbanRoute(
         onCardDropped = viewModel::onCardDropped,
         onTaskClick = onTaskClick,
         onDismissMoveError = viewModel::dismissMoveError,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        onSortChange = viewModel::onSortChange,
+        onPriorityFilter = viewModel::onPriorityFilter,
+        onTypeFilter = viewModel::onTypeFilter,
+        onToggleColumn = viewModel::onToggleColumn,
+        onClearFilters = viewModel::onClearFilters,
+        onApplyView = viewModel::applyView,
+        onSaveCurrentAsView = viewModel::saveCurrentAsView,
+        onUpdateActiveView = viewModel::updateActiveView,
+        onDeleteView = viewModel::deleteView,
+        onDismissSaveError = viewModel::dismissSaveError,
     )
 }
