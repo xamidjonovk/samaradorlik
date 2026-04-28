@@ -17,6 +17,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.feature.auth.ui.login.LoginRoute
+import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -34,10 +36,43 @@ fun HokimiyatNavHost(
                     navController = navController,
                     startDestination = startDestination,
                 ) {
-                    composable<Route.Login> { Placeholder("Login") }
-                    composable<Route.Setup2fa> { entry ->
-                        val args = entry.toRoute<Route.Setup2fa>()
-                        Placeholder("Setup 2FA · ${args.bootstrapToken.take(6)}…")
+                    composable<Route.Login> {
+                        LoginRoute(
+                            onAuthenticated = {
+                                navController.navigate(Route.Home) {
+                                    popUpTo<Route.Login> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNeeds2faSetup = { token, expiresIn ->
+                                navController.navigate(
+                                    Route.Setup2fa(bootstrapToken = token, expiresInSeconds = expiresIn),
+                                ) {
+                                    popUpTo<Route.Login> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
+                    composable<Route.Setup2fa> {
+                        Setup2faRoute(
+                            onAuthenticated = {
+                                navController.navigate(Route.Home) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                            onBackToLogin = {
+                                navController.navigate(Route.Login) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
                     }
                     composable<Route.Home> { Placeholder("Home") }
                     composable<Route.Tasks> { Placeholder("Tasks") }
