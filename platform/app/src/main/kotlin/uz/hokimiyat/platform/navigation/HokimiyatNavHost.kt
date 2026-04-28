@@ -127,6 +127,12 @@ fun HokimiyatNavHost(
                     onNavigate = { route -> navController.navigateTopLevel(route) },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
+
+                FloatingNotificationsBell(
+                    destination = destination,
+                    onClick = { navController.navigateTopLevel(Route.Notifications) },
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
             }
         }
     }
