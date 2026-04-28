@@ -17,6 +17,14 @@
         tools:targetApi="35"
         xmlns:tools="http://schemas.android.com/tools">
 
+        <!--
+            Sentry SDK runs SentryInitProvider as a ContentProvider before
+            Application.onCreate. With no DSN in manifest meta-data it throws
+            "DSN is required". We init manually in HokimiyatApp gated on
+            BuildConfig.SENTRY_DSN, so disable auto-init here.
+        -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
