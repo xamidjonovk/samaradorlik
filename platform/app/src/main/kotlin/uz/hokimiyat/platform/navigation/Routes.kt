@@ -1,0 +1,17 @@
+package uz.hokimiyat.platform.navigation
+
+import kotlinx.serialization.Serializable
+
+sealed interface Route {
+    @Serializable data object Login : Route
+    @Serializable data object Setup2fa : Route
+    @Serializable data object Home : Route
+    @Serializable data object Tasks : Route
+    @Serializable data class TaskDetail(val id: String) : Route
+    @Serializable data object TaskNew : Route
+    @Serializable data object Kanban : Route
+    @Serializable data object Calendar : Route
+    @Serializable data object Dashboard : Route
+    @Serializable data object Reports : Route
+    @Serializable data object Notifications : Route
+}
