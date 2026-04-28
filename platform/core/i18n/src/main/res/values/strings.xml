@@ -60,6 +60,11 @@
     <string name="auth_login_submit">Kirish</string>
     <string name="auth_login_rate_limited">Juda ko\'p urinish. Keyinroq qayta urinib ko\'ring.</string>
     <string name="auth_login_invalid_credentials">Email yoki parol noto\'g\'ri</string>
+    <string name="auth_login_email_required">Email kerak</string>
+    <string name="auth_login_email_invalid">Email noto\'g\'ri formatda</string>
+    <string name="auth_login_password_required">Parol kerak</string>
+    <string name="auth_login_totp_required">2FA kodi kerak</string>
+    <string name="auth_login_totp_format">Kod 6 xonali bo\'lishi kerak</string>
 
     <!-- ===== Auth — Setup 2FA ===== -->
     <string name="auth_setup2fa_title">2FA sozlash</string>

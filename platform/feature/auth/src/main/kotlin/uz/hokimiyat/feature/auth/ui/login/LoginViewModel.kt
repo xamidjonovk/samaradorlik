@@ -1,0 +1,124 @@
+package uz.hokimiyat.feature.auth.ui.login
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import uz.hokimiyat.core.common.error.AppError
+import uz.hokimiyat.core.common.result.Result
+import uz.hokimiyat.core.data.repository.LoginOutcome
+import uz.hokimiyat.feature.auth.domain.LoginUseCase
+
+@HiltViewModel
+class LoginViewModel @Inject constructor(
+    private val loginUseCase: LoginUseCase,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(LoginUiState())
+    val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    // Navigation events are one-shot: consumed by the route, not state-restored.
+    // Channel.BUFFERED so a fast double-tap doesn't drop the success event.
+    private val _events = Channel<LoginEvent>(Channel.BUFFERED)
+    val events = _events.receiveAsFlow()
+
+    fun onEmailChange(value: String) = _state.update {
+        it.copy(email = value.trim(), emailError = null, serverError = null)
+    }
+
+    fun onPasswordChange(value: String) = _state.update {
+        it.copy(password = value, passwordError = null, serverError = null)
+    }
+
+    fun onTotpChange(value: String) {
+        val digits = value.filter(Char::isDigit).take(LoginUiState.TOTP_LENGTH)
+        _state.update { it.copy(totpCode = digits, totpError = null, serverError = null) }
+    }
+
+    fun login() {
+        val current = _state.value
+        if (current.isSubmitting) return
+
+        val emailError = validateEmail(current.email)
+        val passwordError = if (current.password.isBlank()) FieldError.PasswordRequired else null
+        val totpError = when {
+            !current.needsTotp -> null
+            current.totpCode.isBlank() -> FieldError.TotpRequired
+            current.totpCode.length != LoginUiState.TOTP_LENGTH -> FieldError.TotpFormat
+            else -> null
+        }
+        if (emailError != null || passwordError != null || totpError != null) {
+            _state.update {
+                it.copy(
+                    emailError = emailError,
+                    passwordError = passwordError,
+                    totpError = totpError,
+                )
+            }
+            return
+        }
+
+        _state.update { it.copy(isSubmitting = true, serverError = null) }
+
+        viewModelScope.launch {
+            val totp = current.totpCode.takeIf { it.isNotBlank() }
+            when (val result = loginUseCase(current.email, current.password, totp)) {
+                is Result.Success -> handleSuccess(result.data)
+                is Result.Failure -> handleFailure(result.error)
+            }
+        }
+    }
+
+    private suspend fun handleSuccess(outcome: LoginOutcome) {
+        _state.update { it.copy(isSubmitting = false) }
+        when (outcome) {
+            is LoginOutcome.Authenticated -> _events.send(LoginEvent.Authenticated(outcome.user))
+            is LoginOutcome.Needs2faSetup -> _events.send(
+                LoginEvent.Needs2faSetup(outcome.bootstrapToken, outcome.expiresInSeconds),
+            )
+        }
+    }
+
+    private fun handleFailure(error: AppError) {
+        // Mirror mobile/app/login.tsx: a 401 with "2FA" detail means password was
+        // correct but the user must supply a TOTP — flip into the 2FA-prompt
+        // mode instead of showing the generic invalid-credentials banner.
+        val needs2fa = error is AppError.Http && error.status == 401 &&
+            error.detail.orEmpty().contains("2FA", ignoreCase = true)
+
+        val server = when {
+            needs2fa -> null
+            error is AppError.Http && error.status == 429 -> ServerError.RateLimited
+            error is AppError.Unauthorized || (error is AppError.Http && error.status == 401) ->
+                ServerError.InvalidCredentials
+            else -> ServerError.Generic
+        }
+
+        _state.update {
+            it.copy(
+                isSubmitting = false,
+                needsTotp = it.needsTotp || needs2fa,
+                serverError = server,
+            )
+        }
+    }
+
+    private fun validateEmail(value: String): FieldError? = when {
+        value.isBlank() -> FieldError.EmailRequired
+        !EMAIL_REGEX.matches(value) -> FieldError.EmailInvalid
+        else -> null
+    }
+
+    private companion object {
+        // Lightweight RFC-5322-ish check — server is the source of truth, this
+        // just blocks obvious typos before we burn a network round-trip.
+        val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+    }
+}

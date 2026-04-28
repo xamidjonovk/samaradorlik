@@ -58,6 +58,11 @@
     <string name="auth_login_submit">Sign in</string>
     <string name="auth_login_rate_limited">Too many attempts. Try again later.</string>
     <string name="auth_login_invalid_credentials">Incorrect email or password</string>
+    <string name="auth_login_email_required">Email is required</string>
+    <string name="auth_login_email_invalid">Enter a valid email</string>
+    <string name="auth_login_password_required">Password is required</string>
+    <string name="auth_login_totp_required">2FA code is required</string>
+    <string name="auth_login_totp_format">Code must be 6 digits</string>
 
     <!-- ===== Auth — Setup 2FA ===== -->
     <string name="auth_setup2fa_title">2FA setup</string>
