@@ -19,6 +19,7 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.calendar.ui.CalendarRoute
+import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 import uz.hokimiyat.feature.tasks.ui.new.TaskNewRoute
@@ -109,7 +110,15 @@ fun HokimiyatNavHost(
                     }
                     composable<Route.Dashboard> { Placeholder("Dashboard") }
                     composable<Route.Reports> { Placeholder("Reports") }
-                    composable<Route.Notifications> { Placeholder("Notifications") }
+                    composable<Route.Notifications> {
+                        NotificationsRoute(
+                            onTaskClick = { id ->
+                                navController.navigate(Route.TaskDetail(id = id))
+                            },
+                            onOpenReports = { navController.navigateTopLevel(Route.Reports) },
+                            onOpenDashboard = { navController.navigateTopLevel(Route.Dashboard) },
+                        )
+                    }
                 }
 
                 FloatingTabBar(
