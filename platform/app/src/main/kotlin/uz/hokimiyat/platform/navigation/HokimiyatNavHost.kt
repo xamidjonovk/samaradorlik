@@ -20,6 +20,7 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 
 @Composable
 fun HokimiyatNavHost(
+    startDestination: Route = Route.Login,
     userRole: String? = null,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -31,7 +32,7 @@ fun HokimiyatNavHost(
             Box(modifier = Modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
-                    startDestination = Route.Login,
+                    startDestination = startDestination,
                 ) {
                     composable<Route.Login> { Placeholder("Login") }
                     composable<Route.Setup2fa> { Placeholder("Setup 2FA") }
