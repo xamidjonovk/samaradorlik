@@ -18,6 +18,7 @@ import androidx.navigation.compose.rememberNavController
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
+import uz.hokimiyat.feature.calendar.ui.CalendarRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 import uz.hokimiyat.feature.tasks.ui.new.TaskNewRoute
@@ -99,7 +100,13 @@ fun HokimiyatNavHost(
                         )
                     }
                     composable<Route.Kanban> { Placeholder("Kanban") }
-                    composable<Route.Calendar> { Placeholder("Calendar") }
+                    composable<Route.Calendar> {
+                        CalendarRoute(
+                            onTaskClick = { id ->
+                                navController.navigate(Route.TaskDetail(id = id))
+                            },
+                        )
+                    }
                     composable<Route.Dashboard> { Placeholder("Dashboard") }
                     composable<Route.Reports> { Placeholder("Reports") }
                     composable<Route.Notifications> { Placeholder("Notifications") }
