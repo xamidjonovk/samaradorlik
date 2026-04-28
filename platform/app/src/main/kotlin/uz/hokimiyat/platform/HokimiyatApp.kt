@@ -4,6 +4,7 @@ import android.app.Application
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import timber.log.Timber
+import uz.hokimiyat.core.data.realtime.WsRepositoryBridge
 import uz.hokimiyat.core.i18n.LocaleManager
 import uz.hokimiyat.core.push.channel.NotificationChannelManager
 import uz.hokimiyat.core.websocket.client.WsSessionController
@@ -14,6 +15,7 @@ class HokimiyatApp : Application() {
     @Inject lateinit var channelManager: NotificationChannelManager
     @Inject lateinit var localeManager: LocaleManager
     @Inject lateinit var wsSessionController: WsSessionController
+    @Inject lateinit var wsRepositoryBridge: WsRepositoryBridge
 
     override fun onCreate() {
         super.onCreate()
@@ -29,5 +31,9 @@ class HokimiyatApp : Application() {
         // Bind WebSocket lifecycle to userIdFlow: connect on auth-resume,
         // disconnect on logout. Process-lifetime observer; idempotent start.
         wsSessionController.start()
+        // Fan WS events out to repository refreshes (task / blocker /
+        // notification topics). Subscribers never tear down — the bridge is
+        // a singleton by design and lives for the whole process.
+        wsRepositoryBridge.start()
     }
 }
