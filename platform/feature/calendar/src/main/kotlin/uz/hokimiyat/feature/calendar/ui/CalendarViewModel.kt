@@ -140,10 +140,6 @@ class CalendarViewModel @Inject constructor(
         selectedDate.value = date
     }
 
-    fun onDismissSheet() {
-        selectedDate.value = null
-    }
-
     private fun bucketTasks(
         rows: List<TaskWithAssignees>,
         zone: ZoneId,

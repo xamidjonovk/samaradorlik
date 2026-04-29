@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,14 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -64,27 +60,28 @@ import uz.hokimiyat.feature.calendar.domain.HolidayIndex
 import uz.hokimiyat.feature.calendar.domain.WorkConfig
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import uz.hokimiyat.feature.tasks.ui.list.statusLabel
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
  * Stateless calendar. Mirrors `mobile/app/calendar.tsx` scope reduced to the
  * P7.2 cut: 7-column month grid with weekday header, work-day vs holiday
- * shading, today marker, deadline-count badge per cell. Tapping a day opens
- * a `ModalBottomSheet` listing tasks whose deadline falls on that date.
+ * shading, today marker, deadline-count badge per cell. The selected day's
+ * tasks render inline below the grid (no modal sheet) — tapping a day swaps
+ * the panel content. When no day is selected, panel falls back to today.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
     state: CalendarUiState,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDay: (LocalDate) -> Unit,
-    onDismissSheet: () -> Unit,
     onTaskClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val business = remember { BusinessCalendar() }
     val today = remember(state.zone) { LocalDate.now(state.zone) }
+    val panelDate = state.selectedDate ?: today
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
@@ -100,34 +97,32 @@ fun CalendarScreen(
                 val fallback = stringResource(I18nR.string.common_unexpected_error)
                 ErrorBanner(message = state.error.userMessage() ?: fallback)
             }
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (state.isLoading) {
+            if (state.isLoading) {
+                Box(modifier = Modifier.weight(1f)) {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                } else {
-                    MonthGrid(
-                        anchor = state.monthAnchor,
-                        today = today,
-                        selectedDate = state.selectedDate,
-                        workConfig = state.workConfig,
-                        holidayIndex = state.holidayIndex,
-                        tasksByDay = state.tasksByDay,
-                        business = business,
-                        onSelectDay = onSelectDay,
-                    )
                 }
+            } else {
+                MonthGrid(
+                    anchor = state.monthAnchor,
+                    today = today,
+                    selectedDate = state.selectedDate,
+                    workConfig = state.workConfig,
+                    holidayIndex = state.holidayIndex,
+                    tasksByDay = state.tasksByDay,
+                    business = business,
+                    onSelectDay = onSelectDay,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SelectedDayPanel(
+                    date = panelDate,
+                    holiday = business.holidayFor(panelDate, state.holidayIndex),
+                    tasks = state.tasksByDay[panelDate].orEmpty(),
+                    zone = state.zone,
+                    onTaskClick = onTaskClick,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
-    }
-
-    if (state.selectedDate != null) {
-        DayTasksSheet(
-            date = state.selectedDate,
-            holiday = business.holidayFor(state.selectedDate, state.holidayIndex),
-            tasks = state.tasksByDay[state.selectedDate].orEmpty(),
-            zone = state.zone,
-            onDismiss = onDismissSheet,
-            onTaskClick = onTaskClick,
-        )
     }
 }
 
@@ -202,24 +197,43 @@ private fun MonthGrid(
     val daysInMonth = anchor.lengthOfMonth()
     val totalCells = firstOffset + daysInMonth
     val trailing = (7 - totalCells % 7) % 7
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(7),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    val rows: List<List<LocalDate?>> = remember(anchor) {
+        buildList {
+            repeat(firstOffset) { add(null) }
+            for (i in 1..daysInMonth) add(anchor.atDay(i))
+            repeat(trailing) { add(null) }
+        }.chunked(7)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        items(firstOffset) { Spacer(Modifier.aspectRatio(1f)) }
-        items(daysInMonth) { idx ->
-            val date = anchor.atDay(idx + 1)
-            DayCell(
-                date = date,
-                isToday = date == today,
-                isSelected = date == selectedDate,
-                isWorkDay = business.isWorkDay(date, workConfig, holidayIndex),
-                isHoliday = business.holidayFor(date, holidayIndex) != null,
-                tasks = tasksByDay[date].orEmpty(),
-                onClick = { onSelectDay(date) },
-            )
+        rows.forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                row.forEach { date ->
+                    if (date == null) {
+                        Spacer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f),
+                        )
+                    } else {
+                        Box(modifier = Modifier.weight(1f)) {
+                            DayCell(
+                                date = date,
+                                isToday = date == today,
+                                isSelected = date == selectedDate,
+                                isWorkDay = business.isWorkDay(date, workConfig, holidayIndex),
+                                isHoliday = business.holidayFor(date, holidayIndex) != null,
+                                tasks = tasksByDay[date].orEmpty(),
+                                onClick = { onSelectDay(date) },
+                            )
+                        }
+                    }
+                }
+            }
         }
-        items(trailing) { Spacer(Modifier.aspectRatio(1f)) }
     }
 }
 
@@ -318,66 +332,60 @@ private fun DayCell(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayTasksSheet(
+private fun SelectedDayPanel(
     date: LocalDate,
     holiday: Holiday?,
     tasks: List<CalendarTaskRow>,
     zone: ZoneId,
-    onDismiss: () -> Unit,
     onTaskClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = date.format(SHEET_TITLE_FMT),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (holiday != null) {
-                Surface(
-                    color = HOLIDAY_BG,
-                    contentColor = HOLIDAY_FG,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = holiday.name,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
-            if (tasks.isEmpty()) {
+        Text(
+            text = date.format(SHEET_TITLE_FMT),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        if (holiday != null) {
+            Surface(
+                color = HOLIDAY_BG,
+                contentColor = HOLIDAY_FG,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Text(
-                    text = stringResource(I18nR.string.calendar_no_tasks),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    textAlign = TextAlign.Center,
+                    text = holiday.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    items(tasks, key = CalendarTaskRow::id) { row ->
-                        SheetTaskRow(row = row, zone = zone, onClick = { onTaskClick(row.id) })
-                    }
+            }
+        }
+        if (tasks.isEmpty()) {
+            Text(
+                text = stringResource(I18nR.string.calendar_no_tasks),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 96.dp),
+            ) {
+                items(tasks, key = CalendarTaskRow::id) { row ->
+                    DayTaskRow(row = row, zone = zone, onClick = { onTaskClick(row.id) })
                 }
             }
         }
@@ -385,7 +393,7 @@ private fun DayTasksSheet(
 }
 
 @Composable
-private fun SheetTaskRow(
+private fun DayTaskRow(
     row: CalendarTaskRow,
     zone: ZoneId,
     onClick: () -> Unit,
@@ -438,7 +446,7 @@ private fun SheetTaskRow(
                 ) {
                     StatusDot(row.status)
                     Text(
-                        text = row.status.name,
+                        text = statusLabel(row.status),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -549,7 +557,6 @@ private fun CalendarScreenPreview() {
             onPrevMonth = {},
             onNextMonth = {},
             onSelectDay = {},
-            onDismissSheet = {},
             onTaskClick = {},
         )
     }

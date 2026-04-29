@@ -21,10 +21,6 @@ fun CalendarRoute(
         onPrevMonth = viewModel::onPrevMonth,
         onNextMonth = viewModel::onNextMonth,
         onSelectDay = viewModel::onSelectDay,
-        onDismissSheet = viewModel::onDismissSheet,
-        onTaskClick = { id ->
-            viewModel.onDismissSheet()
-            onTaskClick(id)
-        },
+        onTaskClick = onTaskClick,
     )
 }

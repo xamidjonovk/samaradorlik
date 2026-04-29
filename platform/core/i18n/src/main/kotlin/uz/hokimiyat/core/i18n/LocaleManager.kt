@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -14,18 +15,24 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import uz.hokimiyat.core.datastore.preferences.AppPreferences
+import android.app.LocaleManager as FrameworkLocaleManager
 
 /**
  * Resolves the active locale and persists user overrides.
  *
  * Resolution order on [bootstrap]: DataStore override (BCP-47 tag) → first
  * device locale that maps to a [SupportedLocales] entry → [DEFAULT_TAG] (uz).
- * Overrides are applied through [AppCompatDelegate.setApplicationLocales] so
- * API 33+ goes through the framework LocaleManager; below 33 we track the
- * foreground activity and call [Activity.recreate] ourselves because
- * MainActivity inherits from FragmentActivity, not AppCompatActivity, and
- * AppCompat's pre-33 fallback only re-attaches contexts for AppCompatActivity,
- * which MainActivity (FragmentActivity) is not.
+ *
+ * Applying overrides:
+ * - API 33+: call framework [FrameworkLocaleManager.setApplicationLocales]
+ *   directly (bypassing [AppCompatDelegate]). MainActivity is FragmentActivity,
+ *   not AppCompatActivity, so AppCompat's `syncRequestedAndStoredLocales` path
+ *   never runs and `setApplicationLocales` does not propagate to the framework
+ *   LocaleManager. Going to the framework directly triggers a config change
+ *   the system handles end-to-end (manifest declares `android:localeConfig`).
+ * - Pre-33: use [AppCompatDelegate.setApplicationLocales] for persistence and
+ *   manually call [Activity.recreate] on the tracked foreground activity —
+ *   AppCompat's pre-33 fallback only re-attaches contexts for AppCompatActivity.
  */
 @Singleton
 class LocaleManager @Inject constructor(
@@ -42,23 +49,19 @@ class LocaleManager @Inject constructor(
      */
     fun bootstrap(application: Application) {
         application.registerActivityLifecycleCallbacks(LifecycleTracker())
-        val tag = runBlocking { resolveActiveTag() }
-        applyTag(tag, recreateActivity = false)
+        val override = runBlocking { storedOverride() }
+        applyTag(override, recreateActivity = false)
     }
 
     /** Persist a new override (`null` = follow device locale) and apply it. */
     suspend fun setOverride(tag: String?) {
         val normalized = tag?.takeIf { SupportedLocales.isSupported(it) }
         preferences.setLocaleOverride(normalized)
-        val resolved = normalized ?: detectFromDevice()
-        applyTag(resolved, recreateActivity = true)
+        applyTag(normalized, recreateActivity = true)
     }
 
-    private suspend fun resolveActiveTag(): String {
-        val override = preferences.localeOverride.first()
-        if (override != null && SupportedLocales.isSupported(override)) return override
-        return detectFromDevice()
-    }
+    private suspend fun storedOverride(): String? =
+        preferences.localeOverride.first()?.takeIf { SupportedLocales.isSupported(it) }
 
     private fun detectFromDevice(): String {
         val locales = appContext.resources.configuration.locales
@@ -69,11 +72,21 @@ class LocaleManager @Inject constructor(
         return SupportedLocales.DEFAULT_TAG
     }
 
-    private fun applyTag(tag: String, recreateActivity: Boolean) {
-        Locale.setDefault(Locale.forLanguageTag(tag))
-        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
-        if (recreateActivity && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            foregroundActivity?.recreate()
+    private fun applyTag(tag: String?, recreateActivity: Boolean) {
+        Locale.setDefault(Locale.forLanguageTag(tag ?: detectFromDevice()))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Empty LocaleList clears the per-app override so the framework
+            // follows the system default; non-empty pins to the supplied tag.
+            val list = if (tag == null) LocaleList.getEmptyLocaleList()
+            else LocaleList.forLanguageTags(tag)
+            appContext.getSystemService(FrameworkLocaleManager::class.java)
+                ?.applicationLocales = list
+        } else {
+            val resolved = tag ?: detectFromDevice()
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(resolved))
+            if (recreateActivity) {
+                foregroundActivity?.recreate()
+            }
         }
     }
 

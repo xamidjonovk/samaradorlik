@@ -15,8 +15,8 @@ import uz.hokimiyat.feature.tasks.domain.TaskStatus
  * `mobile/app/calendar.tsx`: month anchor + selected day, work-config and
  * holiday index for shading, and tasks bucketed by deadline date.
  *
- * `selectedDate` doubles as the bottom-sheet visibility flag — non-null means
- * the sheet is open.
+ * `selectedDate` drives the inline panel below the grid — `null` means
+ * the panel falls back to today.
  */
 data class CalendarUiState(
     val monthAnchor: YearMonth = YearMonth.now(),
@@ -30,7 +30,7 @@ data class CalendarUiState(
 )
 
 /**
- * Flat task projection rendered in the bottom sheet. Kept separate from
+ * Flat task projection rendered in the day panel. Kept separate from
  * `TaskListItem` so the calendar layer doesn't depend on assignee plumbing.
  */
 data class CalendarTaskRow(
