@@ -38,6 +38,7 @@ import java.time.LocalDate
 import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.ui.state.ErrorState
 import uz.hokimiyat.core.ui.state.LoadingState
@@ -229,10 +230,10 @@ private fun FilterCard(
 
 @Composable
 private fun PillChip(label: String, active: Boolean, onClick: () -> Unit) {
-    val bg = if (active) Color(0xFF4F46E5) else MaterialTheme.colorScheme.surface
+    val bg = if (active) Palette.Indigo600 else MaterialTheme.colorScheme.surface
     val fg = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     val borderColor =
-        if (active) Color(0xFF4F46E5) else MaterialTheme.colorScheme.outlineVariant
+        if (active) Palette.Indigo600 else MaterialTheme.colorScheme.outlineVariant
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp),
@@ -253,7 +254,7 @@ private fun PillChip(label: String, active: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ExportButton(isExporting: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val active = enabled && !isExporting
-    val bg = if (active) Color(0xFF4F46E5) else Color(0xFF818CF8)
+    val bg = if (active) Palette.Indigo600 else Palette.Indigo400
     Surface(
         color = bg,
         shape = RoundedCornerShape(12.dp),
@@ -317,7 +318,7 @@ private fun KpiStrip(summary: ReportSummary) {
             value = summary.peopleCount.toString(),
             sub = null,
             subColor = null,
-            accent = Color(0xFF94A3B8),
+            accent = Palette.Slate400,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.reports_completion_pct),
@@ -333,14 +334,14 @@ private fun KpiStrip(summary: ReportSummary) {
             subColor = if (summary.deltaCompletionPct >= 0)
                 HokimiyatColors.semantic.success
             else HokimiyatColors.semantic.danger,
-            accent = Color(0xFF10B981),
+            accent = Palette.Emerald500,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.reports_avg_delay),
             value = String.format(Locale.getDefault(), "%.1f", summary.avgDelayHours),
             sub = stringResource(I18nR.string.reports_hours),
             subColor = null,
-            accent = Color(0xFFF59E0B),
+            accent = Palette.Amber500,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.reports_blockers),
@@ -348,7 +349,7 @@ private fun KpiStrip(summary: ReportSummary) {
             sub = stringResource(I18nR.string.reports_of_assigned)
                 .replace("{count}", summary.assigned.toString()),
             subColor = null,
-            accent = Color(0xFFF43F5E),
+            accent = Palette.Rose500,
         ),
     )
     Column(
@@ -467,7 +468,7 @@ private fun EmployeeListCard(rows: List<KpiRow>, yoyById: Map<String, KpiRow>) {
 @Composable
 private fun EmployeeRow(row: KpiRow, yoy: KpiRow?) {
     Surface(
-        color = Color(0xFFF8FAFC),
+        color = Palette.Slate50,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()

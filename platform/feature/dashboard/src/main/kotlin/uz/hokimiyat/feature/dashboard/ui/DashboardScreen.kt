@@ -42,6 +42,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.ui.state.LoadingState
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
@@ -154,32 +155,32 @@ private fun KpiStrip(summary: DashboardSummary) {
             label = stringResource(I18nR.string.dashboard_total),
             value = summary.total,
             sub = null,
-            accent = Color(0xFF94A3B8),
+            accent = Palette.Slate400,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.dashboard_in_progress),
             value = summary.inProgress,
             sub = null,
-            accent = Color(0xFF6366F1),
+            accent = Palette.Indigo500,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.dashboard_done),
             value = summary.done,
             sub = stringResource(I18nR.string.dashboard_completion_rate)
                 .replace("{rate}", summary.completionRate.toString()),
-            accent = Color(0xFF10B981),
+            accent = Palette.Emerald500,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.dashboard_overdue),
             value = summary.overdue,
             sub = null,
-            accent = Color(0xFFF43F5E),
+            accent = Palette.Rose500,
         ),
         KpiCardSpec(
             label = stringResource(I18nR.string.dashboard_blocker),
             value = summary.blocker,
             sub = null,
-            accent = Color(0xFFBC8CFF),
+            accent = Palette.ChartPurple,
         ),
     )
 
@@ -388,13 +389,13 @@ private fun UrgentCard(
 
 @Composable
 private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
-    val accent = Color(0xFF4F46E5)
+    val accent = Palette.Indigo600
     Surface(
-        color = Color(0xFFEEF2FF),
+        color = Palette.Indigo50,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFFC7D2FE), RoundedCornerShape(8.dp))
+            .border(1.dp, Palette.Indigo200, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -428,7 +429,7 @@ private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
                     .replace("{mins}", minutesUntil(now, task.deadline).toString()),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF4338CA),
+                color = Palette.Indigo700,
             )
         }
     }
@@ -443,7 +444,7 @@ private fun OverdueCard(items: List<OverdueTask>, onTaskClick: (String) -> Unit)
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .border(1.dp, Color(0xFFFECDD3), RoundedCornerShape(12.dp)),
+            .border(1.dp, Palette.Rose200, RoundedCornerShape(12.dp)),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
@@ -465,11 +466,11 @@ private fun OverdueCard(items: List<OverdueTask>, onTaskClick: (String) -> Unit)
 @Composable
 private fun OverdueRow(item: OverdueTask, onClick: () -> Unit) {
     Surface(
-        color = Color(0xFFFFF1F2),
+        color = Palette.Rose50,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Color(0xFFFECDD3), RoundedCornerShape(8.dp))
+            .border(1.dp, Palette.Rose200, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -500,7 +501,7 @@ private fun OverdueRow(item: OverdueTask, onClick: () -> Unit) {
                     text = DATE_FMT.format(item.deadline.atZone(ZoneId.systemDefault())),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFBE123C),
+                    color = Palette.Rose700,
                 )
                 Spacer(Modifier.height(4.dp))
                 PriorityChip(item.priority)

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +65,7 @@ internal fun NotificationsBellContent(
             val sem = HokimiyatColors.semantic
             Surface(
                 color = sem.danger,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                contentColor = Color.White,
                 shape = CircleShape,
                 // Anchored to the top-right of the icon hit-target so the
                 // badge doesn't increase the touch area or push neighbours.

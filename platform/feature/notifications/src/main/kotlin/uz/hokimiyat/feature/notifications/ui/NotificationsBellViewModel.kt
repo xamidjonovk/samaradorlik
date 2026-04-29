@@ -5,13 +5,11 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.NotificationRepository
 
@@ -20,23 +18,20 @@ import uz.hokimiyat.core.data.repository.NotificationRepository
  * count Flow — no list materialisation — so dropping the bell into multiple
  * screens stays cheap. The full inbox VM ([NotificationsViewModel]) keeps
  * its own subscription when the user opens the screen.
+ *
+ * Subscribes to [AuthRepository.userIdFlow] so a logout/login (different
+ * account) flips the badge to the new user's count without recreating the
+ * VM — when the bell sits in the activity-scoped FloatingTabBar it would
+ * otherwise hold user A's id past sign-out.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class NotificationsBellViewModel @Inject constructor(
     private val notificationRepository: NotificationRepository,
-    private val authRepository: AuthRepository,
+    authRepository: AuthRepository,
 ) : ViewModel() {
 
-    private val userId = MutableStateFlow<String?>(null)
-
-    init {
-        viewModelScope.launch {
-            userId.value = authRepository.currentUser()?.id
-        }
-    }
-
-    val unread: StateFlow<Int> = userId
+    val unread: StateFlow<Int> = authRepository.userIdFlow
         .flatMapLatest { uid ->
             if (uid == null) flowOf(0)
             else notificationRepository.observeUnreadCount(uid)

@@ -50,13 +50,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.i18n.R
 import uz.hokimiyat.feature.notifications.ui.NotificationsBellViewModel
 
-private val SLATE_900 = Color(0xFF0F172A)
-private val SLATE_300 = Color(0xFFCBD5E1)
-private val INDIGO_500 = Color(0xFF6366F1)
-private val DANGER_500 = Color(0xFFEF4444)
+// Bar surface is intentionally dark in both light and dark modes so the
+// FAB + active pill keep the same visual weight regardless of theme. Uses
+// fixed Palette swatches rather than colorScheme tokens.
+private val SLATE_900 = Palette.Slate900
+private val SLATE_300 = Palette.Slate300
+private val INDIGO_500 = Palette.Indigo500
+private val DANGER_500 = Palette.Rose500
 
 private val TASK_CREATE_ROLES = setOf("super_admin", "rahbar", "bolim_boshlighi")
 
@@ -108,19 +112,24 @@ fun FloatingTabBar(
 
     val unread = rememberUnreadCount()
 
+    // Outer Box does NOT clip — hosts the FAB on top so its arc isn't sliced
+    // by the bar Surface's rounded corners. Top padding on the Surface leaves
+    // a 22.dp halo for the FAB above the bar.
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = Alignment.TopCenter,
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = SLATE_900,
             tonalElevation = 0.dp,
             shadowElevation = 12.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 22.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -139,18 +148,7 @@ fun FloatingTabBar(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                CenterFab(
-                    canCreateTask = canCreateTask,
-                    activeDashboard = isDashboardActive(destination),
-                    onClick = {
-                        // Center FAB is dual-purpose: creators jump to TaskNew,
-                        // everyone else to Dashboard. Mirrors the old contract
-                        // but with Dashboard as the non-creator default
-                        // (was Kanban) so the center matches the new info-arch.
-                        onNavigate(if (canCreateTask) Route.TaskNew else Route.Dashboard)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                Box(modifier = Modifier.weight(1f))
                 right.forEach { tab ->
                     val badge = if (tab == Tab.Notifications) unread else 0
                     TabButton(
@@ -163,6 +161,16 @@ fun FloatingTabBar(
                 }
             }
         }
+        CenterFab(
+            canCreateTask = canCreateTask,
+            activeDashboard = isDashboardActive(destination),
+            onClick = {
+                // Dual-purpose: creators jump to TaskNew, everyone else lands
+                // on Dashboard.
+                onNavigate(if (canCreateTask) Route.TaskNew else Route.Dashboard)
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
@@ -302,9 +310,7 @@ private fun CenterFab(
         Surface(
             shape = CircleShape,
             color = ringColor,
-            modifier = Modifier
-                .size(64.dp)
-                .offset(y = (-22).dp),
+            modifier = Modifier.size(64.dp),
         ) {}
         Surface(
             onClick = onClick,
@@ -314,7 +320,6 @@ private fun CenterFab(
             interactionSource = interactionSource,
             modifier = Modifier
                 .size(56.dp)
-                .offset(y = (-22).dp)
                 .scale(scale)
                 .semantics { role = Role.Button },
         ) {

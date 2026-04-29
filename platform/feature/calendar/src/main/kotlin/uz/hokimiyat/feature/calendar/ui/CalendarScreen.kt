@@ -56,6 +56,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.calendar.domain.BusinessCalendar
 import uz.hokimiyat.feature.calendar.domain.Holiday
@@ -481,9 +482,9 @@ private fun ErrorBanner(message: String) {
 }
 
 private fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
-    TaskPriority.High -> Color(0xFFF43F5E)
-    TaskPriority.Medium -> Color(0xFFF59E0B)
-    TaskPriority.Low -> Color(0xFF10B981)
+    TaskPriority.High -> Palette.Rose500
+    TaskPriority.Medium -> Palette.Amber500
+    TaskPriority.Low -> Palette.Emerald500
 }
 
 // Mon-first: ISO week order so locale display strings ("Du","Mo",…) line up
@@ -505,10 +506,10 @@ private val SHEET_TITLE_FMT: DateTimeFormatter =
 private val TIME_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
 
-private val HOLIDAY_BG = Color(0xFFFEF3C7)
-private val HOLIDAY_FG = Color(0xFF92400E)
-private val RESTDAY_BG = Color(0xFFFFE4E6)
-private val RESTDAY_FG = Color(0xFF9F1239)
+private val HOLIDAY_BG = Palette.Amber100
+private val HOLIDAY_FG = Palette.Amber800
+private val RESTDAY_BG = Palette.Rose100
+private val RESTDAY_FG = Palette.Rose800
 
 @Preview(showBackground = true)
 @Composable

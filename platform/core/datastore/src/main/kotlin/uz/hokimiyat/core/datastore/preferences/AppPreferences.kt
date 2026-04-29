@@ -38,6 +38,9 @@ class AppPreferences @Inject constructor(
     /** `null` ⇒ follow device locale; otherwise a BCP-47 tag (`uz`, `en`). */
     val localeOverride: Flow<String?> = store.data.map { it[KEY_LOCALE] }
 
+    /** `null` / unknown ⇒ system. Otherwise `light` or `dark`. */
+    val themeMode: Flow<ThemeMode> = store.data.map { ThemeMode.fromTag(it[KEY_THEME]) }
+
     suspend fun setBiometricEnabled(enabled: Boolean) {
         store.edit { it[KEY_BIOMETRIC] = enabled }
     }
@@ -62,10 +65,31 @@ class AppPreferences @Inject constructor(
         }
     }
 
+    suspend fun setThemeMode(mode: ThemeMode) {
+        store.edit {
+            if (mode == ThemeMode.System) it.remove(KEY_THEME) else it[KEY_THEME] = mode.tag
+        }
+    }
+
     private companion object {
         val KEY_BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val KEY_DEVICE_ID = stringPreferencesKey("push_device_id")
         val KEY_FCM_TOKEN = stringPreferencesKey("push_fcm_token")
         val KEY_LOCALE = stringPreferencesKey("locale_override")
+        val KEY_THEME = stringPreferencesKey("theme_mode")
+    }
+}
+
+enum class ThemeMode(val tag: String) {
+    System("system"),
+    Light("light"),
+    Dark("dark");
+
+    companion object {
+        fun fromTag(tag: String?): ThemeMode = when (tag) {
+            Light.tag -> Light
+            Dark.tag -> Dark
+            else -> System
+        }
     }
 }

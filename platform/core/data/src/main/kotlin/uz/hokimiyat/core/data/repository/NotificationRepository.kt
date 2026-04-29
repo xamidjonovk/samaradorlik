@@ -56,14 +56,19 @@ class NotificationRepository @Inject constructor(
         }.asFlow()
 
     /**
-     * Combined badge count: prefer the server total when known, fall back to
-     * the local Dao count before the first fetch lands. Both sources are hot
-     * — the bell stays current as Room invalidates and as later list/page
-     * fetches refresh the server total.
+     * Combined badge count. Two complementary sources:
+     *  - Room covers fresh pushes that landed via [PushNotificationCacheWriter]
+     *    after the last fetch (FCM arrival while the inbox screen was idle).
+     *  - [serverUnread] covers older unread rows beyond the first page that
+     *    Room may never have materialised.
+     * Picking the max guarantees neither path under-reports — without it a
+     * stale server snapshot of 0 (taken before a push arrived) would shadow
+     * the new Room row and the bell would stay at 0 until the user opened
+     * the inbox and triggered another fetch.
      */
     fun observeUnreadCount(userId: String): Flow<Int> =
         combine(notificationDao.observeUnreadCount(userId), serverUnread) { local, server ->
-            server ?: local
+            maxOf(local, server ?: 0)
         }
 
     /**
@@ -106,6 +111,15 @@ class NotificationRepository @Inject constructor(
         notificationApi.markAllRead()
         notificationDao.markAllRead(userId, Instant.now())
         serverUnread.value = 0
+    }
+
+    /**
+     * Drop the in-memory unread snapshot. Called on logout so a subsequent
+     * sign-in (different account) does not see the previous user's badge
+     * total before its first fetch lands.
+     */
+    fun clearSession() {
+        serverUnread.value = null
     }
 }
 

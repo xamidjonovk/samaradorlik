@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -466,20 +467,20 @@ private fun metaFor(type: String): TypeMeta = when (type) {
 
 // Mirrors mobile/app/notifications.tsx Tailwind palette so the two clients
 // look the same when you swipe between platforms during QA.
-private val INDIGO_BG = Color(0xFFE0E7FF)
-private val INDIGO_FG = Color(0xFF4338CA)
-private val EMERALD_BG = Color(0xFFD1FAE5)
-private val EMERALD_FG = Color(0xFF047857)
-private val AMBER_BG = Color(0xFFFEF3C7)
-private val AMBER_FG = Color(0xFFB45309)
-private val ROSE_BG = Color(0xFFFFE4E6)
-private val ROSE_FG = Color(0xFFBE123C)
-private val SKY_BG = Color(0xFFE0F2FE)
-private val SKY_FG = Color(0xFF0369A1)
-private val VIOLET_BG = Color(0xFFEDE9FE)
-private val VIOLET_FG = Color(0xFF6D28D9)
-private val SLATE_BG = Color(0xFFE2E8F0)
-private val SLATE_FG = Color(0xFF334155)
+private val INDIGO_BG = Palette.Indigo100
+private val INDIGO_FG = Palette.Indigo700
+private val EMERALD_BG = Palette.Emerald100
+private val EMERALD_FG = Palette.Emerald700
+private val AMBER_BG = Palette.Amber100
+private val AMBER_FG = Palette.Amber700
+private val ROSE_BG = Palette.Rose100
+private val ROSE_FG = Palette.Rose700
+private val SKY_BG = Palette.Sky100
+private val SKY_FG = Palette.Sky700
+private val VIOLET_BG = Palette.Violet100
+private val VIOLET_FG = Palette.Violet700
+private val SLATE_BG = Palette.Slate200
+private val SLATE_FG = Palette.Slate700
 
 @Preview(showBackground = true)
 @Composable

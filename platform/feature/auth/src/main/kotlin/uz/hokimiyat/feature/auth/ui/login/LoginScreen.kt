@@ -14,25 +14,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -55,6 +69,16 @@ fun LoginScreen(
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val passwordFocus = remember { FocusRequester() }
+    val totpFocus = remember { FocusRequester() }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.needsTotp) {
+        if (state.needsTotp) totpFocus.requestFocus()
+    }
+
+    val submit: () -> Unit = { if (state.canSubmit && !state.isSubmitting) onSubmit() }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
@@ -75,6 +99,7 @@ fun LoginScreen(
                 error = state.emailError,
                 enabled = !state.isSubmitting,
                 onChange = onEmailChange,
+                onNext = { passwordFocus.requestFocus() },
             )
             Spacer(Modifier.height(16.dp))
 
@@ -82,7 +107,14 @@ fun LoginScreen(
                 value = state.password,
                 error = state.passwordError,
                 enabled = !state.isSubmitting,
+                visible = passwordVisible,
+                onToggleVisibility = { passwordVisible = !passwordVisible },
                 onChange = onPasswordChange,
+                imeAction = if (state.needsTotp) ImeAction.Next else ImeAction.Done,
+                onImeAction = {
+                    if (state.needsTotp) totpFocus.requestFocus() else submit()
+                },
+                focusRequester = passwordFocus,
             )
 
             if (state.needsTotp) {
@@ -92,6 +124,8 @@ fun LoginScreen(
                     error = state.totpError,
                     enabled = !state.isSubmitting,
                     onChange = onTotpChange,
+                    onDone = submit,
+                    focusRequester = totpFocus,
                 )
             }
 
@@ -155,6 +189,7 @@ private fun EmailField(
     error: FieldError?,
     enabled: Boolean,
     onChange: (String) -> Unit,
+    onNext: () -> Unit,
 ) {
     OutlinedTextField(
         value = value,
@@ -164,7 +199,11 @@ private fun EmailField(
         placeholder = { Text(stringResource(I18nR.string.auth_login_email_placeholder)) },
         isError = error != null,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Next,
+        ),
+        keyboardActions = KeyboardActions(onNext = { onNext() }),
         supportingText = if (error != null) {
             { Text(stringResource(error.messageRes())) }
         } else null,
@@ -177,7 +216,12 @@ private fun PasswordField(
     value: String,
     error: FieldError?,
     enabled: Boolean,
+    visible: Boolean,
+    onToggleVisibility: () -> Unit,
     onChange: (String) -> Unit,
+    imeAction: ImeAction,
+    onImeAction: () -> Unit,
+    focusRequester: FocusRequester,
 ) {
     OutlinedTextField(
         value = value,
@@ -186,12 +230,30 @@ private fun PasswordField(
         label = { Text(stringResource(I18nR.string.auth_login_password)) },
         isError = error != null,
         singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = imeAction,
+        ),
+        keyboardActions = KeyboardActions(
+            onNext = { onImeAction() },
+            onDone = { onImeAction() },
+        ),
+        trailingIcon = {
+            IconButton(onClick = onToggleVisibility) {
+                Icon(
+                    imageVector = if (visible) Icons.Outlined.VisibilityOff
+                    else Icons.Outlined.Visibility,
+                    contentDescription = null,
+                )
+            }
+        },
         supportingText = if (error != null) {
             { Text(stringResource(error.messageRes())) }
         } else null,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester),
     )
 }
 
@@ -201,6 +263,8 @@ private fun TotpField(
     error: FieldError?,
     enabled: Boolean,
     onChange: (String) -> Unit,
+    onDone: () -> Unit,
+    focusRequester: FocusRequester,
 ) {
     OutlinedTextField(
         value = value,
@@ -210,7 +274,11 @@ private fun TotpField(
         placeholder = { Text("000000") },
         isError = error != null,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.NumberPassword,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         supportingText = {
             Text(
                 text = stringResource(
@@ -218,7 +286,9 @@ private fun TotpField(
                 ),
             )
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester),
     )
 }
 

@@ -15,6 +15,7 @@ import retrofit2.Retrofit
 import retrofit2.create
 import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.DepartmentApi
+import uz.hokimiyat.core.network.api.DeviceApi
 import uz.hokimiyat.core.network.api.HolidayApi
 import uz.hokimiyat.core.network.api.KanbanViewApi
 import uz.hokimiyat.core.network.api.NotificationApi
@@ -88,6 +89,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideNotificationApi(retrofit: Retrofit): NotificationApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideDeviceApi(retrofit: Retrofit): DeviceApi = retrofit.create()
 
     @Provides
     @Singleton

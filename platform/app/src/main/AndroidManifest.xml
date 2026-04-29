@@ -25,6 +25,17 @@
         -->
         <meta-data android:name="io.sentry.auto-init" android:value="false" />
 
+        <!--
+            FCM SDK uses this channel when the server sends a `notification`
+            payload (system posts the notification, not our service) and no
+            `android_channel_id` is included. Without this meta-data Android
+            creates a "Miscellaneous" channel with default sound, bypassing
+            our single.mp3 / task.mp3 routing.
+        -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="@string/default_notification_channel_id" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

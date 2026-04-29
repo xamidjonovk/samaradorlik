@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -36,7 +37,7 @@ fun StatusDonut(
     total: Int,
     modifier: Modifier = Modifier,
 ) {
-    val trackColor = Color(0xFFE2E8F0)
+    val trackColor = Palette.Slate200
     Box(
         modifier = modifier.size(DONUT_SIZE_DP.dp),
         contentAlignment = Alignment.Center,
@@ -102,12 +103,12 @@ fun StatusDonut(
  * donut needs a single saturated stroke per slice.
  */
 internal fun donutColor(status: TaskStatus): Color = when (status) {
-    TaskStatus.Created -> Color(0xFFCBD5E1)
-    TaskStatus.Assigned -> Color(0xFF94A3B8)
-    TaskStatus.InProgress -> Color(0xFFF0883E)
-    TaskStatus.Blocker -> Color(0xFFFF7B72)
-    TaskStatus.Review -> Color(0xFFBC8CFF)
-    TaskStatus.Overdue -> Color(0xFFEF4444)
-    TaskStatus.Done -> Color(0xFF3FB950)
-    TaskStatus.Archived -> Color(0xFFCBD5E1)
+    TaskStatus.Created -> Palette.Slate300
+    TaskStatus.Assigned -> Palette.Slate400
+    TaskStatus.InProgress -> Palette.Orange500
+    TaskStatus.Blocker -> Palette.ChartRed
+    TaskStatus.Review -> Palette.ChartPurple
+    TaskStatus.Overdue -> Palette.ChartRedDeep
+    TaskStatus.Done -> Palette.ChartGreen
+    TaskStatus.Archived -> Palette.Slate300
 }

@@ -9,6 +9,7 @@ import uz.hokimiyat.core.data.realtime.WsRepositoryBridge
 import uz.hokimiyat.core.i18n.LocaleManager
 import uz.hokimiyat.core.push.channel.NotificationChannelManager
 import uz.hokimiyat.core.websocket.client.WsSessionController
+import uz.hokimiyat.platform.push.PushSessionController
 
 @HiltAndroidApp
 class HokimiyatApp : Application() {
@@ -17,6 +18,7 @@ class HokimiyatApp : Application() {
     @Inject lateinit var localeManager: LocaleManager
     @Inject lateinit var wsSessionController: WsSessionController
     @Inject lateinit var wsRepositoryBridge: WsRepositoryBridge
+    @Inject lateinit var pushSessionController: PushSessionController
 
     override fun onCreate() {
         super.onCreate()
@@ -49,5 +51,10 @@ class HokimiyatApp : Application() {
         // notification topics). Subscribers never tear down — the bridge is
         // a singleton by design and lives for the whole process.
         wsRepositoryBridge.start()
+        // Mirror userIdFlow into the FCM device-token registry so a freshly
+        // installed/updated build registers its token as soon as the cached
+        // session resumes — the prior flow only registered during interactive
+        // login, leaving updates without push until next login.
+        pushSessionController.start()
     }
 }

@@ -28,6 +28,7 @@ class AuthRepository @Inject constructor(
     private val authApi: AuthApi,
     private val tokenStore: TokenStore,
     private val json: Json,
+    private val notificationRepository: NotificationRepository,
 ) {
 
     val accessTokenFlow: Flow<String?> = tokenStore.accessTokenFlow
@@ -87,6 +88,9 @@ class AuthRepository @Inject constructor(
             // server-side revoke is best-effort; local wipe is the source of truth.
         }
         tokenStore.clear()
+        // Drop the cross-user in-memory unread snapshot so the next sign-in
+        // doesn't inherit user A's badge total before user B's first fetch.
+        notificationRepository.clearSession()
     }
 
     private suspend fun persistSession(accessToken: String, refreshToken: String, user: AuthUser) {

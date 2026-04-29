@@ -81,8 +81,6 @@ fun TaskListScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             FilterHeader(
-                total = state.total,
-                shown = state.items.size,
                 isFetching = state.isRefreshing,
                 statusFilter = state.statusFilter,
                 priorityFilter = state.priorityFilter,
@@ -122,8 +120,6 @@ fun TaskListScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterHeader(
-    total: Int,
-    shown: Int,
     isFetching: Boolean,
     statusFilter: TaskStatus?,
     priorityFilter: TaskPriority?,
@@ -142,16 +138,12 @@ private fun FilterHeader(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(I18nR.string.tasks_list_summary)
-                        .replace("{total}", total.toString())
-                        .replace("{shown}", shown.toString()),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (isFetching) {
+            if (isFetching) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(14.dp),

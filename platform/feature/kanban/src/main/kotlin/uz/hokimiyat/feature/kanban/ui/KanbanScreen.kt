@@ -198,7 +198,6 @@ fun KanbanScreen(
                     activeView = state.savedViews.firstOrNull { it.id == state.activeViewId },
                     isDirty = state.isDirty,
                     onOpenViews = { viewsSheetOpen = true },
-                    onOpenColumns = { columnsSheetOpen = true },
                     onOpenSave = { saveSheetOpen = true },
                     onCycleSort = { onSortChange(nextSort(state.viewConfig.sort)) },
                 )
@@ -316,6 +315,7 @@ fun KanbanScreen(
             views = state.savedViews,
             activeViewId = state.activeViewId,
             isDirty = state.isDirty,
+            visibleColumnsCount = state.viewConfig.visibleColumns.size,
             onDismiss = { viewsSheetOpen = false },
             onApply = { id ->
                 onApplyView(id)
@@ -329,6 +329,10 @@ fun KanbanScreen(
             onSaveCurrent = {
                 viewsSheetOpen = false
                 saveSheetOpen = true
+            },
+            onOpenColumns = {
+                viewsSheetOpen = false
+                columnsSheetOpen = true
             },
         )
     }
@@ -834,7 +838,6 @@ private fun ViewBar(
     activeView: KanbanSavedView?,
     isDirty: Boolean,
     onOpenViews: () -> Unit,
-    onOpenColumns: () -> Unit,
     onOpenSave: () -> Unit,
     onCycleSort: () -> Unit,
 ) {
@@ -858,11 +861,6 @@ private fun ViewBar(
             ViewBarChip(
                 text = "↕ ${sortLabel(config.sort)}",
                 onClick = onCycleSort,
-            )
-            ViewBarChip(
-                text = stringResource(I18nR.string.kanban_columns) +
-                    " (${config.visibleColumns.size})",
-                onClick = onOpenColumns,
             )
             Spacer(Modifier.weight(1f))
             ViewBarChip(
@@ -977,11 +975,13 @@ private fun ViewsSheet(
     views: List<KanbanSavedView>,
     activeViewId: String?,
     isDirty: Boolean,
+    visibleColumnsCount: Int,
     onDismiss: () -> Unit,
     onApply: (String?) -> Unit,
     onDelete: (String) -> Unit,
     onUpdateActive: () -> Unit,
     onSaveCurrent: () -> Unit,
+    onOpenColumns: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -1040,6 +1040,15 @@ private fun ViewsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(text = stringResource(I18nR.string.kanban_save_current))
+            }
+            TextButton(
+                onClick = onOpenColumns,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(I18nR.string.kanban_columns) +
+                        " ($visibleColumnsCount)",
+                )
             }
         }
     }

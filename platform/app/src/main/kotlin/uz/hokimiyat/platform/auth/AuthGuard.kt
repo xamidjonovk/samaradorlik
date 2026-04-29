@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.i18n.R
 
 /**
@@ -42,7 +43,7 @@ fun AuthGuard(
 private fun BootSplash() {
     HokimiyatTheme {
         Surface(
-            color = Color(0xFF0F172A),
+            color = Palette.Slate900,
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(
@@ -58,11 +59,11 @@ private fun BootSplash() {
                     Text(
                         text = stringResource(R.string.brand_tagline),
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF94A3B8),
+                        color = Palette.Slate400,
                         modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
                     )
                     CircularProgressIndicator(
-                        color = Color(0xFF94A3B8),
+                        color = Palette.Slate400,
                         modifier = Modifier.size(32.dp),
                     )
                 }

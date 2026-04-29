@@ -21,6 +21,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import uz.hokimiyat.core.designsystem.theme.Palette
 
 /**
  * Compose-Canvas equivalent of mobile's `react-native-svg` top-10 bar chart.
@@ -38,8 +39,8 @@ private const val MAX_NAME_CHARS = 14
 @Composable
 fun TopBarChart(rows: List<KpiRow>, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
-    val barColor = Color(0xFF4F46E5)
-    val gridColor = Color(0xFFE2E8F0)
+    val barColor = Palette.Indigo600
+    val gridColor = Palette.Slate200
     val nameColor = MaterialTheme.colorScheme.onSurfaceVariant
     val pctColor = MaterialTheme.colorScheme.onSurface
 

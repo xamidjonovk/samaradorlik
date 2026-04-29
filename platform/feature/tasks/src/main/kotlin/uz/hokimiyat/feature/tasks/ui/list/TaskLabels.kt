@@ -5,6 +5,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
@@ -44,9 +45,9 @@ internal fun priorityChipColors(priority: TaskPriority): ChipColors {
 }
 
 fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
-    TaskPriority.High -> Color(0xFFF43F5E)
-    TaskPriority.Medium -> Color(0xFFF59E0B)
-    TaskPriority.Low -> Color(0xFF10B981)
+    TaskPriority.High -> Palette.Rose500
+    TaskPriority.Medium -> Palette.Amber500
+    TaskPriority.Low -> Palette.Emerald500
 }
 
 @Composable
@@ -74,7 +75,7 @@ fun priorityLabel(priority: TaskPriority): String = stringResource(
     },
 )
 
-private val SlateContainer = Color(0xFFF1F5F9)
-private val SlateOn = Color(0xFF334155)
-private val IndigoContainer = Color(0xFFE0E7FF)
-private val IndigoOn = Color(0xFF4338CA)
+private val SlateContainer = Palette.Slate100
+private val SlateOn = Palette.Slate700
+private val IndigoContainer = Palette.Indigo100
+private val IndigoOn = Palette.Indigo700

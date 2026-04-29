@@ -51,7 +51,10 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
+            // Same applicationId as release so the FCM token issued by Firebase
+            // (registered against `uz.hokimiyat.mobile.android`) is valid for
+            // delivery in debug builds. Adding a `.debug` suffix would require
+            // a separate Android app entry in the Firebase project.
             versionNameSuffix = "-debug"
         }
         release {

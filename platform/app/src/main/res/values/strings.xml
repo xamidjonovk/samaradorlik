@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Hokimiyat</string>
+    <!-- Must match NotificationChannelManager.DEFAULT_CHANNEL_ID. Used by the
+         FCM SDK as the fallback channel when the server sends a `notification`
+         block without `android_channel_id` and the app is killed. -->
+    <string name="default_notification_channel_id" translatable="false">default_v5</string>
 </resources>
