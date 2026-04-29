@@ -10,19 +10,19 @@ import retrofit2.http.POST
  * because [TokenAuthenticator] needs it before the auth feature module is
  * even loaded — circular dep otherwise.
  */
-internal interface RefreshApi {
+interface RefreshApi {
 
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequest): RefreshResponse
 }
 
 @Serializable
-internal data class RefreshRequest(
+data class RefreshRequest(
     @SerialName("refresh_token") val refreshToken: String,
 )
 
 @Serializable
-internal data class RefreshResponse(
+data class RefreshResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
 )

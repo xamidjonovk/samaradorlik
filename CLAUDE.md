@@ -99,18 +99,13 @@ When the user types **`DAY_REPORT`**, generate a daily report for that day (toda
 Sana: {YYYY-MM-DD}
 Kunlik hisobot
 
-{Section by area — Backend, Frontend, Mobile, Native Android, Admin, Infra, etc.}:
-- {Short description per commit, grouped by feature/area, in Uzbek}.
+{ Summirize what have been done and summiraize in pure humman readable language in Uzbek }
 
-Beads (yopilgan masalalar bilan bog‘liq):
-- {projects-XXX: short note} — only if closed that day.
-
-Jami: {N} commit ({one-line theme of the day}).
-```
+Bajarilgan ishlar:
+{ module | example: On dashboard } - { Describe from todays tasks that relevant on module  }
 
 **Rules:**
 
 - One file per day, overwrite if exists.
-- Group commits by area/feature, not chronologically.
-- Keep each line concise; preserve issue IDs (`projects-XXX`) and phase tags (e.g. `P1.4`) verbatim.
-- Skip merge/chore commits unless they carry real substance.
+- Act as a developer that report daily works on development
+```

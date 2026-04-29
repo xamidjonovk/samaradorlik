@@ -85,7 +85,7 @@ fun DashboardScreen(
                 item { Header(state.greetingName) }
 
                 if (state.error != null) {
-                    item { ErrorBanner(state.error.userMessage()) }
+                    item { ErrorBanner(state.error.userMessage().orEmpty()) }
                 }
 
                 item { KpiStrip(state.summary) }

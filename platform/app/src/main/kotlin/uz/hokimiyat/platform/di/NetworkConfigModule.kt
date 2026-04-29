@@ -41,6 +41,6 @@ object NetworkConfigModule {
     }
 
     // 10.0.2.2 is the Android emulator's alias for the host loopback.
-    private const val DEFAULT_EMULATOR_BASE_URL = "http://10.0.2.2/api/v1/"
-    private const val DEFAULT_EMULATOR_WS_URL = "ws://10.0.2.2/ws"
+    private const val DEFAULT_EMULATOR_BASE_URL = "https://xn--nv8h.uz/api/v1/"
+    private const val DEFAULT_EMULATOR_WS_URL = "wss://xn--nv8h.uz/ws"
 }

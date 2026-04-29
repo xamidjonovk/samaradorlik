@@ -1,4 +1,4 @@
-package uz.hokimiyat.feature.tasks.ui.new
+package uz.hokimiyat.feature.tasks.ui.create
 
 import java.time.Instant
 import uz.hokimiyat.core.common.error.AppError

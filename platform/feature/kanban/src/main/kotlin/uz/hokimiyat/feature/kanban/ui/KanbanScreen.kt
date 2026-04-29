@@ -156,7 +156,8 @@ fun KanbanScreen(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val density = LocalDensity.current
-            val widthPx = with(density) { maxWidth.toPx() }
+            val containerMaxWidth = maxWidth
+            val widthPx = with(density) { containerMaxWidth.toPx() }
             val edgeZonePx = with(density) { EDGE_ZONE_DP.dp.toPx() }
 
             // Auto-page while finger lingers near an edge during a drag.
@@ -300,7 +301,7 @@ fun KanbanScreen(
                                         y = (ghostY - liftPx).toInt(),
                                     )
                                 }
-                                .width(maxWidth - 32.dp),
+                                .width(containerMaxWidth - 32.dp),
                         ) {
                             KanbanCardSurface(card = card, ghost = true)
                         }

@@ -1,4 +1,4 @@
-package uz.hokimiyat.feature.tasks.ui.new
+package uz.hokimiyat.feature.tasks.ui.create
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

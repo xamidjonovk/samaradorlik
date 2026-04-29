@@ -1,4 +1,4 @@
-package uz.hokimiyat.feature.tasks.ui.new
+package uz.hokimiyat.feature.tasks.ui.create
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect

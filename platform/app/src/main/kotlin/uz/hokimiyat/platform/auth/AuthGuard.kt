@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
-import uz.hokimiyat.platform.R
+import uz.hokimiyat.core.i18n.R
 
 /**
  * Native parity for `mobile/app/_layout.tsx` AuthGuard. Holds the splash until
