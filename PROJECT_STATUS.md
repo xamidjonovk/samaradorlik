@@ -174,7 +174,6 @@ Next session start point: **TASKS.md → remaining Phase 1 items** (tasks list p
 - [ ] Gantt/Timeline view component
 
 ### Phase 3 (Scale & Integrations — ~2 months)
-- [ ] React Native mobile app (new repo)
 - [ ] `app/kafka/consumers/score_calc.py` + score leaderboard API
 - [ ] External system integration (electon doc system webhook receiver)
 - [ ] Google Calendar .ics sync

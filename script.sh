@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backend/frontend orchestrator — mirrors pattern of mobile/build-android.sh.
+# Backend/frontend orchestrator.
 # Prints filtered, readable Docker/compose errors on failure.
 #
 # Usage:

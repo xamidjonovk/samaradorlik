@@ -540,194 +540,14 @@ docker compose exec api python scripts/seed.py
 
 ---
 
-## 14. Mobile APK Build
-
-Expo SDK 52 + React Native 0.76 + pnpm workspace. The release variant uses
-the auto-generated **debug keystore** so the APK is sideload-installable
-without extra signing setup. Use it for on-device smoke tests; for store
-upload, replace `signingConfigs.debug` in
-`mobile/android/app/build.gradle` with a real release keystore.
-
-### 14.1 One-time Toolchain Setup
-
-Required on Arch (where system JDK is 26 and `/opt/android-sdk` is root-owned).
-
-```bash
-# JDK 17 (Gradle 8 requires 17; JDK 26 breaks the build)
-mkdir -p ~/.local/opt
-cd ~/.local/opt
-curl -sL -o jdk17.tgz \
-  "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
-tar xzf jdk17.tgz && mv jdk-17* jdk17 && rm jdk17.tgz
-
-# User-writable Android SDK overlay (mirrors /opt/android-sdk, writable platforms/licenses)
-mkdir -p ~/.local/opt/android-sdk/licenses
-cd ~/.local/opt/android-sdk
-for d in /opt/android-sdk/*; do
-  n=$(basename "$d"); [ "$n" = "licenses" ] && continue
-  ln -sfn "$d" "$n"
-done
-# Replace ndk/platforms symlinks with writable copies (Gradle installs here)
-rm ndk platforms
-mkdir -p ndk platforms
-cp -r /opt/android-sdk/ndk/29.0.14206865 ndk/
-
-# Pre-accept SDK licenses (hashes are well-known)
-cat > licenses/android-sdk-license <<'EOF'
-
-8933bad161af4178b1185d1a37fbf41ea5269c55
-d56f5187479451eabf01fb78af6dfcb131a6481e
-24333f8a63b6825ea9c5514f83c2829b004d1fee
-EOF
-
-cat > licenses/android-sdk-preview-license <<'EOF'
-
-84831b9409646a918e30573bab4c9c91346d8abd
-EOF
-```
-
-Environment overrides the build needs on every invocation:
-
-```bash
-export JAVA_HOME=~/.local/opt/jdk17
-export PATH=$JAVA_HOME/bin:$PATH
-export ANDROID_HOME=~/.local/opt/android-sdk
-export ANDROID_SDK_ROOT=~/.local/opt/android-sdk
-```
-
-### 14.2 Firebase Credentials
-
-Required once per project; files are gitignored.
-
-```
-mobile/google-services.json         # Android: Firebase Console → Project → Android app
-mobile/GoogleService-Info.plist     # iOS:     Firebase Console → Project → iOS app
-```
-
-`app.json` bundle IDs **must match** the files above:
-
-| `app.json` field             | Expected value                |
-| ---------------------------- | ----------------------------- |
-| `android.package`            | `uz.hokimiyat.mobile.android` |
-| `ios.bundleIdentifier`       | `uz.hokimiyat.mobile.ios`     |
-| `android.googleServicesFile` | `./google-services.json`      |
-| `ios.googleServicesFile`     | `./GoogleService-Info.plist`  |
-
-### 14.3 Prebuild (Expo → Native Android Project)
-
-Runs on a clean checkout or after any `app.json` / plugin change.
-
-```bash
-cd mobile
-EXPO_PUBLIC_API_URL="http://192.168.x.x/api/v1" \
-EXPO_PUBLIC_WS_URL="ws://192.168.x.x/ws" \
-  npx expo prebuild --platform android --clean
-```
-
-`prebuild --clean` regenerates `mobile/android/`. **Re-apply NDK override**
-after every prebuild (prebuild overwrites `build.gradle`):
-
-```bash
-sed -i 's|ndkVersion = "26.1.10909125"|ndkVersion = "29.0.14206865"|' \
-  mobile/android/build.gradle
-```
-
-One-time: add `pickFirsts` to `mobile/android/app/build.gradle`
-`packagingOptions.jniLibs` block — `react-native-worklets` and
-`react-native-reanimated` both ship `libworklets.so`:
-
-```groovy
-packagingOptions {
-    jniLibs {
-        useLegacyPackaging (findProperty('expo.useLegacyPackaging')?.toBoolean() ?: false)
-        pickFirsts += ['lib/**/libworklets.so']
-    }
-}
-```
-
-### 14.4 Release APK (sideload-ready, JS bundled)
-
-```bash
-cd mobile/android
-EXPO_PUBLIC_API_URL="https://xn--nv8h.uz/api/v1" \
-EXPO_PUBLIC_WS_URL="wss://xn--nv8h.uz/ws" \
-  ./gradlew :app:assembleRelease
-
-# Output
-ls -lh app/build/outputs/apk/release/app-release.apk
-cp app/build/outputs/apk/release/app-release.apk ../../hokimiyat-release.apk
-```
-
-To force a re-bundle (gradle caches JS bundle and will skip on identical
-inputs even when env vars change):
-
-```bash
-rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets \
-       app/build/outputs/apk/release
-./gradlew :app:assembleRelease --rerun-tasks
-```
-
-### 14.5 Debug APK (metro-backed, for dev loop)
-
-Needs a running metro server on the laptop; the APK connects back for the
-JS bundle.
-
-```bash
-cd mobile/android
-./gradlew :app:assembleDebug
-ls -lh app/build/outputs/apk/debug/app-debug.apk
-
-# then in mobile/
-npx expo start --dev-client        # or: npx expo start --android
-```
-
-For a phone on LAN, set the metro host before starting the bundler:
-
-```bash
-export REACT_NATIVE_PACKAGER_HOSTNAME=192.168.x.x   # laptop LAN IP
-npx expo start --dev-client
-```
-
-### 14.6 Install on Device
-
-```bash
-adb devices                                  # confirm phone visible
-adb install -r ../../hokimiyat-release.apk   # -r = reinstall over existing
-```
-
-`-r` preserves the debug-keystore signature across rebuilds — no need to
-uninstall between iterations.
-
-### 14.7 Verify URL Is Baked In
-
-```bash
-cd /tmp && rm -rf verify && mkdir verify && cd verify
-unzip -q /path/to/app-release.apk assets/index.android.bundle
-strings assets/index.android.bundle | grep -oE 'https?://[^ "]+/api/v1|wss?://[^ "]+/ws' | sort -u
-```
-
-### 14.8 Configuration Files — Summary
-
-| File                              | Why it matters                                                                                                                    |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `mobile/package.json`             | Expo SDK 52 versions; `"react-native-worklets": "0.3.0"` (reanimated 3.16 babel plugin references `react-native-worklets/plugin`) |
-| `mobile/app.json`                 | Bundle IDs, Firebase plugins, deep-link intent filters                                                                            |
-| `mobile/metro.config.js`          | `resolver.blockList = [/node_modules\/@types\/.*/]` — @types/react hoisted shadows real `react` otherwise                         |
-| `mobile/babel.config.js`          | `babel-preset-expo` + `nativewind/babel`                                                                                          |
-| `mobile/android/build.gradle`     | `ndkVersion = "29.0.14206865"` (local NDK); re-apply after `expo prebuild`                                                        |
-| `mobile/android/app/build.gradle` | `packagingOptions.jniLibs.pickFirsts += ['lib/**/libworklets.so']`                                                                |
-| `.npmrc` (root)                   | `public-hoist-pattern[]=*` with `!@types/react` excludes — Expo/metro don't understand pnpm's nested layout                       |
-
----
-
-## 15. Public Tunnel (Pinggy)
+## 14. Public Tunnel (Pinggy)
 
 For on-device tests over cellular or from networks outside the LAN, tunnel
 nginx (`localhost:80`) to a public HTTPS URL. Pinggy free tier needs only
 an SSH client and yields a random `*.pinggy-free.link` subdomain valid for
 60 minutes.
 
-### 15.1 Open Tunnel
+### 14.1 Open Tunnel
 
 ```bash
 ssh -p 443 \
@@ -752,7 +572,7 @@ Route map (tunnel → laptop nginx → docker services):
 | `/ws/*`     | `api:8000/ws/*` (upgrade → websocket) |
 | `/health`   | `api:8000/health`                     |
 
-### 15.2 Verify
+### 14.2 Verify
 
 ```bash
 TUNNEL=https://xn--nv8h.uz # your URL
@@ -764,36 +584,7 @@ curl -sk -o /dev/null -w "api=%{http_code}\n" \
 # expect: health=200, api=422 (empty body rejected — reachable)
 ```
 
-### 15.3 Rebuild APK Bound to Tunnel
-
-Rebuild any time the tunnel URL changes — baked into the JS bundle at
-build time.
-
-```bash
-cd mobile/android
-rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets \
-       app/build/outputs/apk/release
-
-EXPO_PUBLIC_API_URL="$TUNNEL/api/v1" \
-EXPO_PUBLIC_WS_URL="${TUNNEL/https/wss}/ws" \
-  ./gradlew :app:assembleRelease
-```
-
-and
-
-```
-cd /home/shehzayn/Work/code/gov/projects/mobile/android && rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets app/build/outputs/apk/release && JAVA_HOME=/home/shehzayn/.local/opt/jdk17 PATH=/home/shehzayn/.local/opt/jdk17/bin:$PATH ANDROID_HOME=/home/shehzayn/.local/opt/android-sdk ANDROID_SDK_ROOT=/home/shehzayn/.local/opt/android-sdk EXPO_PUBLIC_API_URL="https://xn--nv8h.uz/api/v1" EXPO_PUBLIC_WS_URL="wss://xn--nv8h.uz/ws" ./gradlew :app:assembleRelease 2>&1 | tail -8
-```
-
-to copy build file to root dir run this
-
-```
-cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cp /home/shehzayn/Work/code/gov/projects/mobile/android/app/build/outputs/apk/release/app-release.apk /home/shehzayn/Work/code/gov/projects/hokimiyat-tunnel.apk && md5sum /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk && cd /tmp/apk_extract && rm -f assets/index.android.bundle && unzip -q /home/shehzayn/Work/code/gov/projects/hokimiyat-debug.apk assets/index.android.bundle && strings assets/index.android.bundle 2>/dev/null | grep -oE 'https?://xn--nv8h.uz[^ "]+|wss?://xn--nv8h.uz[^ "]+' | sort -u
-```
-
-Then `adb install -r app/build/outputs/apk/release/app-release.apk`.
-
-### 15.4 Close Tunnel
+### 14.3 Close Tunnel
 
 ```bash
 # find pid written when opening
@@ -802,14 +593,13 @@ pgrep -af 'ssh.*pinggy.io'
 # graceful close (also releases the public URL immediately)
 kill $(pgrep -f 'ssh -p 443 .* a.pinggy.io')
 
-# or, if you have the PID from 15.1
+# or, if you have the PID from 14.1
 kill <pid>
 ```
 
-### 15.5 Caveats
+### 14.4 Caveats
 
-- **60-min TTL** on free tier. After expiry, open a new tunnel → **new
-  random URL** → APK must be rebuilt (15.3) and reinstalled.
+- **60-min TTL** on free tier. After expiry, open a new tunnel → **new random URL**.
 - **Interstitial banner** appears on browser `GET` of HTML pages but **not**
   on API / WebSocket requests (no cookie from app clients).
 - Latency adds a transatlantic hop; expect 200–400 ms to `/api/v1/*`.
