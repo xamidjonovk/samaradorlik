@@ -1,10 +1,13 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronRight,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
@@ -52,7 +55,29 @@ const ROLES: { value: Role; label: string }[] = [
   { value: "kuzatuvchi", label: "Kuzatuvchi" },
 ];
 
+// 1 = highest seniority, 9 = lowest. Stored as int on users.level.
+const LEVELS: { value: number; label: string }[] = [
+  { value: 1, label: "1 — eng yuqori" },
+  { value: 2, label: "2" },
+  { value: 3, label: "3" },
+  { value: 4, label: "4" },
+  { value: 5, label: "5 — o'rta" },
+  { value: 6, label: "6" },
+  { value: 7, label: "7" },
+  { value: 8, label: "8" },
+  { value: 9, label: "9 — eng past" },
+];
+
+function levelBadgeClass(level: number): string {
+  if (level <= 2) return "bg-red-100 text-red-700 hover:bg-red-100";
+  if (level <= 4) return "bg-orange-100 text-orange-700 hover:bg-orange-100";
+  if (level <= 6) return "bg-amber-100 text-amber-700 hover:bg-amber-100";
+  return "bg-slate-100 text-slate-700 hover:bg-slate-100";
+}
+
 type ActiveFilter = "active" | "inactive" | "all";
+
+const NO_DEPT_KEY = "__no_dept__";
 
 export default function AdminUsersPage() {
   const qc = useQueryClient();
@@ -61,7 +86,17 @@ export default function AdminUsersPage() {
   const [deptFilter, setDeptFilter] = useState<string>("all");
   const [activeFilter, setActiveFilter] = useState<ActiveFilter>("active");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
+
+  const toggleDept = (key: string) =>
+    setCollapsedDepts((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const queryKey = useMemo(
     () =>
@@ -111,6 +146,29 @@ export default function AdminUsersPage() {
 
   const deptName = (id?: string | null) =>
     (id && departments?.find((d) => d.id === id)?.name) || "—";
+
+  const groups = useMemo(() => {
+    const buckets = new Map<string, { name: string; users: User[] }>();
+    for (const u of users ?? []) {
+      const key = u.department_id ?? NO_DEPT_KEY;
+      const name = u.department_id ? deptName(u.department_id) : "Bo'limsiz";
+      if (!buckets.has(key)) buckets.set(key, { name, users: [] });
+      buckets.get(key)!.users.push(u);
+    }
+    for (const b of buckets.values()) {
+      b.users.sort((a, c) => {
+        const al = a.level ?? 9;
+        const cl = c.level ?? 9;
+        if (al !== cl) return al - cl;
+        return a.full_name.localeCompare(c.full_name);
+      });
+    }
+    return Array.from(buckets.entries()).sort((a, c) => {
+      if (a[0] === NO_DEPT_KEY) return 1;
+      if (c[0] === NO_DEPT_KEY) return -1;
+      return a[1].name.localeCompare(c[1].name);
+    });
+  }, [users, departments]);
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-6xl">
@@ -192,53 +250,109 @@ export default function AdminUsersPage() {
             <Skeleton key={i} className="h-14 w-full" />
           ))}
         </div>
+      ) : groups.length === 0 ? (
+        <Card>
+          <p className="p-8 text-center text-xs text-muted-foreground">
+            Foydalanuvchilar topilmadi.
+          </p>
+        </Card>
       ) : (
         <Card className="overflow-hidden">
+          <div className="grid grid-cols-[40px_1fr_120px_100px_60px_40px] items-center gap-2 px-3 py-2 bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground font-medium border-b">
+            <span />
+            <span>Foydalanuvchi</span>
+            <span>Rol</span>
+            <span className="text-center">Daraja</span>
+            <span className="text-center">Holat</span>
+            <span />
+          </div>
           <div className="divide-y">
-            {(users ?? []).map((u) => (
-              <div
-                key={u.id}
-                className="p-3 flex items-center gap-3 flex-wrap"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="font-medium text-sm truncate">
-                      {u.full_name}
-                    </p>
-                    <Badge variant="secondary" className="text-[10px]">
-                      {u.role}
+            {groups.map(([key, group]) => {
+              const collapsed = collapsedDepts.has(key);
+              return (
+                <div key={key}>
+                  <button
+                    type="button"
+                    onClick={() => toggleDept(key)}
+                    className="w-full flex items-center gap-2 px-3 py-2 bg-muted/20 hover:bg-muted/40 text-left"
+                  >
+                    {collapsed ? (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                    <span className="font-semibold text-sm">{group.name}</span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {group.users.length}
                     </Badge>
-                    {!u.is_active && (
-                      <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 text-[10px]">
-                        faol emas
-                      </Badge>
-                    )}
-                    {u.totp_enabled && (
-                      <ShieldCheck
-                        className="h-3.5 w-3.5 text-emerald-600"
-                        aria-label="2FA yoqilgan"
-                      />
-                    )}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    {u.email} · {deptName(u.department_id)}
-                  </p>
+                  </button>
+                  {!collapsed &&
+                    group.users.map((u) => (
+                      <div
+                        key={u.id}
+                        className="grid grid-cols-[40px_1fr_120px_100px_60px_40px] items-center gap-2 px-3 py-2 hover:bg-muted/20"
+                      >
+                        <span />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-medium text-sm truncate">
+                              {u.full_name}
+                            </p>
+                            {u.totp_enabled && (
+                              <ShieldCheck
+                                className="h-3.5 w-3.5 text-emerald-600"
+                                aria-label="2FA yoqilgan"
+                              />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            {u.email}
+                          </p>
+                        </div>
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] justify-self-start"
+                        >
+                          {u.role}
+                        </Badge>
+                        <div className="flex justify-center">
+                          <Badge
+                            className={`${levelBadgeClass(u.level ?? 9)} text-[10px] tabular-nums`}
+                            title={`Daraja ${u.level ?? 9} (1=yuqori, 9=past)`}
+                          >
+                            L{u.level ?? 9}
+                          </Badge>
+                        </div>
+                        <div className="flex justify-center">
+                          {u.is_active ? (
+                            <span className="text-[10px] text-emerald-700">
+                              faol
+                            </span>
+                          ) : (
+                            <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 text-[10px]">
+                              o&apos;chirilgan
+                            </Badge>
+                          )}
+                        </div>
+                        <UserRowMenu
+                          user={u}
+                          disabled={
+                            setActive.isPending || deleteUser.isPending
+                          }
+                          onEdit={() => setEditTarget(u)}
+                          onToggleActive={() =>
+                            setActive.mutate({
+                              id: u.id,
+                              active: !u.is_active,
+                            })
+                          }
+                          onDelete={() => setDeleteTarget(u)}
+                        />
+                      </div>
+                    ))}
                 </div>
-                <UserRowMenu
-                  user={u}
-                  disabled={setActive.isPending || deleteUser.isPending}
-                  onToggleActive={() =>
-                    setActive.mutate({ id: u.id, active: !u.is_active })
-                  }
-                  onDelete={() => setDeleteTarget(u)}
-                />
-              </div>
-            ))}
-            {(users ?? []).length === 0 && (
-              <p className="p-8 text-center text-xs text-muted-foreground">
-                Foydalanuvchilar topilmadi.
-              </p>
-            )}
+              );
+            })}
           </div>
         </Card>
       )}
@@ -248,6 +362,13 @@ export default function AdminUsersPage() {
         onOpenChange={setCreateOpen}
         departments={departments ?? []}
         onCreated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
+      />
+
+      <EditUserDialog
+        user={editTarget}
+        departments={departments ?? []}
+        onClose={() => setEditTarget(null)}
+        onUpdated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
       />
 
       <DeleteUserDialog
@@ -263,11 +384,13 @@ export default function AdminUsersPage() {
 function UserRowMenu({
   user,
   disabled,
+  onEdit,
   onToggleActive,
   onDelete,
 }: {
   user: User;
   disabled: boolean;
+  onEdit: () => void;
   onToggleActive: () => void;
   onDelete: () => void;
 }) {
@@ -279,6 +402,10 @@ function UserRowMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onClick={onEdit}>
+          <Pencil className="h-4 w-4 mr-2" />
+          Tahrirlash
+        </DropdownMenuItem>
         <DropdownMenuItem onClick={onToggleActive}>
           {user.is_active ? (
             <>
@@ -323,6 +450,7 @@ function CreateUserDialog({
     phone: "",
     role: "xodim" as Role,
     department_id: "",
+    level: 9,
   });
   const [err, setErr] = useState<string | null>(null);
 
@@ -334,6 +462,7 @@ function CreateUserDialog({
       phone: "",
       role: "xodim",
       department_id: "",
+      level: 9,
     });
 
   const create = useMutation({
@@ -345,6 +474,7 @@ function CreateUserDialog({
         phone: form.phone.trim() || undefined,
         role: form.role,
         department_id: form.department_id || undefined,
+        level: form.level,
       }),
     onSuccess: () => {
       onCreated();
@@ -474,6 +604,26 @@ function CreateUserDialog({
               </Select>
             </div>
           </div>
+          <div className="space-y-1">
+            <Label>Daraja (1=eng yuqori, 9=eng past)</Label>
+            <Select
+              value={String(form.level)}
+              onValueChange={(v) =>
+                setForm((f) => ({ ...f, level: Number(v) }))
+              }
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {LEVELS.map((l) => (
+                  <SelectItem key={l.value} value={String(l.value)}>
+                    {l.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
 
@@ -483,6 +633,174 @@ function CreateUserDialog({
           </Button>
           <Button disabled={!canSubmit} onClick={() => create.mutate()}>
             {create.isPending ? "Yaratilmoqda…" : "Yaratish"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditUserDialog({
+  user,
+  departments,
+  onClose,
+  onUpdated,
+}: {
+  user: User | null;
+  departments: Department[];
+  onClose: () => void;
+  onUpdated: () => void;
+}) {
+  const [form, setForm] = useState({
+    full_name: "",
+    phone: "",
+    role: "xodim" as Role,
+    department_id: "",
+    level: 9,
+  });
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setForm({
+        full_name: user.full_name,
+        phone: user.phone ?? "",
+        role: user.role,
+        department_id: user.department_id ?? "",
+        level: user.level ?? 9,
+      });
+      setErr(null);
+    }
+  }, [user]);
+
+  const update = useMutation({
+    mutationFn: () =>
+      usersApi.update(user!.id, {
+        full_name: form.full_name.trim(),
+        phone: form.phone.trim() || null,
+        role: form.role,
+        department_id: form.department_id || null,
+        level: form.level,
+      }),
+    onSuccess: () => {
+      onUpdated();
+      onClose();
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Xatolik yuz berdi";
+      setErr(detail);
+    },
+  });
+
+  return (
+    <Dialog open={!!user} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Foydalanuvchini tahrirlash</DialogTitle>
+          <DialogDescription>
+            Ism, bo&apos;lim, rol va daraja tahrirlanadi. Email va parol bu
+            yerdan o&apos;zgartirilmaydi.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label>F.I.O.</Label>
+            <Input
+              value={form.full_name}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, full_name: e.target.value }))
+              }
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>Telefon</Label>
+            <Input
+              value={form.phone}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, phone: e.target.value }))
+              }
+              placeholder="+998..."
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label>Rol</Label>
+              <Select
+                value={form.role}
+                onValueChange={(v) =>
+                  setForm((f) => ({ ...f, role: v as Role }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLES.map((r) => (
+                    <SelectItem key={r.value} value={r.value}>
+                      {r.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>Bo&apos;lim</Label>
+              <Select
+                value={form.department_id || "none"}
+                onValueChange={(v) =>
+                  setForm((f) => ({
+                    ...f,
+                    department_id: v === "none" ? "" : v,
+                  }))
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Tanlang" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Tanlanmagan</SelectItem>
+                  {departments.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>Daraja (1=eng yuqori, 9=eng past)</Label>
+            <Select
+              value={String(form.level)}
+              onValueChange={(v) =>
+                setForm((f) => ({ ...f, level: Number(v) }))
+              }
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {LEVELS.map((l) => (
+                  <SelectItem key={l.value} value={String(l.value)}>
+                    {l.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {err && <p className="text-xs text-red-600">{err}</p>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Bekor qilish
+          </Button>
+          <Button
+            disabled={!form.full_name.trim() || update.isPending}
+            onClick={() => update.mutate()}
+          >
+            {update.isPending ? "Saqlanmoqda…" : "Saqlash"}
           </Button>
         </DialogFooter>
       </DialogContent>

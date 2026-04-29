@@ -202,6 +202,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
     phone?: string | null;
     role?: string;
     department_id?: string | null;
+    level?: number;
   }) => api.post("/users", data),
   update: (
     userId: string,
@@ -210,6 +211,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
       phone?: string | null;
       department_id?: string | null;
       role?: string;
+      level?: number;
     },
   ) => api.patch(`/users/${userId}`, data),
   setActive: (userId: string, isActive: boolean) =>
@@ -224,6 +226,23 @@ export const createUsersApi = (api: AxiosInstance) => ({
 export const createDepartmentsApi = (api: AxiosInstance) => ({
   list: () => api.get("/departments"),
   tree: () => api.get("/departments/tree"),
+  get: (id: string) => api.get(`/departments/${id}`),
+  create: (data: {
+    name: string;
+    code?: string | null;
+    parent_id?: string | null;
+    head_id?: string | null;
+  }) => api.post("/departments", data),
+  update: (
+    id: string,
+    data: {
+      name?: string;
+      code?: string | null;
+      parent_id?: string | null;
+      head_id?: string | null;
+    },
+  ) => api.patch(`/departments/${id}`, data),
+  remove: (id: string) => api.delete(`/departments/${id}`),
 });
 
 export const createSavedViewsApi = (api: AxiosInstance) => ({

@@ -21,6 +21,13 @@ const SECTIONS = [
     icon: Users,
   },
   {
+    href: "/admin/departments",
+    title: "Bo'limlar",
+    description:
+      "Bo'lim va ichki bo'limlar (sub-departments) ierarxiyasini boshqarish — CRUD",
+    icon: Building2,
+  },
+  {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",
     description: "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",

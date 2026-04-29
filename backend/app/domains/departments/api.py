@@ -106,7 +106,27 @@ async def update_department(
     dept = result.scalar_one_or_none()
     if not dept:
         raise HTTPException(status_code=404)
-    for field, value in body.model_dump(exclude_none=True).items():
+
+    data = body.model_dump(exclude_none=True)
+
+    if "parent_id" in data and data["parent_id"] is not None:
+        new_parent = data["parent_id"]
+        if new_parent == dept_id:
+            raise HTTPException(status_code=400, detail="Department cannot be its own parent")
+        # Walk ancestry of new_parent — fail if dept_id appears (would form cycle).
+        all_rows = await db.execute(select(Department.id, Department.parent_id))
+        parent_map = {row.id: row.parent_id for row in all_rows.all()}
+        cur = new_parent
+        seen: set[UUID] = set()
+        while cur is not None:
+            if cur == dept_id:
+                raise HTTPException(status_code=400, detail="Circular nesting detected")
+            if cur in seen:
+                break
+            seen.add(cur)
+            cur = parent_map.get(cur)
+
+    for field, value in data.items():
         setattr(dept, field, value)
     await db.commit()
     await db.refresh(dept)
@@ -126,5 +146,8 @@ async def delete_department(
     count = await db.scalar(select(func.count()).select_from(User).where(User.department_id == dept_id, User.is_active == True))
     if count:
         raise HTTPException(status_code=409, detail=f"Department has {count} active members. Reassign first.")
+    child_count = await db.scalar(select(func.count()).select_from(Department).where(Department.parent_id == dept_id))
+    if child_count:
+        raise HTTPException(status_code=409, detail=f"Department has {child_count} sub-departments. Reassign or delete them first.")
     await db.delete(dept)
     await db.commit()

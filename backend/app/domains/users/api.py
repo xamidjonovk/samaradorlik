@@ -82,7 +82,7 @@ async def list_users(
             (func.lower(User.full_name).like(needle))
             | (func.lower(User.email).like(needle))
         )
-    result = await db.execute(q.order_by(User.full_name))
+    result = await db.execute(q.order_by(User.level.asc(), User.full_name.asc()))
     return [UserOut.model_validate(u) for u in result.scalars().all()]
 
 
@@ -103,6 +103,7 @@ async def create_user(
         hashed_password=hash_password(body.password),
         role=body.role,
         department_id=body.department_id,
+        level=body.level,
     )
     db.add(user)
     await db.commit()

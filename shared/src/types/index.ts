@@ -23,6 +23,7 @@ export interface User {
   role: Role;
   department_id?: string;
   score: number;
+  level?: number;
   is_active?: boolean;
   deleted_at?: string | null;
   can_send_manual_fcm?: boolean;
@@ -37,6 +38,12 @@ export interface Department {
   code?: string;
   parent_id?: string;
   head_id?: string;
+  created_at?: string;
+  member_count?: number;
+}
+
+export interface DepartmentTreeNode extends Department {
+  children: DepartmentTreeNode[];
 }
 
 export interface TaskAssignee {

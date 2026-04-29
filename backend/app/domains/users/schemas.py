@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 from app.shared.core.rbac import Role
 
@@ -14,6 +14,7 @@ class UserCreate(BaseModel):
     password: str
     role: Role = Role.XODIM
     department_id: Optional[UUID] = None
+    level: int = Field(default=9, ge=1, le=9)
 
 
 class UserUpdate(BaseModel):
@@ -21,6 +22,7 @@ class UserUpdate(BaseModel):
     full_name: Optional[str] = None
     department_id: Optional[UUID] = None
     role: Optional[Role] = None
+    level: Optional[int] = Field(default=None, ge=1, le=9)
 
 
 class UserActiveUpdate(BaseModel):
@@ -48,6 +50,7 @@ class UserOut(BaseModel):
     role: Role
     department_id: Optional[UUID] = None
     score: int
+    level: int = 9
     is_active: bool
     deleted_at: Optional[datetime] = None
     totp_enabled: bool

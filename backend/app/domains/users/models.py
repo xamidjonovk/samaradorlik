@@ -36,6 +36,9 @@ class User(Base):
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
 
     score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    # Seniority level 1=highest .. 9=lowest. Used to group users in admin lists
+    # and break ties when ranking by department.
+    level: Mapped[int] = mapped_column(Integer, default=9, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
