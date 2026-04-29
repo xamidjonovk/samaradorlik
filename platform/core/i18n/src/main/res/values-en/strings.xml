@@ -33,6 +33,23 @@
     <string name="more_messages">Messages</string>
     <string name="more_admin_panel">Admin panel</string>
     <string name="more_module_disabled">Module not enabled</string>
+    <string name="more_settings">Settings</string>
+    <string name="more_menu">Menu</string>
+    <string name="more_signout">Sign out</string>
+    <string name="more_signout_title">Confirm sign out</string>
+    <string name="more_signout_message">Sign out of your account? You\'ll need to log in again.</string>
+    <string name="more_profile_unknown">User</string>
+
+    <!-- ===== Settings ===== -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System default</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_system">System default</string>
+    <string name="settings_language_uzbek">O\'zbekcha</string>
+    <string name="settings_language_english">English</string>
 
     <!-- ===== Common ===== -->
     <string name="common_cancel">Cancel</string>

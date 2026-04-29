@@ -35,6 +35,23 @@
     <string name="more_messages">Xabarlar</string>
     <string name="more_admin_panel">Admin panel</string>
     <string name="more_module_disabled">Modul faollashtirilmagan</string>
+    <string name="more_settings">Sozlamalar</string>
+    <string name="more_menu">Menyu</string>
+    <string name="more_signout">Chiqish</string>
+    <string name="more_signout_title">Chiqishni tasdiqlang</string>
+    <string name="more_signout_message">Hisobdan chiqasizmi? Qayta kirish uchun ma\'lumotlaringiz so\'raladi.</string>
+    <string name="more_profile_unknown">Foydalanuvchi</string>
+
+    <!-- ===== Settings ===== -->
+    <string name="settings_title">Sozlamalar</string>
+    <string name="settings_theme">Mavzu</string>
+    <string name="settings_theme_system">Tizim bo\'yicha</string>
+    <string name="settings_theme_light">Yorqin</string>
+    <string name="settings_theme_dark">Qorong\'i</string>
+    <string name="settings_language">Til</string>
+    <string name="settings_language_system">Tizim bo\'yicha</string>
+    <string name="settings_language_uzbek">O\'zbekcha</string>
+    <string name="settings_language_english">English</string>
 
     <!-- ===== Common ===== -->
     <string name="common_cancel">Bekor</string>
