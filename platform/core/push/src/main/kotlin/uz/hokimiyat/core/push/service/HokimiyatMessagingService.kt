@@ -7,6 +7,7 @@ import javax.inject.Inject
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import timber.log.Timber
 import uz.hokimiyat.core.common.coroutine.ApplicationScope
 import uz.hokimiyat.core.push.cache.PushNotificationCacheWriter
@@ -39,10 +40,22 @@ class HokimiyatMessagingService : FirebaseMessagingService() {
         val type = data["type"].orEmpty()
         val channelId = data["android_channel_id"]
 
-        appScope.launch {
+        // Block until the Room write + badge bump finish. Firing it through
+        // appScope.launch lost work when the user closed the app: FCM wakes a
+        // short-lived process for onMessageReceived, returning here lets the
+        // OS reclaim it before the suspend fn runs, and the next app open saw
+        // a Room row missing — badge stayed at the pre-push count. The write
+        // is a single Room insert + StateFlow update; well inside the ~10s
+        // FirebaseMessagingService budget.
+        runBlocking {
             runCatching {
                 cache.cache(
-                    messageId = message.messageId ?: data["id"],
+                    // Prefer the server-side Notification.id forwarded in the
+                    // data block — it matches the row id the inbox fetch later
+                    // upserts so push-vs-fetch converge on a single Room row.
+                    // Falls back to FCM's messageId if a sender didn't include
+                    // `data.id` (deadline reminders / weekly digest paths).
+                    messageId = data["id"] ?: message.messageId,
                     type = type,
                     title = title,
                     body = body,
@@ -70,7 +83,11 @@ class HokimiyatMessagingService : FirebaseMessagingService() {
     }
 
     private fun stableId(messageId: String?, data: Map<String, String>): Int {
-        val key = messageId ?: data["id"] ?: return System.currentTimeMillis().toInt()
+        // Match cache.cache's id precedence: server uuid first, FCM messageId
+        // second. Keeps the tray entry id in lockstep with the Room row id so
+        // a redelivered FCM message replaces the existing tray entry instead
+        // of stacking a duplicate.
+        val key = data["id"] ?: messageId ?: return System.currentTimeMillis().toInt()
         return abs(key.hashCode())
     }
 

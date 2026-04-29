@@ -49,7 +49,7 @@ function SidebarBody({
   onLogout: () => void;
 }) {
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="px-4 py-5 border-b border-sidebar-border">
         <div className="flex items-center gap-2">
           <span className="text-xl">🏛️</span>

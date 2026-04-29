@@ -103,14 +103,34 @@ class NotificationRepository @Inject constructor(
 
     suspend fun markRead(id: String): Result<Unit> = resultOf {
         notificationApi.markRead(id)
-        notificationDao.markRead(id, Instant.now())
-        serverUnread.update { it?.let { v -> (v - 1).coerceAtLeast(0) } }
+        // Dao filters on is_read = 0; rowsChanged is 0 when the row was already
+        // read locally (idempotent retap, cross-device sync). Decrementing
+        // serverUnread in that case drifted the badge below truth — only step
+        // it down when this call actually flipped a row.
+        val rowsChanged = notificationDao.markRead(id, Instant.now())
+        if (rowsChanged > 0) {
+            serverUnread.update { it?.let { v -> (v - 1).coerceAtLeast(0) } }
+        }
     }
 
     suspend fun markAllRead(userId: String): Result<Unit> = resultOf {
         notificationApi.markAllRead()
         notificationDao.markAllRead(userId, Instant.now())
         serverUnread.value = 0
+    }
+
+    /**
+     * Step the cached server snapshot up by one when an FCM push delivers a new
+     * unread row. Without this, [observeUnreadCount] takes `maxOf(local, server)`
+     * and a stale-but-still-positive server total shadows the just-inserted
+     * Room row, leaving the badge frozen until the next foreground fetch.
+     *
+     * Caller (push cache writer) must invoke only for genuinely new rows
+     * (insertIfAbsent returned a positive row id) so duplicate FCM deliveries
+     * don't double-count.
+     */
+    fun bumpUnreadFromPush() {
+        serverUnread.update { (it ?: 0) + 1 }
     }
 
     /**

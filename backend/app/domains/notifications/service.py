@@ -112,17 +112,17 @@ def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict
         PushPriority.LOW: "normal",  # FCM only supports high/normal
     }
     sound_file = settings.PUSH_SOUND_FILENAME
+    # Android: data-only payload. With a notification block set, FCM auto-
+    # displays the tray entry AND skips onMessageReceived when the app is
+    # backgrounded/swipe-killed — the in-app cache write never runs and the
+    # bell badge stays frozen until the next foreground fetch. Data-only +
+    # priority=high forces FCM to wake the app for every delivery so the
+    # client owns both the Room write and the tray post (single source of
+    # truth, no double-displays). Title/body/channel are forwarded inside
+    # `str_data` below.
     android = messaging.AndroidConfig(
         priority=priority_map[policy.priority],
         ttl=timedelta(seconds=policy.ttl_seconds),
-        notification=messaging.AndroidNotification(
-            title=title,
-            body=body,
-            channel_id=policy.android_channel_id,
-            # Bundled via expo-notifications plugin → res/raw/<stem>.wav.
-            # FCM only uses this on pre-Oreo; Oreo+ takes sound from channel.
-            sound=_android_sound_stem(sound_file),
-        ),
     )
 
     apns_priority = "10" if policy.priority == PushPriority.HIGH else "5"
@@ -146,11 +146,22 @@ def _build_message(policy: NotificationPolicy, title: str, body: str, data: dict
     # Stringify data — FCM requires string values
     str_data = {k: str(v) for k, v in (data or {}).items()}
     str_data["event_type"] = policy.event_type
+    # Forward render fields inside data so the Android client can build the
+    # tray notification itself (matches the data-only AndroidConfig above).
+    # Falls through to the existing Kotlin lookup:
+    #   message.notification?.title ?: data["title"]
+    str_data.setdefault("title", title)
+    str_data.setdefault("body", body)
+    if policy.android_channel_id:
+        str_data.setdefault("android_channel_id", policy.android_channel_id)
+    str_data.setdefault("android_sound", _android_sound_stem(sound_file))
 
+    # iOS keeps the apns.alert path so the system continues to render
+    # natively there — Android-side the top-level notification block is
+    # intentionally dropped for the same reason as AndroidConfig.notification.
     return messaging.MulticastMessage(
         tokens=[],  # caller fills in
         data=str_data,
-        notification=messaging.Notification(title=title, body=body),
         android=android,
         apns=apns,
     )

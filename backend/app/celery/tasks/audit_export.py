@@ -182,9 +182,11 @@ async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) 
         "filters": filters.normalized().as_dict(),
     }
 
+    notif_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add(
             Notification(
+                id=notif_id,
                 user_id=uuid.UUID(requester_id),
                 type=NotificationType.REPORT_READY,
                 title=title,
@@ -210,5 +212,5 @@ async def _notify(requester_id: str, result: dict, filters: AuditExportFilters) 
         event_type="report.ready",
         title=title,
         body=body,
-        data=data,
+        data={**data, "id": str(notif_id)},
     )

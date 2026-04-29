@@ -409,26 +409,34 @@ async def manual_send(
     extra = dict(body.data or {})
     extra.setdefault("sender_id", str(current_user.id))
 
+    notif_by_uid: dict[UUID, Notification] = {}
     for uid in recipient_ids:
-        db.add(
-            Notification(
-                user_id=uid,
-                type=NotificationType.MANUAL_BROADCAST,
-                title=body.title,
-                body=body.body,
-                data=extra,
-                channel=NotificationChannel.IN_APP,
-            )
+        notif = Notification(
+            user_id=uid,
+            type=NotificationType.MANUAL_BROADCAST,
+            title=body.title,
+            body=body.body,
+            data=extra,
+            channel=NotificationChannel.IN_APP,
         )
+        db.add(notif)
+        notif_by_uid[uid] = notif
     await db.commit()
 
+    # Forward each recipient's stored Notification.id inside the FCM data
+    # block so the Android client uses the same row id whether the message
+    # arrives via push (cache writer) or via the /notifications list fetch.
+    # Without it the two paths produced separate Room rows with different
+    # ids and the inbox showed every notification twice.
     for uid in recipient_ids:
+        notif = notif_by_uid[uid]
+        per_recipient_data = {**extra, "id": str(notif.id)}
         enqueue_push(
             user_id=uid,
             event_type="manual.broadcast",
             title=body.title,
             body=body.body,
-            data=extra,
+            data=per_recipient_data,
             source="manual",
             sender_id=current_user.id,
         )

@@ -1,6 +1,7 @@
 """Deadline-change-request domain service — approver lookup, notifications, decision flow."""
 from datetime import datetime, timezone
 from typing import List
+import uuid
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -60,8 +61,10 @@ async def notify_approvers(
         "new_deadline": req.new_deadline.isoformat(),
     }
     for user in approvers:
+        notif_id = uuid.uuid4()
         db.add(
             Notification(
+                id=notif_id,
                 user_id=user.id,
                 type=NotificationType.DEADLINE_REQUEST_CREATED,
                 title=title,
@@ -83,7 +86,7 @@ async def notify_approvers(
             event_type="deadline_request.submitted",
             title=title,
             body=body,
-            data=data,
+            data={**data, "id": str(notif_id)},
         )
 
 
@@ -101,8 +104,10 @@ async def notify_proposer(
         "new_deadline": req.new_deadline.isoformat(),
         "status": req.status.value,
     }
+    notif_id = uuid.uuid4()
     db.add(
         Notification(
+            id=notif_id,
             user_id=req.proposer_id,
             type=notif_type,
             title=title,
@@ -124,7 +129,7 @@ async def notify_proposer(
         event_type="deadline_request.decided",
         title=title,
         body=body,
-        data=data,
+        data={**data, "id": str(notif_id)},
     )
 
 

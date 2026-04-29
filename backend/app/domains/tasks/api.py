@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import List
+import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -72,8 +73,12 @@ async def _notify_task_assigned(
     body = (task.description or "Sizga yangi topshiriq berildi.")[:240]
     data = {"task_id": str(task.id), "priority": task.priority.value}
     for uid in assignee_ids:
+        # Assign id eagerly so the same UUID can be forwarded to FCM data
+        # and used by the Android client to dedupe push-vs-fetch row writes.
+        notif_id = uuid.uuid4()
         db.add(
             Notification(
+                id=notif_id,
                 user_id=uid,
                 type=NotificationType.TASK_ASSIGNED,
                 title=title,
@@ -95,7 +100,7 @@ async def _notify_task_assigned(
             event_type=TASK_ASSIGNED_EVENT,
             title=title,
             body=body,
-            data=data,
+            data={**data, "id": str(notif_id)},
             source=NotificationSendSource.SYSTEM,
             sender_id=sender.id,
         )

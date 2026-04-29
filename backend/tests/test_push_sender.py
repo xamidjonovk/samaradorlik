@@ -280,7 +280,14 @@ async def test_multicast_applies_policy_fields(user, scratch_policy, firebase_st
     assert len(msg.tokens) == 2
     assert msg.android.priority == "high"
     assert msg.android.ttl == timedelta(seconds=3600)
-    assert msg.android.notification.channel_id == "tasks"
+    # Channel id now rides inside `data` instead of AndroidConfig.notification
+    # — Android push is data-only so the client can wake on every delivery
+    # and write through Room before posting the tray entry itself.
+    assert msg.android.notification is None
+    assert msg.notification is None
+    assert msg.data["android_channel_id"] == "tasks"
+    assert msg.data["title"] == "Hello"
+    assert msg.data["body"] == "World"
     assert msg.apns.headers["apns-push-type"] == "alert"
     assert msg.apns.headers["apns-priority"] == "10"
     assert msg.apns.payload.extra["interruption-level"] == "time_sensitive"

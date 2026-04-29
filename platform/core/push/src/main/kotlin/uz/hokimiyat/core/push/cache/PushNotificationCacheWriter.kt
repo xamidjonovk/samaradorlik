@@ -7,6 +7,7 @@ import javax.inject.Singleton
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import uz.hokimiyat.core.data.repository.NotificationRepository
 import uz.hokimiyat.core.database.dao.NotificationDao
 import uz.hokimiyat.core.database.entity.NotificationEntity
 import uz.hokimiyat.core.datastore.tokens.TokenStore
@@ -23,6 +24,7 @@ import uz.hokimiyat.core.datastore.tokens.TokenStore
 @Singleton
 class PushNotificationCacheWriter @Inject constructor(
     private val notificationDao: NotificationDao,
+    private val notificationRepository: NotificationRepository,
     private val tokenStore: TokenStore,
 ) {
 
@@ -44,7 +46,11 @@ class PushNotificationCacheWriter @Inject constructor(
             )
         }
 
-        notificationDao.upsertAll(
+        // IGNORE strategy + row-id check dedupes redelivered FCM messages
+        // sharing the same id. Only bump the badge when this call actually
+        // inserted a new unread row — REPLACE would have silently overwritten
+        // a locally-marked-read row and double-counted on retries.
+        val insertedIds = notificationDao.insertIfAbsent(
             listOf(
                 NotificationEntity(
                     id = messageId ?: UUID.randomUUID().toString(),
@@ -59,6 +65,9 @@ class PushNotificationCacheWriter @Inject constructor(
                 ),
             ),
         )
+        if (insertedIds.any { it != -1L }) {
+            notificationRepository.bumpUnreadFromPush()
+        }
     }
 
     private companion object {

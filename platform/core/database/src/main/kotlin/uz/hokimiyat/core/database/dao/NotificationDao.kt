@@ -20,8 +20,16 @@ interface NotificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(notifications: List<NotificationEntity>)
 
-    @Query("UPDATE notifications SET is_read = 1, read_at = :readAt WHERE id = :id")
-    suspend fun markRead(id: String, readAt: Instant)
+    /**
+     * Insert without overwriting. Returned row ids are positive for inserts and
+     * `-1` for ignored rows — push writer uses this to bump the badge only for
+     * genuinely new messages and skip duplicate FCM deliveries.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(notifications: List<NotificationEntity>): List<Long>
+
+    @Query("UPDATE notifications SET is_read = 1, read_at = :readAt WHERE id = :id AND is_read = 0")
+    suspend fun markRead(id: String, readAt: Instant): Int
 
     @Query("UPDATE notifications SET is_read = 1, read_at = :readAt WHERE user_id = :userId AND is_read = 0")
     suspend fun markAllRead(userId: String, readAt: Instant)
