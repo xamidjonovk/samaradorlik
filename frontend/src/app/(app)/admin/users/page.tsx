@@ -323,7 +323,7 @@ export default function AdminUsersPage() {
                             L{u.level ?? 9}
                           </Badge>
                         </div>
-                        <div className="flex justify-center">
+                        <div className="flex justify-center gap-1">
                           {u.is_active ? (
                             <span className="text-[10px] text-emerald-700">
                               faol
@@ -331,6 +331,14 @@ export default function AdminUsersPage() {
                           ) : (
                             <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 text-[10px]">
                               o&apos;chirilgan
+                            </Badge>
+                          )}
+                          {u.assignment_locked && (
+                            <Badge
+                              className="bg-rose-100 text-rose-700 hover:bg-rose-100 text-[10px]"
+                              title={u.locked_reason ?? "Topshiriq qulflangan"}
+                            >
+                              qulflangan
                             </Badge>
                           )}
                         </div>

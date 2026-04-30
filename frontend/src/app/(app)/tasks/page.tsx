@@ -35,16 +35,18 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/hooks/use-debounce";
+import { FLAG_CLASS, FLAG_LABEL, STATUS_CLASS, STATUS_LABEL } from "@/lib/taskStatus";
 
+// TASK_FLOW.md §2.1 + §11 + §12 — full status picker including LOCKED + CANCELLED.
 const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
-  { value: "created", label: "Yaratildi" },
-  { value: "assigned", label: "Yangi" },
-  { value: "in_progress", label: "Jarayonda" },
-  { value: "blocker", label: "Bloker" },
-  { value: "review", label: "Tekshirish" },
-  { value: "done", label: "Bajarildi" },
-  { value: "overdue", label: "Kechikdi" },
-  { value: "archived", label: "Arxiv" },
+  { value: "created", label: STATUS_LABEL.created },
+  { value: "locked", label: STATUS_LABEL.locked },
+  { value: "assigned", label: STATUS_LABEL.assigned },
+  { value: "in_progress", label: STATUS_LABEL.in_progress },
+  { value: "in_review", label: STATUS_LABEL.in_review },
+  { value: "completed", label: STATUS_LABEL.completed },
+  { value: "cancelled", label: STATUS_LABEL.cancelled },
+  { value: "archived", label: STATUS_LABEL.archived },
 ];
 
 const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
@@ -52,21 +54,6 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
   { value: "medium", label: "O'rta" },
   { value: "low", label: "Past" },
 ];
-
-const STATUS_LABEL: Record<TaskStatus, string> = Object.fromEntries(
-  STATUS_OPTIONS.map((o) => [o.value, o.label])
-) as Record<TaskStatus, string>;
-
-const STATUS_CLASS: Record<TaskStatus, string> = {
-  created: "bg-slate-100 text-slate-700 hover:bg-slate-100",
-  assigned: "bg-slate-200 text-slate-800 hover:bg-slate-200",
-  in_progress: "bg-primary/15 text-primary hover:bg-primary/15",
-  blocker: "bg-destructive/15 text-destructive hover:bg-destructive/15",
-  review: "bg-purple-100 text-purple-700 hover:bg-purple-100",
-  overdue: "bg-destructive/25 text-destructive hover:bg-destructive/25",
-  done: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
-  archived: "bg-slate-50 text-slate-500 hover:bg-slate-50",
-};
 
 const PRIORITY_CLASS: Record<TaskPriority, string> = {
   high: "bg-destructive/15 text-destructive hover:bg-destructive/15",
@@ -397,8 +384,12 @@ export default function TasksPage() {
               </TableRow>
             ) : (
               filteredSorted.map((task) => {
+                const isTerminal =
+                  task.status === "completed" ||
+                  task.status === "cancelled" ||
+                  task.status === "archived";
                 const isOverdue =
-                  task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+                  task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
                 return (
                   <TableRow
                     key={task.id}
@@ -409,9 +400,16 @@ export default function TasksPage() {
                       <span className="line-clamp-2">{task.title}</span>
                     </TableCell>
                     <TableCell>
-                      <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
-                        {STATUS_LABEL[task.status]}
-                      </Badge>
+                      <div className="flex gap-1 flex-wrap items-center">
+                        <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                          {STATUS_LABEL[task.status]}
+                        </Badge>
+                        {(task.active_flags ?? []).map((f) => (
+                          <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
+                            {FLAG_LABEL[f]}
+                          </Badge>
+                        ))}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
@@ -492,8 +490,12 @@ export default function TasksPage() {
           </Card>
         ) : (
           filteredSorted.map((task) => {
+            const isTerminal =
+              task.status === "completed" ||
+              task.status === "cancelled" ||
+              task.status === "archived";
             const isOverdue =
-              task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+              task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
             return (
               <Card
                 key={task.id}
@@ -510,6 +512,11 @@ export default function TasksPage() {
                   <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
                     {STATUS_LABEL[task.status]}
                   </Badge>
+                  {(task.active_flags ?? []).map((f) => (
+                    <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
+                      {FLAG_LABEL[f]}
+                    </Badge>
+                  ))}
                   <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
                     {PRIORITY_LABEL[task.priority]}
                   </Badge>

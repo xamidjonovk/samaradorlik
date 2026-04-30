@@ -121,6 +121,8 @@ export const createTasksApi = (api: AxiosInstance) => ({
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
   updateStatus: (id: string, status: string, comment?: string) =>
     api.post(`/tasks/${id}/status`, { status, comment }),
+  updateAssigneeStatus: (id: string, userId: string, status: string) =>
+    api.post(`/tasks/${id}/assignees/${userId}/status`, { status }),
   updateAssignees: (
     id: string,
     data: { assignee_ids: string[]; responsible_assignee_id?: string },
@@ -136,6 +138,20 @@ export const createTasksApi = (api: AxiosInstance) => ({
     id: string,
     data: { new_deadline: string; reason: string },
   ) => api.post(`/tasks/${id}/deadline-request`, data),
+  // TASK_FLOW.md §4 + §12 — Rahbar / Bo'lim boshlig'i only.
+  cancel: (id: string, reason: string) =>
+    api.post(`/tasks/${id}/cancel`, { reason }),
+  // TASK_FLOW.md §9 — multi-level approval chain.
+  listApprovals: (id: string) => api.get(`/tasks/${id}/approvals`),
+  approve: (id: string, reason?: string) =>
+    api.post(`/tasks/${id}/approve`, { reason }),
+  reject: (id: string, reason?: string) =>
+    api.post(`/tasks/${id}/reject`, { reason }),
+  // TASK_FLOW.md §8 — executor cannot reject directly; requests removal.
+  createRemovalRequest: (id: string, reason: string) =>
+    api.post(`/tasks/${id}/removal-requests`, { reason }),
+  listRemovalRequests: (id: string) =>
+    api.get(`/tasks/${id}/removal-requests`),
   history: (id: string) => api.get(`/tasks/${id}/history`),
   historyCanView: (id: string) => api.get(`/tasks/${id}/history/can-view`),
   listHistoryGrants: (id: string) => api.get(`/tasks/${id}/history/grants`),
@@ -145,6 +161,18 @@ export const createTasksApi = (api: AxiosInstance) => ({
   ) => api.post(`/tasks/${id}/history/grants`, data),
   deleteHistoryGrant: (id: string, grantId: string) =>
     api.delete(`/tasks/${id}/history/grants/${grantId}`),
+});
+
+export const createRemovalRequestsApi = (api: AxiosInstance) => ({
+  list: (params?: { status?: "pending" | "approved" | "rejected" | "cancelled" }) =>
+    api.get("/removal-requests", { params }),
+  get: (id: string) => api.get(`/removal-requests/${id}`),
+  approve: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/approve`, { decision_reason }),
+  reject: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/reject`, { decision_reason }),
+  cancel: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/cancel`, { decision_reason }),
 });
 
 export const createBlockersApi = (api: AxiosInstance) => ({
@@ -351,6 +379,12 @@ export const createNotificationPoliciesApi = (api: AxiosInstance) => ({
   ) => api.put(`/admin/notification-policies/${eventType}`, data),
 });
 
+export const createAdminUsersApi = (api: AxiosInstance) => ({
+  // TASK_FLOW.md §10: clear repeat-offender assignment lock.
+  unlockAssignments: (userId: string) =>
+    api.post(`/admin/users/${userId}/unlock-assignments`),
+});
+
 export const createAdminApi = (api: AxiosInstance) => ({
   getSystemConfig: () => api.get("/admin/system-config"),
   updateSystemConfig: (data: {
@@ -425,6 +459,7 @@ const webAdapter: TokenAdapter = {
 export const api = createApiClient(webAdapter);
 export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
+export const removalRequestsApi = createRemovalRequestsApi(api);
 export const blockersApi = createBlockersApi(api);
 export const notificationsApi = createNotificationsApi(api);
 export const devicesApi = createDevicesApi(api);
@@ -437,3 +472,4 @@ export const reportsApi = createReportsApi(api);
 export const notificationPoliciesApi = createNotificationPoliciesApi(api);
 export const notificationMonitoringApi = createNotificationMonitoringApi(api);
 export const adminApi = createAdminApi(api);
+export const adminUsersApi = createAdminUsersApi(api);

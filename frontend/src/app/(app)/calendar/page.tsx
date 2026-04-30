@@ -294,22 +294,32 @@ export default function CalendarPage() {
                   </p>
                 )}
                 <div className="mt-1 space-y-0.5">
-                  {dayTasks.slice(0, 3).map((t) => (
-                    <div
-                      key={t.id}
-                      className={cn(
-                        "text-[10px] truncate px-1 py-0.5 rounded",
-                        t.status === "overdue"
-                          ? "bg-red-100 text-red-800"
-                          : t.status === "done"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-primary/10 text-primary",
-                      )}
-                      title={t.title}
-                    >
-                      {t.title}
-                    </div>
-                  ))}
+                  {dayTasks.slice(0, 3).map((t) => {
+                    // TASK_FLOW.md §2.2 + §7: "kechikkan" = DELAYED flag, not
+                    // a status. Cancelled gets its own swatch so calendar
+                    // reflects the new terminal split.
+                    const flags = t.active_flags ?? [];
+                    const swatch = flags.includes("delayed")
+                      ? "bg-amber-100 text-amber-800"
+                      : flags.includes("blocked")
+                      ? "bg-red-100 text-red-800"
+                      : t.status === "completed"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : t.status === "cancelled"
+                      ? "bg-rose-100 text-rose-700 line-through"
+                      : t.status === "in_review"
+                      ? "bg-purple-100 text-purple-700"
+                      : "bg-primary/10 text-primary";
+                    return (
+                      <div
+                        key={t.id}
+                        className={cn("text-[10px] truncate px-1 py-0.5 rounded", swatch)}
+                        title={t.title}
+                      >
+                        {t.title}
+                      </div>
+                    );
+                  })}
                   {dayTasks.length > 3 && (
                     <p className="text-[9px] text-muted-foreground px-1">
                       +{dayTasks.length - 3}

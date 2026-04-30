@@ -31,12 +31,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+// TASK_FLOW.md §2.1 — main columns. Cancelled/locked/archived live in side
+// views; "blocked" is a sub-state flag rendered as a chip.
 const ALL_COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: "assigned", label: "Yangi" },
   { status: "in_progress", label: "Jarayonda" },
-  { status: "blocker", label: "Bloker" },
-  { status: "review", label: "Tekshirish" },
-  { status: "done", label: "Bajarildi" },
+  { status: "in_review", label: "Tekshirishda" },
+  { status: "completed", label: "Bajarildi" },
 ];
 
 const SORT_OPTIONS: { value: KanbanSort; label: string }[] = [

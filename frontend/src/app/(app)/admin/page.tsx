@@ -10,6 +10,8 @@ import {
   Building2,
   Users,
   Activity,
+  Lock,
+  UserMinus,
 } from "lucide-react";
 
 const SECTIONS = [
@@ -69,6 +71,20 @@ const SECTIONS = [
     description:
       "FCM yuborish jurnali, xatoliklar, tinch soatlar va bekor qilingan tokenlar statistikasi",
     icon: Activity,
+  },
+  {
+    href: "/admin/assignment-locks",
+    title: "Topshiriq qulflari",
+    description:
+      "Eskalatsiya tufayli yangi topshiriq qabul qila olmaydigan xodimlar (TASK_FLOW §10) — qulfni qo'lda yechish",
+    icon: Lock,
+  },
+  {
+    href: "/admin/removal-requests",
+    title: "Olib tashlash so'rovlari",
+    description:
+      "Ijrochilarning topshiriqdan olib tashlash so'rovlari — yaratuvchi tomonidan tasdiqlash/rad etish (TASK_FLOW §8)",
+    icon: UserMinus,
   },
 ];
 

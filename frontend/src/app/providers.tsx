@@ -41,11 +41,65 @@ function WsProvider({ children }: { children: React.ReactNode }) {
       qc.invalidateQueries({ queryKey: ["tasks"] });
     });
 
+    // TASK_FLOW.md §4 + §12: cancellation flips status outside the normal
+    // transition map; existing task.status_changed covers most paths but the
+    // backend also emits a dedicated cancelled event.
+    const unsubCancelled = wsClient.on("task.cancelled", (e: WsEvent) => {
+      const { task_id } = e.data as { task_id: string };
+      qc.invalidateQueries({ queryKey: ["task", task_id] });
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      qc.invalidateQueries({ queryKey: ["dashboard"] });
+    });
+
+    // TASK_FLOW.md §2.2 / §10: flag set/clear (delayed/blocked/escalated)
+    // and escalation events change UI chips without flipping status.
+    const flagEvents = ["task.flag_set", "task.flag_cleared", "task.escalated"];
+    const flagUnsubs = flagEvents.map((evt) =>
+      wsClient.on(evt, (e: WsEvent) => {
+        const { task_id } = e.data as { task_id: string };
+        qc.invalidateQueries({ queryKey: ["task", task_id] });
+        qc.invalidateQueries({ queryKey: ["tasks"] });
+      }),
+    );
+
+    // TASK_FLOW.md §8: removal request lifecycle invalidates pending lists.
+    const removalEvents = [
+      "task.executor_removal_requested",
+      "task.executor_removal_decided",
+    ];
+    const removalUnsubs = removalEvents.map((evt) =>
+      wsClient.on(evt, () => {
+        qc.invalidateQueries({ queryKey: ["admin", "removal-requests"] });
+        qc.invalidateQueries({ queryKey: ["tasks"] });
+      }),
+    );
+
+    // TASK_FLOW.md §9: approval round events refresh chain panel + drawer.
+    const approvalEvents = [
+      "task.approval_pending",
+      "task.approval_decided",
+      "task.approval_completed",
+    ];
+    const approvalUnsubs = approvalEvents.map((evt) =>
+      wsClient.on(evt, (e: WsEvent) => {
+        const { task_id } = (e.data ?? {}) as { task_id?: string };
+        if (task_id) {
+          qc.invalidateQueries({ queryKey: ["task", task_id] });
+          qc.invalidateQueries({ queryKey: ["task", task_id, "approvals"] });
+        }
+        qc.invalidateQueries({ queryKey: ["tasks"] });
+      }),
+    );
+
     return () => {
       unsubCreated();
       unsubStatus();
       unsubBlockerCreated();
       unsubBlockerResolved();
+      unsubCancelled();
+      flagUnsubs.forEach((u) => u());
+      removalUnsubs.forEach((u) => u());
+      approvalUnsubs.forEach((u) => u());
       wsClient.disconnect();
     };
   }, [updateTaskStatus, qc]);

@@ -25,13 +25,16 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { canTransition, transitionNeedsReason } from "@/lib/taskTransitions";
+import { FLAG_CLASS, FLAG_LABEL } from "@/lib/taskStatus";
 
+// TASK_FLOW.md §2.1 + §3 — kanban shows the canonical state path.
+// CANCELLED + LOCKED + ARCHIVED are off the board (filtered to side panels);
+// "blocked" is a sub-state flag rendered as a chip on the card, not a column.
 const COLUMNS: { status: TaskStatus; label: string; color: string }[] = [
   { status: "assigned", label: "Yangi", color: "border-slate-400" },
   { status: "in_progress", label: "Jarayonda", color: "border-primary" },
-  { status: "blocker", label: "Bloker", color: "border-destructive" },
-  { status: "review", label: "Tekshirish", color: "border-purple-400" },
-  { status: "done", label: "Bajarildi", color: "border-emerald-500" },
+  { status: "in_review", label: "Tekshirishda", color: "border-purple-400" },
+  { status: "completed", label: "Bajarildi", color: "border-emerald-500" },
 ];
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -82,12 +85,18 @@ function applyFilters(tasks: Task[], config: KanbanViewConfig): Task[] {
   });
 }
 
+const TERMINAL_STATUSES: TaskStatus[] = ["completed", "cancelled", "archived"];
+
 function TaskCardContent({ task }: { task: Task }) {
-  const isOverdue = task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+  const flags = task.active_flags ?? [];
+  const isTerminal = TERMINAL_STATUSES.includes(task.status);
+  const isDelayedFlag = flags.includes("delayed");
+  const isOverdueDate =
+    !!task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
   const deadlineSoon =
     task.deadline &&
     new Date(task.deadline).getTime() - Date.now() < 24 * 60 * 60 * 1000 &&
-    !isOverdue;
+    !isOverdueDate;
 
   return (
     <>
@@ -103,6 +112,15 @@ function TaskCardContent({ task }: { task: Task }) {
             Tezkor
           </Badge>
         )}
+        {flags.map((f) => (
+          <Badge
+            key={f}
+            variant="secondary"
+            className={cn("text-xs font-normal", FLAG_CLASS[f])}
+          >
+            {FLAG_LABEL[f]}
+          </Badge>
+        ))}
         {task.tags.slice(0, 2).map((tag) => (
           <Badge key={tag} variant="secondary" className="text-xs font-normal">
             {tag}
@@ -127,7 +145,7 @@ function TaskCardContent({ task }: { task: Task }) {
           <span
             className={cn(
               "text-xs font-mono",
-              isOverdue
+              isDelayedFlag || isOverdueDate
                 ? "text-destructive font-bold"
                 : deadlineSoon
                 ? "text-primary animate-pulse"
@@ -149,8 +167,9 @@ function TaskCardContent({ task }: { task: Task }) {
 }
 
 function TaskCardOverlay({ task }: { task: Task }) {
+  const isTerminal = TERMINAL_STATUSES.includes(task.status);
   const isOverdueTask =
-    task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+    task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
   return (
     <Card
       className={cn(
@@ -170,8 +189,9 @@ function TaskCard({ task, onOpen }: { task: Task; onOpen: (id: string) => void }
     data: { status: task.status },
   });
 
+  const isTerminalTask = TERMINAL_STATUSES.includes(task.status);
   const isOverdueTask =
-    task.deadline && new Date(task.deadline) < new Date() && task.status !== "done";
+    task.deadline && new Date(task.deadline) < new Date() && !isTerminalTask;
 
   return (
     <Card

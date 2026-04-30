@@ -171,6 +171,112 @@ async def _attach_assignment_delivery(
             )
     return out.model_copy(update={"assignees": updated})
 
+async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> TaskOut:
+    """Surface TASK_FLOW.md §2.2 active flags + §11 deps + §9 next approver.
+
+    Read-only decoration so the UI can render flag chips, LOCKED gate hints
+    and the approve/reject CTA without extra round-trips.
+    """
+    flags = await flag_svc.get_active_flags(db, task.id)
+
+    deps = await db.execute(
+        select(TaskDependency.depends_on_id).where(TaskDependency.task_id == task.id)
+    )
+    dep_ids = [r[0] for r in deps.all()]
+
+    pending = None
+    if task.status == TaskStatus.IN_REVIEW:
+        pending = await approval_svc.get_next_pending(db, task.id)
+
+    return out.model_copy(
+        update={
+            "active_flags": flags,
+            "depends_on_ids": dep_ids,
+            "pending_approval": pending,
+        }
+    )
+
+
+async def _attach_flow_state_bulk(
+    db: AsyncSession, tasks: list[Task], outs: list[TaskOut]
+) -> list[TaskOut]:
+    """Bulk variant of _attach_flow_state for the list endpoint.
+
+    One query each for active flags + dep parents + pending approvals,
+    keyed by task_id so we don't N+1 the page.
+    """
+    if not tasks:
+        return outs
+    from app.domains.tasks.models import TaskFlag, TaskApproval as TaskApprovalRow
+
+    task_ids = [t.id for t in tasks]
+
+    flags_rows = await db.execute(
+        select(TaskFlag.task_id, TaskFlag.flag_type).where(
+            TaskFlag.task_id.in_(task_ids), TaskFlag.resolved_at.is_(None)
+        )
+    )
+    flags_by: dict[UUID, list[TaskFlagType]] = {}
+    for tid, ft in flags_rows.all():
+        flags_by.setdefault(tid, []).append(ft)
+
+    deps_rows = await db.execute(
+        select(TaskDependency.task_id, TaskDependency.depends_on_id).where(
+            TaskDependency.task_id.in_(task_ids)
+        )
+    )
+    deps_by: dict[UUID, list[UUID]] = {}
+    for tid, dep_id in deps_rows.all():
+        deps_by.setdefault(tid, []).append(dep_id)
+
+    review_ids = [t.id for t in tasks if t.status == TaskStatus.IN_REVIEW]
+    pending_by: dict[UUID, dict] = {}
+    if review_ids:
+        max_round_rows = await db.execute(
+            select(TaskApprovalRow.task_id, func.max(TaskApprovalRow.round))
+            .where(TaskApprovalRow.task_id.in_(review_ids))
+            .group_by(TaskApprovalRow.task_id)
+        )
+        round_by = dict(max_round_rows.all())
+        if round_by:
+            ap_rows = await db.execute(
+                select(TaskApprovalRow)
+                .where(TaskApprovalRow.task_id.in_(review_ids))
+                .order_by(TaskApprovalRow.level.asc())
+            )
+            seen: set[UUID] = set()
+            for row in ap_rows.scalars().all():
+                if row.task_id in seen:
+                    continue
+                if row.round != round_by.get(row.task_id):
+                    continue
+                if row.decision == TaskApprovalDecision.PENDING:
+                    pending_by[row.task_id] = {
+                        "level": row.level,
+                        "round": row.round,
+                        "approver_id": row.approver_id,
+                    }
+                    seen.add(row.task_id)
+                elif row.decision in (
+                    TaskApprovalDecision.REJECTED,
+                    TaskApprovalDecision.STALE,
+                ):
+                    seen.add(row.task_id)
+
+    decorated: list[TaskOut] = []
+    for t, o in zip(tasks, outs):
+        decorated.append(
+            o.model_copy(
+                update={
+                    "active_flags": flags_by.get(t.id, []),
+                    "depends_on_ids": deps_by.get(t.id, []),
+                    "pending_approval": pending_by.get(t.id),
+                }
+            )
+        )
+    return decorated
+
+
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
@@ -327,6 +433,7 @@ async def create_task(
     await db.commit()
 
     out = TaskOut.model_validate(task)
+    out = await _attach_flow_state(db, task, out)
     if warnings:
         out = out.model_copy(update={"workload_warnings": warnings})
     return out
@@ -391,11 +498,14 @@ async def list_tasks(
     )
     tasks = result.scalars().all()
 
+    outs = [TaskOut.model_validate(t) for t in tasks]
+    outs = await _attach_flow_state_bulk(db, list(tasks), outs)
+
     return {
         "total": total,
         "page": page,
         "page_size": page_size,
-        "items": [TaskOut.model_validate(t) for t in tasks],
+        "items": outs,
     }
 
 
@@ -422,7 +532,8 @@ async def get_task(
     if not task:
         raise HTTPException(status_code=404)
     out = TaskOut.model_validate(task)
-    return await _attach_assignment_delivery(db, task, out)
+    out = await _attach_assignment_delivery(db, task, out)
+    return await _attach_flow_state(db, task, out)
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
@@ -463,7 +574,7 @@ async def update_task(
     ))
     await db.commit()
     await db.refresh(task)
-    return TaskOut.model_validate(task)
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 @router.patch("/{task_id}/assignees", response_model=TaskOut)
@@ -652,7 +763,7 @@ async def cancel_task(
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
-    return TaskOut.model_validate(task)
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 TASK_APPROVAL_DECIDED_EVENT = "task.approval_level_decided"
@@ -1000,7 +1111,7 @@ async def update_status(
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
-    return TaskOut.model_validate(task)
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 @router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)
@@ -1039,7 +1150,7 @@ async def update_assignee_status(
     old_status = target.status
     if old_status == body.status:
         out = TaskOut.model_validate(task)
-        return out
+        return await _attach_flow_state(db, task, out)
 
     target.status = body.status
     if body.status == TaskStatus.COMPLETED:
@@ -1063,7 +1174,7 @@ async def update_assignee_status(
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
-    return TaskOut.model_validate(task)
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 # ---------------------------------------------------------------------------
@@ -1420,6 +1531,41 @@ async def list_executor_removal_requests(
 
 
 removal_router = APIRouter(prefix="/removal-requests", tags=["removal-requests"])
+
+
+@removal_router.get("", response_model=List[ExecutorRemovalRequestOut])
+async def list_all_executor_removal_requests(
+    status_filter: ExecutorRemovalRequestStatus | None = Query(None, alias="status"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Global removal-request feed for admin / approver dashboards.
+
+    Visibility:
+      - SUPER_ADMIN sees everything
+      - RAHBAR / BO'LIM_BOSHLIGHI see requests on tasks they created
+      - Other roles get an empty list
+
+    The PENDING-only filter is the typical admin-page query but the
+    parameter is open so we can also surface decided history.
+    """
+    q = select(ExecutorRemovalRequest)
+    if status_filter is not None:
+        q = q.where(ExecutorRemovalRequest.status == status_filter)
+
+    if current_user.role == Role.SUPER_ADMIN:
+        pass
+    elif current_user.role in (Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
+        q = q.where(
+            ExecutorRemovalRequest.task_id.in_(
+                select(Task.id).where(Task.creator_id == current_user.id)
+            )
+        )
+    else:
+        return []
+
+    rows = await db.execute(q.order_by(ExecutorRemovalRequest.created_at.desc()))
+    return [ExecutorRemovalRequestOut.model_validate(r) for r in rows.scalars().all()]
 
 
 async def _load_removal_request(

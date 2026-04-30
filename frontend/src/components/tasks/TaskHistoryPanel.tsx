@@ -17,6 +17,23 @@ const ACTION_LABEL: Record<string, string> = {
   deleted: "O'chirildi",
   history_grant_added: "Tarixga kirish berildi",
   history_grant_revoked: "Tarixga kirish bekor qilindi",
+  // TASK_FLOW.md additions
+  cancelled: "Bekor qilindi",
+  approval_round_started: "Tasdiqlash zanjiri boshlandi",
+  approval_decided: "Tasdiqlash qarori",
+  approval_chain_completed: "Tasdiqlash zanjiri yakunlandi",
+  flag_set: "Bayroq qo'yildi",
+  flag_cleared: "Bayroq olib tashlandi",
+  escalated: "Eskalatsiya qilindi",
+  assignment_locked: "Yangi topshiriqlar qulflandi",
+  assignment_unlocked: "Qulf olib tashlandi",
+  removal_requested: "Olib tashlash so'raldi",
+  removal_approved: "Olib tashlash tasdiqlandi",
+  removal_rejected: "Olib tashlash rad etildi",
+  removal_cancelled: "Olib tashlash so'rovi bekor qilindi",
+  dependency_locked: "Bog'liqlik bo'yicha qulflandi",
+  dependency_unlocked: "Bog'liqlik bo'yicha qulf olib tashlandi",
+  dependency_cancel_cascade: "Bog'liqlik bo'yicha kaskad bekor qilindi",
 };
 
 const FIELD_LABEL: Record<string, string> = {
@@ -35,17 +52,40 @@ const FIELD_LABEL: Record<string, string> = {
   comment: "Izoh",
   grantee_type: "Huquq turi",
   grantee_id: "Huquq egasi",
+  // TASK_FLOW.md additions
+  cancellation_reason: "Bekor qilish sababi",
+  cancelled_by: "Bekor qildi",
+  cancelled_at: "Bekor qilingan vaqt",
+  flag_type: "Bayroq turi",
+  flag_reason: "Bayroq sababi",
+  decision: "Qaror",
+  level: "Daraja",
+  round: "Aylanish",
+  approver_id: "Tasdiqlovchi",
+  reason: "Sabab",
+  executor_id: "Ijrochi",
+  request_id: "So'rov ID",
+  assignment_locked: "Topshiriq qulfi",
+  locked_reason: "Qulflash sababi",
 };
 
+// TASK_FLOW.md §2.1 — canonical status labels. Old values (review/done/overdue/
+// blocker) kept as fallbacks so legacy audit log rows still render readably.
 const STATUS_LABEL: Record<string, string> = {
   created: "Yaratildi",
+  locked: "Bog'liqlik kutilmoqda",
   assigned: "Yangi",
   in_progress: "Jarayonda",
-  blocker: "Bloker",
-  review: "Tekshirish",
-  overdue: "Kechikdi",
-  done: "Bajarildi",
+  in_review: "Tekshirishda",
+  completed: "Bajarildi",
+  cancelled: "Bekor qilindi",
   archived: "Arxiv",
+  blocked: "Blokda",
+  // legacy
+  review: "Tekshirish (eski)",
+  done: "Bajarildi (eski)",
+  overdue: "Kechikdi (eski)",
+  blocker: "Bloker (eski)",
 };
 
 const PRIORITY_LABEL: Record<string, string> = {

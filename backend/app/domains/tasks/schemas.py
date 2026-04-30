@@ -8,6 +8,7 @@ from app.domains.tasks.models import (
     ExecutorRemovalRequestStatus,
     GranteeType,
     TaskApprovalDecision,
+    TaskFlagType,
     TaskPriority,
     TaskStatus,
     TaskType,
@@ -165,6 +166,15 @@ class AssigneesUpdate(BaseModel):
         return v
 
 
+class PendingApprovalOut(BaseModel):
+    """Next pending approver in the active round (TASK_FLOW.md §9)."""
+    level: int
+    round: int
+    approver_id: UUID
+
+    model_config = {"from_attributes": True}
+
+
 class TaskOut(BaseModel):
     id: UUID
     title: str
@@ -179,11 +189,20 @@ class TaskOut(BaseModel):
     total_paused_minutes: int
     overdue_reason: Optional[str] = None
     completed_at: Optional[datetime] = None
+    cancelled_at: Optional[datetime] = None
+    cancelled_by: Optional[UUID] = None
+    cancellation_reason: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     assignees: List[AssigneeOut] = []
     active_blocker_count: int = 0
     workload_warnings: Optional[List[WorkloadWarning]] = None
+    # TASK_FLOW.md §2.2 sub-state flags surfaced from task_flags (resolved_at IS NULL).
+    active_flags: List[TaskFlagType] = []
+    # TASK_FLOW.md §11 dependency parents (LOCKED gate).
+    depends_on_ids: List[UUID] = []
+    # TASK_FLOW.md §9: next pending approver, populated when status=IN_REVIEW.
+    pending_approval: Optional[PendingApprovalOut] = None
 
     model_config = {"from_attributes": True}
 

@@ -2,15 +2,32 @@ export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "xodim" | "kuz
 
 export type TaskType = "simple" | "linked" | "recurring" | "urgent" | "team";
 export type TaskPriority = "high" | "medium" | "low";
+
+// TASK_FLOW.md §2.1: canonical global Task statuses (+ §11 LOCKED dependency gate).
+// "blocked" is per-executor only and "delayed/escalated" are flags — never set on Task.status.
 export type TaskStatus =
   | "created"
+  | "locked"
   | "assigned"
   | "in_progress"
-  | "blocker"
-  | "review"
-  | "done"
-  | "overdue"
-  | "archived";
+  | "in_review"
+  | "completed"
+  | "cancelled"
+  | "archived"
+  // Per-executor only (TaskAssignee.status). Listed here so the type covers
+  // both Task.status and TaskAssignee.status without a second alias.
+  | "blocked";
+
+// TASK_FLOW.md §2.2: non-blocking sub-state flags. Combine with TaskStatus.
+export type TaskFlagType = "delayed" | "blocked" | "escalated";
+
+export type TaskApprovalDecision = "pending" | "approved" | "rejected" | "stale";
+
+export type ExecutorRemovalRequestStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancelled";
 
 export type BlockerType = "technical" | "missing_info" | "waiting_dept" | "resource" | "other";
 export type BlockerStatus = "open" | "acknowledged" | "resolved";
@@ -28,6 +45,10 @@ export interface User {
   deleted_at?: string | null;
   can_send_manual_fcm?: boolean;
   totp_enabled?: boolean;
+  // TASK_FLOW.md §10: repeat-offender assignment lock.
+  assignment_locked?: boolean;
+  locked_at?: string | null;
+  locked_reason?: string | null;
   created_at?: string;
   last_login_at?: string | null;
 }
@@ -114,11 +135,58 @@ export interface Task {
   total_paused_minutes: number;
   overdue_reason?: string;
   completed_at?: string;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
   assignees: TaskAssignee[];
   active_blocker_count: number;
   workload_warnings?: WorkloadWarning[];
+  // TASK_FLOW.md §2.2: active sub-state flags surfaced from /tasks endpoint.
+  active_flags?: TaskFlagType[];
+  // TASK_FLOW.md §11: parent dependency ids that gate LOCKED→ASSIGNED.
+  depends_on_ids?: string[];
+  // TASK_FLOW.md §9: pending approval pointer (next approver level/round).
+  pending_approval?: {
+    level: number;
+    round: number;
+    approver_id: string;
+  } | null;
+}
+
+export interface TaskFlag {
+  id: string;
+  task_id: string;
+  flag_type: TaskFlagType;
+  set_at: string;
+  set_by?: string | null;
+  reason?: string | null;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface TaskApproval {
+  id: string;
+  approver_id: string;
+  level: number;
+  round: number;
+  decision: TaskApprovalDecision;
+  decided_at?: string | null;
+  reason?: string | null;
+}
+
+export interface ExecutorRemovalRequest {
+  id: string;
+  task_id: string;
+  executor_id: string;
+  reason: string;
+  status: ExecutorRemovalRequestStatus;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_reason?: string | null;
+  created_at: string;
 }
 
 export interface Blocker {

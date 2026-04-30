@@ -1,9 +1,28 @@
 "use client";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertOctagon, ArrowRight } from "lucide-react";
-import { api, calendarApi, tasksApi } from "@hokimiyat/shared/api";
-import type { Holiday, Task, TaskStatus, TaskPriority, TaskType, WorkConfig } from "@hokimiyat/shared/types";
+import {
+  AlertOctagon,
+  ArrowRight,
+  Ban,
+  Check,
+  Lock,
+  ShieldAlert,
+  UserMinus,
+  X,
+} from "lucide-react";
+import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
+import type {
+  Holiday,
+  Task,
+  TaskApproval,
+  TaskFlagType,
+  TaskPriority,
+  TaskStatus,
+  TaskType,
+  WorkConfig,
+} from "@hokimiyat/shared/types";
+import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import {
   DEFAULT_WORK_CONFIG,
@@ -25,17 +44,13 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { STATUS_TRANSITIONS } from "@/lib/taskTransitions";
-
-const STATUS_LABEL: Record<TaskStatus, string> = {
-  created: "Yaratildi",
-  assigned: "Yangi",
-  in_progress: "Jarayonda",
-  blocker: "Bloker",
-  review: "Tekshirish",
-  overdue: "Kechikdi",
-  done: "Bajarildi",
-  archived: "Arxiv",
-};
+import {
+  FLAG_CLASS,
+  FLAG_LABEL,
+  STATUS_CLASS,
+  STATUS_LABEL,
+  canCancelTask,
+} from "@/lib/taskStatus";
 
 type NotifyOutcome = NonNullable<Task["assignees"][number]["notification_outcome"]>;
 
@@ -55,17 +70,6 @@ const NOTIFY_CLASS: Record<NotifyOutcome, string> = {
   failed: "bg-destructive/15 text-destructive hover:bg-destructive/15",
   skipped: "bg-slate-200 text-slate-700 hover:bg-slate-200",
   no_devices: "bg-amber-100 text-amber-700 hover:bg-amber-100",
-};
-
-const STATUS_CLASS: Record<TaskStatus, string> = {
-  created: "bg-slate-100 text-slate-700 hover:bg-slate-100",
-  assigned: "bg-slate-200 text-slate-800 hover:bg-slate-200",
-  in_progress: "bg-primary/15 text-primary hover:bg-primary/15",
-  blocker: "bg-destructive/15 text-destructive hover:bg-destructive/15",
-  review: "bg-purple-100 text-purple-700 hover:bg-purple-100",
-  overdue: "bg-destructive/25 text-destructive hover:bg-destructive/25",
-  done: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
-  archived: "bg-slate-50 text-slate-500 hover:bg-slate-50",
 };
 
 const PRIORITY_LABEL: Record<TaskPriority, string> = {
@@ -88,10 +92,32 @@ const TYPE_LABEL: Record<TaskType, string> = {
   team: "Jamoaviy",
 };
 
+const APPROVAL_DECISION_LABEL: Record<TaskApproval["decision"], string> = {
+  pending: "Kutmoqda",
+  approved: "Tasdiqladi",
+  rejected: "Rad etdi",
+  stale: "Eskirdi",
+};
+
+const APPROVAL_DECISION_CLASS: Record<TaskApproval["decision"], string> = {
+  pending: "bg-slate-100 text-slate-600 hover:bg-slate-100",
+  approved: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100",
+  rejected: "bg-destructive/15 text-destructive hover:bg-destructive/15",
+  stale: "bg-slate-50 text-slate-400 hover:bg-slate-50",
+};
+
+type Prompt =
+  | { kind: "delayed"; next: TaskStatus | null }
+  | { kind: "cancel" }
+  | { kind: "reject" }
+  | { kind: "removal" }
+  | null;
+
 export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const qc = useQueryClient();
-  const [overdueReason, setOverdueReason] = useState("");
-  const [showOverduePrompt, setShowOverduePrompt] = useState<TaskStatus | null>(null);
+  const me = useAuthStore((s) => s.user);
+  const [prompt, setPrompt] = useState<Prompt>(null);
+  const [reasonText, setReasonText] = useState("");
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [tab, setTab] = useState<"details" | "history">("details");
 
@@ -125,60 +151,151 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     enabled: !!task,
   });
 
-  const statusMutation = useMutation({
-    mutationFn: (args: { status: TaskStatus; overdue_reason?: string }) =>
-      tasksApi.updateStatus(taskId, args.status, undefined),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["task", taskId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      setShowOverduePrompt(null);
-      setOverdueReason("");
-      setMutationError(null);
-    },
-    onError: (err: unknown) => {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setMutationError(detail ?? "Xatolik");
-    },
+  // Approval chain — fetched only when status=in_review so we can render the
+  // full approver list for context. Pending pointer is on the task itself.
+  const { data: approvals } = useQuery({
+    queryKey: ["task", taskId, "approvals"],
+    queryFn: () =>
+      tasksApi.listApprovals(taskId).then((r) => r.data as TaskApproval[]),
+    enabled: !!task && task.status === "in_review",
   });
 
-  function onTransition(next: TaskStatus) {
+  function invalidateAll() {
+    qc.invalidateQueries({ queryKey: ["task", taskId] });
+    qc.invalidateQueries({ queryKey: ["tasks"] });
+    setPrompt(null);
+    setReasonText("");
     setMutationError(null);
-    // TZ §5: reason required when entering or leaving overdue
-    if (next === "overdue" || task?.status === "overdue") {
-      setShowOverduePrompt(next);
-      return;
-    }
-    statusMutation.mutate({ status: next });
   }
 
-  async function submitOverdue() {
-    if (!showOverduePrompt || overdueReason.trim().length < 3) return;
-    try {
-      await api.post(`/tasks/${taskId}/status`, {
-        status: showOverduePrompt,
-        overdue_reason: overdueReason.trim(),
-      });
-      qc.invalidateQueries({ queryKey: ["task", taskId] });
-      qc.invalidateQueries({ queryKey: ["tasks"] });
-      setShowOverduePrompt(null);
-      setOverdueReason("");
-      setMutationError(null);
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setMutationError(detail ?? "Xatolik");
+  function asDetail(err: unknown): string {
+    return (
+      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+      "Xatolik"
+    );
+  }
+
+  const statusMutation = useMutation({
+    mutationFn: (next: TaskStatus) =>
+      tasksApi.updateStatus(taskId, next, undefined),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (reason: string) => tasksApi.cancel(taskId, reason),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: (reason?: string) => tasksApi.approve(taskId, reason),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: (reason: string) => tasksApi.reject(taskId, reason),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  const removalMutation = useMutation({
+    mutationFn: (reason: string) => tasksApi.createRemovalRequest(taskId, reason),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  function onTransitionClick(next: TaskStatus) {
+    setMutationError(null);
+    // TASK_FLOW.md §7: changing deadline while DELAYED flag active needs
+    // an overdue_reason. We surface the same reason prompt before any
+    // transition off in_progress when the flag is set, mirroring backend
+    // validation in PATCH /tasks/{id}.
+    const isDelayed = (task?.active_flags ?? []).includes("delayed");
+    if (isDelayed && next !== task?.status) {
+      setPrompt({ kind: "delayed", next });
+      return;
+    }
+    statusMutation.mutate(next);
+  }
+
+  async function submitPromptedReason() {
+    const reason = reasonText.trim();
+    if (reason.length < 3 || !prompt) return;
+    if (prompt.kind === "cancel") {
+      cancelMutation.mutate(reason);
+    } else if (prompt.kind === "reject") {
+      rejectMutation.mutate(reason);
+    } else if (prompt.kind === "removal") {
+      removalMutation.mutate(reason);
+    } else if (prompt.kind === "delayed" && prompt.next) {
+      // Reason is recorded as task overdue_reason via PATCH so the backend's
+      // DELAYED flag validator passes; status flip then proceeds.
+      try {
+        await tasksApi.update(taskId, { overdue_reason: reason });
+        statusMutation.mutate(prompt.next);
+      } catch (err) {
+        setMutationError(asDetail(err));
+      }
     }
   }
 
   const deadline = task?.deadline ? new Date(task.deadline) : null;
-  const isOverdue = deadline && deadline < new Date() && task?.status !== "done";
-  const nextStatuses = task ? STATUS_TRANSITIONS[task.status] : [];
+  const flags: TaskFlagType[] = task?.active_flags ?? [];
+  const isDelayed = flags.includes("delayed");
+  const isBlockedFlag = flags.includes("blocked");
+  const isLocked = task?.status === "locked";
+  const isTerminal =
+    task?.status === "completed" ||
+    task?.status === "cancelled" ||
+    task?.status === "archived";
+
+  const nextStatuses = task ? STATUS_TRANSITIONS[task.status] ?? [] : [];
+  // Strip "completed" from generic transition list — surfaced via dedicated
+  // creator-only Approve CTA (TASK_FLOW.md §4 + §9). Same for in_review→
+  // in_progress (Reject path).
+  const genericNextStatuses = nextStatuses.filter(
+    (s) =>
+      !(s === "completed") &&
+      !(task?.status === "in_review" && s === "in_progress"),
+  );
+
+  const isCreator = !!me && !!task && me.id === task.creator_id;
+  const isAssignee =
+    !!me && !!task && task.assignees.some((a) => a.user_id === me.id);
+  const isPendingApprover =
+    !!me && task?.pending_approval?.approver_id === me.id;
+
+  // TASK_FLOW.md §4: only the creator can complete IN_REVIEW → COMPLETED,
+  // and only after the approval chain is fully approved.
+  const canApproveNow = task?.status === "in_review" && isPendingApprover;
+  // The final approver IS the creator path: when chain is fully approved the
+  // backend auto-flips status; the creator-only check is enforced server-side.
+
+  const cancelEligible = !!task && canCancelTask(me?.role, task.status);
+  const removalEligible =
+    !!task && isAssignee && !isCreator && !isTerminal && task.status !== "locked";
 
   const holIdx = indexHolidays(holidays ?? []);
   const cfgEffective = workCfg ?? DEFAULT_WORK_CONFIG;
+  const isOverdueDate =
+    !!deadline && deadline < new Date() && !isTerminal && !isLocked;
   const businessDaysLeft =
-    deadline && !isOverdue && task?.status !== "done"
+    deadline && !isOverdueDate && !isTerminal && !isLocked
       ? businessDaysUntil(deadline, cfgEffective, holIdx)
       : null;
+
+  const promptTitle =
+    prompt?.kind === "cancel"
+      ? "Topshiriqni bekor qilish sababi"
+      : prompt?.kind === "reject"
+      ? "Rad etish sababi"
+      : prompt?.kind === "removal"
+      ? "Olib tashlash so'rovi sababi"
+      : prompt?.kind === "delayed"
+      ? "Kechikish sababi (majburiy)"
+      : "";
 
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
@@ -201,8 +318,19 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
             <SheetHeader className="px-4 sm:px-6 py-4 border-b space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                  {isLocked && <Lock className="h-3 w-3 mr-1" />}
                   {STATUS_LABEL[task.status]}
                 </Badge>
+                {flags.map((f) => (
+                  <Badge
+                    key={f}
+                    variant="secondary"
+                    className={cn("gap-1", FLAG_CLASS[f])}
+                  >
+                    {f === "escalated" && <ShieldAlert className="h-3 w-3" />}
+                    {FLAG_LABEL[f]}
+                  </Badge>
+                ))}
                 <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
                   {PRIORITY_LABEL[task.priority]}
                 </Badge>
@@ -244,207 +372,355 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                 <TaskHistoryPanel taskId={taskId} />
               </div>
             ) : (
-            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
-              {task.description && (
-                <section>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                    Tavsif
-                  </h3>
-                  <p className="text-sm whitespace-pre-wrap">{task.description}</p>
-                </section>
-              )}
+              <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+                {isLocked && (
+                  <section className="rounded-md border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs">
+                    <p className="font-semibold flex items-center gap-1 text-zinc-700">
+                      <Lock className="h-3.5 w-3.5" />
+                      Bog'liq topshiriqlar tugamaguncha qulflangan
+                    </p>
+                    <p className="text-zinc-600 mt-1">
+                      {task.depends_on_ids?.length ?? 0} ota topshiriq COMPLETED holatga
+                      o'tgach, avtomatik ASSIGNED bo'ladi (TASK_FLOW §11).
+                    </p>
+                  </section>
+                )}
 
-              <section className="grid grid-cols-2 gap-3">
-                <div>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                    Deadline
-                  </h3>
-                  {deadline ? (
-                    <p
-                      className={cn(
-                        "text-sm font-mono",
-                        isOverdue ? "text-destructive font-bold" : ""
-                      )}
-                    >
-                      {deadline.toLocaleString("uz-UZ", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                      {isOverdue && <span className="ml-1">⚠</span>}
-                    </p>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">—</p>
-                  )}
-                  {businessDaysLeft !== null && (
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {businessDaysLeft} ish kuni qoldi (dam olishlar hisobga olinmaydi)
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                    Blokerlar
-                  </h3>
-                  <p className="text-sm">
-                    {task.active_blocker_count > 0 ? (
-                      <span className="text-destructive font-semibold flex items-center gap-1">
-                        <AlertOctagon className="h-4 w-4" /> {task.active_blocker_count} faol
-                      </span>
+                {task.description && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Tavsif
+                    </h3>
+                    <p className="text-sm whitespace-pre-wrap">{task.description}</p>
+                  </section>
+                )}
+
+                <section className="grid grid-cols-2 gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Deadline
+                    </h3>
+                    {deadline ? (
+                      <p
+                        className={cn(
+                          "text-sm font-mono",
+                          isDelayed || isOverdueDate
+                            ? "text-destructive font-bold"
+                            : "",
+                        )}
+                      >
+                        {deadline.toLocaleString("uz-UZ", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                        {(isDelayed || isOverdueDate) && <span className="ml-1">⚠</span>}
+                      </p>
                     ) : (
-                      <span className="text-muted-foreground">—</span>
+                      <p className="text-sm text-muted-foreground">—</p>
                     )}
-                  </p>
-                </div>
-              </section>
-
-              {task.overdue_reason && (
-                <section>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                    Kechikish sababi
-                  </h3>
-                  <p className="text-sm bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
-                    {task.overdue_reason}
-                  </p>
+                    {isBlockedFlag && (
+                      <p className="text-[11px] text-destructive mt-0.5">
+                        Bloker faol — deadline pauza qilingan
+                      </p>
+                    )}
+                    {businessDaysLeft !== null && (
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        {businessDaysLeft} ish kuni qoldi
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Blokerlar
+                    </h3>
+                    <p className="text-sm">
+                      {task.active_blocker_count > 0 ? (
+                        <span className="text-destructive font-semibold flex items-center gap-1">
+                          <AlertOctagon className="h-4 w-4" /> {task.active_blocker_count} faol
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </p>
+                  </div>
                 </section>
-              )}
 
-              {task.tags.length > 0 && (
+                {task.overdue_reason && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Kechikish sababi
+                    </h3>
+                    <p className="text-sm bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
+                      {task.overdue_reason}
+                    </p>
+                  </section>
+                )}
+
+                {task.cancellation_reason && task.status === "cancelled" && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Bekor qilish sababi
+                    </h3>
+                    <p className="text-sm bg-rose-50 border border-rose-200 rounded px-3 py-2">
+                      {task.cancellation_reason}
+                    </p>
+                  </section>
+                )}
+
+                {approvals && approvals.length > 0 && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Tasdiqlash zanjiri
+                    </h3>
+                    <ol className="space-y-1.5">
+                      {[...approvals]
+                        .sort(
+                          (a, b) =>
+                            (b.round - a.round) || (a.level - b.level),
+                        )
+                        .map((ap) => (
+                          <li
+                            key={ap.id}
+                            className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
+                          >
+                            <Badge variant="outline" className="font-mono">
+                              L{ap.level} · R{ap.round}
+                            </Badge>
+                            <Badge
+                              variant="secondary"
+                              className={APPROVAL_DECISION_CLASS[ap.decision]}
+                            >
+                              {APPROVAL_DECISION_LABEL[ap.decision]}
+                            </Badge>
+                            {ap.reason && (
+                              <span className="text-muted-foreground truncate">
+                                {ap.reason}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                    </ol>
+                  </section>
+                )}
+
+                {task.tags.length > 0 && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Teglar
+                    </h3>
+                    <div className="flex gap-1.5 flex-wrap">
+                      {task.tags.map((tag) => (
+                        <Badge key={tag} variant="secondary" className="font-normal">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 <section>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                    Teglar
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                    Ijrochilar ({task.assignees.length})
                   </h3>
-                  <div className="flex gap-1.5 flex-wrap">
-                    {task.tags.map((tag) => (
-                      <Badge key={tag} variant="secondary" className="font-normal">
-                        {tag}
-                      </Badge>
+                  <div className="space-y-1.5">
+                    {task.assignees.map((a) => (
+                      <div
+                        key={a.user_id}
+                        className="flex items-center gap-2 px-2 py-1.5 border rounded-md"
+                      >
+                        <div className="w-7 h-7 rounded-full bg-blue-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                          {a.full_name[0]}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm truncate">{a.full_name}</p>
+                          <p className="text-xs text-muted-foreground truncate">{a.email}</p>
+                          <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                            Bildirishnoma: {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
+                            {a.notification_skip_reason
+                              ? ` (${a.notification_skip_reason})`
+                              : ""}
+                          </p>
+                        </div>
+                        {a.is_responsible && (
+                          <Badge
+                            variant="secondary"
+                            className="bg-primary/15 text-primary hover:bg-primary/15"
+                          >
+                            Mas'ul
+                          </Badge>
+                        )}
+                        <Badge
+                          variant="secondary"
+                          className={NOTIFY_CLASS[a.notification_outcome ?? "pending"]}
+                        >
+                          {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
+                        </Badge>
+                        <Badge variant="secondary" className={STATUS_CLASS[a.status]}>
+                          {STATUS_LABEL[a.status]}
+                        </Badge>
+                      </div>
                     ))}
                   </div>
                 </section>
-              )}
 
-              <section>
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-                  Ijrochilar ({task.assignees.length})
-                </h3>
-                <div className="space-y-1.5">
-                  {task.assignees.map((a) => (
-                    <div
-                      key={a.user_id}
-                      className="flex items-center gap-2 px-2 py-1.5 border rounded-md"
-                    >
-                      <div className="w-7 h-7 rounded-full bg-blue-500 text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                        {a.full_name[0]}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm truncate">{a.full_name}</p>
-                        <p className="text-xs text-muted-foreground truncate">{a.email}</p>
-                        <p className="text-[10px] text-muted-foreground truncate mt-0.5">
-                          Bildirishnoma: {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
-                          {a.notification_skip_reason
-                            ? ` (${a.notification_skip_reason})`
-                            : ""}
-                        </p>
-                      </div>
-                      {a.is_responsible && (
-                        <Badge variant="secondary" className="bg-primary/15 text-primary hover:bg-primary/15">
-                          Mas'ul
-                        </Badge>
-                      )}
-                      <Badge
-                        variant="secondary"
-                        className={NOTIFY_CLASS[a.notification_outcome ?? "pending"]}
-                      >
-                        {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
-                      </Badge>
-                      <Badge variant="secondary" className={STATUS_CLASS[a.status]}>
-                        {STATUS_LABEL[a.status]}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <Separator />
-              <section className="text-xs text-muted-foreground">
-                <p>
-                  Yaratildi:{" "}
-                  {new Date(task.created_at).toLocaleString("uz-UZ", {
-                    dateStyle: "short",
-                    timeStyle: "short",
-                  })}
-                </p>
-                {task.completed_at && (
+                <Separator />
+                <section className="text-xs text-muted-foreground">
                   <p>
-                    Bajarilgan:{" "}
-                    {new Date(task.completed_at).toLocaleString("uz-UZ", {
+                    Yaratildi:{" "}
+                    {new Date(task.created_at).toLocaleString("uz-UZ", {
                       dateStyle: "short",
                       timeStyle: "short",
                     })}
                   </p>
-                )}
-              </section>
-            </div>
+                  {task.completed_at && (
+                    <p>
+                      Bajarilgan:{" "}
+                      {new Date(task.completed_at).toLocaleString("uz-UZ", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                  )}
+                  {task.cancelled_at && (
+                    <p>
+                      Bekor qilindi:{" "}
+                      {new Date(task.cancelled_at).toLocaleString("uz-UZ", {
+                        dateStyle: "short",
+                        timeStyle: "short",
+                      })}
+                    </p>
+                  )}
+                </section>
+              </div>
             )}
 
-            {tab === "details" && nextStatuses.length > 0 && (
+            {tab === "details" && !isTerminal && (
               <SheetFooter className="px-4 sm:px-6 py-4 border-t flex-col items-stretch gap-2 sm:flex-col sm:space-x-0">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Holatni o'zgartirish
-                </h3>
-
-                {showOverduePrompt ? (
+                {prompt ? (
                   <div className="space-y-2">
-                    <Label htmlFor="overdue-reason" className="text-xs">
-                      Kechikish sababi (majburiy)
+                    <Label htmlFor="prompt-reason" className="text-xs">
+                      {promptTitle}
                     </Label>
                     <Textarea
-                      id="overdue-reason"
-                      value={overdueReason}
-                      onChange={(e) => setOverdueReason(e.target.value)}
+                      id="prompt-reason"
+                      value={reasonText}
+                      onChange={(e) => setReasonText(e.target.value)}
                       rows={2}
-                      placeholder="Masalan: Boshqa bo'limdan ma'lumot kutildi"
+                      placeholder="Kamida 3 ta belgi..."
                     />
                     <div className="flex gap-2">
                       <Button
                         variant="ghost"
                         className="flex-1"
                         onClick={() => {
-                          setShowOverduePrompt(null);
-                          setOverdueReason("");
+                          setPrompt(null);
+                          setReasonText("");
                           setMutationError(null);
                         }}
                       >
                         Bekor
                       </Button>
                       <Button
-                        variant="destructive"
+                        variant={prompt.kind === "cancel" || prompt.kind === "reject" ? "destructive" : "default"}
                         className="flex-1"
-                        disabled={overdueReason.trim().length < 3 || statusMutation.isPending}
-                        onClick={submitOverdue}
+                        disabled={
+                          reasonText.trim().length < 3 ||
+                          cancelMutation.isPending ||
+                          rejectMutation.isPending ||
+                          removalMutation.isPending ||
+                          statusMutation.isPending
+                        }
+                        onClick={submitPromptedReason}
                       >
                         Tasdiqlash
                       </Button>
                     </div>
                   </div>
                 ) : (
-                  <div className="flex gap-2 flex-wrap">
-                    {nextStatuses.map((s) => (
-                      <Button
-                        key={s}
-                        variant="outline"
-                        disabled={statusMutation.isPending}
-                        onClick={() => onTransition(s)}
-                        className={cn("gap-1 min-h-11 flex-1 sm:flex-none", STATUS_CLASS[s])}
-                      >
-                        <ArrowRight className="h-3 w-3" />
-                        {STATUS_LABEL[s]}
-                      </Button>
-                    ))}
-                  </div>
+                  <>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      Amallar
+                    </h3>
+                    {genericNextStatuses.length > 0 && (
+                      <div className="flex gap-2 flex-wrap">
+                        {genericNextStatuses.map((s) => (
+                          <Button
+                            key={s}
+                            variant="outline"
+                            disabled={statusMutation.isPending}
+                            onClick={() => onTransitionClick(s)}
+                            className={cn(
+                              "gap-1 min-h-11 flex-1 sm:flex-none",
+                              STATUS_CLASS[s],
+                            )}
+                          >
+                            <ArrowRight className="h-3 w-3" />
+                            {STATUS_LABEL[s]}
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+
+                    {canApproveNow && (
+                      <div className="flex gap-2">
+                        <Button
+                          variant="default"
+                          className="flex-1 gap-1 bg-emerald-600 hover:bg-emerald-700"
+                          disabled={approveMutation.isPending}
+                          onClick={() => approveMutation.mutate(undefined)}
+                        >
+                          <Check className="h-4 w-4" />
+                          Tasdiqlash
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          className="flex-1 gap-1"
+                          disabled={rejectMutation.isPending}
+                          onClick={() => {
+                            setPrompt({ kind: "reject" });
+                            setReasonText("");
+                          }}
+                        >
+                          <X className="h-4 w-4" />
+                          Rad etish
+                        </Button>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 flex-wrap">
+                      {cancelEligible && (
+                        <Button
+                          variant="outline"
+                          className="gap-1 text-rose-700 border-rose-200 hover:bg-rose-50"
+                          disabled={cancelMutation.isPending}
+                          onClick={() => {
+                            setPrompt({ kind: "cancel" });
+                            setReasonText("");
+                          }}
+                        >
+                          <Ban className="h-4 w-4" />
+                          Bekor qilish
+                        </Button>
+                      )}
+                      {removalEligible && (
+                        <Button
+                          variant="outline"
+                          className="gap-1"
+                          disabled={removalMutation.isPending}
+                          onClick={() => {
+                            setPrompt({ kind: "removal" });
+                            setReasonText("");
+                          }}
+                        >
+                          <UserMinus className="h-4 w-4" />
+                          Olib tashlashni so'rash
+                        </Button>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 {mutationError && (

@@ -201,3 +201,24 @@ async def get_next_approver(
         if row.decision in (TaskApprovalDecision.REJECTED, TaskApprovalDecision.STALE):
             return None
     return None
+
+
+async def get_next_pending(
+    db: AsyncSession, task_id: uuid.UUID
+) -> dict | None:
+    """Return {level, round, approver_id} for the next pending approver, or None.
+
+    Used by TaskOut decoration so the UI can render the approve CTA without
+    a separate /approvals fetch.
+    """
+    rows = await get_active_round(db, task_id)
+    for row in rows:
+        if row.decision == TaskApprovalDecision.PENDING:
+            return {
+                "level": row.level,
+                "round": row.round,
+                "approver_id": row.approver_id,
+            }
+        if row.decision in (TaskApprovalDecision.REJECTED, TaskApprovalDecision.STALE):
+            return None
+    return None

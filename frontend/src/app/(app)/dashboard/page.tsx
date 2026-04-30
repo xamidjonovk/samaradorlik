@@ -1,10 +1,10 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { Clock, AlertTriangle } from "lucide-react";
+import { Clock, AlertTriangle, ShieldAlert } from "lucide-react";
 import { tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
-import type { Task } from "@hokimiyat/shared/types";
+import type { Task, TaskFlagType } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -17,24 +17,13 @@ import {
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-
-const STATUS_COLORS: Record<string, string> = {
-  assigned: "#94a3b8",
-  in_progress: "#f0883e",
-  blocker: "#ff7b72",
-  review: "#bc8cff",
-  done: "#3fb950",
-  overdue: "#ef4444",
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  assigned: "Yangi",
-  in_progress: "Jarayonda",
-  blocker: "Bloker",
-  review: "Tekshirish",
-  done: "Bajarildi",
-  overdue: "Kechikdi",
-};
+import {
+  FLAG_CLASS,
+  FLAG_HEX,
+  FLAG_LABEL,
+  STATUS_HEX,
+  STATUS_LABEL,
+} from "@/lib/taskStatus";
 
 function KpiCard({
   label,
@@ -74,33 +63,61 @@ export default function DashboardPage() {
 
   const tasks: Task[] = data ?? [];
 
+  // TASK_FLOW.md §2.1: terminal statuses are excluded from "active" rollups.
+  const TERMINAL = new Set(["completed", "cancelled", "archived"]);
+  const hasFlag = (t: Task, f: TaskFlagType) =>
+    (t.active_flags ?? []).includes(f);
+
   const total = tasks.length;
   const inProgress = tasks.filter((t) => t.status === "in_progress").length;
-  const overdue = tasks.filter((t) => t.status === "overdue").length;
-  const done = tasks.filter((t) => t.completed_at != null).length;
-  const blocker = tasks.filter((t) => t.status === "blocker").length;
+  const inReview = tasks.filter((t) => t.status === "in_review").length;
+  const completed = tasks.filter((t) => t.status === "completed").length;
+  const cancelled = tasks.filter((t) => t.status === "cancelled").length;
+  const delayed = tasks.filter(
+    (t) => !TERMINAL.has(t.status) && hasFlag(t, "delayed"),
+  ).length;
+  const blockedFlag = tasks.filter(
+    (t) => !TERMINAL.has(t.status) && hasFlag(t, "blocked"),
+  ).length;
+  const escalated = tasks.filter(
+    (t) => !TERMINAL.has(t.status) && hasFlag(t, "escalated"),
+  ).length;
 
-  const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
+  const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
 
   const donutData = Object.entries(
     tasks.reduce<Record<string, number>>((acc, t) => {
       acc[t.status] = (acc[t.status] ?? 0) + 1;
       return acc;
     }, {})
-  ).map(([status, count]) => ({ name: STATUS_LABELS[status] ?? status, value: count, status }));
+  ).map(([status, count]) => ({
+    name: STATUS_LABEL[status as keyof typeof STATUS_LABEL] ?? status,
+    value: count,
+    status,
+  }));
 
   const urgentTasks = tasks
     .filter((t) => {
-      if (!t.deadline || t.status === "done") return false;
+      if (!t.deadline || TERMINAL.has(t.status)) return false;
       const ms = new Date(t.deadline).getTime() - Date.now();
       return ms > 0 && ms < 24 * 60 * 60 * 1000;
     })
     .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime())
     .slice(0, 5);
 
-  const overdueList = tasks
-    .filter((t) => t.status === "overdue")
-    .sort((a, b) => new Date(a.deadline ?? 0).getTime() - new Date(b.deadline ?? 0).getTime())
+  // TASK_FLOW.md §2.2 + §7: "Kechikkan" list = tasks with active DELAYED flag,
+  // not a separate status. Sort by deadline ascending so worst offenders surface.
+  const delayedList = tasks
+    .filter((t) => !TERMINAL.has(t.status) && hasFlag(t, "delayed"))
+    .sort(
+      (a, b) =>
+        new Date(a.deadline ?? 0).getTime() -
+        new Date(b.deadline ?? 0).getTime(),
+    )
+    .slice(0, 5);
+
+  const escalatedList = tasks
+    .filter((t) => !TERMINAL.has(t.status) && hasFlag(t, "escalated"))
     .slice(0, 5);
 
   if (isLoading) {
@@ -129,17 +146,39 @@ export default function DashboardPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <KpiCard label="Jami" value={total} barClass="border-l-slate-400" />
         <KpiCard label="Jarayonda" value={inProgress} barClass="border-l-primary" />
+        <KpiCard label="Tekshirishda" value={inReview} barClass="border-l-purple-400" />
         <KpiCard
           label="Bajarildi"
-          value={done}
+          value={completed}
           barClass="border-l-emerald-500"
           sub={`${completionRate}% bajarildi`}
         />
-        <KpiCard label="Kechikdi" value={overdue} barClass="border-l-destructive" />
-        <KpiCard label="Bloker" value={blocker} barClass="border-l-purple-400" />
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <KpiCard
+          label="Kechikkan (DELAYED)"
+          value={delayed}
+          barClass="border-l-amber-500"
+        />
+        <KpiCard
+          label="Blokda (BLOCKED)"
+          value={blockedFlag}
+          barClass="border-l-destructive"
+        />
+        <KpiCard
+          label="Eskalatsiya"
+          value={escalated}
+          barClass="border-l-orange-500"
+        />
+        <KpiCard
+          label="Bekor qilingan"
+          value={cancelled}
+          barClass="border-l-rose-400"
+        />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
@@ -161,7 +200,10 @@ export default function DashboardPage() {
                     paddingAngle={2}
                   >
                     {donutData.map((entry) => (
-                      <Cell key={entry.status} fill={STATUS_COLORS[entry.status] ?? "#94a3b8"} />
+                      <Cell
+                        key={entry.status}
+                        fill={STATUS_HEX[entry.status as keyof typeof STATUS_HEX] ?? "#94a3b8"}
+                      />
                     ))}
                   </Pie>
                   <Tooltip formatter={(v, n) => [`${v} ta`, n]} />
@@ -175,7 +217,10 @@ export default function DashboardPage() {
                 <span key={d.status} className="flex items-center gap-1 text-xs text-muted-foreground">
                   <span
                     className="w-2.5 h-2.5 rounded-full inline-block"
-                    style={{ background: STATUS_COLORS[d.status] ?? "#94a3b8" }}
+                    style={{
+                      background:
+                        STATUS_HEX[d.status as keyof typeof STATUS_HEX] ?? "#94a3b8",
+                    }}
                   />
                   {d.name} ({d.value})
                 </span>
@@ -215,12 +260,12 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {overdueList.length > 0 && (
-        <Card className="border-destructive/30">
+      {delayedList.length > 0 && (
+        <Card className="border-amber-300">
           <CardHeader>
-            <CardTitle className="text-sm text-destructive flex items-center gap-2">
+            <CardTitle className="text-sm text-amber-700 flex items-center gap-2">
               <AlertTriangle className="h-4 w-4" />
-              Kechikkan topshiriqlar
+              Kechikkan topshiriqlar (DELAYED flag)
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -230,20 +275,30 @@ export default function DashboardPage() {
                   <TableHead>Topshiriq</TableHead>
                   <TableHead>Ijrochi</TableHead>
                   <TableHead>Deadline</TableHead>
+                  <TableHead>Bayroqlar</TableHead>
                   <TableHead>Ustunlik</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {overdueList.map((t) => {
+                {delayedList.map((t) => {
                   const prio = PRIORITY_VARIANT[t.priority];
                   return (
-                    <TableRow key={t.id} className="hover:bg-destructive/5">
+                    <TableRow key={t.id} className="hover:bg-amber-50">
                       <TableCell className="font-medium">{t.title}</TableCell>
                       <TableCell className="text-muted-foreground">
                         {t.assignees.map((a) => a.full_name).join(", ")}
                       </TableCell>
                       <TableCell className="font-mono text-destructive text-xs">
                         {t.deadline ? new Date(t.deadline).toLocaleDateString("uz-UZ") : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex gap-1 flex-wrap">
+                          {(t.active_flags ?? []).map((f) => (
+                            <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
+                              {FLAG_LABEL[f]}
+                            </Badge>
+                          ))}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary" className={prio.className}>
@@ -255,6 +310,35 @@ export default function DashboardPage() {
                 })}
               </TableBody>
             </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {escalatedList.length > 0 && (
+        <Card className="border-orange-300">
+          <CardHeader>
+            <CardTitle className="text-sm text-orange-700 flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4" />
+              Eskalatsiya qilingan topshiriqlar
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {escalatedList.map((t) => (
+                <li
+                  key={t.id}
+                  className="flex items-center gap-3 px-2 py-1.5 rounded border border-orange-200 bg-orange-50"
+                >
+                  <Badge variant="secondary" style={{ background: FLAG_HEX.escalated, color: "#fff" }}>
+                    Eskalatsiya
+                  </Badge>
+                  <span className="flex-1 text-sm font-medium truncate">{t.title}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t.assignees.map((a) => a.full_name).join(", ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </CardContent>
         </Card>
       )}
