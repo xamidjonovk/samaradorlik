@@ -16,4 +16,32 @@ internal val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
-internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+/**
+ * v2 → v3: rewrite legacy TaskStatus wire strings to TASK_FLOW.md §2.1 canonical
+ * values (projects-fsz). Cached rows from older app versions stored
+ * `blocker`/`review`/`done`/`overdue`; without rewrite, [TaskStatus.fromWire]
+ * returns null and the row decodes as the default state. The next sync rewrites
+ * authoritatively — this just keeps offline reads valid until then.
+ *
+ * `overdue` collapses to `completed` per the issue spec: in the legacy schema,
+ * `overdue` was used for past-deadline rows that had been marked done; the new
+ * model derives overdue from deadline + status, so the closest legal terminal
+ * is `completed`.
+ */
+internal val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            UPDATE tasks SET status = CASE status
+                WHEN 'blocker' THEN 'blocked'
+                WHEN 'review' THEN 'in_review'
+                WHEN 'done' THEN 'completed'
+                WHEN 'overdue' THEN 'completed'
+                ELSE status
+            END
+            """.trimIndent(),
+        )
+    }
+}
+
+internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
