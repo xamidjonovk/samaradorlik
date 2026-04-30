@@ -48,17 +48,21 @@ class TaskStatus(str, enum.Enum):
     REVIEW = "review"
     DONE = "done"
     OVERDUE = "overdue"
+    CANCELLED = "cancelled"
     ARCHIVED = "archived"
 
 
+# TASK_FLOW.md §4 + §12: ANY non-terminal state can be cancelled by Rahbar /
+# Bo'lim boshlig'i. CANCELLED is terminal (only ARCHIVED follows for retention).
 STATUS_TRANSITIONS: dict[TaskStatus, list[TaskStatus]] = {
-    TaskStatus.CREATED: [TaskStatus.ASSIGNED],
-    TaskStatus.ASSIGNED: [TaskStatus.IN_PROGRESS, TaskStatus.OVERDUE],
-    TaskStatus.IN_PROGRESS: [TaskStatus.BLOCKER, TaskStatus.REVIEW, TaskStatus.OVERDUE],
-    TaskStatus.BLOCKER: [TaskStatus.IN_PROGRESS],
-    TaskStatus.REVIEW: [TaskStatus.DONE, TaskStatus.IN_PROGRESS],
-    TaskStatus.OVERDUE: [TaskStatus.IN_PROGRESS, TaskStatus.ARCHIVED],
+    TaskStatus.CREATED: [TaskStatus.ASSIGNED, TaskStatus.CANCELLED],
+    TaskStatus.ASSIGNED: [TaskStatus.IN_PROGRESS, TaskStatus.OVERDUE, TaskStatus.CANCELLED],
+    TaskStatus.IN_PROGRESS: [TaskStatus.BLOCKER, TaskStatus.REVIEW, TaskStatus.OVERDUE, TaskStatus.CANCELLED],
+    TaskStatus.BLOCKER: [TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
+    TaskStatus.REVIEW: [TaskStatus.DONE, TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
+    TaskStatus.OVERDUE: [TaskStatus.IN_PROGRESS, TaskStatus.ARCHIVED, TaskStatus.CANCELLED],
     TaskStatus.DONE: [TaskStatus.ARCHIVED],
+    TaskStatus.CANCELLED: [TaskStatus.ARCHIVED],
     TaskStatus.ARCHIVED: [],
 }
 
@@ -91,6 +95,11 @@ class Task(Base):
     deadline_approved: Mapped[bool] = mapped_column(Boolean, default=False)
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    cancellation_reason: Mapped[str | None] = mapped_column(Text)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -101,6 +110,8 @@ class Task(Base):
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
     files: Mapped[list["TaskFile"]] = relationship("TaskFile", back_populates="task", cascade="all, delete-orphan")
     blockers: Mapped[list["Blocker"]] = relationship("Blocker", back_populates="task")
+    flags: Mapped[list["TaskFlag"]] = relationship("TaskFlag", back_populates="task", cascade="all, delete-orphan")
+    approvals: Mapped[list["TaskApproval"]] = relationship("TaskApproval", back_populates="task", cascade="all, delete-orphan")
 
 
 class TaskAssignee(Base):
@@ -167,6 +178,81 @@ class TaskTemplate(Base):
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"))
     tags: Mapped[list] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
+class TaskFlagType(str, enum.Enum):
+    """Sub-state flags per TASK_FLOW.md §2.2. Non-blocking, combine with TaskStatus."""
+    DELAYED = "delayed"
+    BLOCKED = "blocked"
+    ESCALATED = "escalated"
+
+
+class TaskFlag(Base):
+    """Active + historical sub-state flags on a Task. resolved_at IS NULL → active."""
+    __tablename__ = "task_flags"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    flag_type: Mapped[TaskFlagType] = mapped_column(
+        SAEnum(TaskFlagType, name="taskflagtype", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+        index=True,
+    )
+    set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    set_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    reason: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
+    flag_metadata: Mapped[dict | None] = mapped_column("metadata", JSONB)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="flags")
+
+
+class TaskApprovalDecision(str, enum.Enum):
+    """Per-row approval state. STALE = round superseded by a reject + resubmit."""
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    STALE = "stale"
+
+
+class TaskApproval(Base):
+    """Multi-level approval row per TASK_FLOW.md §9.
+
+    One row per (task, round, level). round increments on each rejection
+    cycle so historical decisions are preserved. The first PENDING row in
+    the active round (lowest level) is the next approver.
+    """
+    __tablename__ = "task_approvals"
+    __table_args__ = (
+        UniqueConstraint("task_id", "round", "level", name="uq_task_approval_round_level"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    approver_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
+    )
+    level: Mapped[int] = mapped_column(Integer, nullable=False)
+    round: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    decision: Mapped[TaskApprovalDecision] = mapped_column(
+        SAEnum(
+            TaskApprovalDecision,
+            name="taskapprovaldecision",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=False,
+        default=TaskApprovalDecision.PENDING,
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="approvals")
 
 
 class GranteeType(str, enum.Enum):

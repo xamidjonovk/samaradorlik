@@ -32,6 +32,7 @@ class NotificationType(str, enum.Enum):
     TASK_ASSIGNED = "task_assigned"
     TASK_STATUS_CHANGED = "task_status_changed"
     TASK_COMPLETED = "task_completed"
+    TASK_CANCELLED = "task_cancelled"
     DEADLINE_48H = "deadline_48h"
     DEADLINE_24H = "deadline_24h"
     DEADLINE_MISSED = "deadline_missed"

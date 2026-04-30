@@ -44,6 +44,7 @@ class Topics:
     TASK_STATUS_CHANGED = "task.status_changed"
     TASK_DEADLINE_APPROACHING = "task.deadline.approaching"
     TASK_OVERDUE = "task.overdue"
+    TASK_CANCELLED = "task.cancelled"
     BLOCKER_CREATED = "blocker.created"
     BLOCKER_RESOLVED = "blocker.resolved"
     NOTIFICATION_DISPATCH = "notification.dispatch"

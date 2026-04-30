@@ -19,6 +19,7 @@ from app.domains.notifications.models import (
 )
 from app.domains.notifications.service import enqueue_push
 from app.domains.tasks.events import (
+    publish_task_cancelled,
     publish_task_created,
     publish_task_status_changed,
 )
@@ -26,14 +27,20 @@ from app.domains.tasks.models import (
     GranteeType,
     STATUS_TRANSITIONS,
     Task,
+    TaskApproval,
+    TaskApprovalDecision,
     TaskAssignee,
     TaskDependency,
     TaskHistoryGrant,
     TaskStatus,
     TaskType,
 )
+from app.domains.tasks import approvals as approval_svc
 from app.domains.tasks.schemas import (
     AssigneesUpdate,
+    TaskApprovalAction,
+    TaskApprovalOut,
+    TaskCancelRequest,
     TaskCreate,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
@@ -483,6 +490,340 @@ async def update_assignees(
     return await _attach_assignment_delivery(db, task, out)
 
 
+CANCEL_ALLOWED_ROLES = (Role.RAHBAR, Role.BOLIM_BOSHLIGHI, Role.SUPER_ADMIN)
+TASK_CANCELLED_EVENT = "task.cancelled"
+
+
+async def _notify_task_cancelled(
+    db: AsyncSession,
+    task: Task,
+    recipient_ids: list[UUID],
+    reason: str,
+    sender: User,
+) -> None:
+    if not recipient_ids:
+        return
+    title = f"Topshiriq bekor qilindi: {task.title}"
+    body = (reason or "")[:240]
+    data = {"task_id": str(task.id), "reason": reason[:240]}
+    for uid in recipient_ids:
+        notif_id = uuid.uuid4()
+        db.add(
+            Notification(
+                id=notif_id,
+                user_id=uid,
+                type=NotificationType.TASK_CANCELLED,
+                title=title,
+                body=body,
+                data=data,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+        await publish_notification(
+            user_id=str(uid),
+            notif_type=NotificationType.TASK_CANCELLED.value,
+            title=title,
+            body=body,
+            data=data,
+            channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type=TASK_CANCELLED_EVENT,
+            title=title,
+            body=body,
+            data={**data, "id": str(notif_id)},
+            source=NotificationSendSource.SYSTEM,
+            sender_id=sender.id,
+        )
+
+
+@router.post("/{task_id}/cancel", response_model=TaskOut)
+async def cancel_task(
+    task_id: UUID,
+    body: TaskCancelRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cancel a task — TASK_FLOW.md §4 + §12.
+
+    Allowed only for Rahbar / Bo'lim boshlig'i / Super Admin. Terminal: only
+    ARCHIVED can follow. Notifies creator + all assignees, emits
+    `task.cancelled` Kafka event, writes audit log.
+    """
+    if current_user.role not in CANCEL_ALLOWED_ROLES:
+        raise HTTPException(status_code=403, detail="Only Rahbar / Bo'lim boshlig'i can cancel tasks")
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    if task.status in (TaskStatus.CANCELLED, TaskStatus.ARCHIVED, TaskStatus.DONE):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel task in {task.status.value} state",
+        )
+
+    old_status = task.status
+    now = datetime.now(timezone.utc)
+    task.status = TaskStatus.CANCELLED
+    task.cancelled_at = now
+    task.cancelled_by = current_user.id
+    task.cancellation_reason = body.reason
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="cancelled",
+        old_data={"status": old_status.value},
+        new_data={"status": TaskStatus.CANCELLED.value, "reason": body.reason},
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    assignee_ids = [a.user_id for a in task.assignees]
+    recipient_ids = list({*assignee_ids, task.creator_id} - {current_user.id})
+    await _notify_task_cancelled(db, task, recipient_ids, body.reason, current_user)
+
+    await db.commit()
+
+    await publish_task_cancelled(
+        task_id=str(task.id),
+        cancelled_by=str(current_user.id),
+        reason=body.reason,
+        dept_id=str(task.department_id) if task.department_id else None,
+        creator_id=str(task.creator_id),
+        assignee_ids=[str(uid) for uid in assignee_ids],
+    )
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
+    return TaskOut.model_validate(task)
+
+
+TASK_APPROVAL_DECIDED_EVENT = "task.approval_decided"
+
+
+async def _notify_approval_event(
+    db: AsyncSession,
+    task: Task,
+    recipient_ids: list[UUID],
+    title: str,
+    body_text: str,
+    payload: dict,
+    sender: User,
+) -> None:
+    if not recipient_ids:
+        return
+    for uid in recipient_ids:
+        notif_id = uuid.uuid4()
+        db.add(
+            Notification(
+                id=notif_id,
+                user_id=uid,
+                type=NotificationType.TASK_STATUS_CHANGED,
+                title=title,
+                body=body_text,
+                data=payload,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+        await publish_notification(
+            user_id=str(uid),
+            notif_type=NotificationType.TASK_STATUS_CHANGED.value,
+            title=title,
+            body=body_text,
+            data=payload,
+            channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type=TASK_APPROVAL_DECIDED_EVENT,
+            title=title,
+            body=body_text,
+            data={**payload, "id": str(notif_id)},
+            source=NotificationSendSource.SYSTEM,
+            sender_id=sender.id,
+        )
+
+
+@router.get("/{task_id}/approvals", response_model=List[TaskApprovalOut])
+async def list_task_approvals(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not await _task_exists(db, task_id):
+        raise HTTPException(status_code=404)
+    rows = await db.execute(
+        select(TaskApproval)
+        .where(TaskApproval.task_id == task_id)
+        .order_by(TaskApproval.round.asc(), TaskApproval.level.asc())
+    )
+    return [TaskApprovalOut.model_validate(r) for r in rows.scalars().all()]
+
+
+@router.post("/{task_id}/approve", response_model=TaskApprovalOut)
+async def approve_task(
+    task_id: UUID,
+    body: TaskApprovalAction,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record an APPROVED decision at the caller's pending approval row.
+
+    Caller must be the next pending approver in the active round (no level
+    skipping). When the highest level approves, the chain is complete; the
+    actual IN_REVIEW → COMPLETED transition is gated separately (ck0).
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+    if task.status != TaskStatus.REVIEW:
+        raise HTTPException(status_code=400, detail="Task is not in REVIEW")
+
+    try:
+        row = await approval_svc.record_decision(
+            db,
+            task_id=task.id,
+            approver_id=current_user.id,
+            decision=TaskApprovalDecision.APPROVED,
+            reason=body.reason,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (ValueError, LookupError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="approval_decided",
+        new_data={
+            "decision": "approved",
+            "level": row.level,
+            "round": row.round,
+            "reason": body.reason,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    chain_done = await approval_svc.is_chain_fully_approved(db, task.id)
+    next_uid = await approval_svc.get_next_approver(db, task.id)
+
+    notify_payload = {
+        "task_id": str(task.id),
+        "decision": "approved",
+        "level": row.level,
+        "round": row.round,
+        "chain_complete": chain_done,
+    }
+    recipients: set[UUID] = {task.creator_id}
+    if next_uid:
+        recipients.add(next_uid)
+    recipients.discard(current_user.id)
+    title = (
+        f"Topshiriq tasdiqlandi (yakunlandi): {task.title}"
+        if chain_done
+        else f"Topshiriq tasdiqlandi: {task.title}"
+    )
+    body_text = (body.reason or "")[:240]
+    await _notify_approval_event(
+        db, task, list(recipients), title, body_text, notify_payload, current_user
+    )
+
+    await db.commit()
+    await db.refresh(row)
+    return TaskApprovalOut.model_validate(row)
+
+
+@router.post("/{task_id}/reject", response_model=TaskApprovalOut)
+async def reject_task(
+    task_id: UUID,
+    body: TaskApprovalAction,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Record a REJECTED decision; reverts task to IN_PROGRESS.
+
+    Reason is required. All remaining PENDING rows in the active round are
+    marked STALE so a new round must start (next IN_REVIEW transition).
+    """
+    if not body.reason or len(body.reason.strip()) < 3:
+        raise HTTPException(status_code=400, detail="reason required (min 3 chars)")
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+    if task.status != TaskStatus.REVIEW:
+        raise HTTPException(status_code=400, detail="Task is not in REVIEW")
+
+    try:
+        row = await approval_svc.record_decision(
+            db,
+            task_id=task.id,
+            approver_id=current_user.id,
+            decision=TaskApprovalDecision.REJECTED,
+            reason=body.reason,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (ValueError, LookupError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    old_status = task.status
+    task.status = TaskStatus.IN_PROGRESS
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="approval_decided",
+        old_data={"status": old_status.value},
+        new_data={
+            "decision": "rejected",
+            "status": TaskStatus.IN_PROGRESS.value,
+            "level": row.level,
+            "round": row.round,
+            "reason": body.reason,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    # Notify creator + every assignee + every approver from the rejected round
+    rows = await approval_svc.get_active_round(db, task.id)
+    approvers = {r.approver_id for r in rows}
+    recipients = {task.creator_id, *(a.user_id for a in task.assignees), *approvers}
+    recipients.discard(current_user.id)
+
+    payload = {
+        "task_id": str(task.id),
+        "decision": "rejected",
+        "level": row.level,
+        "round": row.round,
+        "reason": body.reason[:240],
+    }
+    await _notify_approval_event(
+        db, task,
+        list(recipients),
+        f"Topshiriq qabul qilinmadi: {task.title}",
+        body.reason[:240],
+        payload,
+        current_user,
+    )
+
+    await db.commit()
+
+    await publish_task_status_changed(
+        task_id=str(task.id),
+        old_status=old_status.value,
+        new_status=TaskStatus.IN_PROGRESS.value,
+        changed_by=str(current_user.id),
+        dept_id=str(task.department_id) if task.department_id else None,
+    )
+
+    await db.refresh(row)
+    return TaskApprovalOut.model_validate(row)
+
+
 @router.post("/{task_id}/status", response_model=TaskOut)
 async def update_status(
     task_id: UUID,
@@ -505,6 +846,23 @@ async def update_status(
     if task.status == TaskStatus.OVERDUE and not body.overdue_reason:
         raise HTTPException(status_code=400, detail="overdue_reason required when leaving overdue state")
 
+    # TASK_FLOW.md §4 + §15: creator-only completion. REVIEW → DONE allowed
+    # only when (a) caller is the task creator (or super_admin), and (b) the
+    # full approval chain is APPROVED (or no chain exists at all — pre-spec
+    # legacy tasks without approval rows).
+    if task.status == TaskStatus.REVIEW and body.status == TaskStatus.DONE:
+        if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail="Only the task creator can mark a task as completed",
+            )
+        chain = await approval_svc.get_active_round(db, task.id)
+        if chain and not all(r.decision == TaskApprovalDecision.APPROVED for r in chain):
+            raise HTTPException(
+                status_code=400,
+                detail="Approval chain not complete — all approvers must approve before completion",
+            )
+
     old_status = task.status
     task.status = body.status
 
@@ -523,6 +881,10 @@ async def update_status(
         new_data={"status": body.status.value, "comment": body.comment},
         user_id=current_user.id, user_email=current_user.email,
     ))
+
+    # TASK_FLOW.md §9: entering REVIEW snapshots a fresh approval round.
+    if body.status == TaskStatus.REVIEW and old_status != TaskStatus.REVIEW:
+        await approval_svc.start_approval_round(db, task)
 
     await db.commit()
 

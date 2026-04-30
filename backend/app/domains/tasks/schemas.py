@@ -4,7 +4,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.domains.tasks.models import GranteeType, TaskPriority, TaskStatus, TaskType
+from app.domains.tasks.models import (
+    GranteeType,
+    TaskApprovalDecision,
+    TaskPriority,
+    TaskStatus,
+    TaskType,
+)
 
 
 URGENT_MAX_DEADLINE_HOURS = 24
@@ -57,6 +63,28 @@ class TaskStatusUpdate(BaseModel):
     comment: Optional[str] = None  # reason for status change
     overdue_reason: Optional[str] = None
     proposed_deadline: Optional[datetime] = None
+
+
+class TaskCancelRequest(BaseModel):
+    """Body for POST /tasks/{id}/cancel — TASK_FLOW.md §4 + §12."""
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class TaskApprovalAction(BaseModel):
+    """Body for POST /tasks/{id}/approve and /reject — TASK_FLOW.md §9."""
+    reason: Optional[str] = Field(None, max_length=2000)
+
+
+class TaskApprovalOut(BaseModel):
+    id: UUID
+    approver_id: UUID
+    level: int
+    round: int
+    decision: TaskApprovalDecision
+    decided_at: Optional[datetime] = None
+    reason: Optional[str] = None
+
+    model_config = {"from_attributes": True}
 
 
 class AssigneeOut(BaseModel):

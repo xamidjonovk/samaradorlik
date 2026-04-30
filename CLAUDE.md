@@ -83,6 +83,10 @@ _Add your build and test commands here_
 
 ## Conventions & Patterns
 
+- Backend logic in `backend/app/domains/<modules>`
+- Front End in `frontend` in nextjs framework
+- mobile version in `platform` with Kotlin
+
 ## Quick Memo
 
 ### `DAY_REPORT` trigger

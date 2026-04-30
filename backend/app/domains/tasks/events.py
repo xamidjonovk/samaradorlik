@@ -43,6 +43,28 @@ async def publish_task_created(
     )
 
 
+async def publish_task_cancelled(
+    task_id: str,
+    cancelled_by: str,
+    reason: str,
+    dept_id: str | None,
+    creator_id: str,
+    assignee_ids: list[str],
+):
+    await publish(
+        Topics.TASK_CANCELLED,
+        {
+            "task_id": task_id,
+            "cancelled_by": cancelled_by,
+            "reason": reason,
+            "dept_id": dept_id,
+            "creator_id": creator_id,
+            "assignee_ids": assignee_ids,
+        },
+        key=task_id,
+    )
+
+
 async def publish_task_status_changed(
     task_id: str,
     old_status: str,
@@ -191,6 +213,7 @@ async def run_dashboard_consumer():
     topics = [
         Topics.TASK_STATUS_CHANGED,
         Topics.TASK_OVERDUE,
+        Topics.TASK_CANCELLED,
         Topics.BLOCKER_CREATED,
         Topics.BLOCKER_RESOLVED,
         Topics.TASK_CREATED,
