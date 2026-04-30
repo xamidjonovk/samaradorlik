@@ -89,29 +89,29 @@ async def seeded():
             )
 
         # Alpha — 4 assignments in window
-        a1 = mk_task(alpha_id, WIN_FROM + timedelta(days=5), WIN_FROM + timedelta(days=4), TaskStatus.DONE)
-        a2 = mk_task(alpha_id, WIN_FROM + timedelta(days=10), WIN_FROM + timedelta(days=9), TaskStatus.DONE)
+        a1 = mk_task(alpha_id, WIN_FROM + timedelta(days=5), WIN_FROM + timedelta(days=4), TaskStatus.COMPLETED)
+        a2 = mk_task(alpha_id, WIN_FROM + timedelta(days=10), WIN_FROM + timedelta(days=9), TaskStatus.COMPLETED)
         # late: deadline day 20, done day 20 + 5h
         a3_dl = WIN_FROM + timedelta(days=20)
-        a3 = mk_task(alpha_id, a3_dl, a3_dl + timedelta(hours=5), TaskStatus.DONE)
+        a3 = mk_task(alpha_id, a3_dl, a3_dl + timedelta(hours=5), TaskStatus.COMPLETED)
         a4 = mk_task(alpha_id, WIN_FROM + timedelta(days=40), None, TaskStatus.IN_PROGRESS)
         db.add_all([a1, a2, a3, a4])
         await db.flush()
         db.add_all([
-            mk_assign(a1.id, alpha_id, WIN_FROM + timedelta(days=4), TaskStatus.DONE, WIN_FROM + timedelta(days=1)),
-            mk_assign(a2.id, alpha_id, WIN_FROM + timedelta(days=9), TaskStatus.DONE, WIN_FROM + timedelta(days=2)),
-            mk_assign(a3.id, alpha_id, a3_dl + timedelta(hours=5), TaskStatus.DONE, WIN_FROM + timedelta(days=15)),
+            mk_assign(a1.id, alpha_id, WIN_FROM + timedelta(days=4), TaskStatus.COMPLETED, WIN_FROM + timedelta(days=1)),
+            mk_assign(a2.id, alpha_id, WIN_FROM + timedelta(days=9), TaskStatus.COMPLETED, WIN_FROM + timedelta(days=2)),
+            mk_assign(a3.id, alpha_id, a3_dl + timedelta(hours=5), TaskStatus.COMPLETED, WIN_FROM + timedelta(days=15)),
             mk_assign(a4.id, alpha_id, None, TaskStatus.IN_PROGRESS, WIN_FROM + timedelta(days=30)),
         ])
 
         # Beta — 2 assignments, 1 done, 1 blocker
-        b1 = mk_task(beta_id, WIN_FROM + timedelta(days=8), WIN_FROM + timedelta(days=7), TaskStatus.DONE)
-        b2 = mk_task(beta_id, WIN_FROM + timedelta(days=15), None, TaskStatus.BLOCKER)
+        b1 = mk_task(beta_id, WIN_FROM + timedelta(days=8), WIN_FROM + timedelta(days=7), TaskStatus.COMPLETED)
+        b2 = mk_task(beta_id, WIN_FROM + timedelta(days=15), None, TaskStatus.BLOCKED)
         db.add_all([b1, b2])
         await db.flush()
         db.add_all([
-            mk_assign(b1.id, beta_id, WIN_FROM + timedelta(days=7), TaskStatus.DONE, WIN_FROM + timedelta(days=3)),
-            mk_assign(b2.id, beta_id, None, TaskStatus.BLOCKER, WIN_FROM + timedelta(days=10)),
+            mk_assign(b1.id, beta_id, WIN_FROM + timedelta(days=7), TaskStatus.COMPLETED, WIN_FROM + timedelta(days=3)),
+            mk_assign(b2.id, beta_id, None, TaskStatus.BLOCKED, WIN_FROM + timedelta(days=10)),
         ])
 
         db.add(Blocker(
@@ -122,13 +122,13 @@ async def seeded():
 
         # YoY — alpha last year: 2 assignments both done on-time
         yoy_from = WIN_FROM - timedelta(days=365)
-        y1 = mk_task(alpha_id, yoy_from + timedelta(days=5), yoy_from + timedelta(days=4), TaskStatus.DONE)
-        y2 = mk_task(alpha_id, yoy_from + timedelta(days=12), yoy_from + timedelta(days=11), TaskStatus.DONE)
+        y1 = mk_task(alpha_id, yoy_from + timedelta(days=5), yoy_from + timedelta(days=4), TaskStatus.COMPLETED)
+        y2 = mk_task(alpha_id, yoy_from + timedelta(days=12), yoy_from + timedelta(days=11), TaskStatus.COMPLETED)
         db.add_all([y1, y2])
         await db.flush()
         db.add_all([
-            mk_assign(y1.id, alpha_id, yoy_from + timedelta(days=4), TaskStatus.DONE, yoy_from + timedelta(days=1)),
-            mk_assign(y2.id, alpha_id, yoy_from + timedelta(days=11), TaskStatus.DONE, yoy_from + timedelta(days=2)),
+            mk_assign(y1.id, alpha_id, yoy_from + timedelta(days=4), TaskStatus.COMPLETED, yoy_from + timedelta(days=1)),
+            mk_assign(y2.id, alpha_id, yoy_from + timedelta(days=11), TaskStatus.COMPLETED, yoy_from + timedelta(days=2)),
         ])
 
         await db.commit()

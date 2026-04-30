@@ -106,13 +106,13 @@ async def _make_task(actors, exec_states: dict[str, TaskStatus]) -> uuid.UUID:
 
 async def test_review_blocked_when_any_executor_not_done(actors, stubs):
     task_id = await _make_task(actors, {
-        "e1": TaskStatus.DONE,
+        "e1": TaskStatus.COMPLETED,
         "e2": TaskStatus.IN_PROGRESS,
     })
     creator = await _get(actors["creator"])
     client = await _client_for(creator)
     try:
-        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "review"})
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
         assert r.status_code == 400
         assert "executors" in r.json()["detail"].lower()
     finally:
@@ -122,15 +122,15 @@ async def test_review_blocked_when_any_executor_not_done(actors, stubs):
 
 async def test_review_allowed_when_all_executors_done(actors, stubs):
     task_id = await _make_task(actors, {
-        "e1": TaskStatus.DONE,
-        "e2": TaskStatus.DONE,
+        "e1": TaskStatus.COMPLETED,
+        "e2": TaskStatus.COMPLETED,
     })
     creator = await _get(actors["creator"])
     client = await _client_for(creator)
     try:
-        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "review"})
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
         assert r.status_code == 200, r.text
-        assert r.json()["status"] == "review"
+        assert r.json()["status"] == "in_review"
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)
@@ -146,12 +146,12 @@ async def test_executor_self_update_marks_done(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e1']}/status",
-            json={"status": "done"},
+            json={"status": "completed"},
         )
         assert r.status_code == 200, r.text
         body = r.json()
         e1_row = next(a for a in body["assignees"] if a["user_id"] == str(actors["e1"]))
-        assert e1_row["status"] == "done"
+        assert e1_row["status"] == "completed"
         assert e1_row["completed_at"] is not None
     finally:
         await client.aclose()
@@ -168,7 +168,7 @@ async def test_executor_cannot_update_other_executor(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e2']}/status",
-            json={"status": "done"},
+            json={"status": "completed"},
         )
         assert r.status_code == 403
     finally:
@@ -183,7 +183,7 @@ async def test_outsider_cannot_update(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e1']}/status",
-            json={"status": "done"},
+            json={"status": "completed"},
         )
         # outsider is not the target executor, creator, or admin → 403
         assert r.status_code == 403
@@ -202,7 +202,7 @@ async def test_blocked_executor_sets_blocked_flag(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e1']}/status",
-            json={"status": "blocker"},
+            json={"status": "blocked"},
         )
         assert r.status_code == 200, r.text
     finally:
@@ -215,7 +215,7 @@ async def test_blocked_executor_sets_blocked_flag(actors, stubs):
 
 async def test_clearing_last_blocked_clears_flag(actors, stubs):
     task_id = await _make_task(actors, {
-        "e1": TaskStatus.BLOCKER,
+        "e1": TaskStatus.BLOCKED,
         "e2": TaskStatus.IN_PROGRESS,
     })
     # Pre-seed BLOCKED flag the way recompute would have set it
@@ -246,7 +246,7 @@ async def test_invalid_per_executor_status_rejected(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e1']}/status",
-            json={"status": "review"},  # not a per-executor state
+            json={"status": "in_review"},  # not a per-executor state
         )
         assert r.status_code == 422
     finally:
@@ -261,7 +261,7 @@ async def test_creator_can_update_assignee(actors, stubs):
     try:
         r = await client.post(
             f"/v1/tasks/{task_id}/assignees/{actors['e1']}/status",
-            json={"status": "done"},
+            json={"status": "completed"},
         )
         assert r.status_code == 200, r.text
     finally:

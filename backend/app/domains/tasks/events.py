@@ -1,11 +1,11 @@
 """Tasks bounded context — Kafka producers + consumers.
 
 Producers: thin wrappers that publish task lifecycle events on the shared Kafka
-client. Consumers: (a) score_calc — awards / deducts user score on task DONE
-and OVERDUE events; (b) dashboard fan-out — broadcasts task, blocker, and
-score events to connected WebSocket dashboard clients via the shared
-ws_client registry. Blocker topics are still consumed here pending a future
-split into blockers/events.py.
+client. Consumers: (a) score_calc — awards / deducts user score on task
+COMPLETED and TASK_OVERDUE events; (b) dashboard fan-out — broadcasts task,
+blocker, and score events to connected WebSocket dashboard clients via the
+shared ws_client registry. Blocker topics are still consumed here pending a
+future split into blockers/events.py.
 """
 from __future__ import annotations
 
@@ -119,8 +119,8 @@ async def run_score_consumer():
 
 
 async def _handle_status_changed(data: dict):
-    """Award +10 when task transitions to DONE."""
-    if data.get("new_status") != "done":
+    """Award +10 when task transitions to COMPLETED."""
+    if data.get("new_status") != "completed":
         return
 
     task_id = data.get("task_id")

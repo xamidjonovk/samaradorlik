@@ -67,7 +67,7 @@ async def _aggregate_window(
     # Base: per-user assignment counters
     assigned_col = func.count(TaskAssignee.id).label("assigned")
     done_col = func.sum(
-        case((TaskAssignee.status == TaskStatus.DONE, 1), else_=0)
+        case((TaskAssignee.status == TaskStatus.COMPLETED, 1), else_=0)
     ).label("done")
     # delay in hours — only when completed_at > deadline
     delay_secs = func.extract("epoch", TaskAssignee.completed_at - Task.deadline)

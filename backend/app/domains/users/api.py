@@ -309,16 +309,24 @@ async def leaderboard(
 
 
 async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
-    from app.domains.tasks.models import TaskAssignee, TaskStatus
+    from app.domains.tasks.models import TaskAssignee, TaskFlag, TaskFlagType, TaskStatus
 
     done_count = await db.scalar(
         select(func.count()).select_from(TaskAssignee).where(
-            TaskAssignee.user_id == user.id, TaskAssignee.status == TaskStatus.DONE
+            TaskAssignee.user_id == user.id, TaskAssignee.status == TaskStatus.COMPLETED
         )
     )
+    # "Overdue" is a TaskFlag (DELAYED) on the parent task, not a per-assignee
+    # status — count assignments to the user where the parent task currently
+    # has the DELAYED flag active.
     overdue_count = await db.scalar(
-        select(func.count()).select_from(TaskAssignee).where(
-            TaskAssignee.user_id == user.id, TaskAssignee.status == TaskStatus.OVERDUE
+        select(func.count(TaskAssignee.id.distinct()))
+        .select_from(TaskAssignee)
+        .join(TaskFlag, TaskFlag.task_id == TaskAssignee.task_id)
+        .where(
+            TaskAssignee.user_id == user.id,
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
         )
     )
     blocker_count = await db.scalar(

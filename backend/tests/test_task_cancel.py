@@ -172,7 +172,7 @@ async def test_cannot_cancel_done_task(cancel_actors, captured):
     task_id = await _make_task(cancel_actors["creator"], [cancel_actors["a1"]])
     async with AsyncSessionLocal() as db:
         t = await db.get(Task, task_id)
-        t.status = TaskStatus.DONE
+        t.status = TaskStatus.COMPLETED
         await db.commit()
     rahbar = await _get(cancel_actors["rahbar"])
     client = await _client_for(rahbar)
@@ -182,7 +182,7 @@ async def test_cannot_cancel_done_task(cancel_actors, captured):
             json={"reason": "tugagan"},
         )
         assert r.status_code == 400
-        assert "done" in r.json()["detail"].lower()
+        assert "completed" in r.json()["detail"].lower()
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)

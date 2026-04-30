@@ -46,7 +46,7 @@ async def _do_check_overdue():
     from app.shared.kafka.producer import Topics, publish
 
     now = datetime.now(timezone.utc)
-    terminal = (TaskStatus.DONE, TaskStatus.CANCELLED, TaskStatus.ARCHIVED)
+    terminal = (TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.ARCHIVED)
 
     async with AsyncSessionLocal() as db:
         result = await db.execute(

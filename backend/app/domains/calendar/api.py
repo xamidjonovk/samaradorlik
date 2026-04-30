@@ -34,8 +34,7 @@ router = APIRouter(prefix="/calendar", tags=["calendar"])
 _ACTIVE_STATUSES = (
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
-    TaskStatus.BLOCKER,
-    TaskStatus.REVIEW,
+    TaskStatus.IN_REVIEW,
 )
 
 

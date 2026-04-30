@@ -69,8 +69,8 @@ class TaskStatusUpdate(BaseModel):
 _PER_EXECUTOR_ALLOWED = {
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
-    TaskStatus.BLOCKER,
-    TaskStatus.DONE,
+    TaskStatus.BLOCKED,
+    TaskStatus.COMPLETED,
 }
 
 

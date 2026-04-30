@@ -103,7 +103,7 @@ async def _make_review_task_with_chain(actors, fully_approved: bool) -> uuid.UUI
         db.add(TaskAssignee(task_id=task_id, user_id=actors["other"], status=TaskStatus.IN_PROGRESS))
         await db.commit()
         t = await db.get(Task, task_id)
-        t.status = TaskStatus.REVIEW
+        t.status = TaskStatus.IN_REVIEW
         rows = await approval_svc.start_approval_round(db, t)
         if fully_approved:
             from datetime import datetime, timezone
@@ -120,7 +120,7 @@ async def test_non_creator_cannot_complete(actors, stubs):
     client = await _client_for(other)
     try:
         r = await client.post(
-            f"/v1/tasks/{task_id}/status", json={"status": "done"},
+            f"/v1/tasks/{task_id}/status", json={"status": "completed"},
         )
         assert r.status_code == 403
         assert "creator" in r.json()["detail"].lower()
@@ -135,10 +135,10 @@ async def test_creator_can_complete_when_chain_approved(actors, stubs):
     client = await _client_for(creator)
     try:
         r = await client.post(
-            f"/v1/tasks/{task_id}/status", json={"status": "done"},
+            f"/v1/tasks/{task_id}/status", json={"status": "completed"},
         )
         assert r.status_code == 200, r.text
-        assert r.json()["status"] == "done"
+        assert r.json()["status"] == "completed"
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)
@@ -150,7 +150,7 @@ async def test_creator_blocked_when_chain_pending(actors, stubs):
     client = await _client_for(creator)
     try:
         r = await client.post(
-            f"/v1/tasks/{task_id}/status", json={"status": "done"},
+            f"/v1/tasks/{task_id}/status", json={"status": "completed"},
         )
         assert r.status_code == 400
         assert "approval" in r.json()["detail"].lower()
@@ -166,7 +166,7 @@ async def test_super_admin_can_complete(actors, stubs):
     client = await _client_for(sa)
     try:
         r = await client.post(
-            f"/v1/tasks/{task_id}/status", json={"status": "done"},
+            f"/v1/tasks/{task_id}/status", json={"status": "completed"},
         )
         assert r.status_code == 200, r.text
     finally:
@@ -183,17 +183,17 @@ async def test_legacy_no_chain_creator_can_complete(actors, stubs):
             id=task_id, title="legacy",
             creator_id=actors["creator"],
             department_id=actors["dept"],
-            status=TaskStatus.REVIEW,
+            status=TaskStatus.IN_REVIEW,
         ))
         await db.flush()
-        db.add(TaskAssignee(task_id=task_id, user_id=actors["other"], status=TaskStatus.REVIEW))
+        db.add(TaskAssignee(task_id=task_id, user_id=actors["other"], status=TaskStatus.IN_REVIEW))
         await db.commit()
 
     creator = await _get(actors["creator"])
     client = await _client_for(creator)
     try:
         r = await client.post(
-            f"/v1/tasks/{task_id}/status", json={"status": "done"},
+            f"/v1/tasks/{task_id}/status", json={"status": "completed"},
         )
         assert r.status_code == 200, r.text
     finally:

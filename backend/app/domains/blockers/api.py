@@ -11,7 +11,8 @@ from app.domains.blockers.schemas import BlockerCreate, BlockerOut
 from app.domains.blockers.service import finish_resolve, start_pause, utcnow
 from app.shared.kafka.producer import publish_blocker_created, publish_blocker_resolved
 from app.domains.audit.models import AuditLog
-from app.domains.tasks.models import Task
+from app.domains.tasks import flags as flag_svc
+from app.domains.tasks.models import Task, TaskFlagType
 from app.domains.users.models import User
 from app.shared.db.session import get_db
 
@@ -40,6 +41,16 @@ async def create_blocker(
 
     if body.pause_deadline:
         start_pause(blocker, task, now=utcnow())
+        # TASK_FLOW.md §2.2 + §6: task-level "blocked" rides on the BLOCKED
+        # flag, not Task.status. set_flag is idempotent — multiple concurrent
+        # blockers all map to the single active flag row.
+        await flag_svc.set_flag(
+            db,
+            task_id=task.id,
+            flag_type=TaskFlagType.BLOCKED,
+            set_by=current_user.id,
+            reason=body.description,
+        )
 
     db.add(AuditLog(
         entity_type="blocker", entity_id=str(blocker.id) if blocker.id else "pending",
@@ -80,6 +91,27 @@ async def resolve_blocker(
         await db.execute(select(Task).where(Task.id == blocker.task_id))
     ).scalar_one_or_none()
     finish_resolve(blocker, task, current_user.id, now=utcnow())
+
+    # Clear BLOCKED flag only if no other open blocker still pausing the task.
+    if task is not None:
+        other_pausing = await db.execute(
+            select(Blocker.id)
+            .where(
+                Blocker.task_id == task.id,
+                Blocker.id != blocker.id,
+                Blocker.status == BlockerStatus.OPEN,
+                Blocker.paused_at.is_not(None),
+                Blocker.resolved_at.is_(None),
+            )
+            .limit(1)
+        )
+        if other_pausing.scalar_one_or_none() is None:
+            await flag_svc.clear_flag(
+                db,
+                task_id=task.id,
+                flag_type=TaskFlagType.BLOCKED,
+                resolved_by=current_user.id,
+            )
 
     await db.commit()
     await db.refresh(blocker)

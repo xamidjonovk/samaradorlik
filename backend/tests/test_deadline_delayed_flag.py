@@ -126,7 +126,7 @@ async def test_scanner_skips_terminal(actors, monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
-    task_id = await _make_overdue_task(actors, status=TaskStatus.DONE)
+    task_id = await _make_overdue_task(actors, status=TaskStatus.COMPLETED)
     await deadline_check._do_check_overdue()
     async with AsyncSessionLocal() as db:
         assert await flag_svc.has_flag(db, task_id, TaskFlagType.DELAYED) is False
@@ -138,11 +138,11 @@ async def test_scanner_keeps_review_status(actors, monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
-    task_id = await _make_overdue_task(actors, status=TaskStatus.REVIEW)
+    task_id = await _make_overdue_task(actors, status=TaskStatus.IN_REVIEW)
     await deadline_check._do_check_overdue()
     async with AsyncSessionLocal() as db:
         t = await db.get(Task, task_id)
-        assert t.status == TaskStatus.REVIEW
+        assert t.status == TaskStatus.IN_REVIEW
         assert await flag_svc.has_flag(db, task_id, TaskFlagType.DELAYED) is True
 
 
@@ -185,14 +185,14 @@ async def test_review_blocked_when_delayed_no_request(actors, stubs):
             status=TaskStatus.IN_PROGRESS,
         ))
         await db.flush()
-        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.DONE))
+        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.COMPLETED))
         await flag_svc.set_flag(db, task_id=task_id, flag_type=TaskFlagType.DELAYED)
         await db.commit()
 
     creator = await _get(actors["creator"])
     client = await _client_for(creator)
     try:
-        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "review"})
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
         assert r.status_code == 400
         assert "delayed" in r.json()["detail"].lower()
     finally:
@@ -209,7 +209,7 @@ async def test_review_allowed_when_delayed_with_inline_reason(actors, stubs):
             status=TaskStatus.IN_PROGRESS,
         ))
         await db.flush()
-        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.DONE))
+        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.COMPLETED))
         await flag_svc.set_flag(db, task_id=task_id, flag_type=TaskFlagType.DELAYED)
         await db.commit()
 
@@ -220,7 +220,7 @@ async def test_review_allowed_when_delayed_with_inline_reason(actors, stubs):
         r = await client.post(
             f"/v1/tasks/{task_id}/status",
             json={
-                "status": "review",
+                "status": "in_review",
                 "overdue_reason": "Resource shortage — late",
                 "proposed_deadline": new_dl,
             },
@@ -240,7 +240,7 @@ async def test_review_allowed_when_delayed_with_pending_request(actors, stubs):
             status=TaskStatus.IN_PROGRESS,
         ))
         await db.flush()
-        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.DONE))
+        db.add(TaskAssignee(task_id=task_id, user_id=actors["e1"], status=TaskStatus.COMPLETED))
         await flag_svc.set_flag(db, task_id=task_id, flag_type=TaskFlagType.DELAYED)
         db.add(DeadlineChangeRequest(
             task_id=task_id,
@@ -254,7 +254,7 @@ async def test_review_allowed_when_delayed_with_pending_request(actors, stubs):
     creator = await _get(actors["creator"])
     client = await _client_for(creator)
     try:
-        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "review"})
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
         assert r.status_code == 200, r.text
     finally:
         await client.aclose()

@@ -113,7 +113,7 @@ async def _make_review_task(creator_id, executor_id, leaf_dept_id) -> uuid.UUID:
         await db.commit()
         # Move to REVIEW + start chain via service (mirrors update_status path)
         task = await db.get(Task, task_id)
-        task.status = TaskStatus.REVIEW
+        task.status = TaskStatus.IN_REVIEW
         await approval_svc.start_approval_round(db, task)
         await db.commit()
     return task_id
@@ -171,7 +171,7 @@ async def test_full_approval_path(chain_actors, captured):
         assert await approval_svc.is_chain_fully_approved(db, task_id) is True
         # Status remains REVIEW — completion is creator-only (ck0)
         t = await db.get(Task, task_id)
-        assert t.status == TaskStatus.REVIEW
+        assert t.status == TaskStatus.IN_REVIEW
 
 
 async def test_skip_levels_rejected(chain_actors, captured):
@@ -265,7 +265,7 @@ async def test_resubmit_starts_new_round(chain_actors, captured):
     # Simulate executor moves to REVIEW again — start another round directly
     async with AsyncSessionLocal() as db:
         t = await db.get(Task, task_id)
-        t.status = TaskStatus.REVIEW
+        t.status = TaskStatus.IN_REVIEW
         await approval_svc.start_approval_round(db, t)
         await db.commit()
 
@@ -315,7 +315,7 @@ async def test_creator_excluded_from_chain(chain_actors, captured):
         db.add(TaskAssignee(task_id=task_id, user_id=chain_actors["executor"], status=TaskStatus.IN_PROGRESS))
         await db.commit()
         t = await db.get(Task, task_id)
-        t.status = TaskStatus.REVIEW
+        t.status = TaskStatus.IN_REVIEW
         rows = await approval_svc.start_approval_round(db, t)
         await db.commit()
 

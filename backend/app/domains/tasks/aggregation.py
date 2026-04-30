@@ -26,7 +26,7 @@ async def all_executors_done(db: AsyncSession, task_id: uuid.UUID) -> bool:
     statuses = [s for (s,) in rows.all()]
     if not statuses:
         return False
-    return all(s == TaskStatus.DONE for s in statuses)
+    return all(s == TaskStatus.COMPLETED for s in statuses)
 
 
 async def any_executor_blocked(db: AsyncSession, task_id: uuid.UUID) -> bool:
@@ -34,7 +34,7 @@ async def any_executor_blocked(db: AsyncSession, task_id: uuid.UUID) -> bool:
         select(TaskAssignee.id)
         .where(
             TaskAssignee.task_id == task_id,
-            TaskAssignee.status == TaskStatus.BLOCKER,
+            TaskAssignee.status == TaskStatus.BLOCKED,
         )
         .limit(1)
     )

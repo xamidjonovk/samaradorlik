@@ -177,8 +177,7 @@ def _load_task_query():
 _ACTIVE_WORKLOAD_STATUSES = (
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
-    TaskStatus.BLOCKER,
-    TaskStatus.REVIEW,
+    TaskStatus.IN_REVIEW,
 )
 
 
@@ -405,9 +404,14 @@ async def update_task(
 
     updates = body.model_dump(exclude_none=True)
 
-    # TZ §5: deadline change after task is overdue requires reason
-    if "deadline" in updates and task.status == TaskStatus.OVERDUE and not updates.get("overdue_reason"):
-        raise HTTPException(status_code=400, detail="overdue_reason required when changing deadline on overdue task")
+    # TZ §5 + TASK_FLOW §7: deadline change while DELAYED flag active requires
+    # an overdue_reason. (Overdue is a sub-state flag now, not a status.)
+    if "deadline" in updates and not updates.get("overdue_reason"):
+        if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
+            raise HTTPException(
+                status_code=400,
+                detail="overdue_reason required when changing deadline on a delayed task",
+            )
 
     old_data = {"title": task.title, "priority": task.priority.value, "deadline": str(task.deadline)}
     for field, value in updates.items():
@@ -563,7 +567,7 @@ async def cancel_task(
     if not task:
         raise HTTPException(status_code=404)
 
-    if task.status in (TaskStatus.CANCELLED, TaskStatus.ARCHIVED, TaskStatus.DONE):
+    if task.status in (TaskStatus.CANCELLED, TaskStatus.ARCHIVED, TaskStatus.COMPLETED):
         raise HTTPException(
             status_code=400,
             detail=f"Cannot cancel task in {task.status.value} state",
@@ -683,8 +687,8 @@ async def approve_task(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
-    if task.status != TaskStatus.REVIEW:
-        raise HTTPException(status_code=400, detail="Task is not in REVIEW")
+    if task.status != TaskStatus.IN_REVIEW:
+        raise HTTPException(status_code=400, detail="Task is not in IN_REVIEW")
 
     try:
         row = await approval_svc.record_decision(
@@ -759,8 +763,8 @@ async def reject_task(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
-    if task.status != TaskStatus.REVIEW:
-        raise HTTPException(status_code=400, detail="Task is not in REVIEW")
+    if task.status != TaskStatus.IN_REVIEW:
+        raise HTTPException(status_code=400, detail="Task is not in IN_REVIEW")
 
     try:
         row = await approval_svc.record_decision(
@@ -844,24 +848,19 @@ async def update_status(
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
-    # TZ §5: transitions TO or FROM overdue require reason
-    if body.status == TaskStatus.OVERDUE and not body.overdue_reason:
-        raise HTTPException(status_code=400, detail="overdue_reason required")
-    if task.status == TaskStatus.OVERDUE and not body.overdue_reason:
-        raise HTTPException(status_code=400, detail="overdue_reason required when leaving overdue state")
-
-    # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = DONE.
-    if body.status == TaskStatus.REVIEW and task.status != TaskStatus.REVIEW:
+    # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = COMPLETED.
+    if body.status == TaskStatus.IN_REVIEW and task.status != TaskStatus.IN_REVIEW:
         if not await aggregation_svc.all_executors_done(db, task.id):
             raise HTTPException(
                 status_code=400,
-                detail="All executors must be DONE before task can move to IN_REVIEW",
+                detail="All executors must be COMPLETED before task can move to IN_REVIEW",
             )
 
     # TASK_FLOW.md §7 + §15: while DELAYED flag active, forward transitions
-    # (→ REVIEW, → DONE) require either explicit overdue_reason+proposed_deadline
-    # in the body OR a pending/approved DeadlineChangeRequest.
-    if body.status in (TaskStatus.REVIEW, TaskStatus.DONE) and task.status != body.status:
+    # (→ IN_REVIEW, → COMPLETED) require either explicit
+    # overdue_reason+proposed_deadline in the body OR a pending/approved
+    # DeadlineChangeRequest.
+    if body.status in (TaskStatus.IN_REVIEW, TaskStatus.COMPLETED) and task.status != body.status:
         if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
             inline = bool(body.overdue_reason) and (body.proposed_deadline is not None)
             if not inline:
@@ -885,11 +884,11 @@ async def update_status(
                         detail="DELAYED flag active — provide overdue_reason+proposed_deadline or open a deadline change request",
                     )
 
-    # TASK_FLOW.md §4 + §15: creator-only completion. REVIEW → DONE allowed
-    # only when (a) caller is the task creator (or super_admin), and (b) the
-    # full approval chain is APPROVED (or no chain exists at all — pre-spec
-    # legacy tasks without approval rows).
-    if task.status == TaskStatus.REVIEW and body.status == TaskStatus.DONE:
+    # TASK_FLOW.md §4 + §15: creator-only completion. IN_REVIEW → COMPLETED
+    # allowed only when (a) caller is the task creator (or super_admin), and
+    # (b) the full approval chain is APPROVED (or no chain exists at all —
+    # pre-spec legacy tasks without approval rows).
+    if task.status == TaskStatus.IN_REVIEW and body.status == TaskStatus.COMPLETED:
         if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
             raise HTTPException(
                 status_code=403,
@@ -905,7 +904,7 @@ async def update_status(
     old_status = task.status
     task.status = body.status
 
-    if body.status == TaskStatus.DONE:
+    if body.status == TaskStatus.COMPLETED:
         task.completed_at = datetime.now(timezone.utc)
 
     if body.overdue_reason:
@@ -921,8 +920,8 @@ async def update_status(
         user_id=current_user.id, user_email=current_user.email,
     ))
 
-    # TASK_FLOW.md §9: entering REVIEW snapshots a fresh approval round.
-    if body.status == TaskStatus.REVIEW and old_status != TaskStatus.REVIEW:
+    # TASK_FLOW.md §9: entering IN_REVIEW snapshots a fresh approval round.
+    if body.status == TaskStatus.IN_REVIEW and old_status != TaskStatus.IN_REVIEW:
         await approval_svc.start_approval_round(db, task)
 
     await db.commit()
@@ -979,9 +978,9 @@ async def update_assignee_status(
         return out
 
     target.status = body.status
-    if body.status == TaskStatus.DONE:
+    if body.status == TaskStatus.COMPLETED:
         target.completed_at = datetime.now(timezone.utc)
-    elif old_status == TaskStatus.DONE:
+    elif old_status == TaskStatus.COMPLETED:
         target.completed_at = None
 
     await db.flush()

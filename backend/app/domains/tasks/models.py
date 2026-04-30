@@ -41,27 +41,30 @@ class TaskPriority(str, enum.Enum):
 
 
 class TaskStatus(str, enum.Enum):
+    # Canonical Task.status values per TASK_FLOW.md §2.1. BLOCKED is a
+    # per-executor (TaskAssignee.status) value only — never set on Task.status;
+    # task-level "blocked" is a TaskFlag, not a state. "Delayed" / "escalated"
+    # are also flags, not states (see §2.2 / TaskFlagType).
     CREATED = "created"
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
-    BLOCKER = "blocker"
-    REVIEW = "review"
-    DONE = "done"
-    OVERDUE = "overdue"
+    BLOCKED = "blocked"
+    IN_REVIEW = "in_review"
+    COMPLETED = "completed"
     CANCELLED = "cancelled"
     ARCHIVED = "archived"
 
 
 # TASK_FLOW.md §4 + §12: ANY non-terminal state can be cancelled by Rahbar /
 # Bo'lim boshlig'i. CANCELLED is terminal (only ARCHIVED follows for retention).
+# BLOCKED is intentionally absent — task-level "blocked" rides on TaskFlag,
+# not Task.status, so the global state machine never enters/exits it.
 STATUS_TRANSITIONS: dict[TaskStatus, list[TaskStatus]] = {
     TaskStatus.CREATED: [TaskStatus.ASSIGNED, TaskStatus.CANCELLED],
-    TaskStatus.ASSIGNED: [TaskStatus.IN_PROGRESS, TaskStatus.OVERDUE, TaskStatus.CANCELLED],
-    TaskStatus.IN_PROGRESS: [TaskStatus.BLOCKER, TaskStatus.REVIEW, TaskStatus.OVERDUE, TaskStatus.CANCELLED],
-    TaskStatus.BLOCKER: [TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
-    TaskStatus.REVIEW: [TaskStatus.DONE, TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
-    TaskStatus.OVERDUE: [TaskStatus.IN_PROGRESS, TaskStatus.ARCHIVED, TaskStatus.CANCELLED],
-    TaskStatus.DONE: [TaskStatus.ARCHIVED],
+    TaskStatus.ASSIGNED: [TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
+    TaskStatus.IN_PROGRESS: [TaskStatus.IN_REVIEW, TaskStatus.CANCELLED],
+    TaskStatus.IN_REVIEW: [TaskStatus.COMPLETED, TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
+    TaskStatus.COMPLETED: [TaskStatus.ARCHIVED],
     TaskStatus.CANCELLED: [TaskStatus.ARCHIVED],
     TaskStatus.ARCHIVED: [],
 }
