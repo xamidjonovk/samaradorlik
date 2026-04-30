@@ -23,10 +23,11 @@ class DashboardAggregatorTest {
         val rows = listOf(
             task(id = "t1", status = "in_progress", priority = "high", deadline = now.plusH(2)),
             task(id = "t2", status = "in_progress", priority = "medium", deadline = now.plusH(5)),
-            task(id = "t3", status = "overdue", priority = "high", deadline = now.minusH(3)),
+            // Overdue is derived: past deadline + status != completed (TASK_FLOW.md §2.1).
+            task(id = "t3", status = "in_progress", priority = "high", deadline = now.minusH(3)),
             task(
                 id = "t4",
-                status = "done",
+                status = "completed",
                 priority = "low",
                 deadline = now.minusH(50),
                 completedAt = now.minusH(40),
@@ -38,13 +39,20 @@ class DashboardAggregatorTest {
                 deadline = null,
                 completedAt = now.minusH(72),
             ),
-            task(id = "t6", status = "blocker", priority = "medium", deadline = now.plusH(8)),
+            // Blocker count rides on TaskFlag.Blocked (§2.2), not status.
+            task(
+                id = "t6",
+                status = "in_progress",
+                priority = "medium",
+                deadline = now.plusH(8),
+                activeFlags = listOf("blocked"),
+            ),
         )
 
         val s = DashboardAggregator.aggregate(rows, now)
 
         assertThat(s.total).isEqualTo(6)
-        assertThat(s.inProgress).isEqualTo(2)
+        assertThat(s.inProgress).isEqualTo(3)
         assertThat(s.overdue).isEqualTo(1)
         // done = tasks with non-null completedAt (per mobile logic) — that's t4 + t5.
         assertThat(s.done).isEqualTo(2)
@@ -65,22 +73,22 @@ class DashboardAggregatorTest {
             task(id = "a", status = "in_progress"),
             task(id = "b", status = "in_progress"),
             task(id = "c", status = "in_progress"),
-            task(id = "d", status = "blocker"),
-            task(id = "e", status = "blocker"),
-            task(id = "f", status = "overdue"),
+            task(id = "d", status = "in_review"),
+            task(id = "e", status = "in_review"),
+            task(id = "f", status = "completed"),
         )
 
         val s = DashboardAggregator.aggregate(rows, now)
 
         assertThat(s.statusDistribution).containsExactly(
             StatusBucket("in_progress", 3),
-            StatusBucket("blocker", 2),
-            StatusBucket("overdue", 1),
+            StatusBucket("in_review", 2),
+            StatusBucket("completed", 1),
         ).inOrder()
     }
 
     @Test
-    fun `urgent list contains only deadlines within next 24h, excluding done`() {
+    fun `urgent list contains only deadlines within next 24h, excluding completed`() {
         val rows = listOf(
             // Strict half-open window: > now AND <= now+24h.
             task(id = "before-now", status = "in_progress", deadline = now.minusH(1)),
@@ -91,7 +99,7 @@ class DashboardAggregatorTest {
             task(id = "in-25h", status = "in_progress", deadline = now.plusH(25)),
             task(
                 id = "done-soon",
-                status = "done",
+                status = "completed",
                 deadline = now.plusH(1),
                 completedAt = now.minusH(1),
             ),
@@ -121,12 +129,19 @@ class DashboardAggregatorTest {
     }
 
     @Test
-    fun `overdue list filters by status, sorts asc by deadline, caps at 5`() {
+    fun `overdue list derives from past deadline, excludes completed, sorts asc, caps at 5`() {
         val rows = (1..7).map { i ->
-            task(id = "o$i", status = "overdue", deadline = now.minusH(i.toLong()))
+            task(id = "o$i", status = "in_progress", deadline = now.minusH(i.toLong()))
         } + listOf(
-            task(id = "ip", status = "in_progress", deadline = now.minusH(99)),
-            task(id = "no-deadline", status = "overdue", deadline = null),
+            // Completed tasks past their deadline are not overdue.
+            task(
+                id = "completed",
+                status = "completed",
+                deadline = now.minusH(99),
+                completedAt = now.minusH(50),
+            ),
+            // Null deadline can't be overdue.
+            task(id = "no-deadline", status = "in_progress", deadline = null),
         )
 
         val s = DashboardAggregator.aggregate(rows, now)
@@ -135,7 +150,7 @@ class DashboardAggregatorTest {
         // earliest deadline (now - 7h) first.
         assertThat(s.overdueList.first().id).isEqualTo("o7")
         assertThat(s.overdueList.last().id).isEqualTo("o3")
-        assertThat(s.overdueList.map(DashboardTaskRow::id)).doesNotContain("ip")
+        assertThat(s.overdueList.map(DashboardTaskRow::id)).doesNotContain("completed")
         assertThat(s.overdueList.map(DashboardTaskRow::id)).doesNotContain("no-deadline")
     }
 
@@ -174,6 +189,7 @@ class DashboardAggregatorTest {
         deadline: Instant? = null,
         completedAt: Instant? = null,
         assignees: List<String> = emptyList(),
+        activeFlags: List<String> = emptyList(),
     ): TaskWithAssignees {
         val task = TaskEntity(
             id = id,
@@ -192,7 +208,7 @@ class DashboardAggregatorTest {
             createdAt = Instant.EPOCH,
             updatedAt = Instant.EPOCH,
             activeBlockerCount = 0,
-            activeFlags = emptyList(),
+            activeFlags = activeFlags,
             cachedAt = Instant.EPOCH,
         )
         val assigneeRows = assignees.mapIndexed { index, name ->

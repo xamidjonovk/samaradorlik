@@ -2,25 +2,28 @@ package uz.hokimiyat.core.data.repository.dashboard
 
 import java.time.Duration
 import java.time.Instant
+import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 
 /**
  * Pure aggregator — turns a list of cached tasks into a [DashboardSummary].
  *
  * Lifted out of [DashboardRepository] so the KPI math is unit-testable
- * without Room or coroutines. Mirrors the inline aggregations in
- * `mobile/app/dashboard.tsx`:
+ * without Room or coroutines. Per TASK_FLOW.md §2.1 (projects-fsz), `overdue`
+ * and `blocker` are no longer task-status values — overdue is derived from
+ * deadline + status, blocked rides on TaskFlag (§2.2). Counts:
  *
  *   total           = tasks.length
  *   inProgress      = filter(status == "in_progress")
- *   overdue         = filter(status == "overdue")
+ *   overdue         = filter(deadline < now && status != "completed")
  *   done            = filter(completed_at != null)
- *   blocker         = filter(status == "blocker")
+ *   blocker         = filter("blocked" in activeFlags)
  *   completionRate  = round(done / total * 100), 0 when total == 0
  *   statusDistrib.  = group by status, sorted desc by count
- *   urgent          = deadline within (now, now + 24h], status != done,
+ *   urgent          = deadline within (now, now + 24h], status != completed,
  *                     sorted asc by deadline, top 5
- *   overdueList     = status == "overdue", sorted asc by deadline, top 5
+ *   overdueList     = deadline < now && status != completed,
+ *                     sorted asc by deadline, top 5
  */
 internal object DashboardAggregator {
 
@@ -29,9 +32,10 @@ internal object DashboardAggregator {
     private const val OVERDUE_LIST_LIMIT = 5
 
     private const val WIRE_IN_PROGRESS = "in_progress"
-    private const val WIRE_OVERDUE = "overdue"
-    private const val WIRE_BLOCKER = "blocker"
-    private const val WIRE_DONE = "done"
+    private const val WIRE_COMPLETED = "completed"
+    // TaskFlag.Blocked.wire — duplicated here to keep core/data free of a
+    // feature/tasks dep (TaskFlag lives in feature/tasks/domain).
+    private const val WIRE_FLAG_BLOCKED = "blocked"
 
     fun aggregate(rows: List<TaskWithAssignees>, now: Instant): DashboardSummary {
         if (rows.isEmpty()) return DashboardSummary.Empty
@@ -44,11 +48,9 @@ internal object DashboardAggregator {
 
         for (row in rows) {
             val task = row.task
-            when (task.status) {
-                WIRE_IN_PROGRESS -> inProgress++
-                WIRE_OVERDUE -> overdue++
-                WIRE_BLOCKER -> blocker++
-            }
+            if (task.status == WIRE_IN_PROGRESS) inProgress++
+            if (task.isOverdue(now)) overdue++
+            if (WIRE_FLAG_BLOCKED in task.activeFlags) blocker++
             if (task.completedAt != null) done++
             countsByStatus.merge(task.status, 1, Int::plus)
         }
@@ -67,7 +69,7 @@ internal object DashboardAggregator {
         val urgent = rows.asSequence()
             .mapNotNull { row ->
                 val deadline = row.task.deadline ?: return@mapNotNull null
-                if (row.task.status == WIRE_DONE) return@mapNotNull null
+                if (row.task.status == WIRE_COMPLETED) return@mapNotNull null
                 if (!deadline.isAfter(now)) return@mapNotNull null
                 if (!deadline.isBefore(urgentCutoff)) return@mapNotNull null
                 row.toDashboardRow(deadline)
@@ -77,7 +79,7 @@ internal object DashboardAggregator {
             .toList()
 
         val overdueList = rows.asSequence()
-            .filter { it.task.status == WIRE_OVERDUE }
+            .filter { it.task.isOverdue(now) }
             .mapNotNull { row -> row.task.deadline?.let { row.toDashboardRow(it) } }
             .sortedBy(DashboardTaskRow::deadline)
             .take(OVERDUE_LIST_LIMIT)
@@ -94,6 +96,12 @@ internal object DashboardAggregator {
             urgent = urgent,
             overdueList = overdueList,
         )
+    }
+
+    private fun TaskEntity.isOverdue(now: Instant): Boolean {
+        val d = deadline ?: return false
+        if (status == WIRE_COMPLETED) return false
+        return d.isBefore(now)
     }
 
     private fun TaskWithAssignees.toDashboardRow(deadline: Instant): DashboardTaskRow =

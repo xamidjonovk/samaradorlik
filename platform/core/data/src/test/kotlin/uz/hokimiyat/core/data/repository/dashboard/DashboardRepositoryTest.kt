@@ -30,7 +30,8 @@ class DashboardRepositoryTest {
     fun `success result maps task list to DashboardSummary via aggregator`() = runTest {
         val rows = listOf(
             row("a", status = "in_progress", deadline = now.plus(Duration.ofHours(2))),
-            row("b", status = "overdue", deadline = now.minus(Duration.ofHours(1))),
+            // Overdue is derived from past deadline + status != completed (TASK_FLOW.md §2.1).
+            row("b", status = "in_progress", deadline = now.minus(Duration.ofHours(1))),
         )
         val taskRepository: TaskRepository = mockk {
             every { observeAllWithAssignees() } returns flowOf(Result.Success(rows))
