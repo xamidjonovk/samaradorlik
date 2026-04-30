@@ -92,6 +92,7 @@ async def run_score_consumer():
     consumer = AIOKafkaConsumer(
         Topics.TASK_STATUS_CHANGED,
         Topics.TASK_OVERDUE,
+        Topics.TASK_CANCELLED,
         bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
         group_id=f"{settings.KAFKA_CONSUMER_GROUP}-score",
         value_deserializer=lambda v: json.loads(v.decode("utf-8")),
@@ -109,6 +110,8 @@ async def run_score_consumer():
                     await _handle_status_changed(data)
                 elif msg.topic == Topics.TASK_OVERDUE:
                     await _handle_overdue(data)
+                elif msg.topic == Topics.TASK_CANCELLED:
+                    await _handle_cancelled(data)
             except Exception as e:
                 logger.error(f"Score consumer error on {msg.topic}: {e}")
 
@@ -151,31 +154,94 @@ async def _handle_status_changed(data: dict):
 
 
 async def _handle_overdue(data: dict):
-    """Apply penalty based on how many days overdue."""
+    """Apply overdue penalty per TASK_FLOW.md §13.
+
+    Neutral when a valid blocker (acknowledged/resolved with paused_minutes>0)
+    covered the overdue window — no penalty applied. No penalty transfer on
+    reassignment: only executors whose `assigned_at < deadline` are penalized,
+    so a user added after the deadline doesn't inherit prior delay.
+    """
     task_id = data.get("task_id")
     overdue_minutes = data.get("overdue_minutes", 0)
-    assignee_ids = data.get("assignee_ids", [])
-
-    if not assignee_ids:
+    if not task_id:
         return
 
-    overdue_days = overdue_minutes / (60 * 24)
+    from sqlalchemy import select
 
-    if overdue_days <= 3:
-        delta = settings.SCORE_LATE_1_3
-        reason = "1–3 kun kechikdi"
-    elif overdue_days <= 7:
-        delta = settings.SCORE_LATE_3_7
-        reason = "3–7 kun kechikdi"
-    else:
-        delta = settings.SCORE_LATE_7_PLUS
-        reason = "7+ kun kechikdi"
+    from app.domains.blockers.models import Blocker, BlockerStatus
+    from app.domains.tasks.models import Task, TaskAssignee
+    from app.shared.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        task = await db.get(Task, task_id)
+        if not task or not task.deadline:
+            return
+
+        valid_blocker = await db.execute(
+            select(Blocker.id)
+            .where(
+                Blocker.task_id == task_id,
+                Blocker.status.in_(
+                    [BlockerStatus.ACKNOWLEDGED, BlockerStatus.RESOLVED]
+                ),
+                Blocker.paused_minutes > 0,
+            )
+            .limit(1)
+        )
+        if valid_blocker.scalar_one_or_none():
+            logger.info(f"Skip overdue penalty task={task_id} — valid blocker")
+            return
+
+        overdue_days = overdue_minutes / (60 * 24)
+        if overdue_days <= 3:
+            delta = settings.SCORE_LATE_1_3
+            reason = "1–3 kun kechikdi"
+        elif overdue_days <= 7:
+            delta = settings.SCORE_LATE_3_7
+            reason = "3–7 kun kechikdi"
+        else:
+            delta = settings.SCORE_LATE_7_PLUS
+            reason = "7+ kun kechikdi"
+
+        result = await db.execute(
+            select(TaskAssignee).where(
+                TaskAssignee.task_id == task_id,
+                TaskAssignee.assigned_at < task.deadline,
+            )
+        )
+        assignees = result.scalars().all()
+        for a in assignees:
+            await _apply_score(
+                db=db,
+                user_id=str(a.user_id),
+                task_id=task_id,
+                delta=delta,
+                reason=reason,
+            )
+        await db.commit()
+
+
+async def _handle_cancelled(data: dict):
+    """Apply cancellation delta per TASK_FLOW.md §13 (tracked: negative/neutral).
+
+    Defaults to neutral (delta=0) — still writes a ScoreHistory row so the
+    cancellation is auditable in scoring history.
+    """
+    task_id = data.get("task_id")
+    assignee_ids = data.get("assignee_ids", [])
+    if not task_id or not assignee_ids:
+        return
+
+    delta = settings.SCORE_CANCELLED
+    reason = "Topshiriq bekor qilindi" if delta != 0 else "Topshiriq bekor qilindi (neytral)"
 
     from app.shared.db.session import AsyncSessionLocal
 
     async with AsyncSessionLocal() as db:
         for user_id in assignee_ids:
-            await _apply_score(db=db, user_id=user_id, task_id=task_id, delta=delta, reason=reason)
+            await _apply_score(
+                db=db, user_id=user_id, task_id=task_id, delta=delta, reason=reason
+            )
         await db.commit()
 
 

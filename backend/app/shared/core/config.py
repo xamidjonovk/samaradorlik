@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     SCORE_LATE_1_3: int = -5
     SCORE_LATE_3_7: int = -15
     SCORE_LATE_7_PLUS: int = -30
+    # TASK_FLOW.md §13: cancelled tracked as negative or neutral. Default
+    # neutral (0) — still records ScoreHistory row for audit.
+    SCORE_CANCELLED: int = 0
 
     # Notifications
     WEEKLY_DIGEST_DAY: int = 0   # Monday
