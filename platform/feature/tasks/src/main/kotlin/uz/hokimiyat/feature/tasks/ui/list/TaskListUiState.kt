@@ -46,10 +46,9 @@ data class TaskAssigneeChip(
 internal val STATUS_FILTER_CHIPS: List<TaskStatus> = listOf(
     TaskStatus.Assigned,
     TaskStatus.InProgress,
-    TaskStatus.Review,
-    TaskStatus.Blocker,
-    TaskStatus.Overdue,
-    TaskStatus.Done,
+    TaskStatus.InReview,
+    TaskStatus.Completed,
+    TaskStatus.Cancelled,
 )
 
 internal val PRIORITY_FILTER_CHIPS: List<TaskPriority> = listOf(

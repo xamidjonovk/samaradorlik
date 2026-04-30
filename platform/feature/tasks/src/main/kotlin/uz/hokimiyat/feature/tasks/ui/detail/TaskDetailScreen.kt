@@ -64,9 +64,9 @@ import uz.hokimiyat.core.i18n.R as I18nR
  * Stateless task detail. Mirrors the read-only scope of
  * `mobile/app/tasks/[id].tsx`: header card, deadline tile, description,
  * assignees list, status-transition row. Status changes that require a
- * reason (overdue in/out) inline-replace the chip row with a reason field
- * + cancel/confirm buttons — no modal sheet, same layout shift as the RN
- * client so users don't lose context.
+ * reason (cancellation per §12) inline-replace the chip row with a reason
+ * field + cancel/confirm buttons — no modal sheet, same layout shift as the
+ * RN client so users don't lose context.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -665,7 +665,7 @@ private fun NotFoundOrError(message: String, onRetry: () -> Unit) {
 
 private fun TaskDetailModel.isOverdue(): Boolean {
     val dl = deadline ?: return false
-    return status != TaskStatus.Done && dl.isBefore(Instant.now())
+    return status != TaskStatus.Completed && dl.isBefore(Instant.now())
 }
 
 private fun formatLongDateTime(instant: Instant): String =
@@ -710,7 +710,7 @@ private fun TaskDetailScreenPreview() {
                         TaskDetailAssignee("u2", "Bobur Yusupov", "bobur@hokimiyat.uz", false, "B"),
                     ),
                     allowedTransitions = listOf(
-                        TaskStatus.Blocker, TaskStatus.Review, TaskStatus.Overdue,
+                        TaskStatus.InReview, TaskStatus.Cancelled,
                     ),
                 ),
             ),
@@ -744,10 +744,10 @@ private fun TaskDetailScreenReasonPreview() {
                     createdAt = Instant.now().minus(Duration.ofDays(2)),
                     completedAt = null,
                     assignees = emptyList(),
-                    allowedTransitions = listOf(TaskStatus.Overdue, TaskStatus.Blocker),
+                    allowedTransitions = listOf(TaskStatus.InReview, TaskStatus.Cancelled),
                 ),
                 transition = PendingTransition(
-                    to = TaskStatus.Overdue,
+                    to = TaskStatus.Cancelled,
                     needsReason = true,
                     reason = "Boshqa bo'limdan",
                 ),

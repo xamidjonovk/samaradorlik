@@ -26,7 +26,7 @@ class KanbanViewConfigCodecTest {
                 assigneeId = "u-42",
                 search = "report",
             ),
-            visibleColumns = listOf(TaskStatus.InProgress, TaskStatus.Review),
+            visibleColumns = listOf(TaskStatus.InProgress, TaskStatus.InReview),
             sort = KanbanSort.Deadline,
         )
         val parsed = cfg.toWireJson().toKanbanViewConfig()
@@ -37,7 +37,7 @@ class KanbanViewConfigCodecTest {
     fun `wire shape matches mobile contract`() {
         val cfg = KanbanViewConfig(
             filters = KanbanFilters(priority = TaskPriority.Medium, search = "abc"),
-            visibleColumns = listOf(TaskStatus.Assigned, TaskStatus.Done),
+            visibleColumns = listOf(TaskStatus.Assigned, TaskStatus.Completed),
             sort = KanbanSort.CreatedAt,
         )
         val json = cfg.toWireJson() as JsonObject

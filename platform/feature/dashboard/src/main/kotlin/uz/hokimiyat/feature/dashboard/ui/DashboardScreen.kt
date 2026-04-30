@@ -585,11 +585,11 @@ private fun DashboardScreenLoadedPreview() {
                     blocker = 1,
                     completionRate = 39,
                     statusDistribution = listOf(
-                        StatusBucket(TaskStatus.Done, 7),
+                        StatusBucket(TaskStatus.Completed, 7),
                         StatusBucket(TaskStatus.InProgress, 6),
-                        StatusBucket(TaskStatus.Overdue, 3),
-                        StatusBucket(TaskStatus.Blocker, 1),
-                        StatusBucket(TaskStatus.Review, 1),
+                        StatusBucket(TaskStatus.Cancelled, 3),
+                        StatusBucket(TaskStatus.Blocked, 1),
+                        StatusBucket(TaskStatus.InReview, 1),
                     ),
                     urgent = listOf(
                         UrgentTask(

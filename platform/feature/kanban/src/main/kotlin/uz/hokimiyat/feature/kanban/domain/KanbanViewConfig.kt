@@ -41,16 +41,17 @@ data class KanbanViewConfig(
 )
 
 /**
- * Columns rendered on the kanban board, in display order. Backend statuses
- * outside this list (Created, Overdue, Archived) are folded back into the
- * task list view; the kanban surface only shows actionable lifecycle states.
+ * Columns rendered on the kanban board, in display order. Mirrors the
+ * actionable lifecycle states from TASK_FLOW.md §2.1; Created/Locked/
+ * Cancelled/Archived fold back into the task list view. Blocked is a flag
+ * (not a global state) so it doesn't get a column — flagged cards stay in
+ * their underlying status column with a chip overlay.
  */
 val KANBAN_COLUMNS: List<TaskStatus> = listOf(
     TaskStatus.Assigned,
     TaskStatus.InProgress,
-    TaskStatus.Blocker,
-    TaskStatus.Review,
-    TaskStatus.Done,
+    TaskStatus.InReview,
+    TaskStatus.Completed,
 )
 
 val DEFAULT_VIEW_CONFIG: KanbanViewConfig = KanbanViewConfig()

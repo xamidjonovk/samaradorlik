@@ -470,7 +470,7 @@ private fun ErrorBanner(message: String, onRetry: () -> Unit) {
 
 private fun TaskListItem.isOverdue(): Boolean {
     val dl = deadline ?: return false
-    return status != TaskStatus.Done && dl.isBefore(Instant.now())
+    return status != TaskStatus.Completed && dl.isBefore(Instant.now())
 }
 
 @Composable
@@ -518,7 +518,7 @@ private fun TaskListScreenPopulatedPreview() {
                     TaskListItem(
                         id = "2",
                         title = "Bo'lim ish rejasi muhokamasi",
-                        status = TaskStatus.Blocker,
+                        status = TaskStatus.Blocked,
                         priority = TaskPriority.Medium,
                         deadline = Instant.now().minus(Duration.ofHours(3)),
                         activeBlockerCount = 2,

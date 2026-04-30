@@ -3,14 +3,17 @@ package uz.hokimiyat.feature.tasks.domain
 import javax.inject.Inject
 
 /**
- * Pure-domain rules for task status transitions. Mirrors
- * `mobile/src/lib/taskTransitions.ts`, which itself mirrors backend
- * `STATUS_TRANSITIONS` in `backend/app/models/task.py`. The backend stays
- * the source of truth — this class is the client-side gate so the UI can
- * disable illegal transitions before round-tripping.
+ * Pure-domain rules for task status transitions. Mirrors backend
+ * `STATUS_TRANSITIONS` in `backend/app/domains/tasks/models.py` per
+ * TASK_FLOW.md §3-§4. Backend stays the source of truth — this class is the
+ * client-side gate so the UI can disable illegal transitions before the
+ * round-trip.
  *
- * `needsReason` flags transitions that require a free-text justification
- * before they can be persisted (overdue in or out — the rest are silent).
+ * `Locked` has no public transitions (dependency service flips it). `Blocked`
+ * is not a global state, so it's absent from the matrix.
+ *
+ * `needsReason` flags transitions that require a free-text justification —
+ * cancellation captures `cancellation_reason` per §12.
  */
 class TaskTransitionsUseCase @Inject constructor() {
 
@@ -20,19 +23,18 @@ class TaskTransitionsUseCase @Inject constructor() {
         to in TRANSITIONS.getValue(from)
 
     fun needsReason(from: TaskStatus, to: TaskStatus): Boolean =
-        to == TaskStatus.Overdue || from == TaskStatus.Overdue
+        to == TaskStatus.Cancelled
 
     private companion object {
-        // Keep order aligned with mobile/src/lib/taskTransitions.ts so a
-        // diff against the TS source is a 1:1 read.
         val TRANSITIONS: Map<TaskStatus, Set<TaskStatus>> = mapOf(
-            TaskStatus.Created to setOf(TaskStatus.Assigned),
-            TaskStatus.Assigned to setOf(TaskStatus.InProgress, TaskStatus.Overdue),
-            TaskStatus.InProgress to setOf(TaskStatus.Blocker, TaskStatus.Review, TaskStatus.Overdue),
-            TaskStatus.Blocker to setOf(TaskStatus.InProgress),
-            TaskStatus.Review to setOf(TaskStatus.Done, TaskStatus.InProgress),
-            TaskStatus.Overdue to setOf(TaskStatus.InProgress, TaskStatus.Archived),
-            TaskStatus.Done to setOf(TaskStatus.Archived),
+            TaskStatus.Created to setOf(TaskStatus.Assigned, TaskStatus.Cancelled),
+            TaskStatus.Locked to emptySet(),
+            TaskStatus.Assigned to setOf(TaskStatus.InProgress, TaskStatus.Cancelled),
+            TaskStatus.InProgress to setOf(TaskStatus.InReview, TaskStatus.Cancelled),
+            TaskStatus.InReview to setOf(TaskStatus.Completed, TaskStatus.InProgress, TaskStatus.Cancelled),
+            TaskStatus.Blocked to emptySet(),
+            TaskStatus.Completed to setOf(TaskStatus.Archived),
+            TaskStatus.Cancelled to setOf(TaskStatus.Archived),
             TaskStatus.Archived to emptySet(),
         )
     }

@@ -327,12 +327,13 @@
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>
+    <string name="task_status_locked">Locked</string>
     <string name="task_status_assigned">New</string>
     <string name="task_status_in_progress">In progress</string>
-    <string name="task_status_blocker">Blocker</string>
-    <string name="task_status_review">Review</string>
-    <string name="task_status_overdue">Overdue</string>
-    <string name="task_status_done">Done</string>
+    <string name="task_status_blocked">Blocked</string>
+    <string name="task_status_in_review">In review</string>
+    <string name="task_status_completed">Completed</string>
+    <string name="task_status_cancelled">Cancelled</string>
     <string name="task_status_archived">Archived</string>
 
     <!-- ===== Task Priority ===== -->

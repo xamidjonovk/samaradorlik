@@ -266,7 +266,7 @@ private fun DayCell(
     } else null
     val nowMs = System.currentTimeMillis()
     val hasOverdue = tasks.any { row ->
-        row.status != TaskStatus.Done &&
+        row.status != TaskStatus.Completed &&
             row.status != TaskStatus.Archived &&
             row.deadline.toEpochMilli() < nowMs
     }
@@ -398,7 +398,7 @@ private fun DayTaskRow(
     zone: ZoneId,
     onClick: () -> Unit,
 ) {
-    val isOverdue = row.status != TaskStatus.Done &&
+    val isOverdue = row.status != TaskStatus.Completed &&
         row.status != TaskStatus.Archived &&
         row.deadline.isBefore(Instant.now())
     Surface(
@@ -460,9 +460,9 @@ private fun DayTaskRow(
 private fun StatusDot(status: TaskStatus) {
     val sem = HokimiyatColors.semantic
     val color = when (status) {
-        TaskStatus.Done, TaskStatus.Archived -> sem.success
-        TaskStatus.Overdue, TaskStatus.Blocker -> sem.danger
-        TaskStatus.InProgress, TaskStatus.Review -> sem.warning
+        TaskStatus.Completed, TaskStatus.Archived -> sem.success
+        TaskStatus.Cancelled, TaskStatus.Blocked -> sem.danger
+        TaskStatus.InProgress, TaskStatus.InReview -> sem.warning
         else -> MaterialTheme.colorScheme.primary
     }
     Box(

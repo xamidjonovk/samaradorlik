@@ -104,11 +104,12 @@ fun StatusDonut(
  */
 internal fun donutColor(status: TaskStatus): Color = when (status) {
     TaskStatus.Created -> Palette.Slate300
+    TaskStatus.Locked -> Palette.Slate400
     TaskStatus.Assigned -> Palette.Slate400
     TaskStatus.InProgress -> Palette.Orange500
-    TaskStatus.Blocker -> Palette.ChartRed
-    TaskStatus.Review -> Palette.ChartPurple
-    TaskStatus.Overdue -> Palette.ChartRedDeep
-    TaskStatus.Done -> Palette.ChartGreen
+    TaskStatus.Blocked -> Palette.ChartRed
+    TaskStatus.InReview -> Palette.ChartPurple
+    TaskStatus.Completed -> Palette.ChartGreen
+    TaskStatus.Cancelled -> Palette.ChartRedDeep
     TaskStatus.Archived -> Palette.Slate300
 }

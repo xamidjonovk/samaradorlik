@@ -1,19 +1,24 @@
 package uz.hokimiyat.feature.tasks.domain
 
 /**
- * Lifecycle states a task moves through. Wire values match the backend's
- * `TaskStatus` enum in `backend/app/models/task.py` and the mobile string
- * literals in `mobile/src/types`. Repository-layer mappers translate the
- * raw `TaskDto.status` String at the network boundary.
+ * Lifecycle states a task moves through. Wire values mirror backend
+ * `TaskStatus` in `backend/app/domains/tasks/models.py` per TASK_FLOW.md §2.1.
+ *
+ * `Locked` is a dependency gate (§11) — a child task stays Locked while any
+ * parent is not yet Completed; the dependency service flips it to Assigned
+ * automatically. `Blocked` is a per-executor value (TaskAssignee.status) and
+ * never appears on Task.status; task-level "blocked" rides on TaskFlag, not
+ * status. Kept here so wire decoding of executor rows shares this enum.
  */
 enum class TaskStatus(val wire: String) {
     Created("created"),
+    Locked("locked"),
     Assigned("assigned"),
     InProgress("in_progress"),
-    Blocker("blocker"),
-    Review("review"),
-    Overdue("overdue"),
-    Done("done"),
+    Blocked("blocked"),
+    InReview("in_review"),
+    Completed("completed"),
+    Cancelled("cancelled"),
     Archived("archived");
 
     companion object {

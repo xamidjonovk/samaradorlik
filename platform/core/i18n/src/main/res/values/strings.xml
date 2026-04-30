@@ -329,12 +329,13 @@
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>
+    <string name="task_status_locked">Bog\'liq</string>
     <string name="task_status_assigned">Yangi</string>
     <string name="task_status_in_progress">Jarayonda</string>
-    <string name="task_status_blocker">Bloker</string>
-    <string name="task_status_review">Tekshirish</string>
-    <string name="task_status_overdue">Kechikdi</string>
-    <string name="task_status_done">Bajarildi</string>
+    <string name="task_status_blocked">Bloklangan</string>
+    <string name="task_status_in_review">Tekshiruvda</string>
+    <string name="task_status_completed">Bajarildi</string>
+    <string name="task_status_cancelled">Bekor qilindi</string>
     <string name="task_status_archived">Arxiv</string>
 
     <!-- ===== Task Priority ===== -->

@@ -609,7 +609,7 @@ private fun Pill(text: String, background: Color, foreground: Color) {
 @Composable
 private fun DeadlineLabel(deadline: Instant?, status: TaskStatus) {
     val now = Instant.now()
-    val overdue = deadline != null && status != TaskStatus.Done && deadline.isBefore(now)
+    val overdue = deadline != null && status != TaskStatus.Completed && deadline.isBefore(now)
     val soon = deadline != null && !overdue &&
         Duration.between(now, deadline).toHours() < 24
     val sem = HokimiyatColors.semantic
@@ -1278,9 +1278,8 @@ private fun KanbanScreenPopulatedPreview() {
                             ),
                         ),
                     ),
-                    KanbanColumn(status = TaskStatus.Blocker, cards = emptyList()),
-                    KanbanColumn(status = TaskStatus.Review, cards = emptyList()),
-                    KanbanColumn(status = TaskStatus.Done, cards = emptyList()),
+                    KanbanColumn(status = TaskStatus.InReview, cards = emptyList()),
+                    KanbanColumn(status = TaskStatus.Completed, cards = emptyList()),
                 ),
             ),
             onRefresh = {},

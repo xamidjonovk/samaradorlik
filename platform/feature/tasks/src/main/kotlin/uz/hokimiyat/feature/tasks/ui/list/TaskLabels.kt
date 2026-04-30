@@ -11,9 +11,9 @@ import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
- * Status / priority palette + label resolution. Mirrors
- * `mobile/src/lib/taskLabels.ts` + `mobile/src/lib/taskTransitions.ts` so the
- * same color encodes the same state on both clients.
+ * Status / priority palette + label resolution. Status colors track
+ * TASK_FLOW.md §2.1 lifecycle; sub-state flags (Blocked / Delayed /
+ * Escalated) render in a separate chip row, not here.
  */
 data class ChipColors(val background: Color, val foreground: Color)
 
@@ -23,12 +23,13 @@ fun statusChipColors(status: TaskStatus): ChipColors {
     val sem = HokimiyatColors.semantic
     return when (status) {
         TaskStatus.Created -> ChipColors(SlateContainer, SlateOn)
+        TaskStatus.Locked -> ChipColors(SlateContainer, SlateOn)
         TaskStatus.Assigned -> ChipColors(IndigoContainer, IndigoOn)
         TaskStatus.InProgress -> ChipColors(sem.warningContainer, sem.warning)
-        TaskStatus.Blocker -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskStatus.Review -> ChipColors(IndigoContainer, IndigoOn)
-        TaskStatus.Overdue -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskStatus.Done -> ChipColors(sem.successContainer, sem.success)
+        TaskStatus.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
+        TaskStatus.InReview -> ChipColors(IndigoContainer, IndigoOn)
+        TaskStatus.Completed -> ChipColors(sem.successContainer, sem.success)
+        TaskStatus.Cancelled -> ChipColors(sem.dangerContainer, sem.danger)
         TaskStatus.Archived -> ChipColors(SlateContainer, SlateOn)
     }
 }
@@ -55,12 +56,13 @@ fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
 fun statusLabel(status: TaskStatus): String = stringResource(
     when (status) {
         TaskStatus.Created -> I18nR.string.task_status_created
+        TaskStatus.Locked -> I18nR.string.task_status_locked
         TaskStatus.Assigned -> I18nR.string.task_status_assigned
         TaskStatus.InProgress -> I18nR.string.task_status_in_progress
-        TaskStatus.Blocker -> I18nR.string.task_status_blocker
-        TaskStatus.Review -> I18nR.string.task_status_review
-        TaskStatus.Overdue -> I18nR.string.task_status_overdue
-        TaskStatus.Done -> I18nR.string.task_status_done
+        TaskStatus.Blocked -> I18nR.string.task_status_blocked
+        TaskStatus.InReview -> I18nR.string.task_status_in_review
+        TaskStatus.Completed -> I18nR.string.task_status_completed
+        TaskStatus.Cancelled -> I18nR.string.task_status_cancelled
         TaskStatus.Archived -> I18nR.string.task_status_archived
     },
 )

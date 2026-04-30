@@ -14,9 +14,8 @@ class KanbanFiltersTest {
         assertThat(KANBAN_COLUMNS).containsExactly(
             TaskStatus.Assigned,
             TaskStatus.InProgress,
-            TaskStatus.Blocker,
-            TaskStatus.Review,
-            TaskStatus.Done,
+            TaskStatus.InReview,
+            TaskStatus.Completed,
         ).inOrder()
     }
 
@@ -59,7 +58,7 @@ class KanbanFiltersTest {
 
     @Test
     fun `normalizeViewConfig preserves explicit visibleColumns`() {
-        val explicit = listOf(TaskStatus.Assigned, TaskStatus.Done)
+        val explicit = listOf(TaskStatus.Assigned, TaskStatus.Completed)
         val raw = KanbanViewConfig(visibleColumns = explicit)
         assertThat(normalizeViewConfig(raw).visibleColumns).isEqualTo(explicit)
     }

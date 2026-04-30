@@ -9,23 +9,23 @@ class TaskTransitionsUseCaseTest {
 
     @Test
     fun `allowed transitions match the backend matrix`() {
-        // 1:1 with mobile/src/lib/taskTransitions.ts STATUS_TRANSITIONS.
+        // 1:1 with backend STATUS_TRANSITIONS in
+        // backend/app/domains/tasks/models.py per TASK_FLOW.md §3-§4.
         assertThat(useCase.allowedTransitions(TaskStatus.Created))
-            .containsExactly(TaskStatus.Assigned)
+            .containsExactly(TaskStatus.Assigned, TaskStatus.Cancelled)
+        assertThat(useCase.allowedTransitions(TaskStatus.Locked)).isEmpty()
         assertThat(useCase.allowedTransitions(TaskStatus.Assigned))
-            .containsExactly(TaskStatus.InProgress, TaskStatus.Overdue)
+            .containsExactly(TaskStatus.InProgress, TaskStatus.Cancelled)
         assertThat(useCase.allowedTransitions(TaskStatus.InProgress))
-            .containsExactly(TaskStatus.Blocker, TaskStatus.Review, TaskStatus.Overdue)
-        assertThat(useCase.allowedTransitions(TaskStatus.Blocker))
-            .containsExactly(TaskStatus.InProgress)
-        assertThat(useCase.allowedTransitions(TaskStatus.Review))
-            .containsExactly(TaskStatus.Done, TaskStatus.InProgress)
-        assertThat(useCase.allowedTransitions(TaskStatus.Overdue))
-            .containsExactly(TaskStatus.InProgress, TaskStatus.Archived)
-        assertThat(useCase.allowedTransitions(TaskStatus.Done))
+            .containsExactly(TaskStatus.InReview, TaskStatus.Cancelled)
+        assertThat(useCase.allowedTransitions(TaskStatus.InReview))
+            .containsExactly(TaskStatus.Completed, TaskStatus.InProgress, TaskStatus.Cancelled)
+        assertThat(useCase.allowedTransitions(TaskStatus.Blocked)).isEmpty()
+        assertThat(useCase.allowedTransitions(TaskStatus.Completed))
             .containsExactly(TaskStatus.Archived)
-        assertThat(useCase.allowedTransitions(TaskStatus.Archived))
-            .isEmpty()
+        assertThat(useCase.allowedTransitions(TaskStatus.Cancelled))
+            .containsExactly(TaskStatus.Archived)
+        assertThat(useCase.allowedTransitions(TaskStatus.Archived)).isEmpty()
     }
 
     @Test
@@ -39,35 +39,34 @@ class TaskTransitionsUseCaseTest {
 
     @Test
     fun `canTransition is false for self-loops and disallowed pairs`() {
-        // Self-loops are never allowed by the matrix.
         for (status in TaskStatus.entries) {
             assertThat(useCase.canTransition(status, status)).isFalse()
         }
 
-        // Spot-check a few illegal jumps that have caught real bugs in the
-        // backend test suite (created→done, archived→anything, blocker→done).
-        assertThat(useCase.canTransition(TaskStatus.Created, TaskStatus.Done)).isFalse()
+        // Spot-check illegal jumps.
+        assertThat(useCase.canTransition(TaskStatus.Created, TaskStatus.Completed)).isFalse()
         assertThat(useCase.canTransition(TaskStatus.Archived, TaskStatus.InProgress)).isFalse()
-        assertThat(useCase.canTransition(TaskStatus.Blocker, TaskStatus.Done)).isFalse()
-        assertThat(useCase.canTransition(TaskStatus.Done, TaskStatus.InProgress)).isFalse()
+        assertThat(useCase.canTransition(TaskStatus.Assigned, TaskStatus.Completed)).isFalse()
+        assertThat(useCase.canTransition(TaskStatus.Completed, TaskStatus.InProgress)).isFalse()
+        assertThat(useCase.canTransition(TaskStatus.Locked, TaskStatus.Assigned)).isFalse()
     }
 
     @Test
-    fun `needsReason fires whenever overdue is involved`() {
-        // Mirrors mobile rule: any transition into or out of Overdue requires
-        // a reason before the API will accept it.
-        assertThat(useCase.needsReason(TaskStatus.InProgress, TaskStatus.Overdue)).isTrue()
-        assertThat(useCase.needsReason(TaskStatus.Assigned, TaskStatus.Overdue)).isTrue()
-        assertThat(useCase.needsReason(TaskStatus.Overdue, TaskStatus.InProgress)).isTrue()
-        assertThat(useCase.needsReason(TaskStatus.Overdue, TaskStatus.Archived)).isTrue()
+    fun `needsReason fires only when cancelling`() {
+        // §12: cancellation captures cancellation_reason. No other transition
+        // requires a reason on this client.
+        assertThat(useCase.needsReason(TaskStatus.Created, TaskStatus.Cancelled)).isTrue()
+        assertThat(useCase.needsReason(TaskStatus.Assigned, TaskStatus.Cancelled)).isTrue()
+        assertThat(useCase.needsReason(TaskStatus.InProgress, TaskStatus.Cancelled)).isTrue()
+        assertThat(useCase.needsReason(TaskStatus.InReview, TaskStatus.Cancelled)).isTrue()
     }
 
     @Test
-    fun `needsReason is silent for non-overdue transitions`() {
+    fun `needsReason is silent for non-cancel transitions`() {
         assertThat(useCase.needsReason(TaskStatus.Created, TaskStatus.Assigned)).isFalse()
-        assertThat(useCase.needsReason(TaskStatus.InProgress, TaskStatus.Review)).isFalse()
-        assertThat(useCase.needsReason(TaskStatus.Review, TaskStatus.Done)).isFalse()
-        assertThat(useCase.needsReason(TaskStatus.Done, TaskStatus.Archived)).isFalse()
+        assertThat(useCase.needsReason(TaskStatus.InProgress, TaskStatus.InReview)).isFalse()
+        assertThat(useCase.needsReason(TaskStatus.InReview, TaskStatus.Completed)).isFalse()
+        assertThat(useCase.needsReason(TaskStatus.Completed, TaskStatus.Archived)).isFalse()
     }
 
     @Test
@@ -82,5 +81,10 @@ class TaskTransitionsUseCaseTest {
         assertThat(TaskStatus.fromWire("")).isNull()
         assertThat(TaskStatus.fromWire("Created")).isNull() // case-sensitive
         assertThat(TaskStatus.fromWire("paused")).isNull()
+        // Pre-rename wire values must no longer resolve.
+        assertThat(TaskStatus.fromWire("blocker")).isNull()
+        assertThat(TaskStatus.fromWire("review")).isNull()
+        assertThat(TaskStatus.fromWire("done")).isNull()
+        assertThat(TaskStatus.fromWire("overdue")).isNull()
     }
 }
