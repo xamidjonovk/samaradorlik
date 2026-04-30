@@ -85,15 +85,19 @@ async def actors():
 
 @pytest.fixture
 def captured_pushes(monkeypatch):
-    """Capture enqueue_push args without touching Celery."""
+    """Capture enqueue_push args without touching Celery.
+
+    Patches are applied on the notifications consumer module (the publisher
+    seam handler) — tasks.api emits NotificationEvent, the consumer
+    materializes it via these symbols.
+    """
     calls: list[dict] = []
     monkeypatch.setattr(
-        tasks_api, "enqueue_push",
+        "app.domains.notifications.consumer.enqueue_push",
         lambda **kw: calls.append(kw),
     )
-    # publish_notification hits Kafka — also stub.
     monkeypatch.setattr(
-        tasks_api, "publish_notification",
+        "app.domains.notifications.consumer.kafka_publish_notification",
         AsyncMock(return_value=None),
     )
     return calls

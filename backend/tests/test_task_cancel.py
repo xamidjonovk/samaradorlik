@@ -67,8 +67,14 @@ async def cancel_actors():
 def captured(monkeypatch):
     pushes: list[dict] = []
     cancelled_events: list[dict] = []
-    monkeypatch.setattr(tasks_api, "enqueue_push", lambda **kw: pushes.append(kw))
-    monkeypatch.setattr(tasks_api, "publish_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.enqueue_push",
+        lambda **kw: pushes.append(kw),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.kafka_publish_notification",
+        AsyncMock(return_value=None),
+    )
 
     async def fake_pub(**kw):
         cancelled_events.append(kw)

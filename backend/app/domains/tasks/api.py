@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 from typing import List
-import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -10,14 +9,6 @@ from sqlalchemy.orm import selectinload
 
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user
-from app.domains.notifications.models import (
-    Notification,
-    NotificationChannel,
-    NotificationSendLog,
-    NotificationSendSource,
-    NotificationType,
-)
-from app.domains.notifications.service import enqueue_push
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_created,
@@ -70,10 +61,22 @@ from app.domains.users.models import User
 from app.shared.core.config import settings
 from app.shared.core.rbac import Permission, Role, has_permission
 from app.shared.db.session import get_db
-from app.shared.kafka.producer import publish_notification
+from app.shared.notifications import (
+    NotificationEvent,
+    latest_send_log_per_user,
+    publisher as notifier,
+)
 
 
 TASK_ASSIGNED_EVENT = "task.assigned"
+
+# NotificationType.value mirrors — kept inline so tasks.api stays free of
+# app.domains.notifications imports (drained per projects-w7c).
+_NOTIF_TASK_ASSIGNED = "task_assigned"
+_NOTIF_TASK_CANCELLED = "task_cancelled"
+_NOTIF_TASK_STATUS_CHANGED = "task_status_changed"
+_NOTIF_APPROVAL_LEVEL_DECIDED = "approval_level_decided"
+_NOTIF_APPROVAL_REJECTED = "approval_rejected"
 
 
 async def _notify_task_assigned(
@@ -82,10 +85,10 @@ async def _notify_task_assigned(
     assignee_ids: list[UUID],
     sender: User,
 ) -> None:
-    """In-app row + kafka dispatch + FCM push for every newly assigned user.
+    """Emit one task.assigned event per newly assigned user.
 
-    Same triple pattern used by deadline_requests so admin monitoring,
-    realtime dashboards, and mobile devices all stay in sync.
+    The shared notifications consumer fans out to in-app row, dashboard
+    kafka, and FCM push (same triple pattern as deadline_requests).
     """
     if not assignee_ids:
         return
@@ -93,36 +96,17 @@ async def _notify_task_assigned(
     body = (task.description or "Sizga yangi topshiriq berildi.")[:240]
     data = {"task_id": str(task.id), "priority": task.priority.value}
     for uid in assignee_ids:
-        # Assign id eagerly so the same UUID can be forwarded to FCM data
-        # and used by the Android client to dedupe push-vs-fetch row writes.
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=NotificationType.TASK_ASSIGNED,
+                notif_type=_NOTIF_TASK_ASSIGNED,
+                event_type=TASK_ASSIGNED_EVENT,
                 title=title,
                 body=body,
                 data=data,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=NotificationType.TASK_ASSIGNED.value,
-            title=title,
-            body=body,
-            data=data,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type=TASK_ASSIGNED_EVENT,
-            title=title,
-            body=body,
-            data={**data, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=sender.id,
+                sender_id=sender.id,
+            ),
         )
 
 
@@ -131,7 +115,7 @@ async def _attach_assignment_delivery(
 ) -> TaskOut:
     """Decorate AssigneeOut entries with latest task.assigned send-log row.
 
-    Resolution: per assignee, find the newest NotificationSendLog with
+    Resolution: per assignee, find the newest send-log row with
     event_type='task.assigned' and triggered_at >= TaskAssignee.assigned_at.
     Returns 'pending' shape when no row exists yet (Celery hasn't run).
     """
@@ -139,22 +123,12 @@ async def _attach_assignment_delivery(
         return out
     user_ids = [a.user_id for a in task.assignees]
     assigned_at = {a.user_id: a.assigned_at for a in task.assignees}
-    rows = await db.execute(
-        select(NotificationSendLog)
-        .where(
-            NotificationSendLog.event_type == TASK_ASSIGNED_EVENT,
-            NotificationSendLog.recipient_user_id.in_(user_ids),
-        )
-        .order_by(NotificationSendLog.triggered_at.desc())
+    latest = await latest_send_log_per_user(
+        db,
+        event_type=TASK_ASSIGNED_EVENT,
+        user_ids=user_ids,
+        since=assigned_at,
     )
-    latest: dict[UUID, NotificationSendLog] = {}
-    for log in rows.scalars().all():
-        uid = log.recipient_user_id
-        if uid is None or uid in latest:
-            continue
-        if log.triggered_at < assigned_at[uid]:
-            continue
-        latest[uid] = log
 
     updated = []
     for a in out.assignees:
@@ -165,7 +139,7 @@ async def _attach_assignment_delivery(
             updated.append(
                 a.model_copy(
                     update={
-                        "notification_outcome": log.outcome.value,
+                        "notification_outcome": log.outcome,
                         "notification_at": log.triggered_at,
                         "notification_skip_reason": log.skip_reason,
                     }
@@ -670,34 +644,17 @@ async def _notify_task_cancelled(
     body = (reason or "")[:240]
     data = {"task_id": str(task.id), "reason": reason[:240]}
     for uid in recipient_ids:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=NotificationType.TASK_CANCELLED,
+                notif_type=_NOTIF_TASK_CANCELLED,
+                event_type=TASK_CANCELLED_EVENT,
                 title=title,
                 body=body,
                 data=data,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=NotificationType.TASK_CANCELLED.value,
-            title=title,
-            body=body,
-            data=data,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type=TASK_CANCELLED_EVENT,
-            title=title,
-            body=body,
-            data={**data, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=sender.id,
+                sender_id=sender.id,
+            ),
         )
 
 
@@ -807,40 +764,23 @@ async def _notify_approval_event(
     payload: dict,
     sender: User,
     *,
-    notif_type: NotificationType = NotificationType.APPROVAL_LEVEL_DECIDED,
+    notif_type: str = _NOTIF_APPROVAL_LEVEL_DECIDED,
     event_type: str = TASK_APPROVAL_DECIDED_EVENT,
 ) -> None:
     if not recipient_ids:
         return
     for uid in recipient_ids:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=notif_type,
+                notif_type=notif_type,
+                event_type=event_type,
                 title=title,
                 body=body_text,
                 data=payload,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=notif_type.value,
-            title=title,
-            body=body_text,
-            data=payload,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type=event_type,
-            title=title,
-            body=body_text,
-            data={**payload, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=sender.id,
+                sender_id=sender.id,
+            ),
         )
 
 
@@ -1006,7 +946,7 @@ async def reject_task(
         body.reason[:240],
         payload,
         current_user,
-        notif_type=NotificationType.APPROVAL_REJECTED,
+        notif_type=_NOTIF_APPROVAL_REJECTED,
         event_type=TASK_APPROVAL_REJECTED_EVENT,
     )
 
@@ -1421,34 +1361,17 @@ async def _notify_removal_event(
     if not recipient_ids:
         return
     for uid in recipient_ids:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=NotificationType.TASK_STATUS_CHANGED,
+                notif_type=_NOTIF_TASK_STATUS_CHANGED,
+                event_type=event_type,
                 title=title,
                 body=body_text,
                 data=payload,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=NotificationType.TASK_STATUS_CHANGED.value,
-            title=title,
-            body=body_text,
-            data=payload,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type=event_type,
-            title=title,
-            body=body_text,
-            data={**payload, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=sender.id,
+                sender_id=sender.id,
+            ),
         )
 
 

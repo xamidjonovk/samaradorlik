@@ -75,8 +75,14 @@ async def actors():
 
 @pytest.fixture
 def stubs(monkeypatch):
-    monkeypatch.setattr(tasks_api, "enqueue_push", lambda **kw: None)
-    monkeypatch.setattr(tasks_api, "publish_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.enqueue_push",
+        lambda **kw: None,
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.kafka_publish_notification",
+        AsyncMock(return_value=None),
+    )
     monkeypatch.setattr(tasks_api, "publish_task_status_changed", AsyncMock(return_value=None))
 
 

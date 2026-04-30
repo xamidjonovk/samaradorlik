@@ -16,16 +16,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audit.models import AuditLog
-from app.domains.notifications.models import (
-    Notification,
-    NotificationChannel,
-    NotificationSendSource,
-    NotificationType,
-)
-from app.domains.notifications.service import enqueue_push
 from app.domains.tasks.events import publish_task_cancelled, publish_task_status_changed
 from app.domains.tasks.models import Task, TaskAssignee, TaskDependency, TaskStatus
-from app.shared.kafka.producer import publish_notification
+from app.shared.notifications import NotificationEvent, publisher as notifier
+
+# NotificationType.value mirrors — kept inline so tasks.dependencies stays
+# free of app.domains.notifications imports (drained per projects-w7c).
+_NOTIF_TASK_STATUS_CHANGED = "task_status_changed"
+_NOTIF_DEPENDENT_CANCELLED = "dependent_cancelled"
 
 
 async def parents_all_completed(db: AsyncSession, task_id: uuid.UUID) -> bool:
@@ -72,34 +70,17 @@ async def _notify_unlocked(
     body = "Bog'liq topshiriqlar bajarildi. Endi ish boshlash mumkin."
     payload = {"task_id": str(task.id), "status": TaskStatus.ASSIGNED.value}
     for uid in recipients:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=NotificationType.TASK_STATUS_CHANGED,
+                notif_type=_NOTIF_TASK_STATUS_CHANGED,
+                event_type="task.unlocked",
                 title=title,
                 body=body,
                 data=payload,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=NotificationType.TASK_STATUS_CHANGED.value,
-            title=title,
-            body=body,
-            data=payload,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type="task.unlocked",
-            title=title,
-            body=body,
-            data={**payload, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=actor_id,
+                sender_id=actor_id,
+            ),
         )
 
 
@@ -201,34 +182,17 @@ async def _notify_cascade_cancel(
         "parent_reason": parent_reason[:240],
     }
     for uid in recipients:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=NotificationType.DEPENDENT_CANCELLED,
+                notif_type=_NOTIF_DEPENDENT_CANCELLED,
+                event_type="task.dependent_cancelled",
                 title=title,
                 body=body,
                 data=payload,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=NotificationType.DEPENDENT_CANCELLED.value,
-            title=title,
-            body=body,
-            data=payload,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type="task.dependent_cancelled",
-            title=title,
-            body=body,
-            data={**payload, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=actor_id,
+                sender_id=actor_id,
+            ),
         )
 
 

@@ -88,8 +88,14 @@ async def chain_actors():
 @pytest.fixture
 def captured(monkeypatch):
     pushes: list[dict] = []
-    monkeypatch.setattr(tasks_api, "enqueue_push", lambda **kw: pushes.append(kw))
-    monkeypatch.setattr(tasks_api, "publish_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.enqueue_push",
+        lambda **kw: pushes.append(kw),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.kafka_publish_notification",
+        AsyncMock(return_value=None),
+    )
     monkeypatch.setattr(tasks_api, "publish_task_status_changed", AsyncMock(return_value=None))
     return pushes
 

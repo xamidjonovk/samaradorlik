@@ -68,13 +68,17 @@ async def actors():
 @pytest.fixture
 def patched(monkeypatch):
     pushes: list[dict] = []
-    monkeypatch.setattr(tasks_api, "enqueue_push", lambda **kw: pushes.append(kw))
-    monkeypatch.setattr(tasks_api, "publish_notification", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.enqueue_push",
+        lambda **kw: pushes.append(kw),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.consumer.kafka_publish_notification",
+        AsyncMock(return_value=None),
+    )
     monkeypatch.setattr(tasks_api, "publish_task_created", AsyncMock(return_value=None))
     monkeypatch.setattr(tasks_api, "publish_task_status_changed", AsyncMock(return_value=None))
     monkeypatch.setattr(tasks_api, "publish_task_cancelled", AsyncMock(return_value=None))
-    monkeypatch.setattr(dependency_svc, "enqueue_push", lambda **kw: pushes.append(kw))
-    monkeypatch.setattr(dependency_svc, "publish_notification", AsyncMock(return_value=None))
     monkeypatch.setattr(dependency_svc, "publish_task_cancelled", AsyncMock(return_value=None))
     monkeypatch.setattr(dependency_svc, "publish_task_status_changed", AsyncMock(return_value=None))
     return {"pushes": pushes}

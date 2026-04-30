@@ -115,11 +115,6 @@ ignore_imports =
     app.domains.tasks.approvals -> app.domains.audit.models
     app.domains.tasks.dependencies -> app.domains.audit.models
     app.domains.blockers.service -> app.domains.audit.models
-    # Notification fan-out from domain code — candidate for a
-    # shared/notifications publisher.
-    app.domains.tasks.api -> app.domains.notifications.models
-    app.domains.tasks.api -> app.domains.notifications.service
-    app.domains.tasks.dependencies -> app.domains.notifications.models
-    app.domains.tasks.dependencies -> app.domains.notifications.service
-    app.domains.blockers.api -> app.domains.notifications.models
-    app.domains.blockers.api -> app.domains.notifications.service
+    # Notification fan-out drained by projects-w7c — emitters now route through
+    # app.shared.notifications.publisher; the consumer lives in
+    # app.domains.notifications.consumer.

@@ -1,4 +1,3 @@
-import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,20 +13,18 @@ from app.domains.blockers.service import finish_resolve, start_pause, utcnow
 from app.shared.kafka.producer import (
     publish_blocker_created,
     publish_blocker_resolved,
-    publish_notification,
 )
 from app.domains.audit.models import AuditLog
-from app.domains.notifications.models import (
-    Notification,
-    NotificationChannel,
-    NotificationSendSource,
-    NotificationType,
-)
-from app.domains.notifications.service import enqueue_push
 from app.domains.tasks.models import Task
 from app.domains.users.models import User
 from app.shared import task_flow
 from app.shared.db.session import get_db
+from app.shared.notifications import NotificationEvent, publisher as notifier
+
+# NotificationType.value mirrors — kept inline so blockers.api stays free of
+# app.domains.notifications imports (drained per projects-w7c).
+_NOTIF_BLOCKER_CREATED = "blocker_created"
+_NOTIF_BLOCKER_RESOLVED = "blocker_resolved"
 
 router = APIRouter(prefix="/blockers", tags=["blockers"])
 
@@ -36,7 +33,7 @@ async def _fan_out_blocker_event(
     db: AsyncSession,
     *,
     task: Task,
-    notif_type: NotificationType,
+    notif_type: str,
     event_type: str,
     title: str,
     body_text: str,
@@ -51,34 +48,17 @@ async def _fan_out_blocker_event(
         recipients.update(extra_recipient_ids)
     recipients.discard(sender_id)
     for uid in recipients:
-        notif_id = uuid.uuid4()
-        db.add(
-            Notification(
-                id=notif_id,
+        await notifier.publish(
+            db,
+            NotificationEvent(
                 user_id=uid,
-                type=notif_type,
+                notif_type=notif_type,
+                event_type=event_type,
                 title=title,
                 body=body_text,
                 data=payload,
-                channel=NotificationChannel.IN_APP,
-            )
-        )
-        await publish_notification(
-            user_id=str(uid),
-            notif_type=notif_type.value,
-            title=title,
-            body=body_text,
-            data=payload,
-            channels=["push", "in_app"],
-        )
-        enqueue_push(
-            user_id=uid,
-            event_type=event_type,
-            title=title,
-            body=body_text,
-            data={**payload, "id": str(notif_id)},
-            source=NotificationSendSource.SYSTEM,
-            sender_id=sender_id,
+                sender_id=sender_id,
+            ),
         )
 
 
@@ -140,7 +120,7 @@ async def create_blocker(
     await _fan_out_blocker_event(
         db,
         task=task,
-        notif_type=NotificationType.BLOCKER_CREATED,
+        notif_type=_NOTIF_BLOCKER_CREATED,
         event_type="blocker.created",
         title=f"Blocker: {task.title}",
         body_text=(body.description or "")[:240],
@@ -221,7 +201,7 @@ async def resolve_blocker(
         await _fan_out_blocker_event(
             db,
             task=task,
-            notif_type=NotificationType.BLOCKER_RESOLVED,
+            notif_type=_NOTIF_BLOCKER_RESOLVED,
             event_type="blocker.resolved",
             title=f"Blocker hal qilindi: {task.title}",
             body_text=(blocker.description or "")[:240],
