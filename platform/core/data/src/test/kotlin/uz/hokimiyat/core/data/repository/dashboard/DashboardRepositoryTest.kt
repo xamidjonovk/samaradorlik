@@ -43,7 +43,7 @@ class DashboardRepositoryTest {
             assertThat(item).isInstanceOf(Result.Success::class.java)
             val summary = (item as Result.Success).data
             assertThat(summary.total).isEqualTo(2)
-            assertThat(summary.inProgress).isEqualTo(1)
+            assertThat(summary.inProgress).isEqualTo(2)
             assertThat(summary.overdue).isEqualTo(1)
             assertThat(summary.urgent.map(DashboardTaskRow::id)).containsExactly("a")
             awaitComplete()

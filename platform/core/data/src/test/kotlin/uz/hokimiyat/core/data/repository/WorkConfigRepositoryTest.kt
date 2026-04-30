@@ -51,7 +51,8 @@ class WorkConfigRepositoryTest {
 
     @Test
     fun `cold start fetches from network and writes to Room`() = runTest {
-        val api: WorkConfigApi = mockk { coEvery { get(any()) } returns dto }
+        val api: WorkConfigApi = mockk()
+        coEvery { api.get(any()) } returns dto
         val dao: WorkConfigDao = mockk(relaxed = true) {
             // Cold cache, then post-write room state.
             val state = MutableStateFlow<WorkConfigEntity?>(null)
@@ -78,7 +79,8 @@ class WorkConfigRepositoryTest {
     @Test
     fun `warm cache still refreshes through the network`() = runTest {
         val cached = expectedEntity.copy(workEndHour = 16)
-        val api: WorkConfigApi = mockk { coEvery { get(any()) } returns dto }
+        val api: WorkConfigApi = mockk()
+        coEvery { api.get(any()) } returns dto
         val dao: WorkConfigDao = mockk(relaxed = true) {
             val state = MutableStateFlow<WorkConfigEntity?>(cached)
             every { observe(any()) } returns state
@@ -101,9 +103,8 @@ class WorkConfigRepositoryTest {
     @Test
     fun `network failure surfaces Result Failure but keeps cached row streaming`() = runTest {
         val cached = expectedEntity
-        val api: WorkConfigApi = mockk {
-            coEvery { get(any()) } throws RuntimeException("boom")
-        }
+        val api: WorkConfigApi = mockk()
+        coEvery { api.get(any()) } throws RuntimeException("boom")
         val dao: WorkConfigDao = mockk(relaxed = true) {
             val state = MutableStateFlow<WorkConfigEntity?>(cached)
             every { observe(any()) } returns state
@@ -136,11 +137,10 @@ class WorkConfigRepositoryTest {
         // the network call is still in flight.
         val fetchGate = CompletableDeferred<Unit>()
 
-        val api: WorkConfigApi = mockk {
-            coEvery { get(any()) } coAnswers {
-                fetchGate.await()
-                dto
-            }
+        val api: WorkConfigApi = mockk()
+        coEvery { api.get(any()) } coAnswers {
+            fetchGate.await()
+            dto
         }
         val dao: WorkConfigDao = mockk(relaxed = true) {
             every { observe(any()) } returns state
@@ -170,7 +170,8 @@ class WorkConfigRepositoryTest {
 
     @Test
     fun `refresh writes through to Room without going through observe`() = runTest {
-        val api: WorkConfigApi = mockk { coEvery { get(any()) } returns dto }
+        val api: WorkConfigApi = mockk()
+        coEvery { api.get(any()) } returns dto
         val dao: WorkConfigDao = mockk(relaxed = true)
         val repo = WorkConfigRepository(api, dao)
 

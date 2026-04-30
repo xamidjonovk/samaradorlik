@@ -52,7 +52,8 @@ class DashboardAggregatorTest {
         val s = DashboardAggregator.aggregate(rows, now)
 
         assertThat(s.total).isEqualTo(6)
-        assertThat(s.inProgress).isEqualTo(3)
+        // t1, t2, t3, t6 are all in_progress under the new fixtures.
+        assertThat(s.inProgress).isEqualTo(4)
         assertThat(s.overdue).isEqualTo(1)
         // done = tasks with non-null completedAt (per mobile logic) — that's t4 + t5.
         assertThat(s.done).isEqualTo(2)

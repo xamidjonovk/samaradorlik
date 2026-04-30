@@ -39,11 +39,11 @@ class ReportRepositoryTest {
     @Test
     fun `downloadXlsx streams bytes to cacheDir with reports- prefix`() = runTest {
         val payload = ByteArray(128 * 1024) { (it and 0xff).toByte() }
-        val api: ReportApi = mockk {
-            coEvery { exportXlsx(any(), any(), any(), any()) } returns
-                payload.toResponseBody("application/octet-stream".toMediaType())
-        }
-        val context: Context = mockk { every { getCacheDir() } returns cacheDir }
+        val api: ReportApi = mockk()
+        coEvery { api.exportXlsx(any(), any(), any(), any()) } returns
+            payload.toResponseBody("application/octet-stream".toMediaType())
+        val context: Context = mockk()
+        every { context.getCacheDir() } returns cacheDir
         val repo = ReportRepository(reportApi = api, context = context)
 
         val result = repo.downloadXlsx(from = "2026-04-01", to = "2026-04-28")
@@ -58,10 +58,10 @@ class ReportRepositoryTest {
 
     @Test
     fun `downloadXlsx surfaces failure as Result_Failure`() = runTest {
-        val api: ReportApi = mockk {
-            coEvery { exportXlsx(any(), any(), any(), any()) } throws RuntimeException("boom")
-        }
-        val context: Context = mockk { every { getCacheDir() } returns cacheDir }
+        val api: ReportApi = mockk()
+        coEvery { api.exportXlsx(any(), any(), any(), any()) } throws RuntimeException("boom")
+        val context: Context = mockk()
+        every { context.getCacheDir() } returns cacheDir
         val repo = ReportRepository(reportApi = api, context = context)
 
         val result = repo.downloadXlsx(from = "2026-04-01", to = "2026-04-28")
