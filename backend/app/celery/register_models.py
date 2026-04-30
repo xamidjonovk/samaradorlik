@@ -9,7 +9,10 @@ this side-effect import they crash on the first DB call:
     InvalidRequestError: When initializing mapper Mapper[AuditLog(audit_logs)],
     expression 'User' failed to locate a name ('User').
 
-Import this module exactly once during worker / beat startup.
+Lives in `app.celery` (not `app.shared`) because the import-linter
+`shared-not-domains` contract forbids any path from app.shared into
+app.domains. The Celery entrypoint (`app.celery.app`) imports this once at
+worker startup, before exposing `celery_app`.
 """
 from __future__ import annotations
 

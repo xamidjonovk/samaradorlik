@@ -2,10 +2,11 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.shared.core.config import settings
-# Side-effect import: register every domain's mapped models so SQLAlchemy
-# can resolve string-based relationships ('User', 'Task', etc.) inside
-# Celery tasks. Without this, push.send_to_user crashes on first DB call.
-from app.shared.db import register_models  # noqa: F401
+
+# NOTE: SQLAlchemy mapper registration (importing every domain's models module)
+# happens in the entrypoint `app.celery.app`, which is what docker-compose
+# starts via `celery -A app.celery.app`. Doing it here would create a
+# forbidden app.shared -> app.domains import path.
 
 celery_app = Celery(
     "hokimiyat",
