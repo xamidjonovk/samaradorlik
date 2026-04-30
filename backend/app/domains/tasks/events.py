@@ -168,27 +168,16 @@ async def _handle_overdue(data: dict):
 
     from sqlalchemy import select
 
-    from app.domains.blockers.models import Blocker, BlockerStatus
     from app.domains.tasks.models import Task, TaskAssignee
     from app.shared.db.session import AsyncSessionLocal
+    from app.shared.task_flow import task_has_valid_paused_blocker
 
     async with AsyncSessionLocal() as db:
         task = await db.get(Task, task_id)
         if not task or not task.deadline:
             return
 
-        valid_blocker = await db.execute(
-            select(Blocker.id)
-            .where(
-                Blocker.task_id == task_id,
-                Blocker.status.in_(
-                    [BlockerStatus.ACKNOWLEDGED, BlockerStatus.RESOLVED]
-                ),
-                Blocker.paused_minutes > 0,
-            )
-            .limit(1)
-        )
-        if valid_blocker.scalar_one_or_none():
+        if await task_has_valid_paused_blocker(db, task_id):
             logger.info(f"Skip overdue penalty task={task_id} — valid blocker")
             return
 

@@ -43,6 +43,7 @@ from app.domains.tasks import approvals as approval_svc
 from app.domains.tasks import dependencies as dependency_svc
 from app.domains.tasks import flags as flag_svc
 from app.domains.tasks import removal_requests as removal_svc
+from app.shared import task_flow
 from app.domains.tasks.schemas import (
     AssigneeStatusUpdate,
     AssigneesUpdate,
@@ -1055,21 +1056,7 @@ async def update_status(
         if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
             inline = bool(body.overdue_reason) and (body.proposed_deadline is not None)
             if not inline:
-                from app.domains.deadline_requests.models import (
-                    DeadlineChangeRequest,
-                    DeadlineRequestStatus,
-                )
-                r = await db.execute(
-                    select(DeadlineChangeRequest.id)
-                    .where(
-                        DeadlineChangeRequest.task_id == task.id,
-                        DeadlineChangeRequest.status.in_(
-                            [DeadlineRequestStatus.PENDING, DeadlineRequestStatus.APPROVED]
-                        ),
-                    )
-                    .limit(1)
-                )
-                if r.scalar_one_or_none() is None:
+                if not await task_flow.has_pending_or_approved_deadline_request(db, task.id):
                     raise HTTPException(
                         status_code=400,
                         detail="DELAYED flag active — provide overdue_reason+proposed_deadline or open a deadline change request",
@@ -1104,8 +1091,7 @@ async def update_status(
         )
         # TASK_FLOW.md §6: parent COMPLETED → auto-resolve any DEPENDENCY_OVERDUE
         # blockers raised on dependents because of this parent's prior slip.
-        from app.domains.blockers import service as blocker_svc
-        await blocker_svc.resolve_dependency_blockers_for(
+        await task_flow.resolve_dependency_blockers_for(
             db, task.id, resolver_id=current_user.id
         )
 

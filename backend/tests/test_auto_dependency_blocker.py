@@ -14,6 +14,7 @@ from app.domains.audit.models import AuditLog
 from app.domains.blockers import service as blocker_svc
 from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
 from app.domains.tasks import flags as flag_svc
+from app.shared import task_flow
 from app.domains.tasks.models import (
     Task,
     TaskAssignee,
@@ -189,7 +190,7 @@ async def test_parent_completed_resolves_auto_blocker(actors):
         await db.commit()
 
     async with AsyncSessionLocal() as db:
-        await blocker_svc.resolve_dependency_blockers_for(
+        await task_flow.resolve_dependency_blockers_for(
             db, parent_id, resolver_id=actors["creator"]
         )
         await db.commit()
@@ -228,7 +229,7 @@ async def test_resolve_keeps_blocked_flag_when_other_blocker_active(actors):
 
     # Resolve auto blocker only
     async with AsyncSessionLocal() as db:
-        await blocker_svc.resolve_dependency_blockers_for(
+        await task_flow.resolve_dependency_blockers_for(
             db, parent_id, resolver_id=actors["creator"]
         )
         await db.commit()

@@ -10,18 +10,18 @@ created by the deadline scanner via `auto_block_dependents_for_overdue_parent`
 when a parent (depends_on) task passes its deadline before completing.
 They reference the source parent via `Blocker.source_task_id`, get
 `status=ACKNOWLEDGED` (system-blessed, not pending acknowledgement), and
-are auto-resolved by `resolve_dependency_blockers_for` when the parent
-completes or its deadline is extended past now.
+are auto-resolved by `app.shared.task_flow.resolve_dependency_blockers_for`
+when the parent completes or its deadline is extended past now.
 """
 from datetime import datetime, timezone
-from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audit.models import AuditLog
 from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
-from app.domains.tasks.models import Task, TaskDependency, TaskFlagType, TaskStatus
+from app.domains.tasks.models import Task, TaskDependency, TaskStatus
+from app.shared import task_flow
 
 
 def start_pause(blocker: Blocker, task: Task, *, now: datetime) -> None:
@@ -72,8 +72,6 @@ async def auto_block_dependents_for_overdue_parent(
     Returns the newly created Blocker rows so callers can fan out
     notifications / publish events.
     """
-    from app.domains.tasks import flags as flag_svc  # local import — avoids circular
-
     if now is None:
         now = utcnow()
 
@@ -122,10 +120,10 @@ async def auto_block_dependents_for_overdue_parent(
         else:
             blocker.paused_at = now  # track when this auto-blocker engaged
 
-        await flag_svc.set_flag(
+        await task_flow.set_task_flag(
             db,
             task_id=dep.id,
-            flag_type=TaskFlagType.BLOCKED,
+            flag_type=task_flow.BLOCKED,
             reason=description,
         )
         await db.flush()
@@ -148,71 +146,3 @@ async def auto_block_dependents_for_overdue_parent(
     return created
 
 
-async def resolve_dependency_blockers_for(
-    db: AsyncSession,
-    parent_task_id: UUID,
-    *,
-    resolver_id: UUID | None = None,
-    now: datetime | None = None,
-) -> list[Blocker]:
-    """Auto-resolve open DEPENDENCY_OVERDUE blockers sourced from this parent.
-
-    Called when the parent COMPLETED or its deadline was extended. Resumes
-    each dependent's deadline (if no other open pausing blocker remains) and
-    clears the BLOCKED flag in the same case.
-    """
-    from app.domains.tasks import flags as flag_svc
-
-    if now is None:
-        now = utcnow()
-
-    rows = await db.execute(
-        select(Blocker).where(
-            Blocker.source_task_id == parent_task_id,
-            Blocker.type == BlockerType.DEPENDENCY_OVERDUE,
-            Blocker.resolved_at.is_(None),
-        )
-    )
-    blockers = rows.scalars().all()
-    if not blockers:
-        return []
-
-    resolved: list[Blocker] = []
-    for blocker in blockers:
-        task = await db.get(Task, blocker.task_id)
-        finish_resolve(blocker, task, resolver_id, now=now)
-        blocker.status = BlockerStatus.RESOLVED
-
-        if task is not None:
-            other_pausing = await db.execute(
-                select(Blocker.id).where(
-                    Blocker.task_id == task.id,
-                    Blocker.id != blocker.id,
-                    Blocker.status != BlockerStatus.RESOLVED,
-                    Blocker.paused_at.is_not(None),
-                    Blocker.resolved_at.is_(None),
-                ).limit(1)
-            )
-            if other_pausing.scalar_one_or_none() is None:
-                await flag_svc.clear_flag(
-                    db,
-                    task_id=task.id,
-                    flag_type=TaskFlagType.BLOCKED,
-                    resolved_by=resolver_id,
-                )
-        db.add(
-            AuditLog(
-                entity_type="blocker",
-                entity_id=str(blocker.id),
-                action="auto_resolved",
-                new_data={
-                    "task_id": str(blocker.task_id),
-                    "source_task_id": str(parent_task_id),
-                    "trigger": "parent_completed_or_extended",
-                },
-                user_id=resolver_id,
-            )
-        )
-        resolved.append(blocker)
-
-    return resolved

@@ -24,9 +24,9 @@ from app.domains.notifications.models import (
     NotificationType,
 )
 from app.domains.notifications.service import enqueue_push
-from app.domains.tasks import flags as flag_svc
-from app.domains.tasks.models import Task, TaskFlagType
+from app.domains.tasks.models import Task
 from app.domains.users.models import User
+from app.shared import task_flow
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/blockers", tags=["blockers"])
@@ -111,10 +111,10 @@ async def create_blocker(
         # TASK_FLOW.md §2.2 + §6: task-level "blocked" rides on the BLOCKED
         # flag, not Task.status. set_flag is idempotent — multiple concurrent
         # blockers all map to the single active flag row.
-        await flag_svc.set_flag(
+        await task_flow.set_task_flag(
             db,
             task_id=task.id,
-            flag_type=TaskFlagType.BLOCKED,
+            flag_type=task_flow.BLOCKED,
             set_by=current_user.id,
             reason=body.description,
         )
@@ -190,10 +190,10 @@ async def resolve_blocker(
             .limit(1)
         )
         if other_pausing.scalar_one_or_none() is None:
-            await flag_svc.clear_flag(
+            await task_flow.clear_task_flag(
                 db,
                 task_id=task.id,
-                flag_type=TaskFlagType.BLOCKED,
+                flag_type=task_flow.BLOCKED,
                 resolved_by=current_user.id,
             )
 

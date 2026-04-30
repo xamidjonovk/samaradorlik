@@ -123,13 +123,3 @@ ignore_imports =
     app.domains.tasks.dependencies -> app.domains.notifications.service
     app.domains.blockers.api -> app.domains.notifications.models
     app.domains.blockers.api -> app.domains.notifications.service
-    # Cross-aggregate reads/writes between tasks <-> blockers <-> deadline_requests.
-    # TASK_FLOW.md couples these tightly (auto-block on overdue parent,
-    # deadline-extension blocker resolution). Long-term: move to a
-    # task-flow coordinator service in app.shared.
-    app.domains.tasks.api -> app.domains.blockers.service
-    app.domains.tasks.api -> app.domains.deadline_requests.models
-    app.domains.tasks.events -> app.domains.blockers.models
-    app.domains.blockers.api -> app.domains.tasks.flags
-    app.domains.blockers.service -> app.domains.tasks.flags
-    app.domains.deadline_requests.service -> app.domains.blockers.service
