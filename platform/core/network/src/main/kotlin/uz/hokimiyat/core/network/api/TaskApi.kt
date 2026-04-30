@@ -115,6 +115,8 @@ data class TaskDto(
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("active_blocker_count") val activeBlockerCount: Int = 0,
+    /** TASK_FLOW.md §2.2 sub-state flags surfaced from `task_flags` (resolved_at IS NULL). */
+    @SerialName("active_flags") val activeFlags: List<String> = emptyList(),
     val assignees: List<TaskAssigneeDto> = emptyList(),
 )
 

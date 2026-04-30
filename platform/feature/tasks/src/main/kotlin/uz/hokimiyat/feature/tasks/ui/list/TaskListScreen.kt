@@ -52,6 +52,7 @@ import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.ui.error.userMessage
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
@@ -330,6 +331,7 @@ private fun TaskRow(item: TaskListItem, onClick: () -> Unit) {
                     Spacer(Modifier.weight(1f))
                     AssigneeStack(item.assignees)
                 }
+                FlagChipRow(flags = item.flags)
             }
         }
     }
@@ -510,6 +512,7 @@ private fun TaskListScreenPopulatedPreview() {
                         priority = TaskPriority.High,
                         deadline = Instant.now().plus(Duration.ofHours(6)),
                         activeBlockerCount = 0,
+                        flags = emptyList(),
                         assignees = listOf(
                             TaskAssigneeChip("u1", "A"),
                             TaskAssigneeChip("u2", "B"),
@@ -518,10 +521,11 @@ private fun TaskListScreenPopulatedPreview() {
                     TaskListItem(
                         id = "2",
                         title = "Bo'lim ish rejasi muhokamasi",
-                        status = TaskStatus.Blocked,
+                        status = TaskStatus.InProgress,
                         priority = TaskPriority.Medium,
                         deadline = Instant.now().minus(Duration.ofHours(3)),
                         activeBlockerCount = 2,
+                        flags = listOf(TaskFlag.Blocked, TaskFlag.Delayed),
                         assignees = (1..5).map { TaskAssigneeChip("u$it", "X") },
                     ),
                 ),

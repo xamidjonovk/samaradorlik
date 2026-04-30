@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
@@ -64,6 +65,27 @@ fun statusLabel(status: TaskStatus): String = stringResource(
         TaskStatus.Completed -> I18nR.string.task_status_completed
         TaskStatus.Cancelled -> I18nR.string.task_status_cancelled
         TaskStatus.Archived -> I18nR.string.task_status_archived
+    },
+)
+
+@Composable
+@ReadOnlyComposable
+fun flagChipColors(flag: TaskFlag): ChipColors {
+    val sem = HokimiyatColors.semantic
+    return when (flag) {
+        TaskFlag.Delayed -> ChipColors(sem.warningContainer, sem.warning)
+        TaskFlag.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
+        TaskFlag.Escalated -> ChipColors(Palette.Rose100, Palette.Rose700)
+    }
+}
+
+@Composable
+@ReadOnlyComposable
+fun flagLabel(flag: TaskFlag): String = stringResource(
+    when (flag) {
+        TaskFlag.Delayed -> I18nR.string.task_flag_delayed
+        TaskFlag.Blocked -> I18nR.string.task_flag_blocked
+        TaskFlag.Escalated -> I18nR.string.task_flag_escalated
     },
 )
 

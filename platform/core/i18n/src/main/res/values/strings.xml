@@ -338,6 +338,11 @@
     <string name="task_status_cancelled">Bekor qilindi</string>
     <string name="task_status_archived">Arxiv</string>
 
+    <!-- ===== Task Flags (TASK_FLOW.md §2.2) ===== -->
+    <string name="task_flag_delayed">Kechikdi</string>
+    <string name="task_flag_blocked">Bloklangan</string>
+    <string name="task_flag_escalated">Eskalatsiya</string>
+
     <!-- ===== Task Priority ===== -->
     <string name="task_priority_high">Yuqori</string>
     <string name="task_priority_medium">O\'rta</string>

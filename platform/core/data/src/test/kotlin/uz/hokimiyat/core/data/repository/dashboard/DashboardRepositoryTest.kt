@@ -81,6 +81,7 @@ class DashboardRepositoryTest {
             createdAt = Instant.EPOCH,
             updatedAt = Instant.EPOCH,
             activeBlockerCount = 0,
+            activeFlags = emptyList(),
             cachedAt = Instant.EPOCH,
         )
         return TaskWithAssignees(task = task, assignees = emptyList<TaskAssigneeEntity>())

@@ -1,6 +1,7 @@
 package uz.hokimiyat.feature.kanban.domain
 
 import java.time.Instant
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskType
@@ -21,4 +22,5 @@ data class KanbanCard(
     val deadline: Instant?,
     val createdAt: Instant,
     val assigneeIds: List<String>,
+    val flags: List<TaskFlag> = emptyList(),
 )

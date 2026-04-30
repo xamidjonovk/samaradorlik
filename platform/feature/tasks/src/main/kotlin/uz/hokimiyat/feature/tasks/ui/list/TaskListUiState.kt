@@ -2,6 +2,7 @@ package uz.hokimiyat.feature.tasks.ui.list
 
 import java.time.Instant
 import uz.hokimiyat.core.common.error.AppError
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 
@@ -35,6 +36,7 @@ data class TaskListItem(
     val priority: TaskPriority,
     val deadline: Instant?,
     val activeBlockerCount: Int,
+    val flags: List<TaskFlag>,
     val assignees: List<TaskAssigneeChip>,
 )
 

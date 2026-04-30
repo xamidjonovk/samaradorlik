@@ -192,6 +192,7 @@ class DashboardAggregatorTest {
             createdAt = Instant.EPOCH,
             updatedAt = Instant.EPOCH,
             activeBlockerCount = 0,
+            activeFlags = emptyList(),
             cachedAt = Instant.EPOCH,
         )
         val assigneeRows = assignees.mapIndexed { index, name ->

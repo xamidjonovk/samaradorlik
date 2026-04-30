@@ -33,6 +33,7 @@ import uz.hokimiyat.feature.kanban.domain.sortTasks
 import uz.hokimiyat.feature.kanban.domain.toKanbanViewConfig
 import uz.hokimiyat.feature.kanban.domain.toWireJson
 import uz.hokimiyat.feature.kanban.domain.viewConfigEqual
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
@@ -348,6 +349,7 @@ private fun TaskWithAssignees.toDomainCard(): KanbanCard = KanbanCard(
     deadline = task.deadline,
     createdAt = task.createdAt,
     assigneeIds = assignees.map { it.userId },
+    flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
 )
 
 private fun KanbanCard.toUiCard(
@@ -361,5 +363,6 @@ private fun KanbanCard.toUiCard(
     type = type,
     deadline = deadline,
     activeBlockerCount = activeBlockerCount,
+    flags = flags,
     assignees = assignees,
 )

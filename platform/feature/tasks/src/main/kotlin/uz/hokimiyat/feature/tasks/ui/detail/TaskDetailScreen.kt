@@ -51,8 +51,10 @@ import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.ui.error.userMessage
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import uz.hokimiyat.feature.tasks.ui.list.FlagChipRow
 import uz.hokimiyat.feature.tasks.ui.list.priorityChipColors
 import uz.hokimiyat.feature.tasks.ui.list.priorityLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityStripeColor
@@ -295,6 +297,7 @@ private fun HeaderCard(task: TaskDetailModel) {
                         )
                     }
                 }
+                FlagChipRow(flags = task.flags)
 
                 Text(
                     text = task.title,
@@ -701,6 +704,7 @@ private fun TaskDetailScreenPreview() {
                     priority = TaskPriority.High,
                     deadline = Instant.now().plus(Duration.ofHours(8)),
                     activeBlockerCount = 1,
+                    flags = listOf(TaskFlag.Delayed),
                     overdueReason = null,
                     tags = listOf("hisobot", "moliya"),
                     createdAt = Instant.now().minus(Duration.ofDays(2)),
@@ -739,6 +743,7 @@ private fun TaskDetailScreenReasonPreview() {
                     priority = TaskPriority.Medium,
                     deadline = Instant.now().minus(Duration.ofHours(2)),
                     activeBlockerCount = 0,
+                    flags = emptyList(),
                     overdueReason = null,
                     tags = emptyList(),
                     createdAt = Instant.now().minus(Duration.ofDays(2)),

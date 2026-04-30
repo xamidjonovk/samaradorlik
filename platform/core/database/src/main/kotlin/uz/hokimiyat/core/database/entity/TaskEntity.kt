@@ -39,6 +39,8 @@ data class TaskEntity(
     @ColumnInfo(name = "created_at") val createdAt: Instant,
     @ColumnInfo(name = "updated_at") val updatedAt: Instant,
     @ColumnInfo(name = "active_blocker_count") val activeBlockerCount: Int,
+    /** TASK_FLOW.md §2.2 sub-state flags (delayed/blocked/escalated). JSON list. */
+    @ColumnInfo(name = "active_flags", defaultValue = "[]") val activeFlags: List<String>,
     /** Last sync timestamp — drives stale-while-revalidate in projects-yjc.12.2. */
     @ColumnInfo(name = "cached_at") val cachedAt: Instant,
 )

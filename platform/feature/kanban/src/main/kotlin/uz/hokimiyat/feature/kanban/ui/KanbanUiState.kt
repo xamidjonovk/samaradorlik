@@ -3,6 +3,7 @@ package uz.hokimiyat.feature.kanban.ui
 import java.time.Instant
 import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.feature.kanban.domain.KanbanViewConfig
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskType
@@ -43,6 +44,7 @@ data class KanbanUiCard(
     val type: TaskType,
     val deadline: Instant?,
     val activeBlockerCount: Int,
+    val flags: List<TaskFlag>,
     val assignees: List<KanbanAssigneeChip>,
 )
 

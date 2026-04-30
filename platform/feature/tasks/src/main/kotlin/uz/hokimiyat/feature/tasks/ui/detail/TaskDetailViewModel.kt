@@ -20,6 +20,7 @@ import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
@@ -160,6 +161,7 @@ class TaskDetailViewModel @Inject constructor(
             priority = TaskPriority.fromWire(task.priority) ?: TaskPriority.Medium,
             deadline = task.deadline,
             activeBlockerCount = task.activeBlockerCount,
+            flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
             overdueReason = task.overdueReason?.takeIf { it.isNotBlank() },
             tags = task.tags,
             createdAt = task.createdAt,

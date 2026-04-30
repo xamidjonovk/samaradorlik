@@ -14,6 +14,7 @@ import uz.hokimiyat.core.database.dao.HolidayDao
 import uz.hokimiyat.core.database.dao.NotificationDao
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.dao.WorkConfigDao
+import uz.hokimiyat.core.database.migrations.ALL_MIGRATIONS
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -26,6 +27,7 @@ object DatabaseModule {
             // No fallback to destructive migration — migrations land per-version
             // under core/database/migrations/ and are exercised by the schema
             // diffs in room-schemas/.
+            .addMigrations(*ALL_MIGRATIONS)
             .build()
 
     @Provides

@@ -83,12 +83,14 @@ import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.kanban.domain.KANBAN_COLUMNS
 import uz.hokimiyat.feature.kanban.domain.KanbanSort
 import uz.hokimiyat.feature.kanban.domain.KanbanViewConfig
+import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
 import uz.hokimiyat.feature.tasks.domain.TaskType
 import uz.hokimiyat.feature.tasks.ui.list.priorityLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityStripeColor
+import uz.hokimiyat.feature.tasks.ui.list.FlagChipRow
 import uz.hokimiyat.feature.tasks.ui.list.statusLabel
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -582,6 +584,7 @@ private fun KanbanCardSurface(card: KanbanUiCard, ghost: Boolean) {
                     Spacer(Modifier.weight(1f))
                     DeadlineLabel(deadline = card.deadline, status = card.status)
                 }
+                FlagChipRow(flags = card.flags)
                 if (card.assignees.isNotEmpty()) {
                     AssigneeStack(card.assignees)
                 }
@@ -1254,6 +1257,7 @@ private fun KanbanScreenPopulatedPreview() {
                                 type = TaskType.Simple,
                                 deadline = Instant.now().plus(Duration.ofHours(6)),
                                 activeBlockerCount = 0,
+                                flags = emptyList(),
                                 assignees = listOf(
                                     KanbanAssigneeChip("u1", "A"),
                                     KanbanAssigneeChip("u2", "B"),
@@ -1272,6 +1276,7 @@ private fun KanbanScreenPopulatedPreview() {
                                 type = TaskType.Urgent,
                                 deadline = Instant.now().minus(Duration.ofHours(3)),
                                 activeBlockerCount = 1,
+                                flags = listOf(TaskFlag.Blocked),
                                 assignees = (1..5).map {
                                     KanbanAssigneeChip("u$it", "X")
                                 },
