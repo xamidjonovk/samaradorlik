@@ -15,9 +15,9 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.audit.models import AuditLog
 from app.domains.tasks.events import publish_task_cancelled, publish_task_status_changed
 from app.domains.tasks.models import Task, TaskAssignee, TaskDependency, TaskStatus
+from app.shared.audit import AuditEvent, publisher as audit_publisher
 from app.shared.notifications import NotificationEvent, publisher as notifier
 
 # NotificationType.value mirrors — kept inline so tasks.dependencies stays
@@ -119,8 +119,9 @@ async def unlock_dependents(
             continue
 
         child.status = TaskStatus.ASSIGNED
-        db.add(
-            AuditLog(
+        await audit_publisher.publish(
+            db,
+            AuditEvent(
                 entity_type="task",
                 entity_id=str(child.id),
                 action="dependency_unlocked",
@@ -131,7 +132,7 @@ async def unlock_dependents(
                     "parent_id": str(completed_task_id),
                 },
                 user_id=actor_id,
-            )
+            ),
         )
         # Reload with assignees for notification fan-out.
         from sqlalchemy.orm import selectinload
@@ -288,8 +289,9 @@ async def cascade_cancel_descendants(
             child.cancelled_by = actor_id
             child.cancellation_reason = "parent cancelled"
 
-            db.add(
-                AuditLog(
+            await audit_publisher.publish(
+                db,
+                AuditEvent(
                     entity_type="task",
                     entity_id=str(child.id),
                     action="cancelled",
@@ -301,7 +303,7 @@ async def cascade_cancel_descendants(
                         "parent_reason": parent_reason,
                     },
                     user_id=actor_id,
-                )
+                ),
             )
             await _notify_cascade_cancel(db, child, actor_id, parent_reason)
             await publish_task_cancelled(

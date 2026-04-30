@@ -16,12 +16,12 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.audit.models import AuditLog
 from app.domains.tasks.models import (
     Task,
     TaskApproval,
     TaskApprovalDecision,
 )
+from app.shared.audit import AuditEvent, publisher as audit_publisher
 from app.shared.identity import find_active_rahbar_ids, walk_department_chain
 
 
@@ -84,16 +84,18 @@ async def start_approval_round(
     await db.flush()
 
     # TASK_FLOW.md §9 + §15: every approval-chain action is auditable.
-    db.add(AuditLog(
-        entity_type="task",
-        entity_id=str(task.id),
-        action="approval_round_started",
-        new_data={
-            "round": next_round,
-            "chain": [str(uid) for uid in chain],
-        },
-        user_id=None,
-    ))
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="task",
+            entity_id=str(task.id),
+            action="approval_round_started",
+            new_data={
+                "round": next_round,
+                "chain": [str(uid) for uid in chain],
+            },
+        ),
+    )
     return rows
 
 

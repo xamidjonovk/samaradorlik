@@ -110,11 +110,9 @@ ignore_imports =
     # Each line is a candidate for promotion to app.shared (users/audit) or
     # routing through an event seam. Tracked in beads for follow-up.
     # ------------------------------------------------------------------
-    # audit.models is referenced as an audit-trail sink — candidate for
-    # an event-driven AuditEvent seam via app.shared.kafka.
-    app.domains.tasks.approvals -> app.domains.audit.models
-    app.domains.tasks.dependencies -> app.domains.audit.models
-    app.domains.blockers.service -> app.domains.audit.models
+    # AuditEvent fan-out drained by projects-1f0 — emitters now route through
+    # app.shared.audit.publisher; the consumer lives in
+    # app.domains.audit.consumer.
     # Notification fan-out drained by projects-w7c — emitters now route through
     # app.shared.notifications.publisher; the consumer lives in
     # app.domains.notifications.consumer.

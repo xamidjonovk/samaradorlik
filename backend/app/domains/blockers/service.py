@@ -18,10 +18,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.audit.models import AuditLog
 from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
 from app.domains.tasks.models import Task, TaskDependency, TaskStatus
 from app.shared import task_flow
+from app.shared.audit import AuditEvent, publisher as audit_publisher
 
 
 def start_pause(blocker: Blocker, task: Task, *, now: datetime) -> None:
@@ -127,8 +127,9 @@ async def auto_block_dependents_for_overdue_parent(
             reason=description,
         )
         await db.flush()
-        db.add(
-            AuditLog(
+        await audit_publisher.publish(
+            db,
+            AuditEvent(
                 entity_type="blocker",
                 entity_id=str(blocker.id),
                 action="auto_created",
@@ -138,8 +139,7 @@ async def auto_block_dependents_for_overdue_parent(
                     "source_task_id": str(parent_task.id),
                     "trigger": "parent_deadline_expired",
                 },
-                user_id=None,
-            )
+            ),
         )
         created.append(blocker)
 
