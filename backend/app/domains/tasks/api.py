@@ -920,6 +920,12 @@ async def update_status(
         await dependency_svc.unlock_dependents(
             db, task.id, actor_id=current_user.id
         )
+        # TASK_FLOW.md §6: parent COMPLETED → auto-resolve any DEPENDENCY_OVERDUE
+        # blockers raised on dependents because of this parent's prior slip.
+        from app.domains.blockers import service as blocker_svc
+        await blocker_svc.resolve_dependency_blockers_for(
+            db, task.id, resolver_id=current_user.id
+        )
 
     if body.overdue_reason:
         task.overdue_reason = body.overdue_reason

@@ -20,8 +20,9 @@ class BlockerOut(BaseModel):
     type: BlockerType
     description: str
     status: BlockerStatus
-    reporter_id: UUID
+    reporter_id: Optional[UUID] = None
     resolver_id: Optional[UUID] = None
+    source_task_id: Optional[UUID] = None
     paused_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
     paused_minutes: int

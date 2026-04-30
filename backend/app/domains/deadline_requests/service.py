@@ -178,6 +178,13 @@ async def decide(
         task.deadline = req.new_deadline
         task.deadline_approved = True
         task.proposed_deadline = None
+        # TASK_FLOW.md §6: parent's deadline extended → dependents that were
+        # auto-blocked because of the prior slip should auto-resolve.
+        if req.new_deadline > datetime.now(timezone.utc):
+            from app.domains.blockers import service as blocker_svc
+            await blocker_svc.resolve_dependency_blockers_for(
+                db, task.id, resolver_id=current_user.id
+            )
     else:
         task.deadline_approved = False
         task.proposed_deadline = None

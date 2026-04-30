@@ -119,7 +119,9 @@ class Task(Base):
     dependencies: Mapped[list["TaskDependency"]] = relationship("TaskDependency", foreign_keys="TaskDependency.task_id", cascade="all, delete-orphan")
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
     files: Mapped[list["TaskFile"]] = relationship("TaskFile", back_populates="task", cascade="all, delete-orphan")
-    blockers: Mapped[list["Blocker"]] = relationship("Blocker", back_populates="task")
+    blockers: Mapped[list["Blocker"]] = relationship(
+        "Blocker", back_populates="task", foreign_keys="Blocker.task_id"
+    )
     flags: Mapped[list["TaskFlag"]] = relationship("TaskFlag", back_populates="task", cascade="all, delete-orphan")
     approvals: Mapped[list["TaskApproval"]] = relationship("TaskApproval", back_populates="task", cascade="all, delete-orphan")
 

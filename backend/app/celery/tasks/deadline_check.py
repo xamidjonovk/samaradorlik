@@ -40,10 +40,15 @@ _TERMINAL_STATUSES = None  # populated lazily inside async ctx so module imports
 
 
 async def _do_check_overdue():
+    from app.domains.blockers import service as blocker_svc
     from app.domains.tasks import flags as flag_svc
     from app.domains.tasks.models import Task, TaskFlagType, TaskStatus
     from app.shared.db.session import AsyncSessionLocal
-    from app.shared.kafka.producer import Topics, publish
+    from app.shared.kafka.producer import (
+        Topics,
+        publish,
+        publish_blocker_created,
+    )
 
     now = datetime.now(timezone.utc)
     # LOCKED tasks are gated on a parent dep (TASK_FLOW.md §11) — no executor
@@ -92,6 +97,18 @@ async def _do_check_overdue():
                 "overdue_minutes": int((now - task.deadline).total_seconds() / 60),
                 "flag": "delayed",
             })
+
+            # TASK_FLOW.md §6: auto-blocker on dependents whose parent slipped.
+            new_blockers = await blocker_svc.auto_block_dependents_for_overdue_parent(
+                db, task, now=now
+            )
+            for b in new_blockers:
+                await publish_blocker_created(
+                    blocker_id=str(b.id),
+                    task_id=str(b.task_id),
+                    reporter_id="system",
+                    dept_id=None,
+                )
 
         await db.commit()
         logger.info(f"Set DELAYED flag on {flagged} expired tasks")
