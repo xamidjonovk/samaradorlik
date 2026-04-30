@@ -110,11 +110,6 @@ ignore_imports =
     # Each line is a candidate for promotion to app.shared (users/audit) or
     # routing through an event seam. Tracked in beads for follow-up.
     # ------------------------------------------------------------------
-    # tasks.{approvals,escalation,dependencies} read User/Department for
-    # role/branch checks — candidate for shared/identity lift.
-    app.domains.tasks.approvals -> app.domains.users.models
-    app.domains.tasks.approvals -> app.domains.departments.models
-    app.domains.tasks.escalation -> app.domains.users.models
     # audit.models is referenced as an audit-trail sink — candidate for
     # an event-driven AuditEvent seam via app.shared.kafka.
     app.domains.tasks.approvals -> app.domains.audit.models

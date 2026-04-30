@@ -17,14 +17,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audit.models import AuditLog
-from app.domains.departments.models import Department
 from app.domains.tasks.models import (
     Task,
     TaskApproval,
     TaskApprovalDecision,
 )
-from app.domains.users.models import User
-from app.shared.core.rbac import Role
+from app.shared.identity import find_active_rahbar_ids, walk_department_chain
 
 
 async def build_approval_chain(db: AsyncSession, task: Task) -> list[uuid.UUID]:
@@ -37,26 +35,15 @@ async def build_approval_chain(db: AsyncSession, task: Task) -> list[uuid.UUID]:
     seen: set[uuid.UUID] = set()
 
     if task.department_id is not None:
-        dept_id: uuid.UUID | None = task.department_id
-        # Cap walk at 32 to avoid pathological cycles
-        for _ in range(32):
-            if dept_id is None:
-                break
-            r = await db.execute(select(Department).where(Department.id == dept_id))
-            dept = r.scalar_one_or_none()
-            if dept is None:
-                break
-            if dept.head_id and dept.head_id not in seen:
-                # Skip if the head is the task creator (creator can't approve own task)
-                if dept.head_id != task.creator_id:
-                    chain.append(dept.head_id)
-                    seen.add(dept.head_id)
-            dept_id = dept.parent_id
+        nodes = await walk_department_chain(db, task.department_id)
+        for node in nodes:
+            if node.head_id and node.head_id not in seen:
+                # Creator can't approve own task — skip if head matches.
+                if node.head_id != task.creator_id:
+                    chain.append(node.head_id)
+                    seen.add(node.head_id)
 
-    rahbars = await db.execute(
-        select(User.id).where(User.role == Role.RAHBAR, User.is_active.is_(True))
-    )
-    for (uid,) in rahbars.all():
+    for uid in await find_active_rahbar_ids(db):
         if uid not in seen and uid != task.creator_id:
             chain.append(uid)
             seen.add(uid)

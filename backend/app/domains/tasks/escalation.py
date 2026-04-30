@@ -4,9 +4,13 @@ Two responsibilities, kept here so the celery beat task stays a thin shell:
 
 1. `count_active_escalations` — distinct active ESCALATED flags across the
    tasks a user is currently assigned to. Drives the repeat-offender check.
-2. `lock_user_assignments` — flips `User.assignment_locked` and stamps
-   metadata. Idempotent on already-locked users so the scanner can re-run
-   without double-notifying.
+2. `lock_user_assignments` / `unlock_user_assignments` — flip the user's
+   assignment_locked flag and stamp metadata. Idempotent on already-locked
+   users so the scanner can re-run without double-notifying.
+
+The user argument is typed as `_UserLockState` (a structural Protocol) so
+this module does not import the users domain ORM model — see import-linter
+contract 2.
 
 Notification fan-out + flag-setting live on the celery task itself; this
 module is pure data + state mutation so it's straightforward to unit test
@@ -15,6 +19,7 @@ without standing up Kafka / FCM stubs.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -26,7 +31,15 @@ from app.domains.tasks.models import (
     TaskFlagType,
     TaskStatus,
 )
-from app.domains.users.models import User
+
+
+class _UserLockState(Protocol):
+    """Subset of the User ORM row we mutate. Structural — any object with
+    these attributes (including the real User model) satisfies it."""
+
+    assignment_locked: bool
+    locked_at: datetime | None
+    locked_reason: str | None
 
 
 _NON_TERMINAL = (
@@ -59,7 +72,7 @@ async def count_active_escalations(db: AsyncSession, user_id: UUID) -> int:
 
 async def lock_user_assignments(
     db: AsyncSession,
-    user: User,
+    user: _UserLockState,
     *,
     reason: str,
     now: datetime | None = None,
@@ -78,7 +91,7 @@ async def lock_user_assignments(
     return True
 
 
-def unlock_user_assignments(user: User) -> None:
+def unlock_user_assignments(user: _UserLockState) -> None:
     """Clear assignment_locked. Caller commits + audits."""
     user.assignment_locked = False
     user.locked_at = None
