@@ -43,6 +43,11 @@ class User(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
+    # Set to true when an admin resets the password to a temp value. While true,
+    # the user is forced through /auth/change-password on next login (see
+    # auth.deps.get_current_user gate) and cannot reach normal endpoints.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
     # 2FA (mandatory for Rahbar / SuperAdmin)
     totp_secret: Mapped[str | None] = mapped_column(String(32))
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -52,3 +52,17 @@ class BootstrapLoginResponse(BaseModel):
     bootstrap_token: str
     expires_in: int  # seconds
     user: UserBrief
+
+
+class PasswordChangeRequiredResponse(BaseModel):
+    """Returned when a user logs in with a temp password set by an admin.
+    Client must call /auth/change-password with this token + a new password
+    before any further API access."""
+    must_change_password: bool = True
+    password_change_token: str
+    expires_in: int  # seconds
+    user: UserBrief
+
+
+class ChangePasswordRequest(BaseModel):
+    new_password: str

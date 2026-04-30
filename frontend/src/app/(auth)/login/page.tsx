@@ -31,12 +31,22 @@ export default function LoginPage() {
     setServerError("");
     try {
       const res = await authApi.login(data.email, data.password, data.totp_code);
-      const payload = res.data as TokenResponse | { setup_2fa_required: true; bootstrap_token: string; expires_in: number; user: User };
+      const payload = res.data as
+        | TokenResponse
+        | { setup_2fa_required: true; bootstrap_token: string; expires_in: number; user: User }
+        | { must_change_password: true; password_change_token: string; expires_in: number; user: User };
 
       if ("setup_2fa_required" in payload && payload.setup_2fa_required) {
         sessionStorage.setItem("bootstrap_token", payload.bootstrap_token);
         sessionStorage.setItem("bootstrap_user", JSON.stringify(payload.user));
         router.push("/setup-2fa");
+        return;
+      }
+
+      if ("must_change_password" in payload && payload.must_change_password) {
+        sessionStorage.setItem("password_change_token", payload.password_change_token);
+        sessionStorage.setItem("password_change_user", JSON.stringify(payload.user));
+        router.push("/change-password");
         return;
       }
 

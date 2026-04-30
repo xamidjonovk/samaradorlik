@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     MOBILE_REFRESH_TOKEN_EXPIRE_DAYS: int = 90
     BOOTSTRAP_TOKEN_EXPIRE_MINUTES: int = 5  # short-lived, only for first-login 2FA setup
+    PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES: int = 10  # post-login, scoped to /auth/change-password only
 
     # Security
     MAX_LOGIN_ATTEMPTS: int = 5

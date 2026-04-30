@@ -58,6 +58,29 @@ def create_bootstrap_token(subject: Any) -> tuple[str, str]:
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM), jti
 
 
+def create_password_change_token(subject: Any) -> tuple[str, str]:
+    """Short-lived token scoped to /auth/change-password only. Issued at login
+    when user.must_change_password is true (admin reset the password). Returns
+    (token, jti) — jti tracked in Redis for single-use enforcement."""
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=settings.PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES
+    )
+    jti = str(uuid.uuid4())
+    payload = {"sub": str(subject), "exp": expire, "type": "password_change", "jti": jti}
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM), jti
+
+
+def verify_password_change_token(token: str) -> Optional[tuple[str, str]]:
+    """Returns (user_id, jti) if valid password_change token, else None."""
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != "password_change":
+            return None
+        return payload.get("sub"), payload.get("jti")
+    except JWTError:
+        return None
+
+
 def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
 

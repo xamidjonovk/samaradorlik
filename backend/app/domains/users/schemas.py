@@ -42,6 +42,22 @@ class UserFcmTokenUpdate(BaseModel):
     device_type: str  # web | ios | android
 
 
+class AdminResetPasswordRequest(BaseModel):
+    # Optional — when omitted, server generates a secure temp password and
+    # returns it once in the response. Min 8 to keep a floor on weak admin input.
+    temp_password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+
+
+class AdminResetPasswordResponse(BaseModel):
+    user_id: UUID
+    temp_password: str  # echoed once — admin must deliver out-of-band
+    must_change_password: bool = True
+
+
+class ChangePasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class UserOut(BaseModel):
     id: UUID
     email: str
@@ -54,6 +70,7 @@ class UserOut(BaseModel):
     is_active: bool
     deleted_at: Optional[datetime] = None
     totp_enabled: bool
+    must_change_password: bool = False
     can_send_manual_fcm: bool = False
     assignment_locked: bool = False
     locked_at: Optional[datetime] = None

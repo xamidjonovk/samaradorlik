@@ -45,6 +45,7 @@ export interface User {
   deleted_at?: string | null;
   can_send_manual_fcm?: boolean;
   totp_enabled?: boolean;
+  must_change_password?: boolean;
   // TASK_FLOW.md §10: repeat-offender assignment lock.
   assignment_locked?: boolean;
   locked_at?: string | null;

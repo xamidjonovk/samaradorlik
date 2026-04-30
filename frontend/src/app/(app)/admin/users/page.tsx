@@ -6,6 +6,8 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
+  Copy,
+  KeyRound,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -88,6 +90,7 @@ export default function AdminUsersPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
 
   const toggleDept = (key: string) =>
@@ -354,6 +357,7 @@ export default function AdminUsersPage() {
                               active: !u.is_active,
                             })
                           }
+                          onResetPassword={() => setResetTarget(u)}
                           onDelete={() => setDeleteTarget(u)}
                         />
                       </div>
@@ -385,6 +389,11 @@ export default function AdminUsersPage() {
         isPending={deleteUser.isPending}
         onConfirm={() => deleteTarget && deleteUser.mutate(deleteTarget.id)}
       />
+
+      <ResetPasswordDialog
+        user={resetTarget}
+        onClose={() => setResetTarget(null)}
+      />
     </div>
   );
 }
@@ -394,12 +403,14 @@ function UserRowMenu({
   disabled,
   onEdit,
   onToggleActive,
+  onResetPassword,
   onDelete,
 }: {
   user: User;
   disabled: boolean;
   onEdit: () => void;
   onToggleActive: () => void;
+  onResetPassword: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -409,7 +420,7 @@ function UserRowMenu({
           <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuItem onClick={onEdit}>
           <Pencil className="h-4 w-4 mr-2" />
           Tahrirlash
@@ -427,6 +438,10 @@ function UserRowMenu({
             </>
           )}
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={onResetPassword}>
+          <KeyRound className="h-4 w-4 mr-2" />
+          Parolni tiklash
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={onDelete}
@@ -437,6 +452,155 @@ function UserRowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function ResetPasswordDialog({
+  user,
+  onClose,
+}: {
+  user: User | null;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<"generate" | "manual">("generate");
+  const [manualPw, setManualPw] = useState("");
+  const [issuedPw, setIssuedPw] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setMode("generate");
+      setManualPw("");
+      setIssuedPw(null);
+      setErr(null);
+      setCopied(false);
+    }
+  }, [user]);
+
+  const reset = useMutation({
+    mutationFn: () =>
+      usersApi
+        .resetPassword(
+          user!.id,
+          mode === "manual" ? manualPw : undefined,
+        )
+        .then(
+          (r) => r.data as { temp_password: string; user_id: string },
+        ),
+    onSuccess: (d) => {
+      setIssuedPw(d.temp_password);
+      setErr(null);
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Xatolik yuz berdi";
+      setErr(detail);
+    },
+  });
+
+  const canSubmit =
+    !reset.isPending &&
+    !issuedPw &&
+    (mode === "generate" || manualPw.length >= 8);
+
+  const copy = async () => {
+    if (!issuedPw) return;
+    try {
+      await navigator.clipboard.writeText(issuedPw);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard API blocked — admin can still read the field
+    }
+  };
+
+  return (
+    <Dialog open={!!user} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Parolni tiklash</DialogTitle>
+          <DialogDescription>
+            <span className="font-medium">{user?.full_name}</span> uchun vaqtinchalik
+            parol o&apos;rnatiladi. Foydalanuvchi keyingi tizimga kirishida yangi
+            parol kiritishga majbur qilinadi. Vaqtinchalik parolni xavfsiz kanal
+            orqali yetkazing — ekranda faqat bir marta ko&apos;rinadi.
+          </DialogDescription>
+        </DialogHeader>
+
+        {!issuedPw ? (
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Button
+                variant={mode === "generate" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setMode("generate")}
+              >
+                Avtomatik yaratish
+              </Button>
+              <Button
+                variant={mode === "manual" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setMode("manual")}
+              >
+                Qo&apos;lda kiritish
+              </Button>
+            </div>
+            {mode === "manual" && (
+              <div className="space-y-1">
+                <Label>Vaqtinchalik parol (kamida 8 belgi)</Label>
+                <Input
+                  type="text"
+                  value={manualPw}
+                  onChange={(e) => setManualPw(e.target.value)}
+                  autoComplete="off"
+                />
+              </div>
+            )}
+            {err && <p className="text-xs text-red-600">{err}</p>}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <Label>Vaqtinchalik parol</Label>
+            <div className="flex gap-2">
+              <Input
+                readOnly
+                value={issuedPw}
+                className="font-mono"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <Button variant="outline" size="icon" onClick={copy} aria-label="Nusxalash">
+                <Copy className="h-4 w-4" />
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {copied
+                ? "Nusxalandi."
+                : "Bu oyna yopilgach parol qayta ko'rsatilmaydi."}
+            </p>
+          </div>
+        )}
+
+        <DialogFooter>
+          {!issuedPw ? (
+            <>
+              <Button variant="outline" onClick={onClose} disabled={reset.isPending}>
+                Bekor qilish
+              </Button>
+              <Button
+                disabled={!canSubmit}
+                onClick={() => reset.mutate()}
+              >
+                {reset.isPending ? "Tiklanmoqda…" : "Parolni tiklash"}
+              </Button>
+            </>
+          ) : (
+            <Button onClick={onClose}>Yopish</Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

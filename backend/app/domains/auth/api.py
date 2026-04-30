@@ -13,7 +13,9 @@ from app.domains.auth.deps import (
 )
 from app.domains.auth.schemas import (
     BootstrapLoginResponse,
+    ChangePasswordRequest,
     LoginRequest,
+    PasswordChangeRequiredResponse,
     RefreshRequest,
     Setup2FAResponse,
     TokenResponse,
@@ -22,15 +24,20 @@ from app.domains.auth.schemas import (
 )
 from app.domains.users.models import User
 from app.domains.users.service import track_refresh, untrack_refresh
+from app.shared.audit import publisher as audit_publisher
+from app.shared.audit.events import AuditEvent
 from app.shared.core.config import settings
 from app.shared.core.rbac import Role
 from app.shared.core.security import (
     create_access_token,
     create_bootstrap_token,
+    create_password_change_token,
     create_refresh_token,
     generate_totp_secret,
     get_totp_uri,
+    hash_password,
     verify_password,
+    verify_password_change_token,
     verify_token,
     verify_totp,
 )
@@ -109,6 +116,23 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid 2FA code")
 
     await _clear_attempts(redis_client, ip)
+
+    # Admin-reset password gate: user authenticated successfully, but their
+    # current password is a temp value. Issue a one-shot password_change token
+    # instead of the normal session — they cannot reach any other endpoint
+    # until they call /auth/change-password.
+    if user.must_change_password:
+        token, jti = create_password_change_token(str(user.id))
+        await redis_client.setex(
+            f"pwchange:{jti}",
+            settings.PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES * 60,
+            str(user.id),
+        )
+        return PasswordChangeRequiredResponse(
+            password_change_token=token,
+            expires_in=settings.PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES * 60,
+            user=UserBrief.model_validate(user),
+        )
 
     access_token = create_access_token(str(user.id), token_version=user.token_version)
     refresh_token, _ = create_refresh_token(str(user.id))
@@ -239,3 +263,83 @@ async def verify_2fa(
 
     # Self-service flow (already authenticated): just confirm activation.
     return {"ok": True}
+
+
+@router.post("/change-password", response_model=TokenResponse)
+async def change_password(
+    request: Request,
+    body: ChangePasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Consume a password_change token (issued by /auth/login when
+    user.must_change_password is true), set a new password, clear the flag,
+    and return a normal access+refresh pair."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token")
+    token = auth_header.split(" ", 1)[1]
+
+    decoded = verify_password_change_token(token)
+    if not decoded:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired password-change token")
+    user_id, jti = decoded
+
+    redis_client = _get_redis()
+    alive = await redis_client.get(f"pwchange:{jti}")
+    if not alive:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Password-change token revoked or already used")
+
+    if len(body.new_password) < 8 or len(body.new_password) > 128:
+        raise HTTPException(status_code=400, detail="Password must be 8–128 characters")
+
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+
+    # Reject reusing the temp password — admin-set value should never become
+    # the long-lived one.
+    if verify_password(body.new_password, user.hashed_password):
+        raise HTTPException(status_code=400, detail="New password must differ from the temporary password")
+
+    user.hashed_password = hash_password(body.new_password)
+    user.must_change_password = False
+    user.last_login_at = datetime.now(timezone.utc)
+
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="user",
+            entity_id=str(user.id),
+            action="password_changed",
+            user_id=user.id,
+            user_email=user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={"trigger": "post_admin_reset"},
+        ),
+    )
+    await db.commit()
+
+    await redis_client.delete(f"pwchange:{jti}")
+
+    access_token = create_access_token(str(user.id), token_version=user.token_version)
+    refresh_token, _ = create_refresh_token(str(user.id))
+    await redis_client.setex(
+        f"refresh:{refresh_token[:32]}",
+        settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
+        str(user.id),
+    )
+    await track_refresh(redis_client, user.id, refresh_token)
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        user=UserBrief.model_validate(user),
+    )

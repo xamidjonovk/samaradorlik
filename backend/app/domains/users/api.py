@@ -1,7 +1,9 @@
+import secrets
+import string
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +21,8 @@ from app.domains.notifications.schemas import (
 )
 from app.domains.users.models import User, UserDevice
 from app.domains.users.schemas import (
+    AdminResetPasswordRequest,
+    AdminResetPasswordResponse,
     UserActiveUpdate,
     UserCreate,
     UserFcmTokenUpdate,
@@ -29,6 +33,8 @@ from app.domains.users.schemas import (
     UserUpdate,
 )
 from app.domains.users.service import revoke_all_sessions
+from app.shared.audit import publisher as audit_publisher
+from app.shared.audit.events import AuditEvent
 from app.shared.core.rbac import Permission, Role
 from app.shared.core.security import hash_password
 from app.shared.db.session import get_db
@@ -224,6 +230,72 @@ async def soft_delete_user(
     user.token_version = (user.token_version or 0) + 1
     await revoke_all_sessions(redis_client, user.id)
     await db.commit()
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    """URL-safe-ish temp password: letters + digits, no ambiguous 0/O/1/l.
+    `secrets.choice` for crypto-safe randomness."""
+    alphabet = (
+        string.ascii_uppercase.replace("O", "").replace("I", "")
+        + string.ascii_lowercase.replace("l", "").replace("o", "")
+        + "23456789"
+    )
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+@router.post("/{user_id}/reset-password", response_model=AdminResetPasswordResponse)
+async def admin_reset_password(
+    user_id: UUID,
+    body: AdminResetPasswordRequest,
+    request: Request,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+    redis_client=Depends(get_redis_client),
+):
+    """Admin-driven password reset (Option B from projects-oycb).
+
+    Sets a temp password, flags `must_change_password=true`, bumps token_version
+    and revokes every refresh session so the user is forced through the
+    change-password screen on next login (gate lives in /auth flow)."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot reset your own password here")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+
+    temp_password = body.temp_password or _generate_temp_password()
+    user.hashed_password = hash_password(temp_password)
+    user.must_change_password = True
+    user.token_version = (user.token_version or 0) + 1
+    await revoke_all_sessions(redis_client, user.id)
+
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="user",
+            entity_id=str(user.id),
+            action="password_reset",
+            user_id=current_user.id,
+            user_email=current_user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={
+                "target_user_id": str(user.id),
+                "target_user_email": user.email,
+                "generated": body.temp_password is None,
+            },
+        ),
+    )
+    await db.commit()
+
+    return AdminResetPasswordResponse(
+        user_id=user.id,
+        temp_password=temp_password,
+        must_change_password=True,
+    )
 
 
 @router.post("/me/fcm-token")

@@ -112,6 +112,12 @@ export const createAuthApi = (api: AxiosInstance) => ({
       { totp_code },
       { headers: { Authorization: `Bearer ${bootstrap_token}` } },
     ),
+  changePassword: (password_change_token: string, new_password: string) =>
+    api.post(
+      "/auth/change-password",
+      { new_password },
+      { headers: { Authorization: `Bearer ${password_change_token}` } },
+    ),
 });
 
 export const createTasksApi = (api: AxiosInstance) => ({
@@ -249,6 +255,10 @@ export const createUsersApi = (api: AxiosInstance) => ({
   setActive: (userId: string, isActive: boolean) =>
     api.patch(`/users/${userId}/active`, { is_active: isActive }),
   remove: (userId: string) => api.delete(`/users/${userId}`),
+  resetPassword: (userId: string, tempPassword?: string) =>
+    api.post(`/users/${userId}/reset-password`, {
+      temp_password: tempPassword ?? null,
+    }),
   setManualFcmPermission: (userId: string, canSend: boolean) =>
     api.patch(`/users/${userId}/manual-fcm-permission`, {
       can_send_manual_fcm: canSend,
