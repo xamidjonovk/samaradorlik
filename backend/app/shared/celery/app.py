@@ -13,6 +13,7 @@ celery_app = Celery(
     backend=settings.REDIS_URL.replace("/0", "/2"),
     include=[
         "app.celery.tasks.deadline_check",
+        "app.celery.tasks.escalation_check",
         "app.celery.tasks.notifications",
         "app.celery.tasks.push",
         "app.celery.tasks.recurring",
@@ -37,6 +38,11 @@ celery_app.conf.beat_schedule = {
     "check-overdue-tasks": {
         "task": "app.celery.tasks.deadline_check.check_overdue_tasks",
         "schedule": 60 * 15,  # every 15 min
+    },
+    # TASK_FLOW.md §10 — escalation pass; threshold + cadence are tunable.
+    "check-escalations": {
+        "task": "app.celery.tasks.escalation_check.check_escalations",
+        "schedule": 60 * settings.ESCALATION_SCAN_INTERVAL_MIN,
     },
     # Send 48h deadline reminders — check every hour
     "send-48h-reminders": {

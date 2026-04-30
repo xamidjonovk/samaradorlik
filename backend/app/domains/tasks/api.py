@@ -188,6 +188,29 @@ _ACTIVE_WORKLOAD_STATUSES = (
 )
 
 
+async def _reject_locked_assignees(db: AsyncSession, user_ids: List[UUID]) -> None:
+    """TASK_FLOW.md §10: refuse to assign work to a repeat-offender lock.
+
+    Returns nothing on success; raises HTTP 409 listing the offending users
+    so the UI can surface which assignee(s) failed without a second probe.
+    """
+    if not user_ids:
+        return
+    rows = await db.execute(
+        select(User.id, User.full_name).where(
+            User.id.in_(user_ids), User.assignment_locked.is_(True)
+        )
+    )
+    locked = rows.all()
+    if not locked:
+        return
+    names = ", ".join(name for _, name in locked)
+    raise HTTPException(
+        status_code=409,
+        detail=f"Assignment blocked: {names} have been locked from receiving new tasks",
+    )
+
+
 async def _workload_warnings(
     db: AsyncSession,
     user_ids: List[UUID],
@@ -229,6 +252,11 @@ async def create_task(
 ):
     if not has_permission(current_user.role, Permission.TASK_CREATE):
         raise HTTPException(status_code=403, detail="Permission denied")
+
+    # TASK_FLOW.md §10: assignment is hard-blocked for locked offenders.
+    # Done before the soft workload warning so a 409 short-circuits any
+    # downstream side effects.
+    await _reject_locked_assignees(db, body.assignee_ids)
 
     # TZ §5: soft workload warning — flag assignees already at/above active task threshold
     warnings = await _workload_warnings(db, body.assignee_ids)
@@ -468,6 +496,10 @@ async def update_assignees(
     old_ids = set(existing.keys())
     removed = old_ids - new_ids
     added = new_ids - old_ids
+
+    # Lock check applies only to *added* users — leaving an existing
+    # assignee in place after they were locked elsewhere is fine.
+    await _reject_locked_assignees(db, list(added))
 
     for uid in removed:
         await db.delete(existing[uid])

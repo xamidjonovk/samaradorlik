@@ -46,6 +46,8 @@ class NotificationType(str, enum.Enum):
     DEADLINE_REQUEST_REJECTED = "deadline_request_rejected"
     REPORT_READY = "report_ready"
     MANUAL_BROADCAST = "manual.broadcast"
+    TASK_ESCALATED = "task_escalated"
+    TASK_REASSIGNMENT_LOCKED = "task_reassignment_locked"
 
 
 class NotificationChannel(str, enum.Enum):

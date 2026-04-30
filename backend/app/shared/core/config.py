@@ -93,6 +93,18 @@ class Settings(BaseSettings):
     DEADLINE_REMINDER_48H: bool = True
     DEADLINE_REMINDER_24H: bool = True
 
+    # TASK_FLOW.md §10 escalation engine.
+    # Hours past a task's deadline before the escalation pass adds the
+    # ESCALATED flag. Independent from the 15-min DELAYED scan: a task is
+    # DELAYED immediately at deadline, ESCALATED only after this grace window.
+    ESCALATION_THRESHOLD_HOURS: int = 24
+    # Active ESCALATED flags across a user's tasks needed to trigger the
+    # repeat-offender assignment lock. Counts only currently-active flags
+    # so a user's tasks completing un-escalates them organically.
+    ESCALATION_REPEAT_LIMIT: int = 3
+    # How often the escalation_check celery beat task runs, in minutes.
+    ESCALATION_SCAN_INTERVAL_MIN: int = 30
+
     # CORS
     CORS_ORIGINS: List[str] = ["*"]
     # Matches any pinggy ephemeral subdomain (free + pro tiers):

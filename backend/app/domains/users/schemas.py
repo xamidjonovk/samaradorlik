@@ -55,6 +55,9 @@ class UserOut(BaseModel):
     deleted_at: Optional[datetime] = None
     totp_enabled: bool
     can_send_manual_fcm: bool = False
+    assignment_locked: bool = False
+    locked_at: Optional[datetime] = None
+    locked_reason: Optional[str] = None
     created_at: datetime
     last_login_at: Optional[datetime] = None
 

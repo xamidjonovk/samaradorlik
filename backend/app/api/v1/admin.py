@@ -27,7 +27,9 @@ from app.domains.notifications.models import (
     NotificationSendSource,
 )
 
+from app.domains.tasks import escalation as escalation_svc
 from app.domains.users.models import User
+from app.domains.users.schemas import UserOut
 
 from app.domains.calendar.schemas import (
     DepartmentHolidayOverrideCreate,
@@ -668,3 +670,58 @@ async def notification_send_metrics(
         top_failing_events=top_failing,
         recent_failures=recent_failures,
     )
+
+
+# ---------------- Assignment lock unlock (TASK_FLOW.md §10) ----------------
+
+
+def _require_admin_users(user: User) -> None:
+    if not has_permission(user.role, Permission.ADMIN_USERS):
+        raise HTTPException(status_code=403, detail="Permission denied")
+
+
+@router.post(
+    "/users/{user_id}/unlock-assignments",
+    response_model=UserOut,
+)
+async def unlock_user_assignments(
+    user_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """TASK_FLOW.md §10: clear repeat-offender assignment lock manually.
+
+    Auto-lock fires when ESCALATION_REPEAT_LIMIT active escalations are seen
+    on the user's tasks; only an admin can release it. Returns 409 if the
+    user is not currently locked so the UI can refresh stale state.
+    """
+    _require_admin_users(current_user)
+
+    res = await db.execute(select(User).where(User.id == user_id))
+    user = res.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.assignment_locked:
+        raise HTTPException(status_code=409, detail="User is not locked")
+
+    old = {
+        "assignment_locked": True,
+        "locked_at": user.locked_at.isoformat() if user.locked_at else None,
+        "locked_reason": user.locked_reason,
+    }
+    escalation_svc.unlock_user_assignments(user)
+
+    db.add(
+        AuditLog(
+            entity_type="user",
+            entity_id=str(user.id),
+            action="assignment_unlocked",
+            old_data=old,
+            new_data={"assignment_locked": False},
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)

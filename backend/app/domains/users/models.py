@@ -53,6 +53,13 @@ class User(Base):
     # Grants access to manual FCM broadcast panel (projects-3w0)
     can_send_manual_fcm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
+    # TASK_FLOW.md §10 — repeat-offender penalty. While true, no new assignments
+    # may be created or added (enforced in tasks.api). Cleared via the admin
+    # POST /admin/users/{id}/unlock-assignments endpoint.
+    assignment_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_reason: Mapped[str | None] = mapped_column(Text)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
