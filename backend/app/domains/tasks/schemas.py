@@ -65,6 +65,28 @@ class TaskStatusUpdate(BaseModel):
     proposed_deadline: Optional[datetime] = None
 
 
+# Spec §5: per-executor state — narrower than full TaskStatus.
+_PER_EXECUTOR_ALLOWED = {
+    TaskStatus.ASSIGNED,
+    TaskStatus.IN_PROGRESS,
+    TaskStatus.BLOCKER,
+    TaskStatus.DONE,
+}
+
+
+class AssigneeStatusUpdate(BaseModel):
+    status: TaskStatus
+
+    @field_validator("status")
+    @classmethod
+    def _per_executor_only(cls, v):
+        if v not in _PER_EXECUTOR_ALLOWED:
+            raise ValueError(
+                f"Per-executor status must be one of {sorted(s.value for s in _PER_EXECUTOR_ALLOWED)}"
+            )
+        return v
+
+
 class TaskCancelRequest(BaseModel):
     """Body for POST /tasks/{id}/cancel — TASK_FLOW.md §4 + §12."""
     reason: str = Field(..., min_length=3, max_length=2000)

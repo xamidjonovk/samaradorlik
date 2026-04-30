@@ -31,12 +31,16 @@ from app.domains.tasks.models import (
     TaskApprovalDecision,
     TaskAssignee,
     TaskDependency,
+    TaskFlagType,
     TaskHistoryGrant,
     TaskStatus,
     TaskType,
 )
+from app.domains.tasks import aggregation as aggregation_svc
 from app.domains.tasks import approvals as approval_svc
+from app.domains.tasks import flags as flag_svc
 from app.domains.tasks.schemas import (
+    AssigneeStatusUpdate,
     AssigneesUpdate,
     TaskApprovalAction,
     TaskApprovalOut,
@@ -846,6 +850,41 @@ async def update_status(
     if task.status == TaskStatus.OVERDUE and not body.overdue_reason:
         raise HTTPException(status_code=400, detail="overdue_reason required when leaving overdue state")
 
+    # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = DONE.
+    if body.status == TaskStatus.REVIEW and task.status != TaskStatus.REVIEW:
+        if not await aggregation_svc.all_executors_done(db, task.id):
+            raise HTTPException(
+                status_code=400,
+                detail="All executors must be DONE before task can move to IN_REVIEW",
+            )
+
+    # TASK_FLOW.md §7 + §15: while DELAYED flag active, forward transitions
+    # (→ REVIEW, → DONE) require either explicit overdue_reason+proposed_deadline
+    # in the body OR a pending/approved DeadlineChangeRequest.
+    if body.status in (TaskStatus.REVIEW, TaskStatus.DONE) and task.status != body.status:
+        if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
+            inline = bool(body.overdue_reason) and (body.proposed_deadline is not None)
+            if not inline:
+                from app.domains.deadline_requests.models import (
+                    DeadlineChangeRequest,
+                    DeadlineRequestStatus,
+                )
+                r = await db.execute(
+                    select(DeadlineChangeRequest.id)
+                    .where(
+                        DeadlineChangeRequest.task_id == task.id,
+                        DeadlineChangeRequest.status.in_(
+                            [DeadlineRequestStatus.PENDING, DeadlineRequestStatus.APPROVED]
+                        ),
+                    )
+                    .limit(1)
+                )
+                if r.scalar_one_or_none() is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="DELAYED flag active — provide overdue_reason+proposed_deadline or open a deadline change request",
+                    )
+
     # TASK_FLOW.md §4 + §15: creator-only completion. REVIEW → DONE allowed
     # only when (a) caller is the task creator (or super_admin), and (b) the
     # full approval chain is APPROVED (or no chain exists at all — pre-spec
@@ -895,6 +934,69 @@ async def update_status(
         changed_by=str(current_user.id),
         dept_id=str(task.department_id) if task.department_id else None,
     )
+
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
+    return TaskOut.model_validate(task)
+
+
+@router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)
+async def update_assignee_status(
+    task_id: UUID,
+    user_id: UUID,
+    body: AssigneeStatusUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Executor self-updates per-executor state — TASK_FLOW.md §5.
+
+    Allowed callers: the assignee themselves, the task creator, or
+    SUPER_ADMIN. Recomputes the BLOCKED sub-state flag on the parent task
+    after the change. Does NOT mutate Task.status — global transitions go
+    through /tasks/{id}/status.
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    target = next((a for a in task.assignees if a.user_id == user_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Assignee not found")
+
+    is_self = current_user.id == user_id
+    is_creator = current_user.id == task.creator_id
+    is_admin = current_user.role == Role.SUPER_ADMIN
+    if not (is_self or is_creator or is_admin):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the assignee, the task creator, or SUPER_ADMIN can update executor state",
+        )
+
+    old_status = target.status
+    if old_status == body.status:
+        out = TaskOut.model_validate(task)
+        return out
+
+    target.status = body.status
+    if body.status == TaskStatus.DONE:
+        target.completed_at = datetime.now(timezone.utc)
+    elif old_status == TaskStatus.DONE:
+        target.completed_at = None
+
+    await db.flush()
+    await aggregation_svc.recompute_global_state(
+        db, task.id, actor_id=current_user.id
+    )
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="assignee_status_changed",
+        old_data={"user_id": str(user_id), "status": old_status.value},
+        new_data={"user_id": str(user_id), "status": body.status.value},
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()

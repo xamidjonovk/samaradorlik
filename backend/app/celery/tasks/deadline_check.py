@@ -1,5 +1,11 @@
-"""
-Celery task: scans for overdue tasks and emits Kafka events.
+"""Celery task: scans for tasks past deadline and adds DELAYED sub-state flag.
+
+TASK_FLOW.md §7 + §15: deadline expiry does NOT override Task.status. It
+only adds the DELAYED flag and emits a TASK_OVERDUE event so notification
+workers can fan out. IN_REVIEW + expired stays IN_REVIEW + DELAYED.
+BLOCKED tasks (deadline_paused_at IS NOT NULL) are skipped — their clock
+is paused. Already-DELAYED tasks are skipped to avoid notify-flood.
+
 Runs every 15 minutes via Celery Beat.
 """
 import asyncio
@@ -7,13 +13,13 @@ import logging
 from datetime import datetime, timezone
 
 from celery import shared_task
-from sqlalchemy import select, and_
+from sqlalchemy import and_, select
+from sqlalchemy.orm import selectinload
 
 logger = logging.getLogger(__name__)
 
 
 def _run_async(coro):
-    """Run async code from sync Celery task."""
     loop = asyncio.new_event_loop()
     try:
         return loop.run_until_complete(coro)
@@ -23,10 +29,6 @@ def _run_async(coro):
 
 @shared_task(name="app.celery.tasks.deadline_check.check_overdue_tasks", bind=True, max_retries=3)
 def check_overdue_tasks(self):
-    """
-    Find tasks that passed deadline but are still in_progress/assigned.
-    Update status to overdue and publish Kafka event.
-    """
     try:
         _run_async(_do_check_overdue())
     except Exception as exc:
@@ -34,40 +36,45 @@ def check_overdue_tasks(self):
         raise self.retry(exc=exc, countdown=60)
 
 
+_TERMINAL_STATUSES = None  # populated lazily inside async ctx so module imports stay cheap
+
+
 async def _do_check_overdue():
+    from app.domains.tasks import flags as flag_svc
+    from app.domains.tasks.models import Task, TaskFlagType, TaskStatus
     from app.shared.db.session import AsyncSessionLocal
-    from app.domains.tasks.models import Task, TaskStatus
-    from app.shared.kafka.producer import publish_task_status_changed, publish
+    from app.shared.kafka.producer import Topics, publish
 
     now = datetime.now(timezone.utc)
+    terminal = (TaskStatus.DONE, TaskStatus.CANCELLED, TaskStatus.ARCHIVED)
 
     async with AsyncSessionLocal() as db:
         result = await db.execute(
-            select(Task).where(
+            select(Task)
+            .options(selectinload(Task.assignees))
+            .where(
                 and_(
+                    Task.deadline.is_not(None),
                     Task.deadline < now,
-                    Task.deadline_paused_at.is_(None),  # not paused by blocker
-                    Task.status.in_([TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS]),
+                    Task.deadline_paused_at.is_(None),
+                    Task.status.notin_(terminal),
                 )
             )
         )
         tasks = result.scalars().all()
 
+        flagged = 0
         for task in tasks:
-            old_status = task.status
-            task.status = TaskStatus.OVERDUE
-            await db.flush()
-
-            await publish_task_status_changed(
-                task_id=str(task.id),
-                old_status=old_status.value,
-                new_status=TaskStatus.OVERDUE.value,
-                changed_by="system",
-                dept_id=str(task.department_id) if task.department_id else None,
+            if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
+                continue
+            await flag_svc.set_flag(
+                db,
+                task_id=task.id,
+                flag_type=TaskFlagType.DELAYED,
+                reason="Deadline expired (auto)",
             )
+            flagged += 1
 
-            # Publish overdue event for notification dispatch
-            from app.shared.kafka.producer import Topics
             assignee_ids = [str(a.user_id) for a in task.assignees]
             await publish(Topics.TASK_OVERDUE, {
                 "task_id": str(task.id),
@@ -76,7 +83,8 @@ async def _do_check_overdue():
                 "assignee_ids": assignee_ids,
                 "creator_id": str(task.creator_id),
                 "overdue_minutes": int((now - task.deadline).total_seconds() / 60),
+                "flag": "delayed",
             })
 
         await db.commit()
-        logger.info(f"Marked {len(tasks)} tasks as overdue")
+        logger.info(f"Set DELAYED flag on {flagged} expired tasks")
