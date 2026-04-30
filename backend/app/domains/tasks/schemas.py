@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.domains.tasks.models import (
+    ExecutorRemovalRequestStatus,
     GranteeType,
     TaskApprovalDecision,
     TaskPriority,
@@ -224,6 +225,32 @@ class TaskHistoryCanViewOut(BaseModel):
 class TaskHistoryGrantCreate(BaseModel):
     grantee_type: GranteeType
     grantee_id: str = Field(min_length=1, max_length=255)
+
+
+# ---- executor removal request (TASK_FLOW.md §8) ----------------------------
+
+
+class ExecutorRemovalRequestCreate(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class ExecutorRemovalDecision(BaseModel):
+    """Body for /removal-requests/{id}/approve|reject — decision_reason optional on approve, required on reject."""
+    decision_reason: Optional[str] = Field(None, max_length=2000)
+
+
+class ExecutorRemovalRequestOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    executor_id: UUID
+    reason: str
+    status: ExecutorRemovalRequestStatus
+    decided_by: Optional[UUID] = None
+    decided_at: Optional[datetime] = None
+    decision_reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class TaskHistoryGrantOut(BaseModel):

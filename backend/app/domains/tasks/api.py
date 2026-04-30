@@ -24,6 +24,8 @@ from app.domains.tasks.events import (
     publish_task_status_changed,
 )
 from app.domains.tasks.models import (
+    ExecutorRemovalRequest,
+    ExecutorRemovalRequestStatus,
     GranteeType,
     STATUS_TRANSITIONS,
     Task,
@@ -40,9 +42,13 @@ from app.domains.tasks import aggregation as aggregation_svc
 from app.domains.tasks import approvals as approval_svc
 from app.domains.tasks import dependencies as dependency_svc
 from app.domains.tasks import flags as flag_svc
+from app.domains.tasks import removal_requests as removal_svc
 from app.domains.tasks.schemas import (
     AssigneeStatusUpdate,
     AssigneesUpdate,
+    ExecutorRemovalDecision,
+    ExecutorRemovalRequestCreate,
+    ExecutorRemovalRequestOut,
     TaskApprovalAction,
     TaskApprovalOut,
     TaskCancelRequest,
@@ -1229,3 +1235,322 @@ async def delete_task_history_grant(
         )
     )
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Executor removal requests — TASK_FLOW.md §8
+# ---------------------------------------------------------------------------
+
+
+EXECUTOR_REMOVAL_REQUESTED_EVENT = "task.executor_removal_requested"
+EXECUTOR_REMOVAL_DECIDED_EVENT = "task.executor_removal_decided"
+
+
+async def _notify_removal_event(
+    db: AsyncSession,
+    *,
+    recipient_ids: list[UUID],
+    title: str,
+    body_text: str,
+    payload: dict,
+    event_type: str,
+    sender: User,
+) -> None:
+    if not recipient_ids:
+        return
+    for uid in recipient_ids:
+        notif_id = uuid.uuid4()
+        db.add(
+            Notification(
+                id=notif_id,
+                user_id=uid,
+                type=NotificationType.TASK_STATUS_CHANGED,
+                title=title,
+                body=body_text,
+                data=payload,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+        await publish_notification(
+            user_id=str(uid),
+            notif_type=NotificationType.TASK_STATUS_CHANGED.value,
+            title=title,
+            body=body_text,
+            data=payload,
+            channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type=event_type,
+            title=title,
+            body=body_text,
+            data={**payload, "id": str(notif_id)},
+            source=NotificationSendSource.SYSTEM,
+            sender_id=sender.id,
+        )
+
+
+@router.post(
+    "/{task_id}/removal-request",
+    response_model=ExecutorRemovalRequestOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_executor_removal_request(
+    task_id: UUID,
+    body: ExecutorRemovalRequestCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Executor files a removal request for themselves on a task.
+
+    Caller must already be an assignee. Task must not be terminal. Only
+    one PENDING request per (task, executor) at any time.
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    try:
+        row = await removal_svc.create_request(
+            db, task=task, executor_id=current_user.id, reason=body.reason,
+        )
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="executor_removal_requested",
+        new_data={
+            "request_id": str(row.id),
+            "executor_id": str(current_user.id),
+            "reason": body.reason,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    payload = {
+        "task_id": str(task.id),
+        "request_id": str(row.id),
+        "executor_id": str(current_user.id),
+        "reason": body.reason[:240],
+    }
+    await _notify_removal_event(
+        db,
+        recipient_ids=[task.creator_id] if task.creator_id != current_user.id else [],
+        title=f"Ijrochi olib tashlash so'rovi: {task.title}",
+        body_text=body.reason[:240],
+        payload=payload,
+        event_type=EXECUTOR_REMOVAL_REQUESTED_EVENT,
+        sender=current_user,
+    )
+
+    await db.commit()
+    await db.refresh(row)
+    return ExecutorRemovalRequestOut.model_validate(row)
+
+
+@router.get(
+    "/{task_id}/removal-requests",
+    response_model=List[ExecutorRemovalRequestOut],
+)
+async def list_executor_removal_requests(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List removal requests for a task. Visible to creator, any assignee, or SUPER_ADMIN."""
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    is_creator = current_user.id == task.creator_id
+    is_assignee = any(a.user_id == current_user.id for a in task.assignees)
+    is_admin = current_user.role == Role.SUPER_ADMIN
+    if not (is_creator or is_assignee or is_admin):
+        raise HTTPException(status_code=403, detail="Permission denied")
+
+    rows = await db.execute(
+        select(ExecutorRemovalRequest)
+        .where(ExecutorRemovalRequest.task_id == task_id)
+        .order_by(ExecutorRemovalRequest.created_at.desc())
+    )
+    return [ExecutorRemovalRequestOut.model_validate(r) for r in rows.scalars().all()]
+
+
+removal_router = APIRouter(prefix="/removal-requests", tags=["removal-requests"])
+
+
+async def _load_removal_request(
+    db: AsyncSession, request_id: UUID
+) -> tuple[ExecutorRemovalRequest, Task]:
+    r = await db.execute(
+        select(ExecutorRemovalRequest).where(ExecutorRemovalRequest.id == request_id)
+    )
+    req = r.scalar_one_or_none()
+    if req is None:
+        raise HTTPException(status_code=404)
+    t = await db.execute(_load_task_query().where(Task.id == req.task_id))
+    task = t.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task missing")
+    return req, task
+
+
+@removal_router.get("/{request_id}", response_model=ExecutorRemovalRequestOut)
+async def get_executor_removal_request(
+    request_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    req, task = await _load_removal_request(db, request_id)
+    is_creator = current_user.id == task.creator_id
+    is_executor = current_user.id == req.executor_id
+    is_admin = current_user.role == Role.SUPER_ADMIN
+    if not (is_creator or is_executor or is_admin):
+        raise HTTPException(status_code=403, detail="Permission denied")
+    return ExecutorRemovalRequestOut.model_validate(req)
+
+
+@removal_router.post("/{request_id}/approve", response_model=ExecutorRemovalRequestOut)
+async def approve_executor_removal_request(
+    request_id: UUID,
+    body: ExecutorRemovalDecision,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Creator approves: drops the TaskAssignee, recomputes BLOCKED flag,
+    notifies the removed executor + remaining assignees."""
+    req, task = await _load_removal_request(db, request_id)
+    if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can decide removal requests")
+
+    executor_id = req.executor_id
+    try:
+        await removal_svc.approve(
+            db, request=req, decider_id=current_user.id,
+            decision_reason=body.decision_reason,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="executor_removal_approved",
+        new_data={
+            "request_id": str(req.id),
+            "executor_id": str(executor_id),
+            "decision_reason": body.decision_reason,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    # Reload task with fresh assignee list for notification fan-out
+    result = await db.execute(_load_task_query().where(Task.id == task.id))
+    task = result.scalar_one()
+    remaining_ids = [a.user_id for a in task.assignees]
+    payload = {
+        "task_id": str(task.id),
+        "request_id": str(req.id),
+        "executor_id": str(executor_id),
+        "decision": "approved",
+    }
+    recipients = list({executor_id, *remaining_ids} - {current_user.id})
+    await _notify_removal_event(
+        db,
+        recipient_ids=recipients,
+        title=f"Ijrochi topshiriqdan olib tashlandi: {task.title}",
+        body_text=(body.decision_reason or "")[:240],
+        payload=payload,
+        event_type=EXECUTOR_REMOVAL_DECIDED_EVENT,
+        sender=current_user,
+    )
+
+    await db.commit()
+    await db.refresh(req)
+    return ExecutorRemovalRequestOut.model_validate(req)
+
+
+@removal_router.post("/{request_id}/reject", response_model=ExecutorRemovalRequestOut)
+async def reject_executor_removal_request(
+    request_id: UUID,
+    body: ExecutorRemovalDecision,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Creator rejects: assignment stays intact. decision_reason required."""
+    if not body.decision_reason or len(body.decision_reason.strip()) < 3:
+        raise HTTPException(status_code=400, detail="decision_reason required (min 3 chars)")
+
+    req, task = await _load_removal_request(db, request_id)
+    if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can decide removal requests")
+
+    try:
+        await removal_svc.reject(
+            db, request=req, decider_id=current_user.id,
+            decision_reason=body.decision_reason,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="executor_removal_rejected",
+        new_data={
+            "request_id": str(req.id),
+            "executor_id": str(req.executor_id),
+            "decision_reason": body.decision_reason,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
+    payload = {
+        "task_id": str(task.id),
+        "request_id": str(req.id),
+        "executor_id": str(req.executor_id),
+        "decision": "rejected",
+        "reason": body.decision_reason[:240],
+    }
+    await _notify_removal_event(
+        db,
+        recipient_ids=[req.executor_id] if req.executor_id != current_user.id else [],
+        title=f"Olib tashlash so'rovi rad etildi: {task.title}",
+        body_text=body.decision_reason[:240],
+        payload=payload,
+        event_type=EXECUTOR_REMOVAL_DECIDED_EVENT,
+        sender=current_user,
+    )
+
+    await db.commit()
+    await db.refresh(req)
+    return ExecutorRemovalRequestOut.model_validate(req)
+
+
+@removal_router.post("/{request_id}/cancel", response_model=ExecutorRemovalRequestOut)
+async def cancel_executor_removal_request(
+    request_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Executor withdraws their own pending removal request."""
+    req, task = await _load_removal_request(db, request_id)
+    try:
+        await removal_svc.cancel(db, request=req, actor_id=current_user.id)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="executor_removal_cancelled",
+        new_data={"request_id": str(req.id), "executor_id": str(req.executor_id)},
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
+    await db.refresh(req)
+    return ExecutorRemovalRequestOut.model_validate(req)

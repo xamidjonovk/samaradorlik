@@ -267,6 +267,51 @@ class TaskApproval(Base):
     task: Mapped["Task"] = relationship("Task", back_populates="approvals")
 
 
+class ExecutorRemovalRequestStatus(str, enum.Enum):
+    """Lifecycle of a TASK_FLOW.md §8 removal request."""
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+
+
+class ExecutorRemovalRequest(Base):
+    """Spec §8: an executor cannot reject directly — they request removal.
+
+    Creator approves → TaskAssignee row deleted, global state recomputed.
+    Reject keeps the assignment intact. At most one PENDING request per
+    (task, executor); enforced by partial unique index.
+    """
+    __tablename__ = "executor_removal_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    executor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[ExecutorRemovalRequestStatus] = mapped_column(
+        SAEnum(
+            ExecutorRemovalRequestStatus,
+            name="executorremovalrequeststatus",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=False,
+        default=ExecutorRemovalRequestStatus.PENDING,
+        index=True,
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=datetime.utcnow, nullable=False
+    )
+
+
 class GranteeType(str, enum.Enum):
     USER = "user"
     ROLE = "role"

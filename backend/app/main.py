@@ -71,6 +71,7 @@ app.add_middleware(
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(auth.router)
 api_router.include_router(tasks.router)
+api_router.include_router(tasks.removal_router)
 api_router.include_router(blockers.router)
 api_router.include_router(users.router)
 api_router.include_router(departments.router)
