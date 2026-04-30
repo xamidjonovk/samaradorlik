@@ -46,7 +46,14 @@ async def _do_check_overdue():
     from app.shared.kafka.producer import Topics, publish
 
     now = datetime.now(timezone.utc)
-    terminal = (TaskStatus.COMPLETED, TaskStatus.CANCELLED, TaskStatus.ARCHIVED)
+    # LOCKED tasks are gated on a parent dep (TASK_FLOW.md §11) — no executor
+    # can act on them, so flagging DELAYED would punish the wrong people.
+    terminal = (
+        TaskStatus.COMPLETED,
+        TaskStatus.CANCELLED,
+        TaskStatus.ARCHIVED,
+        TaskStatus.LOCKED,
+    )
 
     async with AsyncSessionLocal() as db:
         result = await db.execute(

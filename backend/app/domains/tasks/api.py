@@ -38,6 +38,7 @@ from app.domains.tasks.models import (
 )
 from app.domains.tasks import aggregation as aggregation_svc
 from app.domains.tasks import approvals as approval_svc
+from app.domains.tasks import dependencies as dependency_svc
 from app.domains.tasks import flags as flag_svc
 from app.domains.tasks.schemas import (
     AssigneeStatusUpdate,
@@ -263,7 +264,10 @@ async def create_task(
     for dep_id in body.depends_on_ids:
         db.add(TaskDependency(task_id=task.id, depends_on_id=dep_id))
 
-    task.status = TaskStatus.ASSIGNED
+    # TASK_FLOW.md §11: child stays LOCKED until every parent is COMPLETED.
+    task.status = await dependency_svc.initial_status_for_new_task(
+        db, body.depends_on_ids
+    )
 
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
@@ -592,6 +596,11 @@ async def cancel_task(
     recipient_ids = list({*assignee_ids, task.creator_id} - {current_user.id})
     await _notify_task_cancelled(db, task, recipient_ids, body.reason, current_user)
 
+    # TASK_FLOW.md §11: cancellation propagates to all descendants.
+    await dependency_svc.cascade_cancel_descendants(
+        db, task.id, actor_id=current_user.id, parent_reason=body.reason
+    )
+
     await db.commit()
 
     await publish_task_cancelled(
@@ -906,6 +915,11 @@ async def update_status(
 
     if body.status == TaskStatus.COMPLETED:
         task.completed_at = datetime.now(timezone.utc)
+        # TASK_FLOW.md §11: parent COMPLETED → unlock direct LOCKED children
+        # whose remaining parents are all COMPLETED.
+        await dependency_svc.unlock_dependents(
+            db, task.id, actor_id=current_user.id
+        )
 
     if body.overdue_reason:
         task.overdue_reason = body.overdue_reason

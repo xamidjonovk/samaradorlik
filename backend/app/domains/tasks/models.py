@@ -41,11 +41,14 @@ class TaskPriority(str, enum.Enum):
 
 
 class TaskStatus(str, enum.Enum):
-    # Canonical Task.status values per TASK_FLOW.md §2.1. BLOCKED is a
+    # Canonical Task.status values per TASK_FLOW.md §2.1 + §11. BLOCKED is a
     # per-executor (TaskAssignee.status) value only — never set on Task.status;
     # task-level "blocked" is a TaskFlag, not a state. "Delayed" / "escalated"
-    # are also flags, not states (see §2.2 / TaskFlagType).
+    # are also flags, not states (see §2.2 / TaskFlagType). LOCKED is a
+    # task-level dependency gate (§11): child stays LOCKED while any parent
+    # task is not COMPLETED.
     CREATED = "created"
+    LOCKED = "locked"
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
     BLOCKED = "blocked"
@@ -55,12 +58,16 @@ class TaskStatus(str, enum.Enum):
     ARCHIVED = "archived"
 
 
-# TASK_FLOW.md §4 + §12: ANY non-terminal state can be cancelled by Rahbar /
-# Bo'lim boshlig'i. CANCELLED is terminal (only ARCHIVED follows for retention).
-# BLOCKED is intentionally absent — task-level "blocked" rides on TaskFlag,
-# not Task.status, so the global state machine never enters/exits it.
+# TASK_FLOW.md §4 + §11 + §12: ANY non-terminal state can be cancelled by
+# Rahbar / Bo'lim boshlig'i. CANCELLED is terminal (only ARCHIVED follows for
+# retention). LOCKED has NO public transitions — the dependency service flips
+# LOCKED → ASSIGNED automatically when the last parent reaches COMPLETED, and
+# the cancel endpoint handles LOCKED → CANCELLED separately. BLOCKED is
+# intentionally absent — task-level "blocked" rides on TaskFlag, not
+# Task.status, so the global state machine never enters/exits it.
 STATUS_TRANSITIONS: dict[TaskStatus, list[TaskStatus]] = {
     TaskStatus.CREATED: [TaskStatus.ASSIGNED, TaskStatus.CANCELLED],
+    TaskStatus.LOCKED: [],
     TaskStatus.ASSIGNED: [TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
     TaskStatus.IN_PROGRESS: [TaskStatus.IN_REVIEW, TaskStatus.CANCELLED],
     TaskStatus.IN_REVIEW: [TaskStatus.COMPLETED, TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED],
