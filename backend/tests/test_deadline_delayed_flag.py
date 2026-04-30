@@ -102,6 +102,10 @@ async def test_scanner_sets_delayed_flag_no_status_flip(actors, monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
     task_id = await _make_overdue_task(actors, status=TaskStatus.IN_PROGRESS)
     await deadline_check._do_check_overdue()
     async with AsyncSessionLocal() as db:
@@ -115,6 +119,10 @@ async def test_scanner_skips_paused(actors, monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
     task_id = await _make_overdue_task(actors, status=TaskStatus.IN_PROGRESS, paused=True)
     await deadline_check._do_check_overdue()
     async with AsyncSessionLocal() as db:
@@ -125,6 +133,10 @@ async def test_scanner_skips_terminal(actors, monkeypatch):
     monkeypatch.setattr(
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
     )
     task_id = await _make_overdue_task(actors, status=TaskStatus.COMPLETED)
     await deadline_check._do_check_overdue()
@@ -138,6 +150,10 @@ async def test_scanner_keeps_review_status(actors, monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
     task_id = await _make_overdue_task(actors, status=TaskStatus.IN_REVIEW)
     await deadline_check._do_check_overdue()
     async with AsyncSessionLocal() as db:
@@ -150,6 +166,10 @@ async def test_scanner_idempotent_on_already_flagged(actors, monkeypatch):
     monkeypatch.setattr(
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
     )
     task_id = await _make_overdue_task(actors, status=TaskStatus.IN_PROGRESS)
     await deadline_check._do_check_overdue()

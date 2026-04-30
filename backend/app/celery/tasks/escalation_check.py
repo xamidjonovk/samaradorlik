@@ -46,6 +46,7 @@ def check_escalations(self):
 
 
 async def _do_check_escalations():
+    from app.domains.audit.models import AuditLog
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
@@ -111,6 +112,17 @@ async def _do_check_escalations():
                     f"{settings.ESCALATION_THRESHOLD_HOURS}h ago"
                 ),
             )
+            db.add(AuditLog(
+                entity_type="task",
+                entity_id=str(task.id),
+                action="flag_escalated_auto",
+                new_data={
+                    "flag": TaskFlagType.ESCALATED.value,
+                    "trigger": "deadline_threshold_exceeded",
+                    "threshold_hours": settings.ESCALATION_THRESHOLD_HOURS,
+                },
+                user_id=None,
+            ))
             escalated += 1
             for a in task.assignees:
                 affected_user_ids.add(a.user_id)
@@ -143,6 +155,17 @@ async def _do_check_escalations():
                     now=now,
                 )
                 if changed:
+                    db.add(AuditLog(
+                        entity_type="user",
+                        entity_id=str(user.id),
+                        action="assignment_locked",
+                        new_data={
+                            "trigger": "repeat_escalations",
+                            "active_escalated_count": count,
+                            "limit": settings.ESCALATION_REPEAT_LIMIT,
+                        },
+                        user_id=None,
+                    ))
                     await _notify_user_locked(
                         db=db,
                         user=user,
@@ -174,8 +197,10 @@ async def _notify_hierarchy(
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
+        NotificationSendSource,
         NotificationType,
     )
+    from app.domains.notifications.service import enqueue_push
     from app.domains.users.models import User
     from app.shared.core.rbac import Role
     from app.shared.kafka.producer import publish_notification
@@ -205,9 +230,10 @@ async def _notify_hierarchy(
         "flag": "escalated",
     }
     for uid in recipients:
+        nid = uuid.uuid4()
         db.add(
             Notification(
-                id=uuid.uuid4(),
+                id=nid,
                 user_id=uid,
                 type=NotificationType.TASK_ESCALATED,
                 title=title,
@@ -224,6 +250,14 @@ async def _notify_hierarchy(
             data=data,
             channels=["push", "in_app"],
         )
+        enqueue_push(
+            user_id=uid,
+            event_type="task.escalated",
+            title=title,
+            body=body,
+            data={**data, "id": str(nid)},
+            source=NotificationSendSource.SYSTEM,
+        )
 
 
 async def _notify_user_locked(
@@ -237,8 +271,10 @@ async def _notify_user_locked(
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
+        NotificationSendSource,
         NotificationType,
     )
+    from app.domains.notifications.service import enqueue_push
     from app.shared.kafka.producer import publish_notification
 
     recipients: dict[uuid.UUID, object] = {user.id: user}
@@ -255,9 +291,10 @@ async def _notify_user_locked(
         "active_escalated": active_count,
     }
     for uid in recipients:
+        nid = uuid.uuid4()
         db.add(
             Notification(
-                id=uuid.uuid4(),
+                id=nid,
                 user_id=uid,
                 type=NotificationType.TASK_REASSIGNMENT_LOCKED,
                 title=title,
@@ -273,4 +310,12 @@ async def _notify_user_locked(
             body=body,
             data=data,
             channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type="task.reassignment_locked",
+            title=title,
+            body=body,
+            data={**data, "id": str(nid)},
+            source=NotificationSendSource.SYSTEM,
         )

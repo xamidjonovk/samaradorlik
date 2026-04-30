@@ -94,6 +94,10 @@ async def test_scanner_creates_auto_blocker_on_dependent(actors, monkeypatch):
         "app.shared.kafka.producer.publish_blocker_created",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
     past = datetime.now(timezone.utc) - timedelta(hours=2)
     parent_id, dep_id = await _mk_pair(actors, parent_deadline=past)
 
@@ -125,6 +129,10 @@ async def test_scanner_idempotent_no_duplicate_auto_blocker(actors, monkeypatch)
         "app.shared.kafka.producer.publish_blocker_created",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
     past = datetime.now(timezone.utc) - timedelta(hours=2)
     parent_id, dep_id = await _mk_pair(actors, parent_deadline=past)
 
@@ -149,6 +157,10 @@ async def test_scanner_skips_terminal_dependent(actors, monkeypatch):
     monkeypatch.setattr(
         "app.shared.kafka.producer.publish_blocker_created",
         AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
     )
     past = datetime.now(timezone.utc) - timedelta(hours=2)
     parent_id, dep_id = await _mk_pair(

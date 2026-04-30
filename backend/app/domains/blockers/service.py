@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.audit.models import AuditLog
 from app.domains.blockers.models import Blocker, BlockerStatus, BlockerType
 from app.domains.tasks.models import Task, TaskDependency, TaskFlagType, TaskStatus
 
@@ -127,6 +128,21 @@ async def auto_block_dependents_for_overdue_parent(
             flag_type=TaskFlagType.BLOCKED,
             reason=description,
         )
+        await db.flush()
+        db.add(
+            AuditLog(
+                entity_type="blocker",
+                entity_id=str(blocker.id),
+                action="auto_created",
+                new_data={
+                    "task_id": str(dep_id),
+                    "type": BlockerType.DEPENDENCY_OVERDUE.value,
+                    "source_task_id": str(parent_task.id),
+                    "trigger": "parent_deadline_expired",
+                },
+                user_id=None,
+            )
+        )
         created.append(blocker)
 
     return created
@@ -184,6 +200,19 @@ async def resolve_dependency_blockers_for(
                     flag_type=TaskFlagType.BLOCKED,
                     resolved_by=resolver_id,
                 )
+        db.add(
+            AuditLog(
+                entity_type="blocker",
+                entity_id=str(blocker.id),
+                action="auto_resolved",
+                new_data={
+                    "task_id": str(blocker.task_id),
+                    "source_task_id": str(parent_task_id),
+                    "trigger": "parent_completed_or_extended",
+                },
+                user_id=resolver_id,
+            )
+        )
         resolved.append(blocker)
 
     return resolved

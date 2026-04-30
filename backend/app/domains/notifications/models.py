@@ -48,6 +48,10 @@ class NotificationType(str, enum.Enum):
     MANUAL_BROADCAST = "manual.broadcast"
     TASK_ESCALATED = "task_escalated"
     TASK_REASSIGNMENT_LOCKED = "task_reassignment_locked"
+    APPROVAL_REJECTED = "approval_rejected"
+    APPROVAL_LEVEL_DECIDED = "approval_level_decided"
+    DEPENDENT_CANCELLED = "dependent_cancelled"
+    AUTO_BLOCKER = "auto_blocker"
 
 
 class NotificationChannel(str, enum.Enum):

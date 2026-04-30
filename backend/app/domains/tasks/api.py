@@ -655,7 +655,8 @@ async def cancel_task(
     return TaskOut.model_validate(task)
 
 
-TASK_APPROVAL_DECIDED_EVENT = "task.approval_decided"
+TASK_APPROVAL_DECIDED_EVENT = "task.approval_level_decided"
+TASK_APPROVAL_REJECTED_EVENT = "task.approval_rejected"
 
 
 async def _notify_approval_event(
@@ -666,6 +667,9 @@ async def _notify_approval_event(
     body_text: str,
     payload: dict,
     sender: User,
+    *,
+    notif_type: NotificationType = NotificationType.APPROVAL_LEVEL_DECIDED,
+    event_type: str = TASK_APPROVAL_DECIDED_EVENT,
 ) -> None:
     if not recipient_ids:
         return
@@ -675,7 +679,7 @@ async def _notify_approval_event(
             Notification(
                 id=notif_id,
                 user_id=uid,
-                type=NotificationType.TASK_STATUS_CHANGED,
+                type=notif_type,
                 title=title,
                 body=body_text,
                 data=payload,
@@ -684,7 +688,7 @@ async def _notify_approval_event(
         )
         await publish_notification(
             user_id=str(uid),
-            notif_type=NotificationType.TASK_STATUS_CHANGED.value,
+            notif_type=notif_type.value,
             title=title,
             body=body_text,
             data=payload,
@@ -692,7 +696,7 @@ async def _notify_approval_event(
         )
         enqueue_push(
             user_id=uid,
-            event_type=TASK_APPROVAL_DECIDED_EVENT,
+            event_type=event_type,
             title=title,
             body=body_text,
             data={**payload, "id": str(notif_id)},
@@ -863,6 +867,8 @@ async def reject_task(
         body.reason[:240],
         payload,
         current_user,
+        notif_type=NotificationType.APPROVAL_REJECTED,
+        event_type=TASK_APPROVAL_REJECTED_EVENT,
     )
 
     await db.commit()

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
 from app.domains.tasks.models import (
     Task,
@@ -94,6 +95,18 @@ async def start_approval_round(
         db.add(row)
         rows.append(row)
     await db.flush()
+
+    # TASK_FLOW.md §9 + §15: every approval-chain action is auditable.
+    db.add(AuditLog(
+        entity_type="task",
+        entity_id=str(task.id),
+        action="approval_round_started",
+        new_data={
+            "round": next_round,
+            "chain": [str(uid) for uid in chain],
+        },
+        user_id=None,
+    ))
     return rows
 
 

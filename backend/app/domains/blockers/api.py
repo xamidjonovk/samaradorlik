@@ -1,16 +1,29 @@
+import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.domains.auth.deps import get_current_user
 from app.shared.core.rbac import Role
 from app.domains.blockers.models import Blocker, BlockerStatus
 from app.domains.blockers.schemas import BlockerCreate, BlockerOut
 from app.domains.blockers.service import finish_resolve, start_pause, utcnow
-from app.shared.kafka.producer import publish_blocker_created, publish_blocker_resolved
+from app.shared.kafka.producer import (
+    publish_blocker_created,
+    publish_blocker_resolved,
+    publish_notification,
+)
 from app.domains.audit.models import AuditLog
+from app.domains.notifications.models import (
+    Notification,
+    NotificationChannel,
+    NotificationSendSource,
+    NotificationType,
+)
+from app.domains.notifications.service import enqueue_push
 from app.domains.tasks import flags as flag_svc
 from app.domains.tasks.models import Task, TaskFlagType
 from app.domains.users.models import User
@@ -19,13 +32,67 @@ from app.shared.db.session import get_db
 router = APIRouter(prefix="/blockers", tags=["blockers"])
 
 
+async def _fan_out_blocker_event(
+    db: AsyncSession,
+    *,
+    task: Task,
+    notif_type: NotificationType,
+    event_type: str,
+    title: str,
+    body_text: str,
+    payload: dict,
+    sender_id: UUID,
+    extra_recipient_ids: list[UUID] | None = None,
+) -> None:
+    """TASK_FLOW.md §6: notify creator + chain (assignees) on blocker events."""
+    assignees = [a.user_id for a in (task.assignees or [])]
+    recipients = {task.creator_id, *assignees}
+    if extra_recipient_ids:
+        recipients.update(extra_recipient_ids)
+    recipients.discard(sender_id)
+    for uid in recipients:
+        notif_id = uuid.uuid4()
+        db.add(
+            Notification(
+                id=notif_id,
+                user_id=uid,
+                type=notif_type,
+                title=title,
+                body=body_text,
+                data=payload,
+                channel=NotificationChannel.IN_APP,
+            )
+        )
+        await publish_notification(
+            user_id=str(uid),
+            notif_type=notif_type.value,
+            title=title,
+            body=body_text,
+            data=payload,
+            channels=["push", "in_app"],
+        )
+        enqueue_push(
+            user_id=uid,
+            event_type=event_type,
+            title=title,
+            body=body_text,
+            data={**payload, "id": str(notif_id)},
+            source=NotificationSendSource.SYSTEM,
+            sender_id=sender_id,
+        )
+
+
+def _load_task_with_assignees():
+    return select(Task).options(selectinload(Task.assignees))
+
+
 @router.post("", response_model=BlockerOut, status_code=201)
 async def create_blocker(
     body: BlockerCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(Task).where(Task.id == body.task_id))
+    result = await db.execute(_load_task_with_assignees().where(Task.id == body.task_id))
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -69,6 +136,23 @@ async def create_blocker(
         dept_id=str(task.department_id) if task.department_id else None,
     )
 
+    # TASK_FLOW.md §6: notify creator + chain on blocker creation.
+    await _fan_out_blocker_event(
+        db,
+        task=task,
+        notif_type=NotificationType.BLOCKER_CREATED,
+        event_type="blocker.created",
+        title=f"Blocker: {task.title}",
+        body_text=(body.description or "")[:240],
+        payload={
+            "task_id": str(task.id),
+            "blocker_id": str(blocker.id),
+            "type": body.type.value,
+        },
+        sender_id=current_user.id,
+    )
+    await db.commit()
+
     return BlockerOut.model_validate(blocker)
 
 
@@ -88,9 +172,9 @@ async def resolve_blocker(
 
     blocker.status = BlockerStatus.RESOLVED
     task = (
-        await db.execute(select(Task).where(Task.id == blocker.task_id))
+        await db.execute(_load_task_with_assignees().where(Task.id == blocker.task_id))
     ).scalar_one_or_none()
-    finish_resolve(blocker, task, current_user.id, now=utcnow())
+    paused_minutes = finish_resolve(blocker, task, current_user.id, now=utcnow())
 
     # Clear BLOCKED flag only if no other open blocker still pausing the task.
     if task is not None:
@@ -113,6 +197,16 @@ async def resolve_blocker(
                 resolved_by=current_user.id,
             )
 
+    db.add(AuditLog(
+        entity_type="blocker", entity_id=str(blocker.id),
+        action="resolved",
+        new_data={
+            "task_id": str(blocker.task_id),
+            "paused_minutes": paused_minutes,
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+
     await db.commit()
     await db.refresh(blocker)
 
@@ -121,5 +215,23 @@ async def resolve_blocker(
         task_id=str(blocker.task_id),
         resolver_id=str(current_user.id),
     )
+
+    if task is not None:
+        # TASK_FLOW.md §6: notify executor + chain on blocker resolved.
+        await _fan_out_blocker_event(
+            db,
+            task=task,
+            notif_type=NotificationType.BLOCKER_RESOLVED,
+            event_type="blocker.resolved",
+            title=f"Blocker hal qilindi: {task.title}",
+            body_text=(blocker.description or "")[:240],
+            payload={
+                "task_id": str(task.id),
+                "blocker_id": str(blocker.id),
+                "paused_minutes": paused_minutes,
+            },
+            sender_id=current_user.id,
+        )
+        await db.commit()
 
     return BlockerOut.model_validate(blocker)

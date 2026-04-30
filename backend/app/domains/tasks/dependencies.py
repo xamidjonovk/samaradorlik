@@ -206,7 +206,7 @@ async def _notify_cascade_cancel(
             Notification(
                 id=notif_id,
                 user_id=uid,
-                type=NotificationType.TASK_CANCELLED,
+                type=NotificationType.DEPENDENT_CANCELLED,
                 title=title,
                 body=body,
                 data=payload,
@@ -215,7 +215,7 @@ async def _notify_cascade_cancel(
         )
         await publish_notification(
             user_id=str(uid),
-            notif_type=NotificationType.TASK_CANCELLED.value,
+            notif_type=NotificationType.DEPENDENT_CANCELLED.value,
             title=title,
             body=body,
             data=payload,
@@ -223,7 +223,7 @@ async def _notify_cascade_cancel(
         )
         enqueue_push(
             user_id=uid,
-            event_type="task.cancelled",
+            event_type="task.dependent_cancelled",
             title=title,
             body=body,
             data={**payload, "id": str(notif_id)},

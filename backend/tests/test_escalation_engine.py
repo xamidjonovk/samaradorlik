@@ -52,6 +52,10 @@ def _silence_kafka(monkeypatch):
         "app.shared.kafka.producer.publish",
         AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(
+        "app.domains.notifications.service.enqueue_push",
+        lambda **kw: None,
+    )
 
 
 @pytest.fixture
