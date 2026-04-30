@@ -141,6 +141,10 @@ export const createTasksApi = (api: AxiosInstance) => ({
   // TASK_FLOW.md §4 + §12 — Rahbar / Bo'lim boshlig'i only.
   cancel: (id: string, reason: string) =>
     api.post(`/tasks/${id}/cancel`, { reason }),
+  // TASK_FLOW.md §11 — non-terminal descendants that auto-cancel on parent
+  // cancel. Used by the cascade-cancel confirmation modal.
+  cascadePreview: (id: string) =>
+    api.get(`/tasks/${id}/cascade-preview`),
   // TASK_FLOW.md §9 — multi-level approval chain.
   listApprovals: (id: string) => api.get(`/tasks/${id}/approvals`),
   approve: (id: string, reason?: string) =>

@@ -288,3 +288,55 @@ async def test_cascade_skips_already_completed_descendants(actors, patched):
         app.dependency_overrides.pop(get_current_user, None)
 
     assert await _status(finished_child) == TaskStatus.COMPLETED
+
+
+# -- cascade preview (dx7) ---------------------------------------------------
+
+
+async def test_cascade_preview_lists_non_terminal_descendants(actors, patched):
+    parent = await _seed_task(actors["creator"], TaskStatus.IN_PROGRESS, [actors["e1"]])
+    mid = await _seed_task(actors["creator"], TaskStatus.LOCKED, [actors["e2"]])
+    leaf = await _seed_task(actors["creator"], TaskStatus.LOCKED, [actors["e1"]])
+    done = await _seed_task(actors["creator"], TaskStatus.COMPLETED, [actors["e2"]])
+    await _add_dep(mid, parent)
+    await _add_dep(leaf, mid)
+    await _add_dep(done, parent)
+
+    rahbar = await _get_user(actors["rahbar"])
+    client = await _client_for(rahbar)
+    try:
+        r = await client.get(f"/v1/tasks/{parent}/cascade-preview")
+        assert r.status_code == 200, r.text
+        body = r.json()
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    ids = {item["id"] for item in body}
+    assert ids == {str(mid), str(leaf)}
+    assert all("title" in i and "status" in i for i in body)
+
+
+async def test_cascade_preview_forbidden_for_non_canceller(actors, patched):
+    parent = await _seed_task(actors["creator"], TaskStatus.IN_PROGRESS, [actors["e1"]])
+    executor = await _get_user(actors["e1"])
+    client = await _client_for(executor)
+    try:
+        r = await client.get(f"/v1/tasks/{parent}/cascade-preview")
+        assert r.status_code == 403
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_cascade_preview_empty_when_no_dependents(actors, patched):
+    parent = await _seed_task(actors["creator"], TaskStatus.IN_PROGRESS, [actors["e1"]])
+    rahbar = await _get_user(actors["rahbar"])
+    client = await _client_for(rahbar)
+    try:
+        r = await client.get(f"/v1/tasks/{parent}/cascade-preview")
+        assert r.status_code == 200
+        assert r.json() == []
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)

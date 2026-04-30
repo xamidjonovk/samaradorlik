@@ -16,6 +16,7 @@ import type {
   Holiday,
   Task,
   TaskApproval,
+  TaskCascadePreviewItem,
   TaskFlagType,
   TaskPriority,
   TaskStatus,
@@ -158,6 +159,19 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     queryFn: () =>
       tasksApi.listApprovals(taskId).then((r) => r.data as TaskApproval[]),
     enabled: !!task && task.status === "in_review",
+  });
+
+  // TASK_FLOW.md §11: when the canceller opens the cancel prompt, surface the
+  // descendants that will auto-cancel so they confirm cascade scope before
+  // submitting. Endpoint mirrors the backend BFS used at cancel time.
+  const { data: cascadePreview, isLoading: cascadeLoading } = useQuery({
+    queryKey: ["task", taskId, "cascade-preview"],
+    queryFn: () =>
+      tasksApi
+        .cascadePreview(taskId)
+        .then((r) => r.data as TaskCascadePreviewItem[]),
+    enabled: prompt?.kind === "cancel",
+    staleTime: 0,
   });
 
   function invalidateAll() {
@@ -601,6 +615,42 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
               <SheetFooter className="px-4 sm:px-6 py-4 border-t flex-col items-stretch gap-2 sm:flex-col sm:space-x-0">
                 {prompt ? (
                   <div className="space-y-2">
+                    {prompt.kind === "cancel" && (
+                      <div className="rounded-md border border-rose-200 bg-rose-50/60 p-2 text-xs text-rose-800">
+                        {cascadeLoading ? (
+                          <span className="text-rose-700/70">
+                            Bog'liq topshiriqlar tekshirilmoqda…
+                          </span>
+                        ) : (cascadePreview?.length ?? 0) > 0 ? (
+                          <>
+                            <p className="font-semibold mb-1">
+                              {cascadePreview!.length} ta bog'liq topshiriq
+                              avtomatik bekor qilinadi (TASK_FLOW §11):
+                            </p>
+                            <ul className="list-disc pl-4 space-y-0.5 max-h-32 overflow-auto">
+                              {cascadePreview!.map((c) => (
+                                <li key={c.id}>
+                                  <span className="font-medium">
+                                    {c.title}
+                                  </span>{" "}
+                                  <Badge
+                                    variant="secondary"
+                                    className={cn(
+                                      "ml-1 align-middle text-[10px]",
+                                      STATUS_CLASS[c.status],
+                                    )}
+                                  >
+                                    {STATUS_LABEL[c.status]}
+                                  </Badge>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        ) : (
+                          <span>Bog'liq topshiriq yo'q.</span>
+                        )}
+                      </div>
+                    )}
                     <Label htmlFor="prompt-reason" className="text-xs">
                       {promptTitle}
                     </Label>

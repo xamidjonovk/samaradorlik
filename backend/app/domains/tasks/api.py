@@ -52,6 +52,7 @@ from app.domains.tasks.schemas import (
     TaskApprovalAction,
     TaskApprovalOut,
     TaskCancelRequest,
+    TaskCascadePreviewItem,
     TaskCreate,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
@@ -764,6 +765,32 @@ async def cancel_task(
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+@router.get(
+    "/{task_id}/cascade-preview",
+    response_model=List[TaskCascadePreviewItem],
+)
+async def cancel_cascade_preview(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Non-terminal descendants that would auto-cancel — TASK_FLOW.md §11.
+
+    Same auth as POST /cancel: only roles allowed to cancel can preview the
+    cascade. Used by the frontend confirmation modal so the canceller sees
+    which child tasks will be auto-cancelled before they submit.
+    """
+    if current_user.role not in CANCEL_ALLOWED_ROLES:
+        raise HTTPException(status_code=403, detail="Only Rahbar / Bo'lim boshlig'i can cancel tasks")
+
+    exists = await db.execute(select(Task.id).where(Task.id == task_id))
+    if exists.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404)
+
+    affected = await dependency_svc.preview_cascade_cancel(db, task_id)
+    return [TaskCascadePreviewItem.model_validate(t) for t in affected]
 
 
 TASK_APPROVAL_DECIDED_EVENT = "task.approval_level_decided"

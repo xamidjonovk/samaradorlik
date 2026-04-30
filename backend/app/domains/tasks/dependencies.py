@@ -232,6 +232,44 @@ async def _notify_cascade_cancel(
         )
 
 
+async def preview_cascade_cancel(
+    db: AsyncSession,
+    root_task_id: uuid.UUID,
+) -> list[Task]:
+    """Return non-terminal descendants that would auto-cancel — TASK_FLOW.md §11.
+
+    Mirrors `cascade_cancel_descendants` traversal but read-only: BFS the
+    dependency tree, skip terminal tasks, but still walk past them in case a
+    grandchild is live. Used by the cascade-cancel confirmation modal.
+    """
+    visited: set[uuid.UUID] = {root_task_id}
+    frontier: list[uuid.UUID] = [root_task_id]
+    affected: list[Task] = []
+
+    while frontier:
+        next_frontier: list[uuid.UUID] = []
+        rows = await db.execute(
+            select(TaskDependency.task_id).where(
+                TaskDependency.depends_on_id.in_(frontier)
+            )
+        )
+        child_ids = [cid for (cid,) in rows.all() if cid not in visited]
+        if not child_ids:
+            frontier = []
+            continue
+        loaded = await db.execute(
+            select(Task).where(Task.id.in_(child_ids))
+        )
+        children = list(loaded.scalars().all())
+        for child in children:
+            visited.add(child.id)
+            next_frontier.append(child.id)
+            if child.status in _NON_TERMINAL:
+                affected.append(child)
+        frontier = next_frontier
+    return affected
+
+
 async def cascade_cancel_descendants(
     db: AsyncSession,
     root_task_id: uuid.UUID,

@@ -94,6 +94,15 @@ class TaskCancelRequest(BaseModel):
     reason: str = Field(..., min_length=3, max_length=2000)
 
 
+class TaskCascadePreviewItem(BaseModel):
+    """One non-terminal descendant that would auto-cancel — TASK_FLOW.md §11."""
+    id: UUID
+    title: str
+    status: TaskStatus
+
+    model_config = {"from_attributes": True}
+
+
 class TaskApprovalAction(BaseModel):
     """Body for POST /tasks/{id}/approve and /reject — TASK_FLOW.md §9."""
     reason: Optional[str] = Field(None, max_length=2000)

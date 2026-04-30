@@ -108,6 +108,13 @@ export interface CalendarConflict {
   is_responsible: boolean;
 }
 
+// TASK_FLOW.md §11: descendants that auto-cancel when parent is cancelled.
+export interface TaskCascadePreviewItem {
+  id: string;
+  title: string;
+  status: TaskStatus;
+}
+
 export interface CalendarOverlap {
   user_id: string;
   from: string;
