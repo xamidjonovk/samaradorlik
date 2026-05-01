@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -48,6 +48,7 @@ from app.domains.tasks.schemas import (
     TaskCascadePreviewItem,
     TaskChildOut,
     TaskCreate,
+    TaskDescendantOut,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
     TaskHistoryGrantCreate,
@@ -531,31 +532,49 @@ async def list_tasks(
     search: str | None = None,
     deadline_from: datetime | None = Query(None),
     deadline_to: datetime | None = Query(None),
+    scope: Literal["mine", "department", "all"] = Query("mine"),
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    # projects-r4x6: flat task list is strictly scoped to direct involvement —
+    # creator OR assignee. Tasks delegated further down the chain (e.g. B's
+    # sub-task to C, when caller is A who only created the root) are reachable
+    # via the hierarchy/descendants endpoint, not this list. Elevated roles can
+    # opt in to a wider view via `scope=department` / `scope=all`.
     q = _load_task_query()
     filters = []
 
-    # Non-admin users see tasks assigned to them OR tasks they created
-    # (creator monitors progress/status). Dept heads additionally see dept tasks.
-    if current_user.role in (Role.XODIM, Role.BOLIM_BOSHLIGHI):
-        assigned_to_me = Task.id.in_(
-            select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
-        )
-        created_by_me = Task.creator_id == current_user.id
-        if current_user.role == Role.BOLIM_BOSHLIGHI:
+    assigned_to_me = Task.id.in_(
+        select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
+    )
+    created_by_me = Task.creator_id == current_user.id
+    mine_filter = or_(assigned_to_me, created_by_me)
+
+    if scope == "mine":
+        filters.append(mine_filter)
+    elif scope == "department":
+        if current_user.role not in (
+            Role.BOLIM_BOSHLIGHI, Role.RAHBAR, Role.SUPER_ADMIN,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=department requires elevated role",
+            )
+        if current_user.department_id is not None:
             filters.append(
-                or_(
-                    Task.department_id == current_user.department_id,
-                    assigned_to_me,
-                    created_by_me,
-                )
+                or_(mine_filter, Task.department_id == current_user.department_id)
             )
         else:
-            filters.append(or_(assigned_to_me, created_by_me))
+            filters.append(mine_filter)
+    elif scope == "all":
+        if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=all requires elevated role",
+            )
+        # no scope filter — full visibility
 
     if status_filter:
         filters.append(Task.status == status_filter)
@@ -1878,6 +1897,50 @@ async def list_task_children(
             title=t.title,
             status=t.status,
             creator_id=t.creator_id,
+            deadline=t.deadline,
+            assignee_ids=[a.user_id for a in t.assignees],
+        )
+        for t in rows
+    ]
+
+
+@router.get("/{task_id}/descendants", response_model=List[TaskDescendantOut])
+async def list_task_descendants(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """Full descendant subtree of `task_id` (recursive). projects-r4x6: backs
+    the hierarchy drill-down for ancestors who do not see deeper sub-tasks in
+    their flat list. Returned flat with parent_task_id so the client rebuilds
+    the tree."""
+    anchor = (
+        select(Task.id.label("id"))
+        .where(Task.parent_task_id == task_id)
+    )
+    cte = anchor.cte(name="task_descendants", recursive=True)
+    step = select(Task.id).join(cte, Task.parent_task_id == cte.c.id)
+    cte = cte.union_all(step)
+
+    id_rows = (await db.execute(select(cte.c.id))).all()
+    ids = [r[0] for r in id_rows]
+    if not ids:
+        return []
+    rows = (
+        await db.execute(
+            select(Task)
+            .options(selectinload(Task.assignees))
+            .where(Task.id.in_(ids))
+            .order_by(Task.created_at.asc())
+        )
+    ).scalars().all()
+    return [
+        TaskDescendantOut(
+            id=t.id,
+            title=t.title,
+            status=t.status,
+            creator_id=t.creator_id,
+            parent_task_id=t.parent_task_id,
             deadline=t.deadline,
             assignee_ids=[a.user_id for a in t.assignees],
         )

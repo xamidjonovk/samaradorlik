@@ -42,6 +42,15 @@ data class TaskChildModel(
     val title: String,
     val status: TaskStatus,
     val deadline: Instant?,
+    /**
+     * projects-r4x6: nesting depth in the descendant subtree (0 = direct
+     * child). Drives the indentation rendered by the detail screen so the
+     * ancestor sees the full hierarchy, including sub-tasks delegated by
+     * other users that don't appear in their flat list.
+     */
+    val depth: Int = 0,
+    /** projects-r4x6: parent within the subtree (NULL for direct children of the detail task). */
+    val parentTaskId: String? = null,
 )
 
 data class TaskDetailModel(

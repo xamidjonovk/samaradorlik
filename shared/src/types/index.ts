@@ -182,6 +182,18 @@ export interface TaskChild {
   assignee_ids: string[];
 }
 
+// projects-r4x6: recursive descendant of a task. Returned flat with
+// parent_task_id so the client rebuilds the subtree for hierarchy drill-down.
+export interface TaskDescendant {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  parent_task_id?: string | null;
+  deadline?: string | null;
+  assignee_ids: string[];
+}
+
 export interface TaskFlag {
   id: string;
   task_id: string;

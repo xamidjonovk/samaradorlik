@@ -396,3 +396,133 @@ async def test_ancestors_endpoint_walks_to_root(actors):
     finally:
         await x1.aclose()
         app.dependency_overrides.pop(get_current_user, None)
+
+
+async def _build_three_level_chain(actors):
+    """Helper: A(hokim→boshlik) → B(boshlik→xodim1) → C(xodim1→xodim2).
+
+    Mirrors the projects-r4x6 spec: alpha/beta/gamma chain with creator
+    delegation at each step. Returns dict of task ids."""
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim, title="alpha", assignee_ids=[str(actors["boshlik"])], deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a["id"], "in_progress")
+        b = await _create_task(
+            boshlik,
+            title="beta",
+            assignee_ids=[str(actors["xodim1"])],
+            parent_task_id=a["id"],
+            deadline=(datetime.now(timezone.utc) + timedelta(days=8)).isoformat(),
+        )
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        await _push_status(x1, b["id"], "in_progress")
+        c = await _create_task(
+            x1,
+            title="gamma",
+            assignee_ids=[str(actors["xodim2"])],
+            parent_task_id=b["id"],
+            deadline=(datetime.now(timezone.utc) + timedelta(days=6)).isoformat(),
+        )
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    return {"a": a["id"], "b": b["id"], "c": c["id"]}
+
+
+async def test_list_scope_mine_strict_creator_or_assignee(actors):
+    """projects-r4x6: flat list contains ONLY tasks where caller is creator
+    or assignee. Sub-tasks delegated further down the chain do NOT leak."""
+    ids = await _build_three_level_chain(actors)
+
+    async def _list(uid):
+        client = await _client_for(uid)
+        try:
+            r = await client.get("/v1/tasks")
+            assert r.status_code == 200, r.text
+            return {t["id"] for t in r.json()["items"]}
+        finally:
+            await client.aclose()
+            app.dependency_overrides.pop(get_current_user, None)
+
+    hokim_ids = await _list(actors["hokim"])
+    boshlik_ids = await _list(actors["boshlik"])
+    x1_ids = await _list(actors["xodim1"])
+    x2_ids = await _list(actors["xodim2"])
+
+    # A: creator of alpha only — must NOT see beta or gamma in flat list.
+    assert ids["a"] in hokim_ids
+    assert ids["b"] not in hokim_ids
+    assert ids["c"] not in hokim_ids
+
+    # B: assignee of alpha + creator of beta — sees both, not gamma.
+    assert ids["a"] in boshlik_ids
+    assert ids["b"] in boshlik_ids
+    assert ids["c"] not in boshlik_ids
+
+    # C: assignee of beta + creator of gamma — sees both, not alpha.
+    assert ids["a"] not in x1_ids
+    assert ids["b"] in x1_ids
+    assert ids["c"] in x1_ids
+
+    # D: assignee of gamma only.
+    assert ids["a"] not in x2_ids
+    assert ids["b"] not in x2_ids
+    assert ids["c"] in x2_ids
+
+
+async def test_list_scope_all_requires_elevated_role(actors):
+    """projects-r4x6: scope=all is gated to RAHBAR/SUPER_ADMIN."""
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        r = await x1.get("/v1/tasks?scope=all")
+        assert r.status_code == 403
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    hokim = await _client_for(actors["hokim"])
+    try:
+        r = await hokim.get("/v1/tasks?scope=all")
+        assert r.status_code == 200
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_descendants_endpoint_returns_full_subtree(actors):
+    """projects-r4x6: hierarchy drill-down. Ancestor (hokim) hits the
+    descendants endpoint on their root task and gets the full subtree
+    including grand-descendants they would NOT see in the flat list."""
+    ids = await _build_three_level_chain(actors)
+
+    hokim = await _client_for(actors["hokim"])
+    try:
+        r = await hokim.get(f"/v1/tasks/{ids['a']}/descendants")
+        assert r.status_code == 200, r.text
+        items = r.json()
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    by_id = {item["id"]: item for item in items}
+    # alpha is root, not part of its own descendants.
+    assert ids["a"] not in by_id
+    assert ids["b"] in by_id
+    assert ids["c"] in by_id
+    assert by_id[ids["b"]]["parent_task_id"] == ids["a"]
+    assert by_id[ids["c"]]["parent_task_id"] == ids["b"]

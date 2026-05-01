@@ -11,6 +11,7 @@ import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
+import uz.hokimiyat.core.network.api.TaskDescendantDto
 
 /**
  * projects-rl1p — verifies the hierarchical pass-throughs added to
@@ -65,6 +66,30 @@ class TaskRepositoryHierarchyTest {
 
         assertThat(result).isInstanceOf(Result.Success::class.java)
         assertThat((result as Result.Success).data).containsExactly(sampleAncestor)
+    }
+
+    @Test
+    fun `descendants pass-through returns API list verbatim`() = runTest {
+        // projects-r4x6: repo forwards the recursive subtree without caching
+        // — the tree shape changes whenever a sub-task is added or moved.
+        val descendant = TaskDescendantDto(
+            id = childId,
+            title = "Sub",
+            status = "in_progress",
+            creatorId = "creator-1",
+            parentTaskId = parentId,
+            deadline = null,
+            assigneeIds = emptyList(),
+        )
+        val api: TaskApi = mockk()
+        coEvery { api.descendants(parentId) } returns listOf(descendant)
+        val dao: TaskDao = mockk(relaxed = true)
+        val repo = TaskRepository(api, dao)
+
+        val result = repo.descendants(parentId)
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        assertThat((result as Result.Success).data).containsExactly(descendant)
     }
 
     @Test

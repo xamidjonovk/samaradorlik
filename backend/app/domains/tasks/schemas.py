@@ -244,6 +244,21 @@ class TaskChildOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class TaskDescendantOut(BaseModel):
+    """Recursive descendant of a task — flat row carrying parent_task_id so
+    callers can rebuild the subtree client-side. Used by the hierarchy
+    drill-down view (projects-r4x6)."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    parent_task_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    assignee_ids: List[UUID] = []
+
+    model_config = {"from_attributes": True}
+
+
 class TaskListFilter(BaseModel):
     status: Optional[TaskStatus] = None
     priority: Optional[TaskPriority] = None

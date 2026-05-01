@@ -67,16 +67,33 @@ class TaskDetailViewModel @Inject constructor(
 
     private fun loadHierarchy() {
         viewModelScope.launch {
-            taskRepository.children(taskId).onSuccess { list ->
-                _children.value = list.mapNotNull { dto ->
-                    val s = TaskStatus.fromWire(dto.status) ?: return@mapNotNull null
-                    TaskChildModel(
-                        id = dto.id,
-                        title = dto.title,
-                        status = s,
-                        deadline = dto.deadline?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() },
-                    )
+            // projects-r4x6: descendants endpoint returns the full subtree
+            // (recursive). The flat task list is scoped to direct
+            // creator/assignee involvement, so this is the only surface where
+            // an ancestor sees sub-tasks delegated further down the chain.
+            taskRepository.descendants(taskId).onSuccess { list ->
+                val byParent = list.groupBy { it.parentTaskId }
+                val flat = mutableListOf<TaskChildModel>()
+                val visited = mutableSetOf<String>()
+                fun walk(parentId: String?, depth: Int) {
+                    for (dto in byParent[parentId].orEmpty()) {
+                        if (!visited.add(dto.id)) continue
+                        val s = TaskStatus.fromWire(dto.status) ?: continue
+                        flat += TaskChildModel(
+                            id = dto.id,
+                            title = dto.title,
+                            status = s,
+                            deadline = dto.deadline?.let {
+                                runCatching { java.time.Instant.parse(it) }.getOrNull()
+                            },
+                            depth = depth,
+                            parentTaskId = if (parentId == taskId) null else parentId,
+                        )
+                        walk(dto.id, depth + 1)
+                    }
                 }
+                walk(taskId, 0)
+                _children.value = flat
             }
             taskRepository.ancestors(taskId).onSuccess { list ->
                 // Drop the trailing "self" entry; the breadcrumb only shows

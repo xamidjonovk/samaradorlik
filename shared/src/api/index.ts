@@ -160,6 +160,10 @@ export const createTasksApi = (api: AxiosInstance) => ({
   // projects-rl1p — hierarchical creator-chain.
   children: (id: string) => api.get(`/tasks/${id}/children`),
   ancestors: (id: string) => api.get(`/tasks/${id}/ancestors`),
+  // projects-r4x6 — full descendant subtree for hierarchy drill-down. Flat
+  // list endpoint is scoped to direct creator/assignee involvement; ancestors
+  // use this to surface sub-tasks delegated further down the chain.
+  descendants: (id: string) => api.get(`/tasks/${id}/descendants`),
   // TASK_FLOW.md §8 — executor cannot reject directly; requests removal.
   createRemovalRequest: (id: string, reason: string) =>
     api.post(`/tasks/${id}/removal-requests`, { reason }),

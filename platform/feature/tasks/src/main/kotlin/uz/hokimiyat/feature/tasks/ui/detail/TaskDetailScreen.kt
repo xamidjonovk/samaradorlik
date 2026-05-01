@@ -184,9 +184,11 @@ private fun DetailBody(
         if (children.isNotEmpty()) {
             SectionCard(title = "Sub-topshiriqlar (${children.size})") {
                 children.forEach { c ->
+                    val prefix = if (c.depth == 0) "•" else "└"
                     Text(
-                        text = "• ${c.title} · ${c.status.wire}",
+                        text = "$prefix ${c.title} · ${c.status.wire}",
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = (c.depth * 16).dp),
                     )
                 }
             }

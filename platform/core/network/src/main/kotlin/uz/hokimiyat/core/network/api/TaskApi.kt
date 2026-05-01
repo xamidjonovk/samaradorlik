@@ -26,6 +26,13 @@ interface TaskApi {
         @Query("department_id") departmentId: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = DEFAULT_PAGE_SIZE,
+        /**
+         * projects-r4x6 — visibility scope for the flat list. Defaults to
+         * `mine` (creator OR assignee only) so callers don't see sub-tasks
+         * delegated further down the chain. Elevated roles can opt in to
+         * `department` or `all` to widen the result set.
+         */
+        @Query("scope") scope: String = "mine",
     ): TaskListDto
 
     @GET("tasks/{id}")
@@ -66,6 +73,15 @@ interface TaskApi {
      */
     @GET("tasks/{id}/ancestors")
     suspend fun ancestors(@Path("id") id: String): List<TaskAncestorDto>
+
+    /**
+     * projects-r4x6 — full descendant subtree (recursive). The flat task list
+     * is scoped to direct creator/assignee involvement, so ancestors load this
+     * to drill into sub-tasks delegated further down the chain. Returned flat
+     * with `parent_task_id` so the client rebuilds the tree.
+     */
+    @GET("tasks/{id}/descendants")
+    suspend fun descendants(@Path("id") id: String): List<TaskDescendantDto>
 
     companion object {
         const val DEFAULT_PAGE_SIZE: Int = 100
@@ -171,6 +187,23 @@ data class TaskAncestorDto(
     val status: String,
     @SerialName("creator_id") val creatorId: String,
     val deadline: String? = null,
+)
+
+
+/**
+ * Recursive descendant projection — projects-r4x6. Returned flat with
+ * `parentTaskId` so the client reassembles the subtree for hierarchy
+ * drill-down.
+ */
+@Serializable
+data class TaskDescendantDto(
+    val id: String,
+    val title: String,
+    val status: String,
+    @SerialName("creator_id") val creatorId: String,
+    @SerialName("parent_task_id") val parentTaskId: String? = null,
+    val deadline: String? = null,
+    @SerialName("assignee_ids") val assigneeIds: List<String> = emptyList(),
 )
 
 @Serializable

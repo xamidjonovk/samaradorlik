@@ -15,6 +15,7 @@ import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
 import uz.hokimiyat.core.network.api.TaskCreateBody
+import uz.hokimiyat.core.network.api.TaskDescendantDto
 import uz.hokimiyat.core.network.api.TaskDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
@@ -153,6 +154,16 @@ class TaskRepository @Inject constructor(
      */
     suspend fun ancestors(taskId: String): Result<List<TaskAncestorDto>> = resultOf {
         taskApi.ancestors(taskId)
+    }
+
+    /**
+     * projects-r4x6 — full descendant subtree of [taskId]. Used for hierarchy
+     * drill-down when the caller is an ancestor on the chain but not the
+     * direct creator/assignee of the deeper sub-tasks (so they don't appear
+     * in the flat list).
+     */
+    suspend fun descendants(taskId: String): Result<List<TaskDescendantDto>> = resultOf {
+        taskApi.descendants(taskId)
     }
 
     private suspend fun persist(dto: TaskDto) {

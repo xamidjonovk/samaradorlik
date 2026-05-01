@@ -18,7 +18,7 @@ import type {
   TaskAncestor,
   TaskApproval,
   TaskCascadePreviewItem,
-  TaskChild,
+  TaskDescendant,
   TaskFlagType,
   TaskPriority,
   TaskStatus,
@@ -55,6 +55,35 @@ import {
   STATUS_LABEL,
   canCancelTask,
 } from "@/lib/taskStatus";
+
+// projects-r4x6: depth-first flatten of the descendant subtree so the drawer
+// can render an indented hierarchy without recursive components. Cycle-safe
+// via a visited set; orphans (parent not in `nodes`) are skipped.
+function flattenSubtree(
+  nodes: TaskDescendant[],
+  rootId: string,
+): { node: TaskDescendant; depth: number }[] {
+  const byParent = new Map<string, TaskDescendant[]>();
+  for (const n of nodes) {
+    const key = n.parent_task_id ?? "";
+    const bucket = byParent.get(key) ?? [];
+    bucket.push(n);
+    byParent.set(key, bucket);
+  }
+  const out: { node: TaskDescendant; depth: number }[] = [];
+  const visited = new Set<string>();
+  function walk(parentId: string, depth: number) {
+    const kids = byParent.get(parentId) ?? [];
+    for (const k of kids) {
+      if (visited.has(k.id)) continue;
+      visited.add(k.id);
+      out.push({ node: k, depth });
+      walk(k.id, depth + 1);
+    }
+  }
+  walk(rootId, 0);
+  return out;
+}
 
 type NotifyOutcome = NonNullable<Task["assignees"][number]["notification_outcome"]>;
 
@@ -175,11 +204,13 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     enabled: !!task && !!task.parent_task_id,
   });
 
-  // projects-rl1p: direct sub-tasks under this task.
-  const { data: children } = useQuery({
-    queryKey: ["task", taskId, "children"],
+  // projects-r4x6: full descendant subtree (recursive). Flat task list is
+  // scoped to direct creator/assignee involvement, so ancestors rely on this
+  // tree to see sub-tasks delegated further down the chain.
+  const { data: descendants } = useQuery({
+    queryKey: ["task", taskId, "descendants"],
     queryFn: () =>
-      tasksApi.children(taskId).then((r) => r.data as TaskChild[]),
+      tasksApi.descendants(taskId).then((r) => r.data as TaskDescendant[]),
     enabled: !!task,
   });
 
@@ -593,28 +624,39 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                   </section>
                 )}
 
-                {children && children.length > 0 && (
+                {descendants && descendants.length > 0 && (
                   <section>
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                      Sub-topshiriqlar ({children.length})
+                      Sub-topshiriqlar ({descendants.length})
                     </h3>
                     <ul className="space-y-1">
-                      {children.map((c) => (
-                        <li
-                          key={c.id}
-                          className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
-                        >
-                          <span className="flex-1 truncate" title={c.title}>
-                            {c.title}
-                          </span>
-                          <Badge
-                            variant="secondary"
-                            className={STATUS_CLASS[c.status]}
+                      {flattenSubtree(descendants, taskId).map(
+                        ({ node, depth }) => (
+                          <li
+                            key={node.id}
+                            className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
+                            style={{ paddingLeft: 8 + depth * 16 }}
                           >
-                            {STATUS_LABEL[c.status]}
-                          </Badge>
-                        </li>
-                      ))}
+                            <span
+                              className="flex-1 truncate"
+                              title={node.title}
+                            >
+                              {depth > 0 && (
+                                <span className="text-muted-foreground mr-1">
+                                  └
+                                </span>
+                              )}
+                              {node.title}
+                            </span>
+                            <Badge
+                              variant="secondary"
+                              className={STATUS_CLASS[node.status]}
+                            >
+                              {STATUS_LABEL[node.status]}
+                            </Badge>
+                          </li>
+                        ),
+                      )}
                     </ul>
                   </section>
                 )}
