@@ -2,14 +2,34 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import Cookies from "js-cookie";
 import { Menu } from "lucide-react";
+import { usersApi } from "@hokimiyat/shared/api";
+import { clearTokens } from "@/lib/auth";
 import { useAuthStore } from "@/store/authStore";
-import { isAuthenticated } from "@/lib/auth";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { User } from "@hokimiyat/shared/types";
 import { cn } from "@/lib/utils";
+
+function AuthSplash() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-screen items-center justify-center bg-background"
+    >
+      <div className="flex flex-col items-center gap-3">
+        <div
+          className="h-10 w-10 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary"
+          aria-hidden
+        />
+        <p className="text-sm text-muted-foreground">Tekshirilmoqda...</p>
+      </div>
+    </div>
+  );
+}
 
 type NavItem = {
   href: string;
@@ -115,20 +135,47 @@ function SidebarBody({
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout, hydrate } = useAuthStore();
+  const { user, logout, hydrate, setUser } = useAuthStore();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [authStatus, setAuthStatus] = useState<"checking" | "authed">("checking");
 
   useEffect(() => {
+    let cancelled = false;
     hydrate();
-    if (!isAuthenticated()) {
-      router.push("/login");
+
+    const hasRefresh = !!Cookies.get("refresh_token");
+    if (!hasRefresh) {
+      router.replace("/login");
+      return;
     }
-  }, [hydrate, router]);
+
+    usersApi
+      .me()
+      .then((res) => {
+        if (cancelled) return;
+        setUser(res.data as User);
+        setAuthStatus("authed");
+      })
+      .catch(() => {
+        if (cancelled) return;
+        // Any failure (401 after refresh, 403, network) ⇒ session unusable.
+        clearTokens();
+        router.replace("/login");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrate, router, setUser]);
 
   // Close drawer on route change
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
+
+  if (authStatus !== "authed") {
+    return <AuthSplash />;
+  }
 
   const visibleNav = NAV.filter((item) => {
     if (item.permission) return user ? item.permission(user) : false;
