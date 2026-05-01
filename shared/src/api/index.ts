@@ -125,8 +125,28 @@ export const createTasksApi = (api: AxiosInstance) => ({
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
-  updateStatus: (id: string, status: string, comment?: string) =>
-    api.post(`/tasks/${id}/status`, { status, comment }),
+  updateStatus: (
+    id: string,
+    status: string,
+    comment?: string,
+    attachment_ids?: string[],
+  ) =>
+    api.post(`/tasks/${id}/status`, { status, comment, attachment_ids }),
+  // projects-f9cv: send-for-review attachment lifecycle. Executor uploads
+  // each file via uploadFile, then references the returned IDs in
+  // updateStatus(..., attachment_ids).
+  uploadFile: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return api.post(`/tasks/${id}/files`, fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+  listFiles: (id: string) => api.get(`/tasks/${id}/files`),
+  fileUrl: (id: string, fileId: string) =>
+    api.get(`/tasks/${id}/files/${fileId}`),
+  deleteFile: (id: string, fileId: string) =>
+    api.delete(`/tasks/${id}/files/${fileId}`),
   updateAssigneeStatus: (id: string, userId: string, status: string) =>
     api.post(`/tasks/${id}/assignees/${userId}/status`, { status }),
   updateAssignees: (

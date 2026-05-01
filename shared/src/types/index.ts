@@ -210,6 +210,25 @@ export interface TaskDescendant {
   assignee_ids: string[];
 }
 
+// projects-f9cv: file attachment row uploaded against a task. Used by the
+// send-for-review flow — executor uploads first, then references the IDs in
+// TaskStatusUpdate.attachment_ids to bind them to the in_review transition.
+export interface TaskFile {
+  id: string;
+  task_id: string;
+  user_id: string;
+  filename: string;
+  size_bytes: number;
+  content_type?: string | null;
+  created_at: string;
+}
+
+export interface TaskFileUrl {
+  id: string;
+  url: string;
+  expires_in: number;
+}
+
 export interface TaskFlag {
   id: string;
   task_id: string;
