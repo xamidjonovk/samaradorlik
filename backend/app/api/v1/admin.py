@@ -28,6 +28,7 @@ from app.domains.notifications.models import (
 )
 
 from app.domains.tasks import escalation as escalation_svc
+from app.domains.tasks.models import GranteeType, Task, TaskHistoryGrant
 from app.domains.users.models import User
 from app.domains.users.schemas import UserOut
 
@@ -48,6 +49,10 @@ from app.domains.notifications.schemas import (
     NotificationSendLogListOut,
     NotificationSendLogOut,
     NotificationSendMetricsOut,
+)
+from app.domains.tasks.schemas import (
+    TaskHistoryGrantAdminListOut,
+    TaskHistoryGrantAdminOut,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -725,3 +730,126 @@ async def unlock_user_assignments(
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+# ---- projects-g8yb: global task-history grants admin view ------------------
+
+_ROLE_LABEL_UZ: dict[str, str] = {
+    Role.SUPER_ADMIN.value: "Super admin",
+    Role.RAHBAR.value: "Rahbar",
+    Role.BOLIM_BOSHLIGHI.value: "Bo'lim boshlig'i",
+    Role.XODIM.value: "Xodim",
+    Role.KUZATUVCHI.value: "Kuzatuvchi",
+}
+
+
+@router.get(
+    "/task-history-grants",
+    response_model=TaskHistoryGrantAdminListOut,
+)
+async def list_task_history_grants_admin(
+    grantee_type: GranteeType | None = Query(None),
+    grantee_id: str | None = Query(None),
+    task_id: UUID | None = Query(None),
+    search: str | None = Query(None, description="Substring match on task title"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Global view of every task_history_grants row, joined with task title +
+    grantee resolution. SUPER_ADMIN only — same gate as the per-task mutation
+    endpoints so the audit + revoke flow stays consistent."""
+    _require_super_admin(current_user)
+
+    filters = []
+    if grantee_type is not None:
+        filters.append(TaskHistoryGrant.grantee_type == grantee_type)
+    if grantee_id:
+        filters.append(TaskHistoryGrant.grantee_id == grantee_id.strip())
+    if task_id is not None:
+        filters.append(TaskHistoryGrant.task_id == task_id)
+    if search:
+        filters.append(Task.title.ilike(f"%{search.strip()}%"))
+
+    base = (
+        select(TaskHistoryGrant, Task.title)
+        .join(Task, Task.id == TaskHistoryGrant.task_id)
+    )
+    if filters:
+        base = base.where(*filters)
+
+    total_q = (
+        select(func.count())
+        .select_from(TaskHistoryGrant)
+        .join(Task, Task.id == TaskHistoryGrant.task_id)
+    )
+    if filters:
+        total_q = total_q.where(*filters)
+    total = (await db.execute(total_q)).scalar() or 0
+
+    rows = (
+        await db.execute(
+            base.order_by(TaskHistoryGrant.granted_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).all()
+
+    if not rows:
+        return TaskHistoryGrantAdminListOut(
+            total=total, page=page, page_size=page_size, items=[],
+        )
+
+    user_ids: set[UUID] = set()
+    for grant, _ in rows:
+        user_ids.add(grant.granted_by)
+        if grant.grantee_type == GranteeType.USER:
+            try:
+                user_ids.add(UUID(grant.grantee_id))
+            except ValueError:
+                # Stale row — ignore, the grantee_label will fall back to id.
+                pass
+
+    user_map: dict[UUID, User] = {}
+    if user_ids:
+        u_rows = await db.execute(select(User).where(User.id.in_(user_ids)))
+        for u in u_rows.scalars().all():
+            user_map[u.id] = u
+
+    items: list[TaskHistoryGrantAdminOut] = []
+    for grant, title in rows:
+        if grant.grantee_type == GranteeType.USER:
+            try:
+                gid_uuid = UUID(grant.grantee_id)
+            except ValueError:
+                gid_uuid = None
+            grantee_user = user_map.get(gid_uuid) if gid_uuid else None
+            grantee_label = (
+                grantee_user.full_name if grantee_user else grant.grantee_id
+            )
+            grantee_email = grantee_user.email if grantee_user else None
+        else:
+            grantee_label = _ROLE_LABEL_UZ.get(grant.grantee_id, grant.grantee_id)
+            grantee_email = None
+
+        granter = user_map.get(grant.granted_by)
+        items.append(
+            TaskHistoryGrantAdminOut(
+                id=grant.id,
+                task_id=grant.task_id,
+                task_title=title,
+                grantee_type=grant.grantee_type,
+                grantee_id=grant.grantee_id,
+                grantee_label=grantee_label,
+                grantee_email=grantee_email,
+                granted_by=grant.granted_by,
+                granter_email=granter.email if granter else None,
+                granter_name=granter.full_name if granter else None,
+                granted_at=grant.granted_at,
+            )
+        )
+
+    return TaskHistoryGrantAdminListOut(
+        total=total, page=page, page_size=page_size, items=items,
+    )

@@ -353,3 +353,27 @@ class TaskHistoryGrantOut(BaseModel):
     granted_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# projects-g8yb: admin-panel projection of task_history_grants. Joins task
+# title and resolves the grantee (user → name+email, role → role label) so
+# the global admin grid renders with one round-trip.
+class TaskHistoryGrantAdminOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    task_title: str
+    grantee_type: GranteeType
+    grantee_id: str
+    grantee_label: str
+    grantee_email: Optional[str] = None
+    granted_by: UUID
+    granter_email: Optional[str] = None
+    granter_name: Optional[str] = None
+    granted_at: datetime
+
+
+class TaskHistoryGrantAdminListOut(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    items: List[TaskHistoryGrantAdminOut]

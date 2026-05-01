@@ -503,6 +503,16 @@ const webAdapter: TokenAdapter = {
 export const api = createApiClient(webAdapter);
 export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
+
+// projects-g8yb: global admin view of task_history_grants. List comes from a
+// dedicated endpoint; revokes reuse the per-task DELETE so the audit log row
+// stays consistent with grants created via the drawer dialog.
+export const adminTaskHistoryGrantsApi = {
+  list: (params?: Record<string, unknown>) =>
+    api.get("/admin/task-history-grants", { params }),
+  revoke: (taskId: string, grantId: string) =>
+    api.delete(`/tasks/${taskId}/history/grants/${grantId}`),
+};
 export const removalRequestsApi = createRemovalRequestsApi(api);
 export const blockersApi = createBlockersApi(api);
 export const notificationsApi = createNotificationsApi(api);

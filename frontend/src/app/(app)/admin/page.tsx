@@ -13,6 +13,7 @@ import {
   Lock,
   UserMinus,
   ScrollText,
+  ShieldCheck,
 } from "lucide-react";
 
 const SECTIONS = [
@@ -93,6 +94,13 @@ const SECTIONS = [
     description:
       "Tizim hodisalari jurnali: parol almashtirish, status o'zgarishi, deadline yangilanishi va boshqalar",
     icon: ScrollText,
+  },
+  {
+    href: "/admin/task-history-grants",
+    title: "Topshiriq tarixiga ruxsat",
+    description:
+      "Topshiriq tarixini ko'rishga berilgan ruxsatlarni boshqarish — foydalanuvchi yoki rol bo'yicha bekor qilish",
+    icon: ShieldCheck,
   },
 ];
 

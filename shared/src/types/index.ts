@@ -420,6 +420,30 @@ export interface TaskHistoryGrant {
   granted_at: string;
 }
 
+// projects-g8yb: admin-panel projection of a task_history_grants row, joined
+// with task title + grantee resolution so the global grid renders without
+// extra round-trips.
+export interface TaskHistoryGrantAdmin {
+  id: string;
+  task_id: string;
+  task_title: string;
+  grantee_type: GranteeType;
+  grantee_id: string;
+  grantee_label: string;
+  grantee_email?: string | null;
+  granted_by: string;
+  granter_email?: string | null;
+  granter_name?: string | null;
+  granted_at: string;
+}
+
+export interface TaskHistoryGrantAdminList {
+  total: number;
+  page: number;
+  page_size: number;
+  items: TaskHistoryGrantAdmin[];
+}
+
 export type PushPriority = "high" | "normal" | "low";
 export type IOSInterruptionLevel =
   | "active"
