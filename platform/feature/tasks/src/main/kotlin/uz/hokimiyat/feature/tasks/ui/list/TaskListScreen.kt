@@ -298,6 +298,7 @@ private fun TaskRow(item: TaskListItem, onClick: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
+                    DirectionMarker(direction = item.direction)
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleSmall,
@@ -334,6 +335,36 @@ private fun TaskRow(item: TaskListItem, onClick: () -> Unit) {
                 FlagChipRow(flags = item.flags)
             }
         }
+    }
+}
+
+@Composable
+private fun DirectionMarker(direction: TaskDirection) {
+    // projects-wtrk: small leading marker so users separate work delegated
+    // to them (inbound) from work they delegated to others (outgoing) at a
+    // glance. Hidden when the viewer is neither creator nor assignee — keeps
+    // the admin/observer view uncluttered.
+    if (direction == TaskDirection.None) return
+    val sem = HokimiyatColors.semantic
+    val scheme = MaterialTheme.colorScheme
+    val (label, bg, fg) = when (direction) {
+        TaskDirection.Outgoing ->
+            Triple("→", scheme.primaryContainer, scheme.onPrimaryContainer)
+        TaskDirection.Inbound, TaskDirection.Self ->
+            Triple("←", sem.successContainer, sem.success)
+        TaskDirection.None -> return
+    }
+    Surface(
+        color = bg,
+        contentColor = fg,
+        shape = RoundedCornerShape(4.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            fontWeight = FontWeight.Bold,
+        )
     }
 }
 

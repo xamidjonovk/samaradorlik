@@ -38,7 +38,20 @@ data class TaskListItem(
     val activeBlockerCount: Int,
     val flags: List<TaskFlag>,
     val assignees: List<TaskAssigneeChip>,
+    /** projects-wtrk: relative direction so the row badge can mark inbound vs outgoing. */
+    val direction: TaskDirection = TaskDirection.None,
 )
+
+
+/**
+ * projects-wtrk: classification of a task relative to the current user, drives
+ * the leading row marker on the list.
+ *   Inbound  → I'm an assignee (someone delegated to me)
+ *   Outgoing → I'm the creator and not an assignee (I delegated to someone)
+ *   Self     → I'm both creator and assignee (rare)
+ *   None     → I'm neither (admin/observer view)
+ */
+enum class TaskDirection { Inbound, Outgoing, Self, None }
 
 data class TaskAssigneeChip(
     val userId: String,

@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
@@ -36,6 +36,24 @@ import {
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/hooks/use-debounce";
 import { FLAG_CLASS, FLAG_LABEL, STATUS_CLASS, STATUS_LABEL } from "@/lib/taskStatus";
+import { useAuthStore } from "@/store/authStore";
+
+// projects-wtrk: classify a task relative to the current user.
+//   inbound  → I'm an assignee (someone delegated to me)
+//   outgoing → I'm the creator and not an assignee (I delegated to someone)
+//   self     → I'm both creator and assignee (rare)
+//   none     → I'm neither (admin/observer view)
+type TaskDirection = "inbound" | "outgoing" | "self" | "none";
+
+function taskDirection(task: Task, userId: string | undefined): TaskDirection {
+  if (!userId) return "none";
+  const isAssignee = task.assignees.some((a) => a.user_id === userId);
+  const isCreator = task.creator_id === userId;
+  if (isAssignee && isCreator) return "self";
+  if (isAssignee) return "inbound";
+  if (isCreator) return "outgoing";
+  return "none";
+}
 
 // TASK_FLOW.md §2.1 + §11 + §12 — full status picker including LOCKED + CANCELLED.
 const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
@@ -83,6 +101,7 @@ interface TasksResponse {
 }
 
 export default function TasksPage() {
+  const me = useAuthStore((s) => s.user);
   const [status, setStatus] = useState<string>(ALL);
   const [priority, setPriority] = useState<string>(ALL);
   const [department, setDepartment] = useState<string>(ALL);
@@ -397,7 +416,12 @@ export default function TasksPage() {
                     className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
                   >
                     <TableCell className="font-medium max-w-[320px]">
-                      <span className="line-clamp-2">{task.title}</span>
+                      <div className="flex items-start gap-1.5">
+                        <DirectionBadge
+                          direction={taskDirection(task, me?.id)}
+                        />
+                        <span className="line-clamp-2">{task.title}</span>
+                      </div>
                     </TableCell>
                     <TableCell>
                       <div className="flex gap-1 flex-wrap items-center">
@@ -505,8 +529,9 @@ export default function TasksPage() {
                   isOverdue && "border-destructive/40 bg-destructive/5"
                 )}
               >
-                <p className="font-medium text-sm leading-snug mb-2 line-clamp-2">
-                  {task.title}
+                <p className="font-medium text-sm leading-snug mb-2 line-clamp-2 flex items-start gap-1.5">
+                  <DirectionBadge direction={taskDirection(task, me?.id)} />
+                  <span>{task.title}</span>
                 </p>
                 <div className="flex items-center gap-1.5 flex-wrap mb-2">
                   <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
@@ -596,6 +621,34 @@ export default function TasksPage() {
       {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
       {openTaskId && <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />}
     </div>
+  );
+}
+
+function DirectionBadge({ direction }: { direction: TaskDirection }) {
+  // projects-wtrk: small leading marker on each task row so users separate
+  // work delegated to them (inbound) from work they delegated to others
+  // (outgoing) at a glance. Hidden when the viewer is neither creator nor
+  // assignee — admin/observer view stays uncluttered.
+  if (direction === "none") return null;
+  if (direction === "outgoing") {
+    return (
+      <span
+        title="Men berdim"
+        className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 text-blue-700 shrink-0 mt-0.5"
+      >
+        <ArrowUpRight className="h-3 w-3" />
+      </span>
+    );
+  }
+  // inbound + self share the inbound styling — for self, the user owes
+  // themselves the task, treat as inbound so the badge shows.
+  return (
+    <span
+      title={direction === "self" ? "O'zimga" : "Menga"}
+      className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 shrink-0 mt-0.5"
+    >
+      <ArrowDownLeft className="h-3 w-3" />
+    </span>
   );
 }
 

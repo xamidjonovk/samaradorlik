@@ -19,6 +19,7 @@ import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
+import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
@@ -29,7 +30,13 @@ import uz.hokimiyat.feature.tasks.domain.TaskStatus
 @HiltViewModel
 class TaskListViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
+    authRepository: AuthRepository,
 ) : ViewModel() {
+
+    // projects-wtrk: surface the signed-in user id so list rows can be tagged
+    // inbound/outgoing relative to the viewer.
+    private val currentUserId: StateFlow<String?> = authRepository.userIdFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _statusFilter = MutableStateFlow<TaskStatus?>(null)
     private val _priorityFilter = MutableStateFlow<TaskPriority?>(null)
@@ -65,9 +72,11 @@ class TaskListViewModel @Inject constructor(
         _statusFilter,
         _priorityFilter,
         _searchQueryRaw.debounce(SEARCH_DEBOUNCE_MS),
-        combine(_isRefreshing, _error) { refreshing, err -> refreshing to err },
-    ) { aggregate, status, priority, search, refreshAndError ->
-        val (refreshing, error) = refreshAndError
+        combine(_isRefreshing, _error, currentUserId) { refreshing, err, uid ->
+            Triple(refreshing, err, uid)
+        },
+    ) { aggregate, status, priority, search, refreshErrUser ->
+        val (refreshing, error, viewerId) = refreshErrUser
         val raw = aggregate.orEmpty()
         val items = raw
             .filter { withAssignees ->
@@ -78,7 +87,7 @@ class TaskListViewModel @Inject constructor(
                     task.title.contains(search.trim(), ignoreCase = true)
                 statusOk && priorityOk && searchOk
             }
-            .map { it.toListItem() }
+            .map { it.toListItem(viewerId) }
             .sortedWith(deadlineThenPriorityComparator)
         TaskListUiState(
             items = items,
@@ -130,18 +139,29 @@ class TaskListViewModel @Inject constructor(
     }
 }
 
-private fun TaskWithAssignees.toListItem(): TaskListItem = TaskListItem(
-    id = task.id,
-    title = task.title,
-    status = TaskStatus.fromWire(task.status) ?: TaskStatus.Created,
-    priority = TaskPriority.fromWire(task.priority) ?: TaskPriority.Medium,
-    deadline = task.deadline,
-    activeBlockerCount = task.activeBlockerCount,
-    flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
-    assignees = assignees.map { a ->
-        TaskAssigneeChip(
-            userId = a.userId,
-            initial = a.fullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-        )
-    },
-)
+private fun TaskWithAssignees.toListItem(viewerId: String?): TaskListItem {
+    val isAssignee = viewerId != null && assignees.any { it.userId == viewerId }
+    val isCreator = viewerId != null && task.creatorId == viewerId
+    val direction = when {
+        isAssignee && isCreator -> TaskDirection.Self
+        isAssignee -> TaskDirection.Inbound
+        isCreator -> TaskDirection.Outgoing
+        else -> TaskDirection.None
+    }
+    return TaskListItem(
+        id = task.id,
+        title = task.title,
+        status = TaskStatus.fromWire(task.status) ?: TaskStatus.Created,
+        priority = TaskPriority.fromWire(task.priority) ?: TaskPriority.Medium,
+        deadline = task.deadline,
+        activeBlockerCount = task.activeBlockerCount,
+        flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
+        assignees = assignees.map { a ->
+            TaskAssigneeChip(
+                userId = a.userId,
+                initial = a.fullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            )
+        },
+        direction = direction,
+    )
+}
