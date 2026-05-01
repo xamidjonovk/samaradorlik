@@ -98,8 +98,8 @@ export function createApiClient(adapter: TokenAdapter): AxiosInstance {
 // ─── Resource factories ─────────────────────────────────────────────────────
 
 export const createAuthApi = (api: AxiosInstance) => ({
-  login: (email: string, password: string, totp_code?: string) =>
-    api.post("/auth/login", { email, password, totp_code }),
+  login: (username: string, password: string, totp_code?: string) =>
+    api.post("/auth/login", { username, password, totp_code }),
   logout: (refresh_token: string) =>
     api.post("/auth/logout", { refresh_token }),
   setup2fa: (bootstrap_token: string) =>
@@ -241,6 +241,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
   }) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
   create: (data: {
+    username: string;
     email: string;
     full_name: string;
     password: string;
@@ -252,6 +253,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
   update: (
     userId: string,
     data: {
+      email?: string;
       full_name?: string;
       phone?: string | null;
       department_id?: string | null;

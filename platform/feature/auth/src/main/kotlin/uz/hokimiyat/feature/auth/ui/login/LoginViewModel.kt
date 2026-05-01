@@ -29,8 +29,12 @@ class LoginViewModel @Inject constructor(
     private val _events = Channel<LoginEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
 
-    fun onEmailChange(value: String) = _state.update {
-        it.copy(email = value.trim(), emailError = null, serverError = null)
+    fun onUsernameChange(value: String) = _state.update {
+        it.copy(
+            username = value.trim().lowercase(),
+            usernameError = null,
+            serverError = null,
+        )
     }
 
     fun onPasswordChange(value: String) = _state.update {
@@ -46,7 +50,7 @@ class LoginViewModel @Inject constructor(
         val current = _state.value
         if (current.isSubmitting) return
 
-        val emailError = validateEmail(current.email)
+        val usernameError = validateUsername(current.username)
         val passwordError = if (current.password.isBlank()) FieldError.PasswordRequired else null
         val totpError = when {
             !current.needsTotp -> null
@@ -54,10 +58,10 @@ class LoginViewModel @Inject constructor(
             current.totpCode.length != LoginUiState.TOTP_LENGTH -> FieldError.TotpFormat
             else -> null
         }
-        if (emailError != null || passwordError != null || totpError != null) {
+        if (usernameError != null || passwordError != null || totpError != null) {
             _state.update {
                 it.copy(
-                    emailError = emailError,
+                    usernameError = usernameError,
                     passwordError = passwordError,
                     totpError = totpError,
                 )
@@ -69,7 +73,7 @@ class LoginViewModel @Inject constructor(
 
         viewModelScope.launch {
             val totp = current.totpCode.takeIf { it.isNotBlank() }
-            when (val result = loginUseCase(current.email, current.password, totp)) {
+            when (val result = loginUseCase(current.username, current.password, totp)) {
                 is Result.Success -> handleSuccess(result.data)
                 is Result.Failure -> handleFailure(result.error)
             }
@@ -110,15 +114,15 @@ class LoginViewModel @Inject constructor(
         }
     }
 
-    private fun validateEmail(value: String): FieldError? = when {
-        value.isBlank() -> FieldError.EmailRequired
-        !EMAIL_REGEX.matches(value) -> FieldError.EmailInvalid
+    private fun validateUsername(value: String): FieldError? = when {
+        value.isBlank() -> FieldError.UsernameRequired
+        !USERNAME_REGEX.matches(value) -> FieldError.UsernameInvalid
         else -> null
     }
 
     private companion object {
-        // Lightweight RFC-5322-ish check — server is the source of truth, this
-        // just blocks obvious typos before we burn a network round-trip.
-        val EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        // Lowercase ASCII letters/digits/_./-, 3..64 chars. Server is the
+        // source of truth — this just catches obvious typos before a round-trip.
+        val USERNAME_REGEX = Regex("^[a-z0-9._-]{3,64}$")
     }
 }

@@ -77,16 +77,16 @@
     <!-- ===== Auth — Login ===== -->
     <string name="auth_login_title">Sign in</string>
     <string name="auth_login_subtitle">Hokimiyat Efficiency System</string>
-    <string name="auth_login_email">Email</string>
-    <string name="auth_login_email_placeholder">name@hokimiyat.uz</string>
+    <string name="auth_login_username">Username</string>
+    <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Password</string>
     <string name="auth_login_totp">2FA code (required)</string>
     <string name="auth_login_totp_help">Enter the 6-digit code from your authenticator app</string>
     <string name="auth_login_submit">Sign in</string>
     <string name="auth_login_rate_limited">Too many attempts. Try again later.</string>
-    <string name="auth_login_invalid_credentials">Incorrect email or password</string>
-    <string name="auth_login_email_required">Email is required</string>
-    <string name="auth_login_email_invalid">Enter a valid email</string>
+    <string name="auth_login_invalid_credentials">Incorrect username or password</string>
+    <string name="auth_login_username_required">Username is required</string>
+    <string name="auth_login_username_invalid">Enter a valid username</string>
     <string name="auth_login_password_required">Password is required</string>
     <string name="auth_login_totp_required">2FA code is required</string>
     <string name="auth_login_totp_format">Code must be 6 digits</string>

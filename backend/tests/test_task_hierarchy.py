@@ -50,13 +50,13 @@ async def actors(monkeypatch):
 
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=hokim_id, email=f"h_{hokim_id.hex[:6]}@t.test",
+            User(username=f"h_{hokim_id.hex[:6]}", id=hokim_id, email=f"h_{hokim_id.hex[:6]}@t.test",
                  full_name="Hokim", hashed_password="x", role=Role.RAHBAR, score=100, is_active=True),
-            User(id=boshlik_id, email=f"b_{boshlik_id.hex[:6]}@t.test",
+            User(username=f"b_{boshlik_id.hex[:6]}", id=boshlik_id, email=f"b_{boshlik_id.hex[:6]}@t.test",
                  full_name="Boshlik", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=100, is_active=True),
-            User(id=xodim1_id, email=f"x1_{xodim1_id.hex[:6]}@t.test",
+            User(username=f"x1_{xodim1_id.hex[:6]}", id=xodim1_id, email=f"x1_{xodim1_id.hex[:6]}@t.test",
                  full_name="Xodim1", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
-            User(id=xodim2_id, email=f"x2_{xodim2_id.hex[:6]}@t.test",
+            User(username=f"x2_{xodim2_id.hex[:6]}", id=xodim2_id, email=f"x2_{xodim2_id.hex[:6]}@t.test",
                  full_name="Xodim2", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
         ])
         await db.commit()

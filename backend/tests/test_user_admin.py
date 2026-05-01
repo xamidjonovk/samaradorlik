@@ -79,6 +79,7 @@ async def admin_user():
     async with AsyncSessionLocal() as db:
         u = User(
             id=uid,
+            username=f"ua_adm_{uid.hex[:6]}",
             email=f"ua_adm_{uid.hex[:6]}@example.com",
             full_name="UA Admin",
             hashed_password="x",
@@ -114,6 +115,7 @@ async def test_create_user_success(admin_user, fake_redis):
         r = await client.post(
             "/v1/users",
             json={
+                "username": "ua_new1",
                 "email": "ua_new1@example.com",
                 "full_name": "UA New One",
                 "password": "supersecret123",
@@ -122,6 +124,7 @@ async def test_create_user_success(admin_user, fake_redis):
         )
         assert r.status_code == 201, r.text
         body = r.json()
+        assert body["username"] == "ua_new1"
         assert body["email"] == "ua_new1@example.com"
         assert body["is_active"] is True
         assert body["deleted_at"] is None
@@ -139,6 +142,7 @@ async def test_deactivate_bumps_token_version_and_revokes_sessions(
         db.add(
             User(
                 id=uid,
+                username=f"ua_deact_{uid.hex[:6]}",
                 email=f"ua_deact_{uid.hex[:6]}@example.com",
                 full_name="UA Deact",
                 hashed_password="x",
@@ -187,6 +191,7 @@ async def test_soft_delete_sets_deleted_at_and_hides_from_list(
         db.add(
             User(
                 id=uid,
+                username=f"ua_del_{uid.hex[:6]}",
                 email=f"ua_del_{uid.hex[:6]}@example.com",
                 full_name="UA Delete",
                 hashed_password="x",

@@ -50,11 +50,11 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun login(
-        email: String,
+        username: String,
         password: String,
         totpCode: String? = null,
     ): Result<LoginOutcome> = resultOf {
-        when (val response = authApi.login(LoginRequest(email, password, totpCode))) {
+        when (val response = authApi.login(LoginRequest(username, password, totpCode))) {
             is LoginResponse.Tokens -> {
                 persistSession(response.accessToken, response.refreshToken, response.user)
                 LoginOutcome.Authenticated(response.user)

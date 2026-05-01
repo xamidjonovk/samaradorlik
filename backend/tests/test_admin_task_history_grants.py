@@ -39,13 +39,13 @@ async def admin_actors():
 
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=super_id, email=f"sa_{super_id.hex[:6]}@t.test",
+            User(username=f"sa_{super_id.hex[:6]}", id=super_id, email=f"sa_{super_id.hex[:6]}@t.test",
                  full_name="SA", hashed_password="x",
                  role=Role.SUPER_ADMIN, score=0, is_active=True),
-            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+            User(username=f"c_{creator_id.hex[:6]}", id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
                  full_name="Creator", hashed_password="x",
                  role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=target_id, email=f"t_{target_id.hex[:6]}@t.test",
+            User(username=f"t_{target_id.hex[:6]}", id=target_id, email=f"t_{target_id.hex[:6]}@t.test",
                  full_name="Target User", hashed_password="x",
                  role=Role.XODIM, score=0, is_active=True),
         ])

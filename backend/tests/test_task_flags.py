@@ -33,6 +33,7 @@ async def task_and_user():
         db.add(
             User(
                 id=user_id,
+                username=f"flag_{user_id.hex[:6]}",
                 email=f"flag_{user_id.hex[:6]}@t.test",
                 full_name="Flag User",
                 hashed_password="x",

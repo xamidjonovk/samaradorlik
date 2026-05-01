@@ -181,8 +181,7 @@ def firebase_stub(monkeypatch):
 async def user():
     uid = uuid.uuid4()
     async with AsyncSessionLocal() as db:
-        db.add(User(
-            id=uid, email=f"push_{uid.hex[:6]}@t.test",
+        db.add(User(username=f"push_{uid.hex[:6]}", id=uid, email=f"push_{uid.hex[:6]}@t.test",
             full_name="Push User", hashed_password="x",
             role=Role.XODIM, score=0,
         ))

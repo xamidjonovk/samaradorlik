@@ -31,8 +31,7 @@ pytestmark = pytest.mark.asyncio
 async def _mk_user(role=Role.XODIM) -> uuid.UUID:
     uid = uuid.uuid4()
     async with AsyncSessionLocal() as db:
-        db.add(User(
-            id=uid, email=f"sc_{uid.hex[:8]}@t.test",
+        db.add(User(username=f"sc_{uid.hex[:8]}", id=uid, email=f"sc_{uid.hex[:8]}@t.test",
             full_name=f"SC {uid.hex[:6]}", hashed_password="x",
             role=role, score=0, is_active=True,
         ))

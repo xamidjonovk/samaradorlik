@@ -45,6 +45,7 @@ async def setup():
         db.add(
             User(
                 id=admin_id,
+                username=f"aw_adm_{admin_id.hex[:6]}",
                 email=f"aw_adm_{admin_id.hex[:6]}@t.test",
                 full_name="AW Admin",
                 hashed_password="x",
@@ -56,6 +57,7 @@ async def setup():
         db.add(
             User(
                 id=nonadmin_id,
+                username=f"aw_emp_{nonadmin_id.hex[:6]}",
                 email=f"aw_emp_{nonadmin_id.hex[:6]}@t.test",
                 full_name="AW Emp",
                 hashed_password="x",

@@ -53,18 +53,15 @@ async def seeded():
         dept = Department(id=dept_id, name=f"KPI_TEST_{dept_id.hex[:6]}", code=f"T{dept_id.hex[:4]}")
         db.add(dept)
 
-        alpha = User(
-            id=alpha_id, email=f"alpha_{alpha_id.hex[:6]}@t.test",
+        alpha = User(username=f"alpha_{alpha_id.hex[:6]}", id=alpha_id, email=f"alpha_{alpha_id.hex[:6]}@t.test",
             full_name="Alpha Tester", hashed_password="x",
             role=Role.XODIM, department_id=dept_id, score=95,
         )
-        beta = User(
-            id=beta_id, email=f"beta_{beta_id.hex[:6]}@t.test",
+        beta = User(username=f"beta_{beta_id.hex[:6]}", id=beta_id, email=f"beta_{beta_id.hex[:6]}@t.test",
             full_name="Beta Tester", hashed_password="x",
             role=Role.XODIM, department_id=dept_id, score=80,
         )
-        admin = User(
-            id=admin_id, email=f"admin_{admin_id.hex[:6]}@t.test",
+        admin = User(username=f"admin_{admin_id.hex[:6]}", id=admin_id, email=f"admin_{admin_id.hex[:6]}@t.test",
             full_name="Admin Tester", hashed_password="x",
             role=Role.SUPER_ADMIN, department_id=dept_id, score=100,
         )

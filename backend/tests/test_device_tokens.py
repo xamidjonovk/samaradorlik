@@ -23,13 +23,11 @@ async def users():
     u1_id = uuid.uuid4()
     u2_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
-        db.add(User(
-            id=u1_id, email=f"dt_u1_{u1_id.hex[:6]}@t.test",
+        db.add(User(username=f"dt_u1_{u1_id.hex[:6]}", id=u1_id, email=f"dt_u1_{u1_id.hex[:6]}@t.test",
             full_name="DT User1", hashed_password="x",
             role=Role.XODIM, score=0,
         ))
-        db.add(User(
-            id=u2_id, email=f"dt_u2_{u2_id.hex[:6]}@t.test",
+        db.add(User(username=f"dt_u2_{u2_id.hex[:6]}", id=u2_id, email=f"dt_u2_{u2_id.hex[:6]}@t.test",
             full_name="DT User2", hashed_password="x",
             role=Role.XODIM, score=0,
         ))

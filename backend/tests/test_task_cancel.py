@@ -35,15 +35,15 @@ async def cancel_actors():
     xodim_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
+            User(username=f"r_{rahbar_id.hex[:6]}", id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
                  full_name="Rahbar", hashed_password="x", role=Role.RAHBAR, score=0),
-            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+            User(username=f"c_{creator_id.hex[:6]}", id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
                  full_name="Creator", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0),
-            User(id=a1, email=f"a1_{a1.hex[:6]}@t.test",
+            User(username=f"a1_{a1.hex[:6]}", id=a1, email=f"a1_{a1.hex[:6]}@t.test",
                  full_name="Assignee 1", hashed_password="x", role=Role.XODIM, score=0),
-            User(id=a2, email=f"a2_{a2.hex[:6]}@t.test",
+            User(username=f"a2_{a2.hex[:6]}", id=a2, email=f"a2_{a2.hex[:6]}@t.test",
                  full_name="Assignee 2", hashed_password="x", role=Role.XODIM, score=0),
-            User(id=xodim_id, email=f"x_{xodim_id.hex[:6]}@t.test",
+            User(username=f"x_{xodim_id.hex[:6]}", id=xodim_id, email=f"x_{xodim_id.hex[:6]}@t.test",
                  full_name="Random Xodim", hashed_password="x", role=Role.XODIM, score=0),
         ])
         await db.commit()

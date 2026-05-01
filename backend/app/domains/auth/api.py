@@ -80,7 +80,7 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
 
     result = await db.execute(
         select(User).where(
-            User.email == body.email,
+            User.username == body.username.lower(),
             User.is_active == True,
             User.deleted_at.is_(None),
         )
@@ -219,7 +219,7 @@ async def setup_2fa(
     secret = generate_totp_secret()
     current_user.totp_secret = secret
     await db.commit()
-    return Setup2FAResponse(secret=secret, qr_uri=get_totp_uri(secret, current_user.email))
+    return Setup2FAResponse(secret=secret, qr_uri=get_totp_uri(secret, current_user.username))
 
 
 @router.post("/2fa/verify")

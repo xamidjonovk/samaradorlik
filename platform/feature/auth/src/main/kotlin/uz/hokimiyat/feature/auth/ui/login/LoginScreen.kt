@@ -56,14 +56,14 @@ import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
  * Stateless login screen. ViewModel-free — the route binds [state] +
- * callbacks. Mirrors `mobile/app/login.tsx`: brand header, email + password
+ * callbacks. Mirrors `mobile/app/login.tsx`: brand header, username + password
  * fields, conditional TOTP input that appears after the API replies with
  * "2FA required", server-error banner, primary submit button.
  */
 @Composable
 fun LoginScreen(
     state: LoginUiState,
-    onEmailChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onTotpChange: (String) -> Unit,
     onSubmit: () -> Unit,
@@ -94,11 +94,11 @@ fun LoginScreen(
 
             Spacer(Modifier.height(32.dp))
 
-            EmailField(
-                value = state.email,
-                error = state.emailError,
+            UsernameField(
+                value = state.username,
+                error = state.usernameError,
                 enabled = !state.isSubmitting,
-                onChange = onEmailChange,
+                onChange = onUsernameChange,
                 onNext = { passwordFocus.requestFocus() },
             )
             Spacer(Modifier.height(16.dp))
@@ -184,7 +184,7 @@ private fun BrandHeader() {
 }
 
 @Composable
-private fun EmailField(
+private fun UsernameField(
     value: String,
     error: FieldError?,
     enabled: Boolean,
@@ -195,12 +195,12 @@ private fun EmailField(
         value = value,
         onValueChange = onChange,
         enabled = enabled,
-        label = { Text(stringResource(I18nR.string.auth_login_email)) },
-        placeholder = { Text(stringResource(I18nR.string.auth_login_email_placeholder)) },
+        label = { Text(stringResource(I18nR.string.auth_login_username)) },
+        placeholder = { Text(stringResource(I18nR.string.auth_login_username_placeholder)) },
         isError = error != null,
         singleLine = true,
         keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Email,
+            keyboardType = KeyboardType.Ascii,
             imeAction = ImeAction.Next,
         ),
         keyboardActions = KeyboardActions(onNext = { onNext() }),
@@ -343,8 +343,8 @@ private fun SubmitButton(
 }
 
 private fun FieldError.messageRes(): Int = when (this) {
-    FieldError.EmailRequired -> I18nR.string.auth_login_email_required
-    FieldError.EmailInvalid -> I18nR.string.auth_login_email_invalid
+    FieldError.UsernameRequired -> I18nR.string.auth_login_username_required
+    FieldError.UsernameInvalid -> I18nR.string.auth_login_username_invalid
     FieldError.PasswordRequired -> I18nR.string.auth_login_password_required
     FieldError.TotpRequired -> I18nR.string.auth_login_totp_required
     FieldError.TotpFormat -> I18nR.string.auth_login_totp_format
@@ -362,7 +362,7 @@ private fun LoginScreenIdlePreview() {
     HokimiyatTheme {
         LoginScreen(
             state = LoginUiState(),
-            onEmailChange = {},
+            onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
             onSubmit = {},
@@ -376,13 +376,13 @@ private fun LoginScreenWith2faPreview() {
     HokimiyatTheme {
         LoginScreen(
             state = LoginUiState(
-                email = "user@hokimiyat.uz",
+                username = "user.one",
                 password = "secret123",
                 needsTotp = true,
                 totpCode = "12",
                 serverError = ServerError.InvalidCredentials,
             ),
-            onEmailChange = {},
+            onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
             onSubmit = {},
@@ -396,11 +396,11 @@ private fun LoginScreenSubmittingPreview() {
     HokimiyatTheme {
         LoginScreen(
             state = LoginUiState(
-                email = "user@hokimiyat.uz",
+                username = "user.one",
                 password = "secret123",
                 isSubmitting = true,
             ),
-            onEmailChange = {},
+            onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
             onSubmit = {},

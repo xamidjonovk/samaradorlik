@@ -106,6 +106,7 @@ async def admin_user():
     async with AsyncSessionLocal() as db:
         u = User(
             id=uid,
+            username=f"rp_adm_{uid.hex[:6]}",
             email=f"rp_adm_{uid.hex[:6]}@example.com",
             full_name="RP Admin",
             hashed_password="x",
@@ -146,6 +147,7 @@ async def test_admin_reset_password_generates_temp_and_flags_user(admin_user, fa
         db.add(
             User(
                 id=target_id,
+                username=f"rp_t_{target_id.hex[:6]}",
                 email=f"rp_t_{target_id.hex[:6]}@example.com",
                 full_name="RP Target",
                 hashed_password=hash_password("OldPass1234"),
@@ -202,6 +204,7 @@ async def test_admin_reset_password_accepts_explicit_temp_password(admin_user, f
         db.add(
             User(
                 id=target_id,
+                username=f"rp_m_{target_id.hex[:6]}",
                 email=f"rp_m_{target_id.hex[:6]}@example.com",
                 full_name="RP Manual",
                 hashed_password=hash_password("OldPass1234"),
@@ -245,6 +248,7 @@ async def test_login_with_admin_reset_password_issues_change_token(admin_user, f
         db.add(
             User(
                 id=target_id,
+                username=f"rp_login_{target_id.hex[:6]}",
                 email=f"rp_login_{target_id.hex[:6]}@example.com",
                 full_name="RP Login",
                 hashed_password=hash_password("TempLoginPw9"),
@@ -269,7 +273,7 @@ async def test_login_with_admin_reset_password_issues_change_token(admin_user, f
             r = await client.post(
                 "/v1/auth/login",
                 json={
-                    "email": f"rp_login_{target_id.hex[:6]}@example.com",
+                    "username": f"rp_login_{target_id.hex[:6]}",
                     "password": "TempLoginPw9",
                 },
             )
@@ -310,6 +314,7 @@ async def test_change_password_rejects_reusing_temp_password(admin_user, fake_re
         db.add(
             User(
                 id=target_id,
+                username=f"rp_dup_{target_id.hex[:6]}",
                 email=f"rp_dup_{target_id.hex[:6]}@example.com",
                 full_name="RP Dup",
                 hashed_password=hash_password("KeepMe123Same"),
@@ -331,7 +336,7 @@ async def test_change_password_rejects_reusing_temp_password(admin_user, fake_re
             r = await client.post(
                 "/v1/auth/login",
                 json={
-                    "email": f"rp_dup_{target_id.hex[:6]}@example.com",
+                    "username": f"rp_dup_{target_id.hex[:6]}",
                     "password": "KeepMe123Same",
                 },
             )

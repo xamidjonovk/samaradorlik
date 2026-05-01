@@ -34,6 +34,7 @@ export type BlockerStatus = "open" | "acknowledged" | "resolved";
 
 export interface User {
   id: string;
+  username: string;
   email: string;
   phone?: string;
   full_name: string;

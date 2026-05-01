@@ -2,12 +2,17 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.shared.core.rbac import Role
 
+# Username = login credential. Lowercase ASCII letters/digits/_./-, 3..64
+# chars. Email is contact-only and validated separately.
+USERNAME_PATTERN = r"^[a-z0-9._-]{3,64}$"
+
 
 class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
     email: EmailStr
     phone: Optional[str] = None
     full_name: str
@@ -16,8 +21,21 @@ class UserCreate(BaseModel):
     department_id: Optional[UUID] = None
     level: int = Field(default=9, ge=1, le=9)
 
+    @field_validator("username")
+    @classmethod
+    def _normalize_username(cls, v: str) -> str:
+        import re
+
+        v = v.strip().lower()
+        if not re.match(USERNAME_PATTERN, v):
+            raise ValueError(
+                "username must be 3-64 chars: lowercase letters, digits, '.', '_', '-'"
+            )
+        return v
+
 
 class UserUpdate(BaseModel):
+    email: Optional[EmailStr] = None
     phone: Optional[str] = None
     full_name: Optional[str] = None
     department_id: Optional[UUID] = None
@@ -60,6 +78,7 @@ class ChangePasswordRequest(BaseModel):
 
 class UserOut(BaseModel):
     id: UUID
+    username: str
     email: str
     phone: Optional[str] = None
     full_name: str

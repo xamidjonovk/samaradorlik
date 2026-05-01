@@ -79,16 +79,16 @@
     <!-- ===== Auth — Login ===== -->
     <string name="auth_login_title">Tizimga kirish</string>
     <string name="auth_login_subtitle">Hokimiyat Samaradorlik Tizimi</string>
-    <string name="auth_login_email">Email</string>
-    <string name="auth_login_email_placeholder">ism@hokimiyat.uz</string>
+    <string name="auth_login_username">Foydalanuvchi nomi</string>
+    <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Parol</string>
     <string name="auth_login_totp">2FA Kodi (majburiy)</string>
     <string name="auth_login_totp_help">Authenticator ilovangizdan 6 xonali kodni kiriting</string>
     <string name="auth_login_submit">Kirish</string>
     <string name="auth_login_rate_limited">Juda ko\'p urinish. Keyinroq qayta urinib ko\'ring.</string>
-    <string name="auth_login_invalid_credentials">Email yoki parol noto\'g\'ri</string>
-    <string name="auth_login_email_required">Email kerak</string>
-    <string name="auth_login_email_invalid">Email noto\'g\'ri formatda</string>
+    <string name="auth_login_invalid_credentials">Foydalanuvchi nomi yoki parol noto\'g\'ri</string>
+    <string name="auth_login_username_required">Foydalanuvchi nomi kerak</string>
+    <string name="auth_login_username_invalid">Foydalanuvchi nomi noto\'g\'ri formatda</string>
     <string name="auth_login_password_required">Parol kerak</string>
     <string name="auth_login_totp_required">2FA kodi kerak</string>
     <string name="auth_login_totp_format">Kod 6 xonali bo\'lishi kerak</string>

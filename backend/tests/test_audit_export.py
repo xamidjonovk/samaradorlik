@@ -47,13 +47,11 @@ async def seeded():
     log_ids: list[uuid.UUID] = []
 
     async with AsyncSessionLocal() as db:
-        admin = User(
-            id=admin_id, email=f"audit_admin_{admin_id.hex[:6]}@t.test",
+        admin = User(username=f"audit_admin_{admin_id.hex[:6]}", id=admin_id, email=f"audit_admin_{admin_id.hex[:6]}@t.test",
             full_name="Audit Admin", hashed_password="x",
             role=Role.RAHBAR, score=100,
         )
-        xodim = User(
-            id=xodim_id, email=f"audit_xodim_{xodim_id.hex[:6]}@t.test",
+        xodim = User(username=f"audit_xodim_{xodim_id.hex[:6]}", id=xodim_id, email=f"audit_xodim_{xodim_id.hex[:6]}@t.test",
             full_name="Audit Xodim", hashed_password="x",
             role=Role.XODIM, score=50,
         )

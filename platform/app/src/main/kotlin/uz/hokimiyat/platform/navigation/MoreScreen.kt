@@ -223,9 +223,9 @@ private fun ProfileCard(user: AuthUser?) {
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                user?.email?.let {
+                user?.let { u ->
                     Text(
-                        text = it,
+                        text = "@${u.username} · ${u.email}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

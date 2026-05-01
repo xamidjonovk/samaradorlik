@@ -41,15 +41,15 @@ async def actors():
     dept_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
+            User(username=f"r_{rahbar_id.hex[:6]}", id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
                  full_name="Rahbar", hashed_password="x", role=Role.RAHBAR, score=0, is_active=True),
-            User(id=head_id, email=f"h_{head_id.hex[:6]}@t.test",
+            User(username=f"h_{head_id.hex[:6]}", id=head_id, email=f"h_{head_id.hex[:6]}@t.test",
                  full_name="Head", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+            User(username=f"c_{creator_id.hex[:6]}", id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
                  full_name="Creator", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=other_id, email=f"o_{other_id.hex[:6]}@t.test",
+            User(username=f"o_{other_id.hex[:6]}", id=other_id, email=f"o_{other_id.hex[:6]}@t.test",
                  full_name="Other", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=super_id, email=f"sa_{super_id.hex[:6]}@t.test",
+            User(username=f"sa_{super_id.hex[:6]}", id=super_id, email=f"sa_{super_id.hex[:6]}@t.test",
                  full_name="SuperAdmin", hashed_password="x", role=Role.SUPER_ADMIN, score=0, is_active=True),
         ])
         await db.flush()

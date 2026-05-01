@@ -42,11 +42,11 @@ async def chain_actors():
     other_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+            User(username=f"c_{creator_id.hex[:6]}", id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
                  full_name="Creator", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=executor_id, email=f"e_{executor_id.hex[:6]}@t.test",
+            User(username=f"e_{executor_id.hex[:6]}", id=executor_id, email=f"e_{executor_id.hex[:6]}@t.test",
                  full_name="Executor", hashed_password="x", role=Role.XODIM, score=0, is_active=True),
-            User(id=other_id, email=f"o_{other_id.hex[:6]}@t.test",
+            User(username=f"o_{other_id.hex[:6]}", id=other_id, email=f"o_{other_id.hex[:6]}@t.test",
                  full_name="Other", hashed_password="x", role=Role.XODIM, score=0, is_active=True),
         ])
         await db.commit()

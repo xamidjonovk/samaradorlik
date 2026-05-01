@@ -60,8 +60,7 @@ async def tree():
             holiday_date=g_fixed, kind=DeptHolidayOverrideKind.SKIP,
         ))
 
-        db.add(User(
-            id=user_id, email=f"cal_{user_id.hex[:6]}@t.test",
+        db.add(User(username=f"cal_{user_id.hex[:6]}", id=user_id, email=f"cal_{user_id.hex[:6]}@t.test",
             full_name="Cal Tester", hashed_password="x",
             role=Role.XODIM, department_id=leaf_id, score=0,
         ))
@@ -141,8 +140,7 @@ async def test_holidays_merge_add_and_skip(tree):
 async def test_holidays_global_when_user_has_no_dept(tree):
     no_dept_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
-        db.add(User(
-            id=no_dept_id, email=f"nd_{no_dept_id.hex[:6]}@t.test",
+        db.add(User(username=f"nd_{no_dept_id.hex[:6]}", id=no_dept_id, email=f"nd_{no_dept_id.hex[:6]}@t.test",
             full_name="NoDept", hashed_password="x",
             role=Role.SUPER_ADMIN, department_id=None, score=0,
         ))

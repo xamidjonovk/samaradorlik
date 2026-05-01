@@ -87,6 +87,7 @@ async def list_users(
         q = q.where(
             (func.lower(User.full_name).like(needle))
             | (func.lower(User.email).like(needle))
+            | (func.lower(User.username).like(needle))
         )
     result = await db.execute(q.order_by(User.level.asc(), User.full_name.asc()))
     return [UserOut.model_validate(u) for u in result.scalars().all()]
@@ -98,11 +99,18 @@ async def create_user(
     current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
     db: AsyncSession = Depends(get_db),
 ):
-    existing = await db.execute(select(User).where(User.email == body.email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Email already registered")
+    existing = await db.execute(
+        select(User).where(
+            (User.email == body.email) | (User.username == body.username)
+        )
+    )
+    dup = existing.scalar_one_or_none()
+    if dup:
+        field = "Username" if dup.username == body.username else "Email"
+        raise HTTPException(status_code=409, detail=f"{field} already registered")
 
     user = User(
+        username=body.username,
         email=body.email,
         phone=body.phone,
         full_name=body.full_name,

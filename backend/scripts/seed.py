@@ -25,6 +25,7 @@ DEPARTMENTS = [
 
 USERS = [
     {
+        "username": "admin",
         "email": "admin@hokimiyat.uz",
         "full_name": "Super Admin",
         "password": "Admin1234!",
@@ -32,6 +33,7 @@ USERS = [
         "dept_code": None,
     },
     {
+        "username": "hokim",
         "email": "hokim@hokimiyat.uz",
         "full_name": "Alisher Valiyev",
         "password": "Hokim1234!",
@@ -39,6 +41,7 @@ USERS = [
         "dept_code": "HB",
     },
     {
+        "username": "boshlik",
         "email": "boshlik@hokimiyat.uz",
         "full_name": "Bobur Toshmatov",
         "password": "Boshlik1234!",
@@ -46,6 +49,7 @@ USERS = [
         "dept_code": "IQ",
     },
     {
+        "username": "xodim1",
         "email": "xodim1@hokimiyat.uz",
         "full_name": "Zulfiya Rahimova",
         "password": "Xodim1234!",
@@ -53,6 +57,7 @@ USERS = [
         "dept_code": "IQ",
     },
     {
+        "username": "xodim2",
         "email": "xodim2@hokimiyat.uz",
         "full_name": "Sardor Mirzayev",
         "password": "Xodim1234!",
@@ -60,6 +65,7 @@ USERS = [
         "dept_code": "QU",
     },
     {
+        "username": "kuzatuvchi",
         "email": "kuzatuvchi@hokimiyat.uz",
         "full_name": "Nodira Qosimova",
         "password": "Kuzat1234!",
@@ -84,6 +90,7 @@ async def seed():
         for u in USERS:
             dept = dept_map.get(u["dept_code"]) if u["dept_code"] else None
             user = User(
+                username=u["username"],
                 email=u["email"],
                 full_name=u["full_name"],
                 hashed_password=hash_password(u["password"]),
@@ -92,13 +99,13 @@ async def seed():
                 score=100,
             )
             db.add(user)
-            print(f"  Created user: {u['email']} [{u['role']}]")
+            print(f"  Created user: {u['username']} [{u['role']}]")
 
         await db.commit()
         print("\nSeed complete.")
         print("\nLogin credentials:")
         for u in USERS:
-            print(f"  {u['email']}  /  {u['password']}  [{u['role']}]")
+            print(f"  {u['username']}  /  {u['password']}  [{u['role']}]")
 
 
 if __name__ == "__main__":

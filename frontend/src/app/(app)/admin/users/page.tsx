@@ -199,7 +199,7 @@ export default function AdminUsersPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Ism yoki email bo'yicha qidirish"
+            placeholder="Ism, foydalanuvchi nomi yoki email bo'yicha qidirish"
             className="pl-7"
           />
         </div>
@@ -309,7 +309,7 @@ export default function AdminUsersPage() {
                             )}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">
-                            {u.email}
+                            @{u.username} · {u.email}
                           </p>
                         </div>
                         <Badge
@@ -617,6 +617,7 @@ function CreateUserDialog({
 }) {
   const [form, setForm] = useState({
     full_name: "",
+    username: "",
     email: "",
     password: "",
     phone: "",
@@ -629,6 +630,7 @@ function CreateUserDialog({
   const reset = () =>
     setForm({
       full_name: "",
+      username: "",
       email: "",
       password: "",
       phone: "",
@@ -641,6 +643,7 @@ function CreateUserDialog({
     mutationFn: () =>
       usersApi.create({
         full_name: form.full_name.trim(),
+        username: form.username.trim().toLowerCase(),
         email: form.email.trim(),
         password: form.password,
         phone: form.phone.trim() || undefined,
@@ -664,6 +667,7 @@ function CreateUserDialog({
 
   const canSubmit =
     form.full_name.trim() &&
+    /^[a-z0-9._-]{3,64}$/.test(form.username.trim().toLowerCase()) &&
     form.email.trim() &&
     form.password.length >= 8 &&
     !create.isPending;
@@ -700,14 +704,17 @@ function CreateUserDialog({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label>Email</Label>
+              <Label>Foydalanuvchi nomi</Label>
               <Input
-                type="email"
-                value={form.email}
+                value={form.username}
                 onChange={(e) =>
-                  setForm((f) => ({ ...f, email: e.target.value }))
+                  setForm((f) => ({ ...f, username: e.target.value }))
                 }
+                placeholder="username"
               />
+              <p className="text-muted-foreground text-xs">
+                Tizimga kirish uchun. 3–64 ta belgi: a-z, 0-9, . _ -
+              </p>
             </div>
             <div className="space-y-1">
               <Label>Telefon</Label>
@@ -717,6 +724,18 @@ function CreateUserDialog({
                   setForm((f) => ({ ...f, phone: e.target.value }))
                 }
                 placeholder="+998..."
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label>Email (aloqa)</Label>
+              <Input
+                type="email"
+                value={form.email}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, email: e.target.value }))
+                }
               />
             </div>
           </div>
@@ -872,8 +891,8 @@ function EditUserDialog({
         <DialogHeader>
           <DialogTitle>Foydalanuvchini tahrirlash</DialogTitle>
           <DialogDescription>
-            Ism, bo&apos;lim, rol va daraja tahrirlanadi. Email va parol bu
-            yerdan o&apos;zgartirilmaydi.
+            Ism, bo&apos;lim, rol va daraja tahrirlanadi. Foydalanuvchi nomi
+            va parol bu yerdan o&apos;zgartirilmaydi.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">

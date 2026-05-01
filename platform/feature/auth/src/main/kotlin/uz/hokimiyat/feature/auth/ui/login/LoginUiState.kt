@@ -4,23 +4,23 @@ import uz.hokimiyat.core.network.api.AuthUser
 
 /**
  * Form + screen state for the Login screen. Mirrors the
- * `mobile/app/login.tsx` Hook Form scope: email/password/totp values,
+ * `mobile/app/login.tsx` Hook Form scope: username/password/totp values,
  * field-level errors, server-error banner, and the 2FA-prompt toggle that
  * appears after the first 401 from the API.
  */
 data class LoginUiState(
-    val email: String = "",
+    val username: String = "",
     val password: String = "",
     val totpCode: String = "",
     val needsTotp: Boolean = false,
-    val emailError: FieldError? = null,
+    val usernameError: FieldError? = null,
     val passwordError: FieldError? = null,
     val totpError: FieldError? = null,
     val serverError: ServerError? = null,
     val isSubmitting: Boolean = false,
 ) {
     val canSubmit: Boolean
-        get() = !isSubmitting && email.isNotBlank() && password.isNotBlank() &&
+        get() = !isSubmitting && username.isNotBlank() && password.isNotBlank() &&
             (!needsTotp || totpCode.length == TOTP_LENGTH)
 
     companion object {
@@ -30,8 +30,8 @@ data class LoginUiState(
 
 /** Field-level validation error keys. UI maps to localized strings. */
 enum class FieldError {
-    EmailRequired,
-    EmailInvalid,
+    UsernameRequired,
+    UsernameInvalid,
     PasswordRequired,
     TotpRequired,
     TotpFormat,

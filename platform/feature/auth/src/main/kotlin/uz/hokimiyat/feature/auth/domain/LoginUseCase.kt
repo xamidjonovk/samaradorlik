@@ -14,8 +14,8 @@ class LoginUseCase @Inject constructor(
     private val authRepository: AuthRepository,
 ) {
     suspend operator fun invoke(
-        email: String,
+        username: String,
         password: String,
         totpCode: String? = null,
-    ): Result<LoginOutcome> = authRepository.login(email, password, totpCode)
+    ): Result<LoginOutcome> = authRepository.login(username, password, totpCode)
 }

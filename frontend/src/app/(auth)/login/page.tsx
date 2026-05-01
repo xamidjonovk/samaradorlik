@@ -3,12 +3,21 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { loginSchema, type LoginInput } from "@hokimiyat/shared/validators/auth";
+import {
+  loginSchema,
+  type LoginInput,
+} from "@hokimiyat/shared/validators/auth";
 import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
 import { useAuthStore } from "@/store/authStore";
 import type { TokenResponse, User } from "@hokimiyat/shared/types";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -30,11 +39,25 @@ export default function LoginPage() {
   async function onSubmit(data: FormData) {
     setServerError("");
     try {
-      const res = await authApi.login(data.email, data.password, data.totp_code);
+      const res = await authApi.login(
+        data.username,
+        data.password,
+        data.totp_code,
+      );
       const payload = res.data as
         | TokenResponse
-        | { setup_2fa_required: true; bootstrap_token: string; expires_in: number; user: User }
-        | { must_change_password: true; password_change_token: string; expires_in: number; user: User };
+        | {
+            setup_2fa_required: true;
+            bootstrap_token: string;
+            expires_in: number;
+            user: User;
+          }
+        | {
+            must_change_password: true;
+            password_change_token: string;
+            expires_in: number;
+            user: User;
+          };
 
       if ("setup_2fa_required" in payload && payload.setup_2fa_required) {
         sessionStorage.setItem("bootstrap_token", payload.bootstrap_token);
@@ -44,8 +67,14 @@ export default function LoginPage() {
       }
 
       if ("must_change_password" in payload && payload.must_change_password) {
-        sessionStorage.setItem("password_change_token", payload.password_change_token);
-        sessionStorage.setItem("password_change_user", JSON.stringify(payload.user));
+        sessionStorage.setItem(
+          "password_change_token",
+          payload.password_change_token,
+        );
+        sessionStorage.setItem(
+          "password_change_user",
+          JSON.stringify(payload.user),
+        );
         router.push("/change-password");
         return;
       }
@@ -55,8 +84,12 @@ export default function LoginPage() {
       setUser(tokens.user);
       router.push("/dashboard");
     } catch (err: unknown) {
-      const status = (err as { response?: { status: number; data?: { detail?: string } } })?.response?.status;
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? "";
+      const status = (
+        err as { response?: { status: number; data?: { detail?: string } } }
+      )?.response?.status;
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "";
 
       if (status === 401 && detail.includes("2FA")) {
         setNeed2fa(true);
@@ -66,7 +99,7 @@ export default function LoginPage() {
         setServerError("Juda ko'p urinish. Keyinroq qayta urinib ko'ring.");
         return;
       }
-      setServerError("Email yoki parol noto'g'ri");
+      setServerError("Foydalanuvchi nomi yoki parol noto'g'ri");
     }
   }
 
@@ -82,15 +115,19 @@ export default function LoginPage() {
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="email">Email</Label>
+            <Label htmlFor="username">Foydalanuvchi nomi</Label>
             <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              placeholder="ism@hokimiyat.uz"
-              {...register("email")}
+              id="username"
+              type="text"
+              autoComplete="username"
+              placeholder="username"
+              {...register("username")}
             />
-            {errors.email && <p className="text-destructive text-xs">{errors.email.message}</p>}
+            {errors.username && (
+              <p className="text-destructive text-xs">
+                {errors.username.message}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -102,7 +139,11 @@ export default function LoginPage() {
               placeholder="••••••••"
               {...register("password")}
             />
-            {errors.password && <p className="text-destructive text-xs">{errors.password.message}</p>}
+            {errors.password && (
+              <p className="text-destructive text-xs">
+                {errors.password.message}
+              </p>
+            )}
           </div>
 
           {need2fa && (
@@ -120,7 +161,9 @@ export default function LoginPage() {
                 className="font-mono tracking-widest"
                 {...register("totp_code")}
               />
-              <p className="text-muted-foreground text-xs">Authenticator ilovangizdan 6 xonali kodni kiriting</p>
+              <p className="text-muted-foreground text-xs">
+                Authenticator ilovangizdan 6 xonali kodni kiriting
+              </p>
             </div>
           )}
 
@@ -130,8 +173,16 @@ export default function LoginPage() {
             </div>
           )}
 
-          <Button type="submit" disabled={isSubmitting} className="w-full min-h-11">
-            {isSubmitting ? "Tekshirilmoqda..." : need2fa ? "Tasdiqlash" : "Kirish"}
+          <Button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full min-h-11"
+          >
+            {isSubmitting
+              ? "Tekshirilmoqda..."
+              : need2fa
+                ? "Tasdiqlash"
+                : "Kirish"}
           </Button>
         </form>
       </CardContent>

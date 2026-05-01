@@ -37,13 +37,13 @@ async def actors():
     e2 = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
+            User(username=f"r_{rahbar_id.hex[:6]}", id=rahbar_id, email=f"r_{rahbar_id.hex[:6]}@t.test",
                  full_name="Rahbar", hashed_password="x", role=Role.RAHBAR, score=0, is_active=True),
-            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+            User(username=f"c_{creator_id.hex[:6]}", id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
                  full_name="Creator", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=e1, email=f"e1_{e1.hex[:6]}@t.test",
+            User(username=f"e1_{e1.hex[:6]}", id=e1, email=f"e1_{e1.hex[:6]}@t.test",
                  full_name="Exec1", hashed_password="x", role=Role.XODIM, score=0, is_active=True),
-            User(id=e2, email=f"e2_{e2.hex[:6]}@t.test",
+            User(username=f"e2_{e2.hex[:6]}", id=e2, email=f"e2_{e2.hex[:6]}@t.test",
                  full_name="Exec2", hashed_password="x", role=Role.XODIM, score=0, is_active=True),
         ])
         await db.commit()

@@ -32,7 +32,7 @@ fun LoginRoute(
 
     LoginScreen(
         state = state,
-        onEmailChange = viewModel::onEmailChange,
+        onUsernameChange = viewModel::onUsernameChange,
         onPasswordChange = viewModel::onPasswordChange,
         onTotpChange = viewModel::onTotpChange,
         onSubmit = viewModel::login,

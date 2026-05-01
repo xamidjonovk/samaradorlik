@@ -1,13 +1,13 @@
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, Field
 
 from app.shared.core.rbac import Role
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    username: str = Field(min_length=3, max_length=64)
     password: str
     totp_code: Optional[str] = None  # required for Rahbar/SuperAdmin
 
@@ -26,6 +26,7 @@ class RefreshRequest(BaseModel):
 
 class UserBrief(BaseModel):
     id: UUID
+    username: str
     email: str
     full_name: str
     role: Role

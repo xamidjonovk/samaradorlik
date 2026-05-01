@@ -80,6 +80,7 @@ async def actors():
             [
                 User(
                     id=creator_id,
+                    username=f"esc_c_{creator_id.hex[:6]}",
                     email=f"esc_c_{creator_id.hex[:6]}@t.test",
                     full_name="EscCreator",
                     hashed_password="x",
@@ -90,6 +91,7 @@ async def actors():
                 ),
                 User(
                     id=e1_id,
+                    username=f"esc_e_{e1_id.hex[:6]}",
                     email=f"esc_e_{e1_id.hex[:6]}@t.test",
                     full_name="EscExec",
                     hashed_password="x",
@@ -100,6 +102,7 @@ async def actors():
                 ),
                 User(
                     id=head_id,
+                    username=f"esc_h_{head_id.hex[:6]}",
                     email=f"esc_h_{head_id.hex[:6]}@t.test",
                     full_name="EscHead",
                     hashed_password="x",
@@ -110,6 +113,7 @@ async def actors():
                 ),
                 User(
                     id=rahbar_id,
+                    username=f"esc_r_{rahbar_id.hex[:6]}",
                     email=f"esc_r_{rahbar_id.hex[:6]}@t.test",
                     full_name="EscRahbar",
                     hashed_password="x",

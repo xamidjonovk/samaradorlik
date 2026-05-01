@@ -42,9 +42,9 @@ async def actors():
     e1_id = uuid.uuid4()
     async with AsyncSessionLocal() as db:
         db.add_all([
-            User(id=creator_id, email=f"dc_{creator_id.hex[:6]}@t.test",
+            User(username=f"dc_{creator_id.hex[:6]}", id=creator_id, email=f"dc_{creator_id.hex[:6]}@t.test",
                  full_name="DCreator", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
-            User(id=e1_id, email=f"de_{e1_id.hex[:6]}@t.test",
+            User(username=f"de_{e1_id.hex[:6]}", id=e1_id, email=f"de_{e1_id.hex[:6]}@t.test",
                  full_name="DExec", hashed_password="x", role=Role.XODIM, score=0, is_active=True),
         ])
         await db.commit()

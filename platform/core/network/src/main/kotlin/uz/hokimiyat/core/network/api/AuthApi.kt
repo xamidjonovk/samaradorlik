@@ -42,7 +42,7 @@ interface AuthApi {
 
 @Serializable
 data class LoginRequest(
-    val email: String,
+    val username: String,
     val password: String,
     @SerialName("totp_code") val totpCode: String? = null,
 )
@@ -91,6 +91,7 @@ data class AuthSession(
 @Serializable
 data class AuthUser(
     val id: String,
+    val username: String,
     val email: String,
     @SerialName("full_name") val fullName: String,
     val role: String,
