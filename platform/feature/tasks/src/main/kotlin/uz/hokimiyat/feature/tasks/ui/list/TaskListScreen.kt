@@ -349,9 +349,9 @@ private fun DirectionMarker(direction: TaskDirection) {
     val scheme = MaterialTheme.colorScheme
     val (label, bg, fg) = when (direction) {
         TaskDirection.Outgoing ->
-            Triple("→", scheme.primaryContainer, scheme.onPrimaryContainer)
+            Triple("↑", scheme.primaryContainer, scheme.onPrimaryContainer)
         TaskDirection.Inbound, TaskDirection.Self ->
-            Triple("←", sem.successContainer, sem.success)
+            Triple("↓", sem.successContainer, sem.success)
         TaskDirection.None -> return
     }
     Surface(

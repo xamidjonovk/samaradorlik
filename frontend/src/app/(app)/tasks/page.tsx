@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal, ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal } from "lucide-react";
 import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
@@ -636,7 +636,7 @@ function DirectionBadge({ direction }: { direction: TaskDirection }) {
         title="Men berdim"
         className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 text-blue-700 shrink-0 mt-0.5"
       >
-        <ArrowUpRight className="h-3 w-3" />
+        <ArrowUp className="h-3 w-3" />
       </span>
     );
   }
@@ -647,7 +647,7 @@ function DirectionBadge({ direction }: { direction: TaskDirection }) {
       title={direction === "self" ? "O'zimga" : "Menga"}
       className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 shrink-0 mt-0.5"
     >
-      <ArrowDownLeft className="h-3 w-3" />
+      <ArrowDown className="h-3 w-3" />
     </span>
   );
 }
