@@ -365,3 +365,34 @@ class TaskHistoryGrant(Base):
 
     task: Mapped["Task"] = relationship("Task", foreign_keys=[task_id])
     granter: Mapped["User"] = relationship("User", foreign_keys=[granted_by])
+
+
+class TaskHistoryGlobalGrant(Base):
+    """projects-g8yb: system-wide grant — the grantee (user or role) can read
+    the history of ANY task. Separate from per-task TaskHistoryGrant so the
+    two surfaces don't collide on the unique constraint, and so the admin
+    panel can manage global access without touching per-task overrides.
+    """
+    __tablename__ = "task_history_global_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "grantee_type",
+            "grantee_id",
+            name="uq_task_history_global_grants_grantee",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    grantee_type: Mapped[GranteeType] = mapped_column(
+        SAEnum(GranteeType, name="granteetype", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+    )
+    grantee_id: Mapped[str] = mapped_column(Text, nullable=False)
+    granted_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    granter: Mapped["User"] = relationship("User", foreign_keys=[granted_by])

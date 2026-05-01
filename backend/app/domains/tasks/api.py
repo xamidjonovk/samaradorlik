@@ -1381,6 +1381,31 @@ async def _task_exists(db: AsyncSession, task_id: UUID) -> bool:
 async def _can_view_task_history(db: AsyncSession, user: User, task_id: UUID) -> bool:
     if user.role == Role.SUPER_ADMIN:
         return True
+    # projects-g8yb: a global grant on the user OR their role unlocks history
+    # for every task — admin uses this to give selected staff system-wide
+    # audit access without per-task bookkeeping. Per-task grants below stay
+    # as the narrow override path for task creators.
+    from app.domains.tasks.models import TaskHistoryGlobalGrant
+
+    global_stmt = (
+        select(TaskHistoryGlobalGrant.id)
+        .where(
+            or_(
+                and_(
+                    TaskHistoryGlobalGrant.grantee_type == GranteeType.USER,
+                    TaskHistoryGlobalGrant.grantee_id == str(user.id),
+                ),
+                and_(
+                    TaskHistoryGlobalGrant.grantee_type == GranteeType.ROLE,
+                    TaskHistoryGlobalGrant.grantee_id == user.role.value,
+                ),
+            )
+        )
+        .limit(1)
+    )
+    if (await db.execute(global_stmt)).scalar_one_or_none() is not None:
+        return True
+
     stmt = (
         select(TaskHistoryGrant.id)
         .where(

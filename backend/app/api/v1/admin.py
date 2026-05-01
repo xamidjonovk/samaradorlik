@@ -28,7 +28,7 @@ from app.domains.notifications.models import (
 )
 
 from app.domains.tasks import escalation as escalation_svc
-from app.domains.tasks.models import GranteeType, Task, TaskHistoryGrant
+from app.domains.tasks.models import GranteeType, TaskHistoryGlobalGrant
 from app.domains.users.models import User
 from app.domains.users.schemas import UserOut
 
@@ -51,8 +51,8 @@ from app.domains.notifications.schemas import (
     NotificationSendMetricsOut,
 )
 from app.domains.tasks.schemas import (
-    TaskHistoryGrantAdminListOut,
-    TaskHistoryGrantAdminOut,
+    TaskHistoryGlobalGrantCreate,
+    TaskHistoryGlobalGrantOut,
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -732,7 +732,12 @@ async def unlock_user_assignments(
     return UserOut.model_validate(user)
 
 
-# ---- projects-g8yb: global task-history grants admin view ------------------
+# ---- projects-g8yb: system-wide task-history grants ------------------------
+#
+# Admin grants a user or role access to the history of EVERY task. Per-task
+# overrides (TaskHistoryGrant + the drawer dialog) stay as the narrow path
+# for task creators; this surface is the broad one used by SUPER_ADMIN to
+# delegate audit access without per-task bookkeeping.
 
 _ROLE_LABEL_UZ: dict[str, str] = {
     Role.SUPER_ADMIN.value: "Super admin",
@@ -743,113 +748,161 @@ _ROLE_LABEL_UZ: dict[str, str] = {
 }
 
 
+def _role_label(value: str) -> str:
+    return _ROLE_LABEL_UZ.get(value, value)
+
+
+async def _serialize_global_grant(
+    db: AsyncSession, grant: TaskHistoryGlobalGrant,
+) -> TaskHistoryGlobalGrantOut:
+    granter = (
+        await db.execute(select(User).where(User.id == grant.granted_by))
+    ).scalar_one_or_none()
+    grantee_label = grant.grantee_id
+    grantee_email: str | None = None
+    if grant.grantee_type == GranteeType.USER:
+        try:
+            uid = UUID(grant.grantee_id)
+        except ValueError:
+            uid = None
+        if uid is not None:
+            user = (
+                await db.execute(select(User).where(User.id == uid))
+            ).scalar_one_or_none()
+            if user is not None:
+                grantee_label = user.full_name
+                grantee_email = user.email
+    else:
+        grantee_label = _role_label(grant.grantee_id)
+    return TaskHistoryGlobalGrantOut(
+        id=grant.id,
+        grantee_type=grant.grantee_type,
+        grantee_id=grant.grantee_id,
+        grantee_label=grantee_label,
+        grantee_email=grantee_email,
+        granted_by=grant.granted_by,
+        granter_email=granter.email if granter else None,
+        granter_name=granter.full_name if granter else None,
+        granted_at=grant.granted_at,
+    )
+
+
 @router.get(
     "/task-history-grants",
-    response_model=TaskHistoryGrantAdminListOut,
+    response_model=List[TaskHistoryGlobalGrantOut],
 )
-async def list_task_history_grants_admin(
-    grantee_type: GranteeType | None = Query(None),
-    grantee_id: str | None = Query(None),
-    task_id: UUID | None = Query(None),
-    search: str | None = Query(None, description="Substring match on task title"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+async def list_task_history_global_grants(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Global view of every task_history_grants row, joined with task title +
-    grantee resolution. SUPER_ADMIN only — same gate as the per-task mutation
-    endpoints so the audit + revoke flow stays consistent."""
+    """All system-wide task-history grants. SUPER_ADMIN only."""
     _require_super_admin(current_user)
-
-    filters = []
-    if grantee_type is not None:
-        filters.append(TaskHistoryGrant.grantee_type == grantee_type)
-    if grantee_id:
-        filters.append(TaskHistoryGrant.grantee_id == grantee_id.strip())
-    if task_id is not None:
-        filters.append(TaskHistoryGrant.task_id == task_id)
-    if search:
-        filters.append(Task.title.ilike(f"%{search.strip()}%"))
-
-    base = (
-        select(TaskHistoryGrant, Task.title)
-        .join(Task, Task.id == TaskHistoryGrant.task_id)
-    )
-    if filters:
-        base = base.where(*filters)
-
-    total_q = (
-        select(func.count())
-        .select_from(TaskHistoryGrant)
-        .join(Task, Task.id == TaskHistoryGrant.task_id)
-    )
-    if filters:
-        total_q = total_q.where(*filters)
-    total = (await db.execute(total_q)).scalar() or 0
-
     rows = (
         await db.execute(
-            base.order_by(TaskHistoryGrant.granted_at.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
+            select(TaskHistoryGlobalGrant)
+            .order_by(TaskHistoryGlobalGrant.granted_at.desc())
         )
-    ).all()
+    ).scalars().all()
+    return [await _serialize_global_grant(db, g) for g in rows]
 
-    if not rows:
-        return TaskHistoryGrantAdminListOut(
-            total=total, page=page, page_size=page_size, items=[],
-        )
 
-    user_ids: set[UUID] = set()
-    for grant, _ in rows:
-        user_ids.add(grant.granted_by)
-        if grant.grantee_type == GranteeType.USER:
-            try:
-                user_ids.add(UUID(grant.grantee_id))
-            except ValueError:
-                # Stale row — ignore, the grantee_label will fall back to id.
-                pass
+@router.post(
+    "/task-history-grants",
+    response_model=TaskHistoryGlobalGrantOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_task_history_global_grant(
+    body: TaskHistoryGlobalGrantCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Grant a user or role read access to every task's history. Idempotent
+    on (grantee_type, grantee_id) — a duplicate request returns the existing
+    row instead of erroring on the unique constraint."""
+    _require_super_admin(current_user)
 
-    user_map: dict[UUID, User] = {}
-    if user_ids:
-        u_rows = await db.execute(select(User).where(User.id.in_(user_ids)))
-        for u in u_rows.scalars().all():
-            user_map[u.id] = u
+    grantee_id = body.grantee_id.strip()
+    if body.grantee_type == GranteeType.USER:
+        try:
+            uid = UUID(grantee_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="grantee_id must be a user UUID")
+        exists = await db.execute(select(User.id).where(User.id == uid))
+        if exists.scalar_one_or_none() is None:
+            raise HTTPException(status_code=400, detail="User not found")
+    else:
+        if grantee_id not in {r.value for r in Role}:
+            raise HTTPException(status_code=400, detail="Invalid role value")
 
-    items: list[TaskHistoryGrantAdminOut] = []
-    for grant, title in rows:
-        if grant.grantee_type == GranteeType.USER:
-            try:
-                gid_uuid = UUID(grant.grantee_id)
-            except ValueError:
-                gid_uuid = None
-            grantee_user = user_map.get(gid_uuid) if gid_uuid else None
-            grantee_label = (
-                grantee_user.full_name if grantee_user else grant.grantee_id
-            )
-            grantee_email = grantee_user.email if grantee_user else None
-        else:
-            grantee_label = _ROLE_LABEL_UZ.get(grant.grantee_id, grant.grantee_id)
-            grantee_email = None
-
-        granter = user_map.get(grant.granted_by)
-        items.append(
-            TaskHistoryGrantAdminOut(
-                id=grant.id,
-                task_id=grant.task_id,
-                task_title=title,
-                grantee_type=grant.grantee_type,
-                grantee_id=grant.grantee_id,
-                grantee_label=grantee_label,
-                grantee_email=grantee_email,
-                granted_by=grant.granted_by,
-                granter_email=granter.email if granter else None,
-                granter_name=granter.full_name if granter else None,
-                granted_at=grant.granted_at,
+    existing = (
+        await db.execute(
+            select(TaskHistoryGlobalGrant).where(
+                TaskHistoryGlobalGrant.grantee_type == body.grantee_type,
+                TaskHistoryGlobalGrant.grantee_id == grantee_id,
             )
         )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return await _serialize_global_grant(db, existing)
 
-    return TaskHistoryGrantAdminListOut(
-        total=total, page=page, page_size=page_size, items=items,
+    grant = TaskHistoryGlobalGrant(
+        grantee_type=body.grantee_type,
+        grantee_id=grantee_id,
+        granted_by=current_user.id,
     )
+    db.add(grant)
+    db.add(
+        AuditLog(
+            entity_type="task_history_global_grant",
+            entity_id=str(grant.id),
+            action="history_global_grant_added",
+            new_data={
+                "grantee_type": body.grantee_type.value,
+                "grantee_id": grantee_id,
+            },
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+    await db.commit()
+    await db.refresh(grant)
+    return await _serialize_global_grant(db, grant)
+
+
+@router.delete(
+    "/task-history-grants/{grant_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_task_history_global_grant(
+    grant_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Revoke a system-wide task-history grant."""
+    _require_super_admin(current_user)
+
+    grant = (
+        await db.execute(
+            select(TaskHistoryGlobalGrant).where(
+                TaskHistoryGlobalGrant.id == grant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if grant is None:
+        raise HTTPException(status_code=404, detail="Grant not found")
+
+    db.add(
+        AuditLog(
+            entity_type="task_history_global_grant",
+            entity_id=str(grant.id),
+            action="history_global_grant_revoked",
+            old_data={
+                "grantee_type": grant.grantee_type.value,
+                "grantee_id": grant.grantee_id,
+            },
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+    await db.delete(grant)
+    await db.commit()

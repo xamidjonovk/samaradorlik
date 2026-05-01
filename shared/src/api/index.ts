@@ -504,14 +504,15 @@ export const api = createApiClient(webAdapter);
 export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
 
-// projects-g8yb: global admin view of task_history_grants. List comes from a
-// dedicated endpoint; revokes reuse the per-task DELETE so the audit log row
-// stays consistent with grants created via the drawer dialog.
+// projects-g8yb: system-wide task-history grants. Admin grants a user or
+// role read access to the history of EVERY task. Per-task overrides
+// (TaskHistoryGrantsDialog) remain a separate, narrower path.
 export const adminTaskHistoryGrantsApi = {
-  list: (params?: Record<string, unknown>) =>
-    api.get("/admin/task-history-grants", { params }),
-  revoke: (taskId: string, grantId: string) =>
-    api.delete(`/tasks/${taskId}/history/grants/${grantId}`),
+  list: () => api.get("/admin/task-history-grants"),
+  create: (data: { grantee_type: "user" | "role"; grantee_id: string }) =>
+    api.post("/admin/task-history-grants", data),
+  revoke: (grantId: string) =>
+    api.delete(`/admin/task-history-grants/${grantId}`),
 };
 export const removalRequestsApi = createRemovalRequestsApi(api);
 export const blockersApi = createBlockersApi(api);

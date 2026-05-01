@@ -1,7 +1,8 @@
-"""Global task-history grants admin view (projects-g8yb).
+"""System-wide task-history grants admin surface (projects-g8yb).
 
-Pins the SUPER_ADMIN-only gate, the join with task title, and the
-grantee resolution for both user and role grantees.
+The admin can grant a user or role access to the history of EVERY task —
+verified by walking the full CRUD + access path: create grant, hit the
+per-task /history endpoint as the grantee, revoke, hit again expecting 403.
 """
 from __future__ import annotations
 
@@ -14,7 +15,12 @@ from sqlalchemy import delete
 import app.main as app_main  # noqa: F401
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user
-from app.domains.tasks.models import GranteeType, Task, TaskHistoryGrant
+from app.domains.tasks.models import (
+    GranteeType,
+    Task,
+    TaskHistoryGlobalGrant,
+    TaskStatus,
+)
 from app.domains.users.models import User
 from app.main import app
 from app.shared.core.rbac import Role
@@ -27,8 +33,8 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture
 async def admin_actors():
     super_id = uuid.uuid4()
-    member_id = uuid.uuid4()
     target_id = uuid.uuid4()
+    creator_id = uuid.uuid4()
     task_id = uuid.uuid4()
 
     async with AsyncSessionLocal() as db:
@@ -36,51 +42,33 @@ async def admin_actors():
             User(id=super_id, email=f"sa_{super_id.hex[:6]}@t.test",
                  full_name="SA", hashed_password="x",
                  role=Role.SUPER_ADMIN, score=0, is_active=True),
-            User(id=member_id, email=f"m_{member_id.hex[:6]}@t.test",
-                 full_name="Member", hashed_password="x",
-                 role=Role.XODIM, score=0, is_active=True),
+            User(id=creator_id, email=f"c_{creator_id.hex[:6]}@t.test",
+                 full_name="Creator", hashed_password="x",
+                 role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
             User(id=target_id, email=f"t_{target_id.hex[:6]}@t.test",
                  full_name="Target User", hashed_password="x",
-                 role=Role.BOLIM_BOSHLIGHI, score=0, is_active=True),
+                 role=Role.XODIM, score=0, is_active=True),
         ])
         db.add(Task(
-            id=task_id, title="Audit target task",
-            creator_id=super_id,
-            status="created",
+            id=task_id, title="Some task",
+            creator_id=creator_id,
+            status=TaskStatus.IN_PROGRESS,
         ))
-        await db.flush()
-        # Two grants on the same task: one user, one role.
-        db.add_all([
-            TaskHistoryGrant(
-                task_id=task_id,
-                grantee_type=GranteeType.USER,
-                grantee_id=str(target_id),
-                granted_by=super_id,
-            ),
-            TaskHistoryGrant(
-                task_id=task_id,
-                grantee_type=GranteeType.ROLE,
-                grantee_id=Role.RAHBAR.value,
-                granted_by=super_id,
-            ),
-        ])
         await db.commit()
 
     yield {
-        "super": super_id, "member": member_id, "target": target_id,
-        "task": task_id,
+        "super": super_id, "creator": creator_id,
+        "target": target_id, "task": task_id,
     }
 
     async with AsyncSessionLocal() as db:
-        await db.execute(delete(TaskHistoryGrant).where(
-            TaskHistoryGrant.task_id == task_id,
-        ))
+        await db.execute(delete(TaskHistoryGlobalGrant))
         await db.execute(delete(AuditLog).where(
-            AuditLog.user_id.in_([super_id, member_id, target_id]),
+            AuditLog.user_id.in_([super_id, creator_id, target_id]),
         ))
         await db.execute(delete(Task).where(Task.id == task_id))
         await db.execute(delete(User).where(
-            User.id.in_([super_id, member_id, target_id]),
+            User.id.in_([super_id, creator_id, target_id]),
         ))
         await db.commit()
 
@@ -92,64 +80,111 @@ async def _client_for(uid: uuid.UUID) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def test_admin_lists_all_task_history_grants(admin_actors):
-    client = await _client_for(admin_actors["super"])
+async def test_user_grant_unlocks_history_on_every_task(admin_actors):
+    """Granting a single user unlocks read access to ANY task's history."""
+    # Without a grant, the target gets 403 on history.
+    target = await _client_for(admin_actors["target"])
     try:
-        r = await client.get("/v1/admin/task-history-grants")
-        assert r.status_code == 200, r.text
-        body = r.json()
-    finally:
-        await client.aclose()
-        app.dependency_overrides.pop(get_current_user, None)
-
-    matching = [
-        item for item in body["items"]
-        if item["task_id"] == str(admin_actors["task"])
-    ]
-    assert len(matching) == 2
-    by_type = {item["grantee_type"]: item for item in matching}
-    user_row = by_type["user"]
-    role_row = by_type["role"]
-    assert user_row["task_title"] == "Audit target task"
-    assert user_row["grantee_label"] == "Target User"
-    assert user_row["grantee_email"].endswith("@t.test")
-    assert role_row["grantee_id"] == Role.RAHBAR.value
-    # Role label is human-readable, not the wire string.
-    assert role_row["grantee_label"] != Role.RAHBAR.value
-
-
-async def test_non_super_admin_blocked(admin_actors):
-    client = await _client_for(admin_actors["member"])
-    try:
-        r = await client.get("/v1/admin/task-history-grants")
+        r = await target.get(f"/v1/tasks/{admin_actors['task']}/history")
         assert r.status_code == 403
     finally:
-        await client.aclose()
+        await target.aclose()
         app.dependency_overrides.pop(get_current_user, None)
 
-
-async def test_filters_by_grantee_id(admin_actors):
-    client = await _client_for(admin_actors["super"])
+    # Admin creates a USER grant.
+    sa = await _client_for(admin_actors["super"])
     try:
-        r = await client.get(
+        r = await sa.post(
             "/v1/admin/task-history-grants",
-            params={
+            json={
                 "grantee_type": "user",
                 "grantee_id": str(admin_actors["target"]),
             },
         )
-        assert r.status_code == 200, r.text
-        body = r.json()
+        assert r.status_code == 201, r.text
+        grant_id = r.json()["id"]
+        assert r.json()["grantee_label"] == "Target User"
     finally:
-        await client.aclose()
+        await sa.aclose()
         app.dependency_overrides.pop(get_current_user, None)
 
-    # Every returned row must match the grantee filter; the fixture row is in.
-    assert all(
-        item["grantee_id"] == str(admin_actors["target"])
-        and item["grantee_type"] == "user"
-        for item in body["items"]
-    )
-    assert any(
-        item["task_id"] == str(admin_actors["task"]) for item in body["items"]
-    )
+    # Target now reads the history.
+    target = await _client_for(admin_actors["target"])
+    try:
+        r = await target.get(f"/v1/tasks/{admin_actors['task']}/history")
+        assert r.status_code == 200, r.text
+    finally:
+        await target.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # Revoke and verify access is gone.
+    sa = await _client_for(admin_actors["super"])
+    try:
+        r = await sa.delete(f"/v1/admin/task-history-grants/{grant_id}")
+        assert r.status_code == 204
+    finally:
+        await sa.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    target = await _client_for(admin_actors["target"])
+    try:
+        r = await target.get(f"/v1/tasks/{admin_actors['task']}/history")
+        assert r.status_code == 403
+    finally:
+        await target.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_role_grant_unlocks_history_for_every_member(admin_actors):
+    """A grant on Role.XODIM lets any active xodim read every task's history."""
+    sa = await _client_for(admin_actors["super"])
+    try:
+        r = await sa.post(
+            "/v1/admin/task-history-grants",
+            json={"grantee_type": "role", "grantee_id": Role.XODIM.value},
+        )
+        assert r.status_code == 201, r.text
+    finally:
+        await sa.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    target = await _client_for(admin_actors["target"])  # XODIM
+    try:
+        r = await target.get(f"/v1/tasks/{admin_actors['task']}/history")
+        assert r.status_code == 200, r.text
+    finally:
+        await target.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_create_is_idempotent(admin_actors):
+    """Same (grantee_type, grantee_id) doesn't error on the unique index."""
+    sa = await _client_for(admin_actors["super"])
+    try:
+        body = {
+            "grantee_type": "user",
+            "grantee_id": str(admin_actors["target"]),
+        }
+        r1 = await sa.post("/v1/admin/task-history-grants", json=body)
+        r2 = await sa.post("/v1/admin/task-history-grants", json=body)
+        assert r1.status_code == 201
+        assert r2.status_code == 201
+        assert r1.json()["id"] == r2.json()["id"]
+    finally:
+        await sa.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_non_super_admin_blocked(admin_actors):
+    target = await _client_for(admin_actors["target"])
+    try:
+        r = await target.get("/v1/admin/task-history-grants")
+        assert r.status_code == 403
+        r = await target.post(
+            "/v1/admin/task-history-grants",
+            json={"grantee_type": "role", "grantee_id": Role.RAHBAR.value},
+        )
+        assert r.status_code == 403
+    finally:
+        await target.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
