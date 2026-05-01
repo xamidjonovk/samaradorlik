@@ -1,5 +1,8 @@
 package uz.hokimiyat.feature.tasks.ui.detail
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +81,9 @@ fun TaskDetailScreen(
     onRefresh: () -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
+    onCommentChanged: (String) -> Unit = {},
+    onFilesPicked: (List<Uri>) -> Unit = {},
+    onFileRemoved: (String) -> Unit = {},
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -132,6 +138,9 @@ fun TaskDetailScreen(
                     lastRejection = state.lastRejection,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
+                    onCommentChanged = onCommentChanged,
+                    onFilesPicked = onFilesPicked,
+                    onFileRemoved = onFileRemoved,
                     onTransitionCancel = onTransitionCancel,
                     onTransitionSubmit = onTransitionSubmit,
                 )
@@ -152,6 +161,9 @@ private fun DetailBody(
     lastRejection: TaskRejectionModel?,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
+    onCommentChanged: (String) -> Unit,
+    onFilesPicked: (List<Uri>) -> Unit,
+    onFileRemoved: (String) -> Unit,
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
 ) {
@@ -279,15 +291,22 @@ private fun DetailBody(
 
         if (task.allowedTransitions.isNotEmpty()) {
             SectionCard(title = stringResource(I18nR.string.tasks_detail_change_status)) {
-                if (transition?.needsReason == true) {
-                    ReasonForm(
+                when {
+                    transition?.needsReason == true -> ReasonForm(
                         transition = transition,
                         onReasonChanged = onReasonChanged,
                         onCancel = onTransitionCancel,
                         onSubmit = onTransitionSubmit,
                     )
-                } else {
-                    TransitionRow(
+                    transition?.needsReviewSubmission == true -> ReviewSubmissionForm(
+                        transition = transition,
+                        onCommentChanged = onCommentChanged,
+                        onFilesPicked = onFilesPicked,
+                        onFileRemoved = onFileRemoved,
+                        onCancel = onTransitionCancel,
+                        onSubmit = onTransitionSubmit,
+                    )
+                    else -> TransitionRow(
                         statuses = task.allowedTransitions,
                         isSubmitting = transition?.isSubmitting == true,
                         onClick = onTransitionRequested,
@@ -624,6 +643,204 @@ private fun ReasonForm(
     }
 }
 
+/**
+ * projects-f9cv — send-for-review submission form. Optional comment + queued
+ * file attachments. Files are uploaded sequentially when the user submits;
+ * the transition only fires after every upload succeeds. Submit stays
+ * enabled with an empty comment + zero files (backend allows it) — both are
+ * informational signals for the approver, not gates.
+ */
+@Composable
+private fun ReviewSubmissionForm(
+    transition: PendingTransition,
+    onCommentChanged: (String) -> Unit,
+    onFilesPicked: (List<Uri>) -> Unit,
+    onFileRemoved: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val canSubmit = !transition.isSubmitting
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents(),
+    ) { uris -> if (uris.isNotEmpty()) onFilesPicked(uris) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(I18nR.string.tasks_detail_review_comment_label),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = transition.comment,
+            onValueChange = onCommentChanged,
+            placeholder = { Text(stringResource(I18nR.string.tasks_detail_review_comment_placeholder)) },
+            shape = RoundedCornerShape(10.dp),
+            minLines = 3,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp),
+        )
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clickable(enabled = !transition.isSubmitting) { picker.launch("*/*") },
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_review_attach_files),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        if (transition.pendingFiles.isNotEmpty() || transition.uploadedAttachmentIds.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                transition.uploadedAttachmentIds.forEach { id ->
+                    AttachmentRow(
+                        label = stringResource(I18nR.string.tasks_detail_review_uploaded)
+                            .replace("{id}", id.take(8)),
+                        sublabel = null,
+                        onRemove = null,
+                    )
+                }
+                transition.pendingFiles.forEach { file ->
+                    AttachmentRow(
+                        label = file.name,
+                        sublabel = formatBytes(file.sizeBytes),
+                        onRemove = if (transition.isSubmitting) null else {
+                            { onFileRemoved(file.uri) }
+                        },
+                    )
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !transition.isSubmitting, onClick = onCancel),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = stringResource(I18nR.string.common_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            val confirmBg = if (canSubmit) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.primaryContainer
+            val confirmFg = if (canSubmit) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onPrimaryContainer
+            Surface(
+                color = confirmBg,
+                contentColor = confirmFg,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = canSubmit, onClick = onSubmit),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (transition.isSubmitting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = confirmFg,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(I18nR.string.tasks_detail_review_submit),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentRow(
+    label: String,
+    sublabel: String?,
+    onRemove: (() -> Unit)?,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (sublabel != null) {
+                    Text(
+                        text = sublabel,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            if (onRemove != null) {
+                Surface(
+                    color = Color.Transparent,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 28.dp)
+                        .clickable(onClick = onRemove),
+                ) {
+                    Text(
+                        text = "✕",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "—"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "${"%.1f".format(kb)} KB"
+    val mb = kb / 1024.0
+    return "${"%.1f".format(mb)} MB"
+}
+
 @Composable
 private fun TimestampFooter(task: TaskDetailModel) {
     Column(
@@ -805,7 +1022,7 @@ private fun TaskDetailScreenReasonPreview() {
                 ),
                 transition = PendingTransition(
                     to = TaskStatus.Cancelled,
-                    needsReason = true,
+                    kind = TransitionFormKind.Reason,
                     reason = "Boshqa bo'limdan",
                 ),
             ),

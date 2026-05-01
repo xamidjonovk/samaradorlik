@@ -2,9 +2,12 @@ package uz.hokimiyat.core.data.repository
 
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
+import okhttp3.MultipartBody
 import org.junit.Test
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.database.dao.TaskDao
@@ -12,6 +15,9 @@ import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
+import uz.hokimiyat.core.network.api.TaskDto
+import uz.hokimiyat.core.network.api.TaskFileDto
+import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
 /**
  * projects-rl1p — verifies the hierarchical pass-throughs added to
@@ -102,5 +108,78 @@ class TaskRepositoryHierarchyTest {
         val result = repo.children(parentId)
 
         assertThat(result).isInstanceOf(Result.Failure::class.java)
+    }
+
+    @Test
+    fun `uploadFile builds multipart with filename + content type`() = runTest {
+        // projects-f9cv.3 — repo wraps the bytes in a Retrofit MultipartBody.Part
+        // tagged "file" with the supplied filename + MIME so the backend's
+        // FastAPI UploadFile decoder picks them up exactly as the executor
+        // selected them. Pin the contract here.
+        val api: TaskApi = mockk()
+        val partSlot = slot<MultipartBody.Part>()
+        val dto = TaskFileDto(
+            id = "00000000-0000-0000-0000-000000000001",
+            taskId = parentId,
+            userId = "u1",
+            filename = "report.pdf",
+            sizeBytes = 4,
+            contentType = "application/pdf",
+            createdAt = "2026-05-01T00:00:00Z",
+        )
+        coEvery { api.uploadFile(parentId, capture(partSlot)) } returns dto
+        val dao: TaskDao = mockk(relaxed = true)
+        val repo = TaskRepository(api, dao)
+
+        val result = repo.uploadFile(
+            taskId = parentId,
+            fileName = "report.pdf",
+            contentType = "application/pdf",
+            bytes = byteArrayOf(1, 2, 3, 4),
+        )
+
+        assertThat(result).isInstanceOf(Result.Success::class.java)
+        val captured = partSlot.captured
+        val disposition = captured.headers?.get("Content-Disposition")
+        assertThat(disposition).contains("name=\"file\"")
+        assertThat(disposition).contains("filename=\"report.pdf\"")
+        assertThat(captured.body.contentType()?.toString()).contains("application/pdf")
+    }
+
+    @Test
+    fun `updateStatus forwards comment and attachment ids`() = runTest {
+        // projects-f9cv.3 — review submission carries an optional comment +
+        // list of previously uploaded attachment ids; this test pins the wire
+        // shape so a typo in serial names doesn't silently drop them.
+        val api: TaskApi = mockk()
+        val bodySlot = slot<TaskStatusUpdateBody>()
+        val returned = TaskDto(
+            id = parentId,
+            title = "x",
+            type = "simple",
+            priority = "medium",
+            status = "in_review",
+            creatorId = "u1",
+            createdAt = "2026-05-01T00:00:00Z",
+            updatedAt = "2026-05-01T00:00:00Z",
+        )
+        coEvery { api.updateStatus(parentId, capture(bodySlot)) } returns returned
+        val dao: TaskDao = mockk(relaxed = true)
+        val repo = TaskRepository(api, dao)
+
+        repo.updateStatus(
+            id = parentId,
+            wireStatus = "in_review",
+            overdueReason = null,
+            comment = "Yakuniy hisobot biriktirildi",
+            attachmentIds = listOf("a1", "a2"),
+        )
+
+        val body = bodySlot.captured
+        assertThat(body.status).isEqualTo("in_review")
+        assertThat(body.comment).isEqualTo("Yakuniy hisobot biriktirildi")
+        assertThat(body.attachmentIds).containsExactly("a1", "a2").inOrder()
+        assertThat(body.overdueReason).isNull()
+        coVerify(exactly = 1) { api.updateStatus(parentId, any()) }
     }
 }

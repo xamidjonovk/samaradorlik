@@ -4,6 +4,9 @@ import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.resultOf
 import uz.hokimiyat.core.data.cache.NetworkBoundResource
@@ -18,6 +21,7 @@ import uz.hokimiyat.core.network.api.TaskCreateBody
 import uz.hokimiyat.core.network.api.LastRejectionDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
 import uz.hokimiyat.core.network.api.TaskDto
+import uz.hokimiyat.core.network.api.TaskFileDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
 @Singleton
@@ -118,15 +122,41 @@ class TaskRepository @Inject constructor(
         id: String,
         wireStatus: String,
         overdueReason: String? = null,
+        comment: String? = null,
+        attachmentIds: List<String> = emptyList(),
     ): Result<Unit> = resultOf {
         val dto = taskApi.updateStatus(
             id = id,
             body = TaskStatusUpdateBody(
                 status = wireStatus,
                 overdueReason = overdueReason?.takeIf { it.isNotBlank() },
+                comment = comment?.takeIf { it.isNotBlank() },
+                attachmentIds = attachmentIds,
             ),
         )
         persist(dto)
+    }
+
+    /**
+     * projects-f9cv.3 — multipart upload of one attachment to a task. Caller
+     * resolves the file (e.g. via [android.content.ContentResolver]) and
+     * passes the raw bytes; this layer stays free of Android types so the
+     * repository remains testable. Returns the persisted row so the UI can
+     * collect the id for a follow-up status transition.
+     */
+    suspend fun uploadFile(
+        taskId: String,
+        fileName: String,
+        contentType: String?,
+        bytes: ByteArray,
+    ): Result<TaskFileDto> = resultOf {
+        val mediaType = contentType?.toMediaTypeOrNull()
+        val part = MultipartBody.Part.createFormData(
+            name = "file",
+            filename = fileName,
+            body = bytes.toRequestBody(mediaType),
+        )
+        taskApi.uploadFile(id = taskId, file = part)
     }
 
     /**

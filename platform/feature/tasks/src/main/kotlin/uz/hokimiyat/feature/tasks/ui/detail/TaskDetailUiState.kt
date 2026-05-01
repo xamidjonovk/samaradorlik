@@ -101,13 +101,41 @@ data class TaskDetailAssignee(
 )
 
 /**
- * In-flight or pending status transition. When [needsReason] is true the
- * screen renders a reason field instead of an immediate confirm — the
- * mutation only fires once the user submits ≥3 chars of text.
+ * In-flight or pending status transition. The form rendered by the screen
+ * depends on [kind]:
+ *  - [TransitionFormKind.None]      — no inline form; mutation already firing.
+ *  - [TransitionFormKind.Reason]    — required ≥3-char justification (cancel).
+ *  - [TransitionFormKind.Review]    — projects-f9cv send-for-review submission;
+ *    optional comment + queued file attachments uploaded before the status
+ *    transition fires.
  */
 data class PendingTransition(
     val to: TaskStatus,
-    val needsReason: Boolean,
+    val kind: TransitionFormKind = TransitionFormKind.None,
     val reason: String = "",
+    val comment: String = "",
+    /** projects-f9cv: files queued by the picker, not yet uploaded. */
+    val pendingFiles: List<PendingFile> = emptyList(),
+    /** projects-f9cv: ids of files already uploaded for this submission. */
+    val uploadedAttachmentIds: List<String> = emptyList(),
     val isSubmitting: Boolean = false,
+) {
+    /** Convenience kept for backwards-readable call sites in the screen. */
+    val needsReason: Boolean get() = kind == TransitionFormKind.Reason
+    val needsReviewSubmission: Boolean get() = kind == TransitionFormKind.Review
+}
+
+enum class TransitionFormKind { None, Reason, Review }
+
+/**
+ * projects-f9cv — file the user picked from the system picker, awaiting
+ * upload. Carries display metadata so the form can render a chip without
+ * re-querying the [android.content.ContentResolver]. [uri] is opaque to the
+ * UI layer and forwarded to the ViewModel for byte resolution.
+ */
+data class PendingFile(
+    val uri: String,
+    val name: String,
+    val sizeBytes: Long,
+    val contentType: String?,
 )

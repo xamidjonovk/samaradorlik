@@ -2,9 +2,12 @@ package uz.hokimiyat.core.network.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import okhttp3.MultipartBody
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -49,6 +52,20 @@ interface TaskApi {
         @Path("id") id: String,
         @Body body: TaskStatusUpdateBody,
     ): TaskDto
+
+    /**
+     * projects-f9cv.3 — multipart upload of an attachment to a task. The
+     * executor uploads files first (returning the persisted [TaskFileDto]
+     * rows), then submits the status transition with the collected ids in
+     * `TaskStatusUpdateBody.attachmentIds` so the audit log links files to
+     * the in_review submission.
+     */
+    @Multipart
+    @POST("tasks/{id}/files")
+    suspend fun uploadFile(
+        @Path("id") id: String,
+        @Part file: MultipartBody.Part,
+    ): TaskFileDto
 
     /**
      * Create a task. Server enforces creator role + the urgent-deadline
@@ -107,6 +124,34 @@ data class TaskListDto(
 data class TaskStatusUpdateBody(
     val status: String,
     @SerialName("overdue_reason") val overdueReason: String? = null,
+    /**
+     * projects-f9cv — free-text comment carried alongside the transition. For
+     * the in_review submission this is the executor's note to the approver;
+     * recorded on the audit row and visible in task history.
+     */
+    val comment: String? = null,
+    /**
+     * projects-f9cv — ids of [TaskFileDto] rows previously uploaded to this
+     * task that the caller wants to associate with the transition. Backend
+     * validates that each id belongs to the task before linking.
+     */
+    @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
+)
+
+/**
+ * projects-f9cv — wire shape for `POST /tasks/{id}/files` and the listing
+ * endpoint. Only the fields the platform consumes are decoded; presigned
+ * URLs come from a separate endpoint and are not modeled here yet.
+ */
+@Serializable
+data class TaskFileDto(
+    val id: String,
+    @SerialName("task_id") val taskId: String,
+    @SerialName("user_id") val userId: String,
+    val filename: String,
+    @SerialName("size_bytes") val sizeBytes: Long,
+    @SerialName("content_type") val contentType: String? = null,
+    @SerialName("created_at") val createdAt: String,
 )
 
 /**

@@ -25,6 +25,16 @@ class TaskTransitionsUseCase @Inject constructor() {
     fun needsReason(from: TaskStatus, to: TaskStatus): Boolean =
         to == TaskStatus.Cancelled
 
+    /**
+     * projects-f9cv — `in_progress → in_review` opens an inline submission
+     * form (optional comment + file attachments) instead of firing the
+     * transition immediately. Both fields are optional; the form lets the
+     * executor send context to the approver in the same round trip the
+     * status changes.
+     */
+    fun needsReviewSubmission(from: TaskStatus, to: TaskStatus): Boolean =
+        to == TaskStatus.InReview && from == TaskStatus.InProgress
+
     private companion object {
         val TRANSITIONS: Map<TaskStatus, Set<TaskStatus>> = mapOf(
             TaskStatus.Created to setOf(TaskStatus.Assigned, TaskStatus.Cancelled),

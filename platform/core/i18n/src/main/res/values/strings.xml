@@ -312,6 +312,11 @@
     <string name="tasks_detail_change_status">Holatni o\'zgartirish</string>
     <string name="tasks_detail_overdue_reason_required">Kechikish sababi (majburiy)</string>
     <string name="tasks_detail_overdue_reason_placeholder">Masalan: Boshqa bo\'limdan ma\'lumot kutildi</string>
+    <string name="tasks_detail_review_comment_label">Izoh (ixtiyoriy)</string>
+    <string name="tasks_detail_review_comment_placeholder">Tekshiruvchi uchun qisqacha izoh</string>
+    <string name="tasks_detail_review_attach_files">Fayl biriktirish</string>
+    <string name="tasks_detail_review_uploaded">Yuklandi: {id}</string>
+    <string name="tasks_detail_review_submit">Tekshiruvga yuborish</string>
     <string name="tasks_detail_deadline_request">Deadline so\'rovi</string>
     <string name="tasks_detail_new_deadline">Yangi deadline</string>
     <string name="tasks_detail_estimate_new_deadline">Taxminiy yangi deadline: {value}</string>
