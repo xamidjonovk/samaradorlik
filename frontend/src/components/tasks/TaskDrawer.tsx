@@ -85,7 +85,9 @@ function flattenSubtree(
   return out;
 }
 
-type NotifyOutcome = NonNullable<Task["assignees"][number]["notification_outcome"]>;
+type NotifyOutcome = NonNullable<
+  Task["assignees"][number]["notification_outcome"]
+>;
 
 const NOTIFY_LABEL: Record<NotifyOutcome, string> = {
   pending: "Kutilmoqda",
@@ -146,7 +148,13 @@ type Prompt =
   | { kind: "removal" }
   | null;
 
-export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+export function TaskDrawer({
+  taskId,
+  onClose,
+}: {
+  taskId: string;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const me = useAuthStore((s) => s.user);
   const [prompt, setPrompt] = useState<Prompt>(null);
@@ -237,8 +245,8 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
 
   function asDetail(err: unknown): string {
     return (
-      (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-      "Xatolik"
+      (err as { response?: { data?: { detail?: string } } })?.response?.data
+        ?.detail ?? "Xatolik"
     );
   }
 
@@ -268,7 +276,8 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   });
 
   const removalMutation = useMutation({
-    mutationFn: (reason: string) => tasksApi.createRemovalRequest(taskId, reason),
+    mutationFn: (reason: string) =>
+      tasksApi.createRemovalRequest(taskId, reason),
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
@@ -318,7 +327,7 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     task?.status === "cancelled" ||
     task?.status === "archived";
 
-  const nextStatuses = task ? STATUS_TRANSITIONS[task.status] ?? [] : [];
+  const nextStatuses = task ? (STATUS_TRANSITIONS[task.status] ?? []) : [];
   // Strip "completed" from generic transition list — surfaced via dedicated
   // creator-only Approve CTA (TASK_FLOW.md §4 + §9). Same for in_review→
   // in_progress (Reject path).
@@ -342,7 +351,11 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
 
   const cancelEligible = !!task && canCancelTask(me?.role, task.status);
   const removalEligible =
-    !!task && isAssignee && !isCreator && !isTerminal && task.status !== "locked";
+    !!task &&
+    isAssignee &&
+    !isCreator &&
+    !isTerminal &&
+    task.status !== "locked";
 
   const holIdx = indexHolidays(holidays ?? []);
   const cfgEffective = workCfg ?? DEFAULT_WORK_CONFIG;
@@ -357,12 +370,12 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     prompt?.kind === "cancel"
       ? "Topshiriqni bekor qilish sababi"
       : prompt?.kind === "reject"
-      ? "Rad etish sababi"
-      : prompt?.kind === "removal"
-      ? "Olib tashlash so'rovi sababi"
-      : prompt?.kind === "delayed"
-      ? "Kechikish sababi (majburiy)"
-      : "";
+        ? "Rad etish sababi"
+        : prompt?.kind === "removal"
+          ? "Olib tashlash so'rovi sababi"
+          : prompt?.kind === "delayed"
+            ? "Kechikish sababi (majburiy)"
+            : "";
 
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
@@ -384,7 +397,10 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
           <>
             <SheetHeader className="px-4 sm:px-6 py-4 border-b space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+                <Badge
+                  variant="secondary"
+                  className={STATUS_CLASS[task.status]}
+                >
                   {isLocked && <Lock className="h-3 w-3 mr-1" />}
                   {STATUS_LABEL[task.status]}
                 </Badge>
@@ -398,12 +414,17 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                     {FLAG_LABEL[f]}
                   </Badge>
                 ))}
-                <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+                <Badge
+                  variant="secondary"
+                  className={PRIORITY_CLASS[task.priority]}
+                >
                   {PRIORITY_LABEL[task.priority]}
                 </Badge>
                 <Badge variant="outline">{TYPE_LABEL[task.type]}</Badge>
               </div>
-              <SheetTitle className="text-lg leading-snug text-left">{task.title}</SheetTitle>
+              <SheetTitle className="text-lg leading-snug text-left">
+                {task.title}
+              </SheetTitle>
               {showHistoryTab && (
                 <div className="flex gap-1 border-b -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2">
                   <button
@@ -447,8 +468,9 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                       Bog'liq topshiriqlar tugamaguncha qulflangan
                     </p>
                     <p className="text-zinc-600 mt-1">
-                      {task.depends_on_ids?.length ?? 0} ota topshiriq COMPLETED holatga
-                      o'tgach, avtomatik ASSIGNED bo'ladi (TASK_FLOW §11).
+                      {task.depends_on_ids?.length ?? 0} ota topshiriq COMPLETED
+                      holatga o'tgach, avtomatik ASSIGNED bo'ladi (TASK_FLOW
+                      §11).
                     </p>
                   </section>
                 )}
@@ -458,7 +480,9 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
                       Tavsif
                     </h3>
-                    <p className="text-sm whitespace-pre-wrap">{task.description}</p>
+                    <p className="text-sm whitespace-pre-wrap">
+                      {task.description}
+                    </p>
                   </section>
                 )}
 
@@ -483,7 +507,9 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
-                        {(isDelayed || isOverdueDate) && <span className="ml-1">⚠</span>}
+                        {(isDelayed || isOverdueDate) && (
+                          <span className="ml-1">⚠</span>
+                        )}
                       </p>
                     ) : (
                       <p className="text-sm text-muted-foreground">—</p>
@@ -506,7 +532,8 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                     <p className="text-sm">
                       {task.active_blocker_count > 0 ? (
                         <span className="text-destructive font-semibold flex items-center gap-1">
-                          <AlertOctagon className="h-4 w-4" /> {task.active_blocker_count} faol
+                          <AlertOctagon className="h-4 w-4" />{" "}
+                          {task.active_blocker_count} faol
                         </span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -564,6 +591,46 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                         </li>
                       ))}
                     </ol>
+                  </section>
+                )}
+
+                {task.last_rejection && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-destructive uppercase tracking-wide mb-1.5">
+                      Rad etildi
+                    </h3>
+                    {/* projects-l350: persistent rejection banner. Surfaces
+                        the latest REJECTED approval reason so creator + every
+                        assignee in the delegation chain (B/C/D under the
+                        ancestor that pushed the work down) can see why the
+                        task was sent back, even after status drops to
+                        in_progress for the resubmit cycle. */}
+                    <div className="border border-destructive/40 bg-destructive/5 rounded px-3 py-2 text-xs space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge variant="outline" className="font-mono">
+                          R{task.last_rejection.round}
+                        </Badge>
+                        <span className="font-medium">
+                          {task.assignees.find(
+                            (a) =>
+                              a.user_id === task.last_rejection!.approver_id,
+                          )?.full_name ??
+                            task.last_rejection.approver_id.slice(0, 8)}
+                        </span>
+                        {task.last_rejection.decided_at && (
+                          <span className="text-muted-foreground">
+                            {new Date(
+                              task.last_rejection.decided_at,
+                            ).toLocaleString("uz-UZ")}
+                          </span>
+                        )}
+                      </div>
+                      {task.last_rejection.reason && (
+                        <p className="text-foreground whitespace-pre-wrap">
+                          {task.last_rejection.reason}
+                        </p>
+                      )}
+                    </div>
                   </section>
                 )}
 
@@ -668,7 +735,11 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                     </h3>
                     <div className="flex gap-1.5 flex-wrap">
                       {task.tags.map((tag) => (
-                        <Badge key={tag} variant="secondary" className="font-normal">
+                        <Badge
+                          key={tag}
+                          variant="secondary"
+                          className="font-normal"
+                        >
                           {tag}
                         </Badge>
                       ))}
@@ -691,9 +762,12 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm truncate">{a.full_name}</p>
-                          <p className="text-xs text-muted-foreground truncate">{a.email}</p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {a.email}
+                          </p>
                           <p className="text-[10px] text-muted-foreground truncate mt-0.5">
-                            Bildirishnoma: {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
+                            Bildirishnoma:{" "}
+                            {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
                             {a.notification_skip_reason
                               ? ` (${a.notification_skip_reason})`
                               : ""}
@@ -709,11 +783,16 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                         )}
                         <Badge
                           variant="secondary"
-                          className={NOTIFY_CLASS[a.notification_outcome ?? "pending"]}
+                          className={
+                            NOTIFY_CLASS[a.notification_outcome ?? "pending"]
+                          }
                         >
                           {NOTIFY_LABEL[a.notification_outcome ?? "pending"]}
                         </Badge>
-                        <Badge variant="secondary" className={STATUS_CLASS[a.status]}>
+                        <Badge
+                          variant="secondary"
+                          className={STATUS_CLASS[a.status]}
+                        >
                           {STATUS_LABEL[a.status]}
                         </Badge>
                       </div>
@@ -771,9 +850,7 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                             <ul className="list-disc pl-4 space-y-0.5 max-h-32 overflow-auto">
                               {cascadePreview!.map((c) => (
                                 <li key={c.id}>
-                                  <span className="font-medium">
-                                    {c.title}
-                                  </span>{" "}
+                                  <span className="font-medium">{c.title}</span>{" "}
                                   <Badge
                                     variant="secondary"
                                     className={cn(
@@ -815,7 +892,11 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                         Bekor
                       </Button>
                       <Button
-                        variant={prompt.kind === "cancel" || prompt.kind === "reject" ? "destructive" : "default"}
+                        variant={
+                          prompt.kind === "cancel" || prompt.kind === "reject"
+                            ? "destructive"
+                            : "default"
+                        }
                         className="flex-1"
                         disabled={
                           reasonText.trim().length < 3 ||

@@ -15,6 +15,7 @@ import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
 import uz.hokimiyat.core.network.api.TaskCreateBody
+import uz.hokimiyat.core.network.api.LastRejectionDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
 import uz.hokimiyat.core.network.api.TaskDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
@@ -164,6 +165,17 @@ class TaskRepository @Inject constructor(
      */
     suspend fun descendants(taskId: String): Result<List<TaskDescendantDto>> = resultOf {
         taskApi.descendants(taskId)
+    }
+
+    /**
+     * projects-l350 — pull the latest REJECTED approval for [taskId]. The
+     * value lives on TaskDto but is not persisted to Room (would require a
+     * schema migration for a single optional banner), so the detail
+     * ViewModel reads it directly via this helper. Returns NULL when the
+     * task has never been rejected.
+     */
+    suspend fun loadLastRejection(taskId: String): Result<LastRejectionDto?> = resultOf {
+        taskApi.get(taskId).lastRejection
     }
 
     private suspend fun persist(dto: TaskDto) {

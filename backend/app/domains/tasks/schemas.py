@@ -187,6 +187,20 @@ class PendingApprovalOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class LastRejectionOut(BaseModel):
+    """Latest REJECTED approval surfaced on TaskOut (projects-l350).
+
+    Persists across the in_progress window after a reject so creator + every
+    assignee in the delegation chain can see why the task was sent back."""
+    approver_id: UUID
+    level: int
+    round: int
+    reason: Optional[str] = None
+    decided_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
 class TaskOut(BaseModel):
     id: UUID
     title: str
@@ -215,6 +229,10 @@ class TaskOut(BaseModel):
     depends_on_ids: List[UUID] = []
     # TASK_FLOW.md §9: next pending approver, populated when status=IN_REVIEW.
     pending_approval: Optional[PendingApprovalOut] = None
+    # projects-l350: latest REJECTED approval, persists after the task drops
+    # back to IN_PROGRESS so the chain can read the rejector's reason without
+    # querying /approvals.
+    last_rejection: Optional[LastRejectionOut] = None
     # projects-rl1p: hierarchical creator-chain. NULL → root task.
     parent_task_id: Optional[UUID] = None
 

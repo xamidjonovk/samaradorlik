@@ -201,6 +201,56 @@ async def test_creator_reject_reverts_to_in_progress(chain_actors, captured):
         assert rows[0].decision == TaskApprovalDecision.REJECTED
 
 
+async def test_last_rejection_surfaced_on_task_detail_after_reject(
+    chain_actors, captured,
+):
+    """projects-l350: rejection reason persists on TaskOut.last_rejection
+    even after the task drops back to IN_PROGRESS, so creator + every
+    assignee in the delegation chain can read it without polling /approvals.
+    Visible on both single GET and the bulk list endpoint."""
+    task_id = await _make_review_task(
+        chain_actors["creator"], chain_actors["executor"],
+    )
+    creator = await _get(chain_actors["creator"])
+    client = await _client_for(creator)
+    try:
+        r = await client.post(
+            f"/v1/tasks/{task_id}/reject",
+            json={"reason": "yana ishlash kerak"},
+        )
+        assert r.status_code == 200, r.text
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # Executor (assignee) reads the task and sees the rejection reason.
+    executor = await _get(chain_actors["executor"])
+    client = await _client_for(executor)
+    try:
+        detail = await client.get(f"/v1/tasks/{task_id}")
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        assert body["status"] == "in_progress"
+        rej = body["last_rejection"]
+        assert rej is not None
+        assert rej["reason"] == "yana ishlash kerak"
+        assert rej["approver_id"] == str(chain_actors["creator"])
+        assert rej["round"] == 1
+
+        listed = await client.get("/v1/tasks", params={"page_size": 200})
+        assert listed.status_code == 200
+        match = next(
+            (t for t in listed.json()["items"] if t["id"] == str(task_id)),
+            None,
+        )
+        assert match is not None
+        assert match["last_rejection"] is not None
+        assert match["last_rejection"]["reason"] == "yana ishlash kerak"
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
 async def test_reject_requires_reason(chain_actors, captured):
     task_id = await _make_review_task(
         chain_actors["creator"], chain_actors["executor"]

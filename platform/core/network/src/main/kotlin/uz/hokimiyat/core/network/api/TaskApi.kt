@@ -159,6 +159,26 @@ data class TaskDto(
      * projects-rl1p: hierarchical creator-chain. NULL → this task is a root.
      */
     @SerialName("parent_task_id") val parentTaskId: String? = null,
+    /**
+     * projects-l350: latest REJECTED approval surfaced on the task — persists
+     * after the task drops back to IN_PROGRESS so creator + every assignee in
+     * the chain can read the rejector's reason without polling /approvals.
+     */
+    @SerialName("last_rejection") val lastRejection: LastRejectionDto? = null,
+)
+
+
+/**
+ * projects-l350 — latest REJECTED approval row. Surfaced on TaskDto so the
+ * detail screen renders the rejection banner without an extra round-trip.
+ */
+@Serializable
+data class LastRejectionDto(
+    @SerialName("approver_id") val approverId: String,
+    val level: Int,
+    val round: Int,
+    val reason: String? = null,
+    @SerialName("decided_at") val decidedAt: String? = null,
 )
 
 

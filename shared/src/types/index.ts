@@ -161,8 +161,23 @@ export interface Task {
     round: number;
     approver_id: string;
   } | null;
+  // projects-l350: latest REJECTED approval surfaced on the Task — persists
+  // after the task drops back to in_progress so creator + every assignee in
+  // the chain can read the rejector's reason without polling /approvals.
+  last_rejection?: LastRejection | null;
   // projects-rl1p: hierarchical creator-chain. NULL → root task.
   parent_task_id?: string | null;
+}
+
+// projects-l350: latest REJECTED approval surfaced on the Task — persists
+// after the task drops back to in_progress so creator + every assignee in
+// the chain can see the rejector's reason without polling /approvals.
+export interface LastRejection {
+  approver_id: string;
+  level: number;
+  round: number;
+  reason?: string | null;
+  decided_at?: string | null;
 }
 
 export interface TaskAncestor {

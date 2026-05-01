@@ -54,6 +54,7 @@ from app.domains.tasks.schemas import (
     TaskHistoryGrantCreate,
     TaskHistoryGrantOut,
     TaskListFilter,  # noqa: F401  — kept exported for downstream importers
+    LastRejectionOut,
     TaskOut,
     TaskStatusUpdate,
     TaskUpdate,
@@ -167,11 +168,30 @@ async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> Task
     if task.status == TaskStatus.IN_REVIEW:
         pending = await approval_svc.get_next_pending(db, task.id)
 
+    # projects-l350: latest REJECTED row (any round) so the rejection reason
+    # stays visible after the task flips back to IN_PROGRESS. Falls back to
+    # set_at when decided_at is missing — REJECTED rows always carry it, but
+    # nulls-last is defence in depth.
+    last_rej = (
+        await db.execute(
+            select(TaskApproval)
+            .where(
+                TaskApproval.task_id == task.id,
+                TaskApproval.decision == TaskApprovalDecision.REJECTED,
+            )
+            .order_by(TaskApproval.decided_at.desc().nullslast())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
     return out.model_copy(
         update={
             "active_flags": flags,
             "depends_on_ids": dep_ids,
             "pending_approval": pending,
+            "last_rejection": (
+                LastRejectionOut.model_validate(last_rej) if last_rej else None
+            ),
         }
     )
 
@@ -207,6 +227,23 @@ async def _attach_flow_state_bulk(
     deps_by: dict[UUID, list[UUID]] = {}
     for tid, dep_id in deps_rows.all():
         deps_by.setdefault(tid, []).append(dep_id)
+
+    # projects-l350: latest REJECTED row per task across all rounds, surfaced
+    # on every list response so clients render the rejection banner without
+    # an extra round-trip. Loaded for ALL tasks in the page (not just
+    # IN_REVIEW) since a rejected task drops to IN_PROGRESS but the reason
+    # must persist.
+    rej_rows = await db.execute(
+        select(TaskApprovalRow)
+        .where(
+            TaskApprovalRow.task_id.in_(task_ids),
+            TaskApprovalRow.decision == TaskApprovalDecision.REJECTED,
+        )
+        .order_by(TaskApprovalRow.decided_at.desc().nullslast())
+    )
+    last_rej_by: dict[UUID, TaskApprovalRow] = {}
+    for r in rej_rows.scalars().all():
+        last_rej_by.setdefault(r.task_id, r)
 
     review_ids = [t.id for t in tasks if t.status == TaskStatus.IN_REVIEW]
     pending_by: dict[UUID, dict] = {}
@@ -250,6 +287,10 @@ async def _attach_flow_state_bulk(
                     "active_flags": flags_by.get(t.id, []),
                     "depends_on_ids": deps_by.get(t.id, []),
                     "pending_approval": pending_by.get(t.id),
+                    "last_rejection": (
+                        LastRejectionOut.model_validate(last_rej_by[t.id])
+                        if t.id in last_rej_by else None
+                    ),
                 }
             )
         )

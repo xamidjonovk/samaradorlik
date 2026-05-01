@@ -129,6 +129,7 @@ fun TaskDetailScreen(
                     transitionError = state.transitionError,
                     ancestors = state.ancestors,
                     children = state.children,
+                    lastRejection = state.lastRejection,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onTransitionCancel = onTransitionCancel,
@@ -148,6 +149,7 @@ private fun DetailBody(
     transitionError: uz.hokimiyat.core.common.error.AppError?,
     ancestors: List<TaskAncestorModel>,
     children: List<TaskChildModel>,
+    lastRejection: TaskRejectionModel?,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onTransitionCancel: () -> Unit,
@@ -167,6 +169,28 @@ private fun DetailBody(
         }
 
         HeaderCard(task = task)
+
+        if (lastRejection != null) {
+            // projects-l350: persistent rejection banner so creator + every
+            // assignee in the chain can see why the task was sent back, even
+            // after status drops to in_progress for the resubmit cycle.
+            val approverName = task.assignees
+                .firstOrNull { it.userId == lastRejection.approverId }
+                ?.fullName
+                ?: lastRejection.approverId.take(8)
+            SectionCard(title = "Rad etildi (R${lastRejection.round})") {
+                Text(
+                    text = approverName,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (!lastRejection.reason.isNullOrBlank()) {
+                    Text(
+                        text = lastRejection.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
 
         if (ancestors.isNotEmpty()) {
             SectionCard(title = "Ota topshiriq zanjiri") {

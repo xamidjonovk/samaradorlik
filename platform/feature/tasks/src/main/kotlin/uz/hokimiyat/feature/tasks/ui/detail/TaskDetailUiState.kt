@@ -27,6 +27,26 @@ data class TaskDetailUiState(
     val ancestors: List<TaskAncestorModel> = emptyList(),
     /** projects-rl1p: direct sub-tasks under this task. */
     val children: List<TaskChildModel> = emptyList(),
+    /**
+     * projects-l350: latest REJECTED approval — surfaced on the detail
+     * screen as a persistent banner so creator + every assignee in the
+     * delegation chain can see why the task was sent back, even after the
+     * status drops to in_progress for the resubmit cycle.
+     */
+    val lastRejection: TaskRejectionModel? = null,
+)
+
+
+/**
+ * projects-l350: latest REJECTED approval projection for the detail screen.
+ * Carries only what the banner renders; lookups for the approver's display
+ * name happen at render time against the assignee list.
+ */
+data class TaskRejectionModel(
+    val approverId: String,
+    val round: Int,
+    val reason: String?,
+    val decidedAt: Instant?,
 )
 
 

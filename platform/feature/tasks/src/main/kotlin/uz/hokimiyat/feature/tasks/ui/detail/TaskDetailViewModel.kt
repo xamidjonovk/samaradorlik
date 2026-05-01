@@ -44,6 +44,7 @@ class TaskDetailViewModel @Inject constructor(
     private val _transitionError = MutableStateFlow<AppError?>(null)
     private val _ancestors = MutableStateFlow<List<TaskAncestorModel>>(emptyList())
     private val _children = MutableStateFlow<List<TaskChildModel>>(emptyList())
+    private val _lastRejection = MutableStateFlow<TaskRejectionModel?>(null)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -103,6 +104,22 @@ class TaskDetailViewModel @Inject constructor(
                     TaskAncestorModel(id = dto.id, title = dto.title, status = s)
                 }
             }
+            // projects-l350: latest REJECTED approval is on the live TaskDto
+            // but not in Room, so pull it through the dedicated helper. Refresh
+            // alongside hierarchy so the banner stays in sync with the rest of
+            // the detail screen.
+            taskRepository.loadLastRejection(taskId).onSuccess { dto ->
+                _lastRejection.value = dto?.let {
+                    TaskRejectionModel(
+                        approverId = it.approverId,
+                        round = it.round,
+                        reason = it.reason,
+                        decidedAt = it.decidedAt?.let { ts ->
+                            runCatching { java.time.Instant.parse(ts) }.getOrNull()
+                        },
+                    )
+                }
+            }
         }
     }
 
@@ -116,6 +133,7 @@ class TaskDetailViewModel @Inject constructor(
             _transitionError,
             _ancestors,
             _children,
+            _lastRejection,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -128,6 +146,7 @@ class TaskDetailViewModel @Inject constructor(
             transitionError = values[5] as AppError?,
             ancestors = values[6] as List<TaskAncestorModel>,
             children = values[7] as List<TaskChildModel>,
+            lastRejection = values[8] as TaskRejectionModel?,
         )
     }.stateIn(
         scope = viewModelScope,
