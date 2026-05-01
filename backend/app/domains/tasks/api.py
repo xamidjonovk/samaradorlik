@@ -1,8 +1,9 @@
+import uuid
 from datetime import datetime, timezone
 from typing import List, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -24,6 +25,7 @@ from app.domains.tasks.models import (
     TaskApprovalDecision,
     TaskAssignee,
     TaskDependency,
+    TaskFile,
     TaskFlagType,
     TaskHistoryGrant,
     TaskStatus,
@@ -49,6 +51,8 @@ from app.domains.tasks.schemas import (
     TaskChildOut,
     TaskCreate,
     TaskDescendantOut,
+    TaskFileOut,
+    TaskFileUrlOut,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
     TaskHistoryGrantCreate,
@@ -69,6 +73,12 @@ from app.shared.notifications import (
     NotificationEvent,
     latest_send_log_per_user,
     publisher as notifier,
+)
+from app.shared.storage import (
+    MAX_UPLOAD_BYTES,
+    delete_object,
+    presigned_get_url,
+    put_object,
 )
 
 
@@ -1278,11 +1288,32 @@ async def update_status(
     if body.proposed_deadline:
         task.proposed_deadline = body.proposed_deadline
 
+    attachment_ids: list[str] = []
+    if body.attachment_ids:
+        rows = await db.execute(
+            select(TaskFile.id).where(
+                TaskFile.task_id == task.id,
+                TaskFile.id.in_(body.attachment_ids),
+            )
+        )
+        valid = {r[0] for r in rows.all()}
+        missing = [aid for aid in body.attachment_ids if aid not in valid]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"attachment_ids not found on this task: {[str(m) for m in missing]}",
+            )
+        attachment_ids = [str(aid) for aid in body.attachment_ids]
+
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
         action="status_changed",
         old_data={"status": old_status.value},
-        new_data={"status": body.status.value, "comment": body.comment},
+        new_data={
+            "status": body.status.value,
+            "comment": body.comment,
+            "attachment_ids": attachment_ids,
+        },
         user_id=current_user.id, user_email=current_user.email,
     ))
 
@@ -1303,6 +1334,130 @@ async def update_status(
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+def _can_upload_to_task(task: Task, user: User) -> bool:
+    if user.role == Role.SUPER_ADMIN:
+        return True
+    if task.creator_id == user.id:
+        return True
+    return any(a.user_id == user.id for a in task.assignees)
+
+
+@router.post("/{task_id}/files", response_model=TaskFileOut, status_code=status.HTTP_201_CREATED)
+async def upload_task_file(
+    task_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Upload an attachment to a task.
+
+    Used by send-for-review flow: executor uploads files first, then submits
+    the status transition with `attachment_ids` referencing the uploaded rows.
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    if not _can_upload_to_task(task, current_user):
+        raise HTTPException(status_code=403, detail="Only assignees or creator may attach files")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {MAX_UPLOAD_BYTES} byte limit",
+        )
+
+    file_id = uuid.uuid4()
+    safe_name = (file.filename or "file").replace("/", "_")[:255]
+    key = f"tasks/{task.id}/{file_id}/{safe_name}"
+    put_object(key, data, file.content_type)
+
+    row = TaskFile(
+        id=file_id,
+        task_id=task.id,
+        user_id=current_user.id,
+        minio_key=key,
+        filename=safe_name,
+        size_bytes=len(data),
+        content_type=file.content_type,
+    )
+    db.add(row)
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="file_uploaded",
+        old_data={},
+        new_data={"file_id": str(file_id), "filename": safe_name, "size_bytes": len(data)},
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
+    await db.refresh(row)
+    return TaskFileOut.model_validate(row)
+
+
+@router.get("/{task_id}/files", response_model=List[TaskFileOut])
+async def list_task_files(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    task = await db.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404)
+    rows = await db.execute(
+        select(TaskFile)
+        .where(TaskFile.task_id == task_id)
+        .order_by(TaskFile.created_at.desc())
+    )
+    return [TaskFileOut.model_validate(r) for r in rows.scalars().all()]
+
+
+@router.get("/{task_id}/files/{file_id}", response_model=TaskFileUrlOut)
+async def get_task_file_url(
+    task_id: UUID,
+    file_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    row = await db.get(TaskFile, file_id)
+    if not row or row.task_id != task_id:
+        raise HTTPException(status_code=404)
+    expires = 3600
+    return TaskFileUrlOut(id=row.id, url=presigned_get_url(row.minio_key, expires), expires_in=expires)
+
+
+@router.delete("/{task_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task_file(
+    task_id: UUID,
+    file_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = await db.get(TaskFile, file_id)
+    if not row or row.task_id != task_id:
+        raise HTTPException(status_code=404)
+    if row.user_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only uploader can delete")
+
+    try:
+        delete_object(row.minio_key)
+    except Exception:  # noqa: BLE001 — orphan object is preferable to dangling row
+        pass
+    await db.delete(row)
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task_id),
+        action="file_deleted",
+        old_data={"file_id": str(row.id), "filename": row.filename},
+        new_data={},
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
+    return None
 
 
 @router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)

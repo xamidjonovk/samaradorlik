@@ -68,6 +68,28 @@ class TaskStatusUpdate(BaseModel):
     comment: Optional[str] = None  # reason for status change
     overdue_reason: Optional[str] = None
     proposed_deadline: Optional[datetime] = None
+    # IDs of TaskFile rows previously uploaded to this task that the caller
+    # wants to associate with this transition (recorded in AuditLog.new_data
+    # — files themselves stay attached to the task).
+    attachment_ids: List[UUID] = []
+
+
+class TaskFileOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    user_id: UUID
+    filename: str
+    size_bytes: int
+    content_type: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TaskFileUrlOut(BaseModel):
+    id: UUID
+    url: str
+    expires_in: int
 
 
 # Spec §5: per-executor state — narrower than full TaskStatus.
