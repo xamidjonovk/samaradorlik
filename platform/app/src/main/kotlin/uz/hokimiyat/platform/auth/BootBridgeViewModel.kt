@@ -7,6 +7,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -34,6 +36,20 @@ class BootBridgeViewModel @Inject constructor(
             // — a hung EncryptedSharedPreferences read can never strand splash.
             val resolved = withTimeoutOrNull(BOOT_TIMEOUT_MS) { resolve() }
             _state.value = resolved ?: BootState.Ready(authenticated = false, userRole = null)
+
+            // After bootstrap, follow userIdFlow so a refresh-failure-driven
+            // [TokenStore.clear] (via SessionController) flips AuthGuard back
+            // to the unauthenticated start destination without restart.
+            tokenStore.userIdFlow
+                .drop(1)
+                .distinctUntilChanged()
+                .collect { userId ->
+                    _state.value = if (userId.isNullOrBlank()) {
+                        BootState.Ready(authenticated = false, userRole = null)
+                    } else {
+                        BootState.Ready(authenticated = true, userRole = parseRole(tokenStore.userJson()))
+                    }
+                }
         }
     }
 

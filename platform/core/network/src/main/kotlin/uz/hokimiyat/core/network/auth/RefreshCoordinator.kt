@@ -49,6 +49,10 @@ class RefreshCoordinator @Inject constructor(
 
         val refreshToken = tokenStore.refreshToken()
         if (refreshToken.isNullOrBlank()) {
+            // No refresh token but we still hold a stale access — wipe inline
+            // so concurrent callers exiting the mutex see cleared state, not
+            // just the async [SessionController] reaction.
+            tokenStore.clear()
             unauthorizedSignal.signal()
             return@withLock null
         }

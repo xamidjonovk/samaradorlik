@@ -7,6 +7,7 @@ import javax.inject.Inject
 import timber.log.Timber
 import uz.hokimiyat.core.data.realtime.WsRepositoryBridge
 import uz.hokimiyat.core.i18n.LocaleManager
+import uz.hokimiyat.core.network.auth.SessionController
 import uz.hokimiyat.core.push.channel.NotificationChannelManager
 import uz.hokimiyat.core.websocket.client.WsSessionController
 import uz.hokimiyat.platform.push.PushSessionController
@@ -19,6 +20,7 @@ class HokimiyatApp : Application() {
     @Inject lateinit var wsSessionController: WsSessionController
     @Inject lateinit var wsRepositoryBridge: WsRepositoryBridge
     @Inject lateinit var pushSessionController: PushSessionController
+    @Inject lateinit var sessionController: SessionController
 
     override fun onCreate() {
         super.onCreate()
@@ -56,5 +58,9 @@ class HokimiyatApp : Application() {
         // session resumes — the prior flow only registered during interactive
         // login, leaving updates without push until next login.
         pushSessionController.start()
+        // Listen for refresh-failure signals so a server-side session
+        // invalidation (revoked refresh token, expired session) wipes the
+        // local TokenStore and lets AuthGuard route back to login.
+        sessionController.start()
     }
 }
