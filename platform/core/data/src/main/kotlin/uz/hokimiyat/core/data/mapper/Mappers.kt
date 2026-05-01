@@ -40,6 +40,7 @@ internal fun TaskDto.toEntity(now: Instant): TaskEntity = TaskEntity(
     updatedAt = updatedAt.toInstantOrEpoch(),
     activeBlockerCount = activeBlockerCount,
     activeFlags = activeFlags,
+    parentTaskId = parentTaskId,
     cachedAt = now,
 )
 

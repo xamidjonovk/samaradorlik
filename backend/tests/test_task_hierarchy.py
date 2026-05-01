@@ -1,0 +1,398 @@
+"""Hierarchical creator-chain (projects-rl1p) end-to-end.
+
+Covers:
+- 4-level approval scenario: hokim → boshlik → xodim1 → xodim2.
+- Sub-task creation: deadline-bounded, assignee-on-parent rule, parent FK.
+- Cascade-complete: descendants left in IN_REVIEW finalise on root completion.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select
+
+import app.main as app_main  # noqa: F401
+from app.domains.audit.models import AuditLog
+from app.domains.auth.deps import get_current_user
+from app.domains.notifications.models import Notification, NotificationSendLog
+from app.domains.tasks import api as tasks_api
+from app.domains.tasks.models import (
+    Task,
+    TaskApproval,
+    TaskAssignee,
+    TaskStatus,
+)
+from app.domains.users.models import User
+from app.main import app
+from app.shared.core.rbac import Role
+from app.shared.db.session import AsyncSessionLocal
+
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+async def actors(monkeypatch):
+    """Hokim, boshlik, xodim1, xodim2 — minimal four-level user chain."""
+    hokim_id = uuid.uuid4()
+    boshlik_id = uuid.uuid4()
+    xodim1_id = uuid.uuid4()
+    xodim2_id = uuid.uuid4()
+
+    async def _capture(db, payload):  # noqa: ARG001
+        return None
+
+    monkeypatch.setattr(tasks_api.notifier, "publish", AsyncMock(side_effect=_capture))
+
+    async with AsyncSessionLocal() as db:
+        db.add_all([
+            User(id=hokim_id, email=f"h_{hokim_id.hex[:6]}@t.test",
+                 full_name="Hokim", hashed_password="x", role=Role.RAHBAR, score=100, is_active=True),
+            User(id=boshlik_id, email=f"b_{boshlik_id.hex[:6]}@t.test",
+                 full_name="Boshlik", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=100, is_active=True),
+            User(id=xodim1_id, email=f"x1_{xodim1_id.hex[:6]}@t.test",
+                 full_name="Xodim1", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
+            User(id=xodim2_id, email=f"x2_{xodim2_id.hex[:6]}@t.test",
+                 full_name="Xodim2", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
+        ])
+        await db.commit()
+    yield {
+        "hokim": hokim_id,
+        "boshlik": boshlik_id,
+        "xodim1": xodim1_id,
+        "xodim2": xodim2_id,
+    }
+    async with AsyncSessionLocal() as db:
+        ids = [hokim_id, boshlik_id, xodim1_id, xodim2_id]
+        await db.execute(delete(NotificationSendLog).where(
+            NotificationSendLog.recipient_user_id.in_(ids)
+        ))
+        await db.execute(delete(Notification).where(Notification.user_id.in_(ids)))
+        await db.execute(delete(AuditLog).where(AuditLog.user_id.in_(ids)))
+        rows = await db.execute(
+            select(Task.id).where(Task.creator_id.in_(ids))
+        )
+        for (tid,) in rows.all():
+            await db.execute(delete(TaskApproval).where(TaskApproval.task_id == tid))
+            await db.execute(delete(TaskAssignee).where(TaskAssignee.task_id == tid))
+        await db.execute(delete(Task).where(Task.creator_id.in_(ids)))
+        await db.execute(delete(User).where(User.id.in_(ids)))
+        await db.commit()
+
+
+async def _client_for(user_id: uuid.UUID) -> AsyncClient:
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, user_id)
+    app.dependency_overrides[get_current_user] = lambda: user
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+async def _create_task(client: AsyncClient, **kwargs) -> dict:
+    r = await client.post("/v1/tasks", json=kwargs)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def _push_status(client: AsyncClient, tid: str, status: str) -> dict:
+    r = await client.post(f"/v1/tasks/{tid}/status", json={"status": status})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _approve(client: AsyncClient, tid: str) -> dict:
+    r = await client.post(f"/v1/tasks/{tid}/approve", json={"reason": "OK"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_four_level_happy_path(actors):
+    """Walk the spec scenario top-to-bottom and approve back up."""
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+
+    # hokim creates root A → boshlik
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim,
+            title="Root A",
+            assignee_ids=[str(actors["boshlik"])],
+            deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+    a_id = a["id"]
+    assert a["parent_task_id"] is None
+
+    # boshlik claims A, creates sub-task B → xodim1
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a_id, "in_progress")
+        b = await _create_task(
+            boshlik,
+            title="Sub B",
+            assignee_ids=[str(actors["xodim1"])],
+            parent_task_id=a_id,
+            deadline=(datetime.now(timezone.utc) + timedelta(days=8)).isoformat(),
+        )
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+    b_id = b["id"]
+    assert b["parent_task_id"] == a_id
+
+    # xodim1 claims B, creates sub-task C → xodim2
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        await _push_status(x1, b_id, "in_progress")
+        c = await _create_task(
+            x1,
+            title="Sub C",
+            assignee_ids=[str(actors["xodim2"])],
+            parent_task_id=b_id,
+            deadline=(datetime.now(timezone.utc) + timedelta(days=6)).isoformat(),
+        )
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+    c_id = c["id"]
+    assert c["parent_task_id"] == b_id
+
+    # xodim2 → IN_PROGRESS → IN_REVIEW on C
+    x2 = await _client_for(actors["xodim2"])
+    try:
+        await _push_status(x2, c_id, "in_progress")
+        await _push_status(x2, c_id, "in_review")
+    finally:
+        await x2.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # xodim1 (creator of C) approves → C COMPLETED
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        await _approve(x1, c_id)
+        await _push_status(x1, b_id, "in_review")
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get(Task, uuid.UUID(c_id))).status == TaskStatus.COMPLETED
+
+    # boshlik (creator of B) approves → B COMPLETED
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _approve(boshlik, b_id)
+        await _push_status(boshlik, a_id, "in_review")
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get(Task, uuid.UUID(b_id))).status == TaskStatus.COMPLETED
+
+    # hokim (creator of A) approves → A COMPLETED
+    hokim = await _client_for(actors["hokim"])
+    try:
+        await _approve(hokim, a_id)
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    async with AsyncSessionLocal() as db:
+        a_row = await db.get(Task, uuid.UUID(a_id))
+        b_row = await db.get(Task, uuid.UUID(b_id))
+        c_row = await db.get(Task, uuid.UUID(c_id))
+        assert a_row.status == TaskStatus.COMPLETED
+        assert b_row.status == TaskStatus.COMPLETED
+        assert c_row.status == TaskStatus.COMPLETED
+
+
+async def test_subtask_deadline_must_be_within_parent(actors):
+    parent_deadline = datetime.now(timezone.utc) + timedelta(days=5)
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim,
+            title="Root",
+            assignee_ids=[str(actors["boshlik"])],
+            deadline=parent_deadline.isoformat(),
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        r = await boshlik.post(
+            "/v1/tasks",
+            json={
+                "title": "Bad sub",
+                "assignee_ids": [str(actors["xodim1"])],
+                "parent_task_id": a["id"],
+                "deadline": (parent_deadline + timedelta(days=1)).isoformat(),
+            },
+        )
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert r.status_code == 400
+    assert "deadline" in r.json()["detail"].lower()
+
+
+async def test_subtask_creator_must_be_parent_assignee(actors):
+    """xodim2 is NOT on root A's assignees; cannot create sub-task under A."""
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim,
+            title="Root",
+            assignee_ids=[str(actors["boshlik"])],
+            deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    x2 = await _client_for(actors["xodim2"])
+    try:
+        r = await x2.post(
+            "/v1/tasks",
+            json={
+                "title": "Stranger sub",
+                "assignee_ids": [str(actors["xodim1"])],
+                "parent_task_id": a["id"],
+            },
+        )
+    finally:
+        await x2.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert r.status_code == 403
+
+
+async def test_cascade_completes_pending_descendants(actors):
+    """Defensive: descendant left in IN_REVIEW flips to COMPLETED when its
+    ancestor's creator completes the ancestor task."""
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim, title="Root", assignee_ids=[str(actors["boshlik"])], deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a["id"], "in_progress")
+        b = await _create_task(
+            boshlik, title="Sub", assignee_ids=[str(actors["xodim1"])], parent_task_id=a["id"],
+        )
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        await _push_status(x1, b["id"], "in_progress")
+        await _push_status(x1, b["id"], "in_review")
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    # Skip B approval; jump straight to A completion via boshlik → review,
+    # hokim approve. Cascade should still finalise B.
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a["id"], "in_review")
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    hokim = await _client_for(actors["hokim"])
+    try:
+        await _approve(hokim, a["id"])
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    async with AsyncSessionLocal() as db:
+        a_row = await db.get(Task, uuid.UUID(a["id"]))
+        b_row = await db.get(Task, uuid.UUID(b["id"]))
+        assert a_row.status == TaskStatus.COMPLETED
+        assert b_row.status == TaskStatus.COMPLETED
+
+
+async def test_children_endpoint_returns_direct_descendants(actors):
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim, title="Root", assignee_ids=[str(actors["boshlik"])], deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a["id"], "in_progress")
+        b1 = await _create_task(
+            boshlik, title="B1", assignee_ids=[str(actors["xodim1"])], parent_task_id=a["id"],
+        )
+        b2 = await _create_task(
+            boshlik, title="B2", assignee_ids=[str(actors["xodim2"])], parent_task_id=a["id"],
+        )
+        r = await boshlik.get(f"/v1/tasks/{a['id']}/children")
+        assert r.status_code == 200, r.text
+        ids = {item["id"] for item in r.json()}
+        assert ids == {b1["id"], b2["id"]}
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_ancestors_endpoint_walks_to_root(actors):
+    deadline = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    hokim = await _client_for(actors["hokim"])
+    try:
+        a = await _create_task(
+            hokim, title="A", assignee_ids=[str(actors["boshlik"])], deadline=deadline,
+        )
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        await _push_status(boshlik, a["id"], "in_progress")
+        b = await _create_task(
+            boshlik, title="B", assignee_ids=[str(actors["xodim1"])], parent_task_id=a["id"],
+        )
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        await _push_status(x1, b["id"], "in_progress")
+        c = await _create_task(
+            x1, title="C", assignee_ids=[str(actors["xodim2"])], parent_task_id=b["id"],
+        )
+        r = await x1.get(f"/v1/tasks/{c['id']}/ancestors")
+        assert r.status_code == 200, r.text
+        chain = r.json()
+        # root → ... → current
+        assert [item["id"] for item in chain] == [a["id"], b["id"], c["id"]]
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)

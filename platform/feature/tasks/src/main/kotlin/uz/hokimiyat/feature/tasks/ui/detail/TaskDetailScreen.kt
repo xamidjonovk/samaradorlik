@@ -127,6 +127,8 @@ fun TaskDetailScreen(
                     softError = state.error,
                     transition = state.transition,
                     transitionError = state.transitionError,
+                    ancestors = state.ancestors,
+                    children = state.children,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onTransitionCancel = onTransitionCancel,
@@ -144,6 +146,8 @@ private fun DetailBody(
     softError: uz.hokimiyat.core.common.error.AppError?,
     transition: PendingTransition?,
     transitionError: uz.hokimiyat.core.common.error.AppError?,
+    ancestors: List<TaskAncestorModel>,
+    children: List<TaskChildModel>,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onTransitionCancel: () -> Unit,
@@ -164,7 +168,29 @@ private fun DetailBody(
 
         HeaderCard(task = task)
 
+        if (ancestors.isNotEmpty()) {
+            SectionCard(title = "Ota topshiriq zanjiri") {
+                ancestors.forEachIndexed { idx, anc ->
+                    Text(
+                        text = "${idx + 1}. ${anc.title} · ${anc.status.wire}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
         DeadlineCard(deadline = task.deadline, isOverdue = task.isOverdue())
+
+        if (children.isNotEmpty()) {
+            SectionCard(title = "Sub-topshiriqlar (${children.size})") {
+                children.forEach { c ->
+                    Text(
+                        text = "• ${c.title} · ${c.status.wire}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
 
         if (task.description != null) {
             SectionCard(title = stringResource(I18nR.string.tasks_detail_description)) {

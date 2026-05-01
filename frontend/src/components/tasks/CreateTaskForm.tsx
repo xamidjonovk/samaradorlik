@@ -51,7 +51,20 @@ const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
   { value: "low", label: "Past" },
 ];
 
-export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CreateTaskForm({
+  open,
+  onClose,
+  parentTaskId,
+  parentDeadline,
+}: {
+  open: boolean;
+  onClose: () => void;
+  // projects-rl1p: when present, this dialog spawns a sub-task under the
+  // parent. parent_task_id is forwarded to the API; the deadline picker is
+  // clamped client-side so the user can't pick beyond the parent window.
+  parentTaskId?: string;
+  parentDeadline?: string | null;
+}) {
   const qc = useQueryClient();
   const [pendingValues, setPendingValues] = useState<FormValues | null>(null);
   const [workloadWarnings, setWorkloadWarnings] = useState<WorkloadWarning[]>([]);
@@ -93,7 +106,7 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
 
   const mutation = useMutation({
     mutationFn: (body: FormValues) => {
-      const payload = {
+      const payload: Record<string, unknown> = {
         title: body.title,
         description: body.description || undefined,
         type: body.type,
@@ -105,10 +118,15 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
           ? body.tags_csv.split(",").map((t) => t.trim()).filter(Boolean)
           : [],
       };
+      if (parentTaskId) payload.parent_task_id = parentTaskId;
       return tasksApi.create(payload);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["tasks"] });
+      if (parentTaskId) {
+        // projects-rl1p: refresh parent's children list immediately.
+        qc.invalidateQueries({ queryKey: ["task", parentTaskId, "children"] });
+      }
       setPendingValues(null);
       setWorkloadWarnings([]);
       setCalendarWarnings([]);
@@ -309,8 +327,22 @@ export function CreateTaskForm({ open, onClose }: { open: boolean; onClose: () =
                   (≤ {URGENT_MAX_HOURS} soat)
                 </span>
               )}
+              {parentDeadline && (
+                <span className="ml-1.5 text-xs text-muted-foreground font-normal">
+                  (Ota topshiriq deadline ichida bo'lishi shart)
+                </span>
+              )}
             </Label>
-            <Input id="deadline" type="datetime-local" {...register("deadline")} />
+            <Input
+              id="deadline"
+              type="datetime-local"
+              max={
+                parentDeadline
+                  ? new Date(parentDeadline).toISOString().slice(0, 16)
+                  : undefined
+              }
+              {...register("deadline")}
+            />
             {errors.deadline && (
               <p className="text-xs text-destructive">{errors.deadline.message}</p>
             )}

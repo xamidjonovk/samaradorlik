@@ -42,6 +42,8 @@ class TaskDetailViewModel @Inject constructor(
     private val _error = MutableStateFlow<AppError?>(null)
     private val _transition = MutableStateFlow<PendingTransition?>(null)
     private val _transitionError = MutableStateFlow<AppError?>(null)
+    private val _ancestors = MutableStateFlow<List<TaskAncestorModel>>(emptyList())
+    private val _children = MutableStateFlow<List<TaskChildModel>>(emptyList())
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -60,23 +62,55 @@ class TaskDetailViewModel @Inject constructor(
                 _isRefreshing.value = false
             }
             .launchIn(viewModelScope)
+        loadHierarchy()
+    }
+
+    private fun loadHierarchy() {
+        viewModelScope.launch {
+            taskRepository.children(taskId).onSuccess { list ->
+                _children.value = list.mapNotNull { dto ->
+                    val s = TaskStatus.fromWire(dto.status) ?: return@mapNotNull null
+                    TaskChildModel(
+                        id = dto.id,
+                        title = dto.title,
+                        status = s,
+                        deadline = dto.deadline?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() },
+                    )
+                }
+            }
+            taskRepository.ancestors(taskId).onSuccess { list ->
+                // Drop the trailing "self" entry; the breadcrumb only shows
+                // the path UP to the current task.
+                _ancestors.value = list.dropLast(1).mapNotNull { dto ->
+                    val s = TaskStatus.fromWire(dto.status) ?: return@mapNotNull null
+                    TaskAncestorModel(id = dto.id, title = dto.title, status = s)
+                }
+            }
+        }
     }
 
     val state: StateFlow<TaskDetailUiState> = combine(
-        cached,
-        _isLoading,
-        _isRefreshing,
-        _error,
-        combine(_transition, _transitionError) { t, e -> t to e },
-    ) { aggregate, loading, refreshing, error, transitionAndError ->
-        val (transition, transitionError) = transitionAndError
+        listOf(
+            cached,
+            _isLoading,
+            _isRefreshing,
+            _error,
+            _transition,
+            _transitionError,
+            _ancestors,
+            _children,
+        ),
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
         TaskDetailUiState(
-            task = aggregate?.toModel(),
-            isLoading = loading && aggregate == null,
-            isRefreshing = refreshing,
-            error = error,
-            transition = transition,
-            transitionError = transitionError,
+            task = (values[0] as TaskWithAssignees?)?.toModel(),
+            isLoading = (values[1] as Boolean) && values[0] == null,
+            isRefreshing = values[2] as Boolean,
+            error = values[3] as AppError?,
+            transition = values[4] as PendingTransition?,
+            transitionError = values[5] as AppError?,
+            ancestors = values[6] as List<TaskAncestorModel>,
+            children = values[7] as List<TaskChildModel>,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -176,6 +210,7 @@ class TaskDetailViewModel @Inject constructor(
                 )
             },
             allowedTransitions = transitions.allowedTransitions(current).toList(),
+            parentTaskId = task.parentTaskId,
         )
     }
 

@@ -44,4 +44,19 @@ internal val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
-internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+/**
+ * v3 → v4: add `parent_task_id` to `tasks` per projects-rl1p (hierarchical
+ * creator-chain). Nullable column — root tasks store NULL. The next sync
+ * populates real values from the server.
+ */
+internal val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT DEFAULT NULL")
+    }
+}
+
+internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+    MIGRATION_1_2,
+    MIGRATION_2_3,
+    MIGRATION_3_4,
+)

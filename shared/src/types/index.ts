@@ -161,6 +161,25 @@ export interface Task {
     round: number;
     approver_id: string;
   } | null;
+  // projects-rl1p: hierarchical creator-chain. NULL → root task.
+  parent_task_id?: string | null;
+}
+
+export interface TaskAncestor {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  deadline?: string | null;
+}
+
+export interface TaskChild {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  deadline?: string | null;
+  assignee_ids: string[];
 }
 
 export interface TaskFlag {
@@ -242,6 +261,27 @@ export interface AdminNotificationLog {
   total: number;
   read: number;
   unread: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditLogItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  old_data: Record<string, unknown> | null;
+  new_data: Record<string, unknown> | null;
+  user_id: string | null;
+  user_email: string | null;
+  user_full_name: string | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface AuditLogList {
+  items: AuditLogItem[];
+  total: number;
   page: number;
   page_size: number;
 }

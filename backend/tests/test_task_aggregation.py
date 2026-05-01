@@ -273,3 +273,62 @@ async def test_creator_can_update_assignee(actors, stubs):
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_sole_executor_can_move_to_in_review_without_self_complete(actors, stubs):
+    """Single executor pushes IN_PROGRESS → IN_REVIEW in one call.
+
+    Per-executor row is implicitly flipped to COMPLETED so the §5 gate
+    passes. Reproduces projects-tg50.
+    """
+    task_id = await _make_task(actors, {"e1": TaskStatus.IN_PROGRESS})
+    e1 = await _get(actors["e1"])
+    client = await _client_for(e1)
+    try:
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "in_review"
+        e1_row = next(a for a in body["assignees"] if a["user_id"] == str(actors["e1"]))
+        assert e1_row["status"] == "completed"
+        assert e1_row["completed_at"] is not None
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_multi_executor_still_blocks_when_peer_not_done(actors, stubs):
+    """Caller is auto-completed but peer is still IN_PROGRESS — gate blocks."""
+    task_id = await _make_task(actors, {
+        "e1": TaskStatus.IN_PROGRESS,
+        "e2": TaskStatus.IN_PROGRESS,
+    })
+    e1 = await _get(actors["e1"])
+    client = await _client_for(e1)
+    try:
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
+        assert r.status_code == 400
+        assert "executors" in r.json()["detail"].lower()
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_last_executor_unblocks_in_review(actors, stubs):
+    """Peer already COMPLETED, caller still IN_PROGRESS — auto-complete + transition succeeds."""
+    task_id = await _make_task(actors, {
+        "e1": TaskStatus.IN_PROGRESS,
+        "e2": TaskStatus.COMPLETED,
+    })
+    e1 = await _get(actors["e1"])
+    client = await _client_for(e1)
+    try:
+        r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "in_review"
+        e1_row = next(a for a in body["assignees"] if a["user_id"] == str(actors["e1"]))
+        assert e1_row["status"] == "completed"
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)

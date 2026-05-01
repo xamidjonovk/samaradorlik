@@ -294,3 +294,93 @@ async def test_endpoint_bad_window(monkeypatch, seeded):
 
     assert r.status_code == 400
     assert fake.calls == []
+
+
+# ---- list endpoint (admin viewer) -----------------------------------------
+
+
+async def test_list_filters_by_entity_id(seeded):
+    async with AsyncSessionLocal() as db:
+        admin = await db.get(User, seeded["admin_id"])
+
+    client = await _client_for(admin)
+    try:
+        r = await client.get(
+            "/v1/audit",
+            params={"entity_id": seeded["task_id"], "page_size": 50},
+        )
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == 4
+    assert all(it["entity_id"] == seeded["task_id"] for it in body["items"])
+    # newest first
+    ts = [it["created_at"] for it in body["items"]]
+    assert ts == sorted(ts, reverse=True)
+
+
+async def test_list_filters_by_user_and_window(seeded):
+    async with AsyncSessionLocal() as db:
+        admin = await db.get(User, seeded["admin_id"])
+
+    client = await _client_for(admin)
+    try:
+        r = await client.get(
+            "/v1/audit",
+            params={
+                "user_id": str(seeded["xodim_id"]),
+                "from": WIN_FROM.isoformat(),
+                "to": WIN_TO.isoformat(),
+            },
+        )
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == 1
+    assert body["items"][0]["action"] == "status_changed"
+    assert body["items"][0]["user_full_name"] == "Audit Xodim"
+
+
+async def test_list_pagination(seeded):
+    async with AsyncSessionLocal() as db:
+        admin = await db.get(User, seeded["admin_id"])
+
+    client = await _client_for(admin)
+    try:
+        r = await client.get(
+            "/v1/audit",
+            params={"entity_id": seeded["task_id"], "page": 1, "page_size": 2},
+        )
+        body = r.json()
+        assert body["total"] == 4
+        assert len(body["items"]) == 2
+        r2 = await client.get(
+            "/v1/audit",
+            params={"entity_id": seeded["task_id"], "page": 2, "page_size": 2},
+        )
+        body2 = r2.json()
+        assert len(body2["items"]) == 2
+        assert {it["id"] for it in body["items"]}.isdisjoint({it["id"] for it in body2["items"]})
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_list_permission_denied(seeded):
+    async with AsyncSessionLocal() as db:
+        xodim = await db.get(User, seeded["xodim_id"])
+
+    client = await _client_for(xodim)
+    try:
+        r = await client.get("/v1/audit")
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert r.status_code == 403

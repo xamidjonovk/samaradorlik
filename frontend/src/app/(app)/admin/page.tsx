@@ -12,6 +12,7 @@ import {
   Activity,
   Lock,
   UserMinus,
+  ScrollText,
 } from "lucide-react";
 
 const SECTIONS = [
@@ -85,6 +86,13 @@ const SECTIONS = [
     description:
       "Ijrochilarning topshiriqdan olib tashlash so'rovlari — yaratuvchi tomonidan tasdiqlash/rad etish (TASK_FLOW §8)",
     icon: UserMinus,
+  },
+  {
+    href: "/admin/audit",
+    title: "Audit jurnali",
+    description:
+      "Tizim hodisalari jurnali: parol almashtirish, status o'zgarishi, deadline yangilanishi va boshqalar",
+    icon: ScrollText,
   },
 ];
 

@@ -11,7 +11,9 @@ import uz.hokimiyat.core.data.mapper.toEntity
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
+import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
+import uz.hokimiyat.core.network.api.TaskChildDto
 import uz.hokimiyat.core.network.api.TaskCreateBody
 import uz.hokimiyat.core.network.api.TaskDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
@@ -134,6 +136,23 @@ class TaskRepository @Inject constructor(
         val dto = taskApi.create(body)
         persist(dto)
         dto.id
+    }
+
+    /**
+     * projects-rl1p — fetch the immediate sub-tasks of [taskId]. Pass-through
+     * to the backend; cached only in the ViewModel layer for now since the
+     * tree shape changes whenever a sub-task is created or moved.
+     */
+    suspend fun children(taskId: String): Result<List<TaskChildDto>> = resultOf {
+        taskApi.children(taskId)
+    }
+
+    /**
+     * projects-rl1p — root → ... → current breadcrumb. Returns at minimum a
+     * single-element list containing the task itself.
+     */
+    suspend fun ancestors(taskId: String): Result<List<TaskAncestorDto>> = resultOf {
+        taskApi.ancestors(taskId)
     }
 
     private suspend fun persist(dto: TaskDto) {

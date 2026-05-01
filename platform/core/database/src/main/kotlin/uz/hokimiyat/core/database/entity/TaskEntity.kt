@@ -41,6 +41,12 @@ data class TaskEntity(
     @ColumnInfo(name = "active_blocker_count") val activeBlockerCount: Int,
     /** TASK_FLOW.md §2.2 sub-state flags (delayed/blocked/escalated). JSON list. */
     @ColumnInfo(name = "active_flags", defaultValue = "[]") val activeFlags: List<String>,
+    /**
+     * projects-rl1p: hierarchical creator-chain. NULL → root task; non-null
+     * means this row is a sub-task whose approval / cascade behaviour is
+     * driven by the parent task.
+     */
+    @ColumnInfo(name = "parent_task_id", defaultValue = "NULL") val parentTaskId: String? = null,
     /** Last sync timestamp — drives stale-while-revalidate in projects-yjc.12.2. */
     @ColumnInfo(name = "cached_at") val cachedAt: Instant,
 )

@@ -41,10 +41,12 @@ from app.domains.tasks.schemas import (
     ExecutorRemovalDecision,
     ExecutorRemovalRequestCreate,
     ExecutorRemovalRequestOut,
+    TaskAncestorOut,
     TaskApprovalAction,
     TaskApprovalOut,
     TaskCancelRequest,
     TaskCascadePreviewItem,
+    TaskChildOut,
     TaskCreate,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
@@ -326,14 +328,113 @@ async def _workload_warnings(
     ]
 
 
+async def _collect_descendant_ids(
+    db: AsyncSession, root_id: UUID
+) -> list[UUID]:
+    """BFS over parent_task_id from `root_id`. Returns descendants only."""
+    out: list[UUID] = []
+    frontier: list[UUID] = [root_id]
+    while frontier:
+        rows = await db.execute(
+            select(Task.id).where(Task.parent_task_id.in_(frontier))
+        )
+        children = [tid for (tid,) in rows.all()]
+        if not children:
+            break
+        out.extend(children)
+        frontier = children
+    return out
+
+
+async def _cascade_complete_descendants(
+    db: AsyncSession, root_id: UUID, *, actor_id: UUID
+) -> None:
+    """projects-rl1p: when a task COMPLETES, finalise descendants left in IN_REVIEW.
+
+    Defensive — under the normal flow each level is already COMPLETED by the
+    time the parent's creator approves, but this guards interleavings where
+    an intermediate is still pending review when the root creator approves.
+    """
+    desc_ids = await _collect_descendant_ids(db, root_id)
+    if not desc_ids:
+        return
+    rows = (
+        await db.execute(
+            select(Task).where(
+                Task.id.in_(desc_ids),
+                Task.status == TaskStatus.IN_REVIEW,
+            )
+        )
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    for descendant in rows:
+        old_status = descendant.status
+        descendant.status = TaskStatus.COMPLETED
+        descendant.completed_at = now
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(descendant.id),
+            action="status_changed",
+            old_data={"status": old_status.value},
+            new_data={
+                "status": TaskStatus.COMPLETED.value,
+                "via": "ancestor_cascade",
+                "ancestor_id": str(root_id),
+            },
+            user_id=actor_id,
+        ))
+    await db.flush()
+
+
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
 async def create_task(
     body: TaskCreate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if not has_permission(current_user.role, Permission.TASK_CREATE):
+    # projects-rl1p: TASK_CREATE gates root-task creation. Sub-tasks are
+    # created via the parent-assignee delegation rule below, so a XODIM
+    # without TASK_CREATE can still spawn sub-tasks under a task they are
+    # already executing.
+    if body.parent_task_id is None and not has_permission(
+        current_user.role, Permission.TASK_CREATE
+    ):
         raise HTTPException(status_code=403, detail="Permission denied")
+
+    # projects-rl1p: sub-task hierarchy. Creator must be an assignee on the
+    # parent task; sub-task deadline must fall within the parent window.
+    parent_task: Task | None = None
+    if body.parent_task_id is not None:
+        parent_task = (
+            await db.execute(
+                select(Task).where(Task.id == body.parent_task_id)
+            )
+        ).scalar_one_or_none()
+        if parent_task is None:
+            raise HTTPException(status_code=404, detail="Parent task not found")
+        parent_assignee_ids = {
+            a.user_id for a in (
+                await db.execute(
+                    select(TaskAssignee).where(TaskAssignee.task_id == parent_task.id)
+                )
+            ).scalars().all()
+        }
+        if (
+            current_user.id != parent_task.creator_id
+            and current_user.id not in parent_assignee_ids
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Only assignees of the parent task can create sub-tasks under it",
+            )
+        if (
+            body.deadline is not None
+            and parent_task.deadline is not None
+            and body.deadline > parent_task.deadline
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Sub-task deadline must be within parent task deadline",
+            )
 
     # TASK_FLOW.md §10: assignment is hard-blocked for locked offenders.
     # Done before the soft workload warning so a 409 short-circuits any
@@ -357,6 +458,10 @@ async def create_task(
                 settings.DEFAULT_DEADLINE_DAYS,
                 department_id=body.department_id,
             )
+        if parent_task is not None and parent_task.deadline is not None:
+            # Clamp computed default to the parent's window.
+            if deadline > parent_task.deadline:
+                deadline = parent_task.deadline
 
     task = Task(
         title=body.title,
@@ -369,6 +474,7 @@ async def create_task(
         tags=body.tags,
         repeat_config=body.repeat_config,
         status=TaskStatus.CREATED,
+        parent_task_id=body.parent_task_id,
     )
     db.add(task)
     await db.flush()
@@ -848,16 +954,53 @@ async def approve_task(
     chain_done = await approval_svc.is_chain_fully_approved(db, task.id)
     next_uid = await approval_svc.get_next_approver(db, task.id)
 
+    # projects-rl1p: chain is creator-only (single L0 row). When that row is
+    # APPROVED the task transitions IN_REVIEW → COMPLETED in the same call so
+    # the spec's "one click = done" UX holds. Cascade-complete still runs
+    # because root-task completion finalises any descendants left in review.
+    auto_completed = False
+    if chain_done and task.status == TaskStatus.IN_REVIEW:
+        old_status = task.status
+        task.status = TaskStatus.COMPLETED
+        task.completed_at = datetime.now(timezone.utc)
+        await dependency_svc.unlock_dependents(db, task.id, actor_id=current_user.id)
+        await task_flow.resolve_dependency_blockers_for(
+            db, task.id, resolver_id=current_user.id
+        )
+        await _cascade_complete_descendants(db, task.id, actor_id=current_user.id)
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(task.id),
+            action="status_changed",
+            old_data={"status": old_status.value},
+            new_data={
+                "status": TaskStatus.COMPLETED.value,
+                "via": "approval_auto_complete",
+            },
+            user_id=current_user.id, user_email=current_user.email,
+        ))
+        auto_completed = True
+
     notify_payload = {
         "task_id": str(task.id),
         "decision": "approved",
         "level": row.level,
         "round": row.round,
         "chain_complete": chain_done,
+        "auto_completed": auto_completed,
     }
     recipients: set[UUID] = {task.creator_id}
     if next_uid:
         recipients.add(next_uid)
+    # projects-rl1p: notify executors + the parent-task creator on completion
+    # so that the next person in the delegation chain knows their task can
+    # advance.
+    if auto_completed:
+        for a in task.assignees:
+            recipients.add(a.user_id)
+        if task.parent_task_id is not None:
+            parent = await db.get(Task, task.parent_task_id)
+            if parent is not None:
+                recipients.add(parent.creator_id)
     recipients.discard(current_user.id)
     title = (
         f"Topshiriq tasdiqlandi (yakunlandi): {task.title}"
@@ -868,6 +1011,15 @@ async def approve_task(
     await _notify_approval_event(
         db, task, list(recipients), title, body_text, notify_payload, current_user
     )
+
+    if auto_completed:
+        await publish_task_status_changed(
+            task_id=str(task.id),
+            old_status=TaskStatus.IN_REVIEW.value,
+            new_status=TaskStatus.COMPLETED.value,
+            changed_by=str(current_user.id),
+            dept_id=str(task.department_id) if task.department_id else None,
+        )
 
     await db.commit()
     await db.refresh(row)
@@ -981,7 +1133,29 @@ async def update_status(
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
     # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = COMPLETED.
+    # UX: when an executor pushes the task to IN_REVIEW, treat that as an
+    # implicit self-completion — flip their per-executor row to COMPLETED
+    # before the gate check. Sole-executor case becomes a single click;
+    # multi-executor flow still blocks if peers are not done.
     if body.status == TaskStatus.IN_REVIEW and task.status != TaskStatus.IN_REVIEW:
+        caller_assignee = next(
+            (a for a in task.assignees if a.user_id == current_user.id),
+            None,
+        )
+        if caller_assignee and caller_assignee.status != TaskStatus.COMPLETED:
+            caller_assignee.status = TaskStatus.COMPLETED
+            caller_assignee.completed_at = datetime.now(timezone.utc)
+            await db.flush()
+            await aggregation_svc.recompute_global_state(
+                db, task.id, actor_id=current_user.id
+            )
+            db.add(AuditLog(
+                entity_type="task", entity_id=str(task.id),
+                action="assignee_status_changed",
+                old_data={"user_id": str(current_user.id), "status": "implicit"},
+                new_data={"user_id": str(current_user.id), "status": TaskStatus.COMPLETED.value, "via": "in_review_transition"},
+                user_id=current_user.id, user_email=current_user.email,
+            ))
         if not await aggregation_svc.all_executors_done(db, task.id):
             raise HTTPException(
                 status_code=400,
@@ -1033,6 +1207,10 @@ async def update_status(
         # blockers raised on dependents because of this parent's prior slip.
         await task_flow.resolve_dependency_blockers_for(
             db, task.id, resolver_id=current_user.id
+        )
+        # projects-rl1p: cascade-complete any descendants still in IN_REVIEW.
+        await _cascade_complete_descendants(
+            db, task.id, actor_id=current_user.id
         )
 
     if body.overdue_reason:
@@ -1674,3 +1852,65 @@ async def cancel_executor_removal_request(
     await db.commit()
     await db.refresh(req)
     return ExecutorRemovalRequestOut.model_validate(req)
+
+
+# ---- projects-rl1p: hierarchical task helpers ------------------------------
+
+
+@router.get("/{task_id}/children", response_model=List[TaskChildOut])
+async def list_task_children(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """Direct children of `task_id` (one level), ordered by created_at."""
+    rows = (
+        await db.execute(
+            select(Task)
+            .options(selectinload(Task.assignees))
+            .where(Task.parent_task_id == task_id)
+            .order_by(Task.created_at.asc())
+        )
+    ).scalars().all()
+    return [
+        TaskChildOut(
+            id=t.id,
+            title=t.title,
+            status=t.status,
+            creator_id=t.creator_id,
+            deadline=t.deadline,
+            assignee_ids=[a.user_id for a in t.assignees],
+        )
+        for t in rows
+    ]
+
+
+@router.get("/{task_id}/ancestors", response_model=List[TaskAncestorOut])
+async def list_task_ancestors(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """Walk parent_task_id upwards. Returns root → ... → parent → current."""
+    chain: list[Task] = []
+    current_id: UUID | None = task_id
+    seen: set[UUID] = set()
+    while current_id is not None and current_id not in seen:
+        seen.add(current_id)
+        t = await db.get(Task, current_id)
+        if t is None:
+            break
+        chain.append(t)
+        current_id = t.parent_task_id
+    chain.reverse()
+    return [
+        TaskAncestorOut(
+            id=t.id,
+            title=t.title,
+            status=t.status,
+            creator_id=t.creator_id,
+            deadline=t.deadline,
+        )
+        for t in chain
+    ]
+

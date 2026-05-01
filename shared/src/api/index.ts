@@ -157,6 +157,9 @@ export const createTasksApi = (api: AxiosInstance) => ({
     api.post(`/tasks/${id}/approve`, { reason }),
   reject: (id: string, reason?: string) =>
     api.post(`/tasks/${id}/reject`, { reason }),
+  // projects-rl1p — hierarchical creator-chain.
+  children: (id: string) => api.get(`/tasks/${id}/children`),
+  ancestors: (id: string) => api.get(`/tasks/${id}/ancestors`),
   // TASK_FLOW.md §8 — executor cannot reject directly; requests removal.
   createRemovalRequest: (id: string, reason: string) =>
     api.post(`/tasks/${id}/removal-requests`, { reason }),
@@ -352,6 +355,29 @@ export const createReportsApi = (api: AxiosInstance) => ({
     }),
 });
 
+export const createAuditApi = (api: AxiosInstance) => ({
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    entity_type?: string;
+    entity_id?: string;
+    action?: string;
+    user_id?: string;
+    from?: string;
+    to?: string;
+  }) => api.get("/audit", { params }),
+  exportJob: (params: {
+    format: "pdf" | "xlsx";
+    entity_type?: string;
+    entity_id?: string;
+    action?: string;
+    user_id?: string;
+    task_id?: string;
+    from?: string;
+    to?: string;
+  }) => api.get("/audit/export", { params }),
+});
+
 export const createNotificationMonitoringApi = (api: AxiosInstance) => ({
   list: (params?: {
     page?: number;
@@ -487,3 +513,4 @@ export const notificationPoliciesApi = createNotificationPoliciesApi(api);
 export const notificationMonitoringApi = createNotificationMonitoringApi(api);
 export const adminApi = createAdminApi(api);
 export const adminUsersApi = createAdminUsersApi(api);
+export const auditApi = createAuditApi(api);

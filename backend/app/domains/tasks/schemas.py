@@ -31,6 +31,9 @@ class TaskCreate(BaseModel):
     depends_on_ids: List[UUID] = []
     template_id: Optional[UUID] = None
     repeat_config: Optional[dict] = None
+    # projects-rl1p: when set, this task is a sub-task. Creator must be an
+    # assignee on the parent task; deadline must be ≤ parent.deadline.
+    parent_task_id: Optional[UUID] = None
 
     @field_validator("assignee_ids")
     @classmethod
@@ -212,6 +215,31 @@ class TaskOut(BaseModel):
     depends_on_ids: List[UUID] = []
     # TASK_FLOW.md §9: next pending approver, populated when status=IN_REVIEW.
     pending_approval: Optional[PendingApprovalOut] = None
+    # projects-rl1p: hierarchical creator-chain. NULL → root task.
+    parent_task_id: Optional[UUID] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskAncestorOut(BaseModel):
+    """One ancestor entry in the breadcrumb (root → ... → parent → current)."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    deadline: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskChildOut(BaseModel):
+    """Direct child of a task — light projection for tree views."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    deadline: Optional[datetime] = None
+    assignee_ids: List[UUID] = []
 
     model_config = {"from_attributes": True}
 

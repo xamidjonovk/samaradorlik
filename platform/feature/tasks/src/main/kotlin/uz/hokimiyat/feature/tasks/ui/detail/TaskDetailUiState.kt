@@ -23,6 +23,25 @@ data class TaskDetailUiState(
     val error: AppError? = null,
     val transition: PendingTransition? = null,
     val transitionError: AppError? = null,
+    /** projects-rl1p: root → parent → current breadcrumb (excludes self at the tail). */
+    val ancestors: List<TaskAncestorModel> = emptyList(),
+    /** projects-rl1p: direct sub-tasks under this task. */
+    val children: List<TaskChildModel> = emptyList(),
+)
+
+
+data class TaskAncestorModel(
+    val id: String,
+    val title: String,
+    val status: TaskStatus,
+)
+
+
+data class TaskChildModel(
+    val id: String,
+    val title: String,
+    val status: TaskStatus,
+    val deadline: Instant?,
 )
 
 data class TaskDetailModel(
@@ -40,6 +59,8 @@ data class TaskDetailModel(
     val completedAt: Instant?,
     val assignees: List<TaskDetailAssignee>,
     val allowedTransitions: List<TaskStatus>,
+    /** projects-rl1p: NULL when this is a root task. */
+    val parentTaskId: String? = null,
 )
 
 data class TaskDetailAssignee(

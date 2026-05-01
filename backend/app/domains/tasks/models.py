@@ -97,6 +97,13 @@ class Task(Base):
 
     repeat_config: Mapped[dict | None] = mapped_column(JSONB)
     parent_recurring_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id"))
+    # projects-rl1p: hierarchical creator-chain. Sub-task inherits scope and
+    # delegation; root task has parent_task_id IS NULL.
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        index=True,
+    )
 
     tags: Mapped[list] = mapped_column(JSONB, default=list)
 
@@ -124,6 +131,18 @@ class Task(Base):
     )
     flags: Mapped[list["TaskFlag"]] = relationship("TaskFlag", back_populates="task", cascade="all, delete-orphan")
     approvals: Mapped[list["TaskApproval"]] = relationship("TaskApproval", back_populates="task", cascade="all, delete-orphan")
+    parent_task: Mapped["Task | None"] = relationship(
+        "Task",
+        remote_side="Task.id",
+        foreign_keys=[parent_task_id],
+        back_populates="child_tasks",
+    )
+    child_tasks: Mapped[list["Task"]] = relationship(
+        "Task",
+        foreign_keys=[parent_task_id],
+        back_populates="parent_task",
+        cascade="all, delete-orphan",
+    )
 
 
 class TaskAssignee(Base):

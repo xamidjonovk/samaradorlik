@@ -15,8 +15,10 @@ import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
   Holiday,
   Task,
+  TaskAncestor,
   TaskApproval,
   TaskCascadePreviewItem,
+  TaskChild,
   TaskFlagType,
   TaskPriority,
   TaskStatus,
@@ -25,6 +27,7 @@ import type {
 } from "@hokimiyat/shared/types";
 import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
+import { CreateTaskForm } from "./CreateTaskForm";
 import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
@@ -121,6 +124,8 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
   const [reasonText, setReasonText] = useState("");
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [tab, setTab] = useState<"details" | "history">("details");
+  // projects-rl1p: sub-task creation modal state.
+  const [subTaskOpen, setSubTaskOpen] = useState(false);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
@@ -159,6 +164,23 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
     queryFn: () =>
       tasksApi.listApprovals(taskId).then((r) => r.data as TaskApproval[]),
     enabled: !!task && task.status === "in_review",
+  });
+
+  // projects-rl1p: parent → ... → current breadcrumb. Skip the lookup for
+  // root tasks since the chain would just be the current task itself.
+  const { data: ancestors } = useQuery({
+    queryKey: ["task", taskId, "ancestors"],
+    queryFn: () =>
+      tasksApi.ancestors(taskId).then((r) => r.data as TaskAncestor[]),
+    enabled: !!task && !!task.parent_task_id,
+  });
+
+  // projects-rl1p: direct sub-tasks under this task.
+  const { data: children } = useQuery({
+    queryKey: ["task", taskId, "children"],
+    queryFn: () =>
+      tasksApi.children(taskId).then((r) => r.data as TaskChild[]),
+    enabled: !!task,
   });
 
   // TASK_FLOW.md §11: when the canceller opens the cancel prompt, surface the
@@ -484,39 +506,116 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
                   </section>
                 )}
 
+                {ancestors && ancestors.length > 1 && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Ota topshiriq zanjiri
+                    </h3>
+                    <ol className="flex flex-wrap items-center gap-1.5 text-xs">
+                      {ancestors.slice(0, -1).map((anc, idx) => (
+                        <li key={anc.id} className="flex items-center gap-1.5">
+                          <Badge
+                            variant="outline"
+                            className="font-normal max-w-[160px] truncate"
+                            title={anc.title}
+                          >
+                            {anc.title}
+                          </Badge>
+                          <Badge
+                            variant="secondary"
+                            className={STATUS_CLASS[anc.status]}
+                          >
+                            {STATUS_LABEL[anc.status]}
+                          </Badge>
+                          {idx < ancestors.length - 2 && (
+                            <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
+
                 {approvals && approvals.length > 0 && (
                   <section>
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                      Tasdiqlash zanjiri
+                      Tasdiqlovchi
                     </h3>
-                    <ol className="space-y-1.5">
-                      {[...approvals]
-                        .sort(
-                          (a, b) =>
-                            (b.round - a.round) || (a.level - b.level),
-                        )
-                        .map((ap) => (
-                          <li
-                            key={ap.id}
-                            className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
+                    {/* projects-rl1p: chain is creator-only — show the latest
+                        round's L0 row (the active decision) instead of the
+                        old multi-level breakdown. */}
+                    {(() => {
+                      const latestRound = Math.max(
+                        ...approvals.map((a) => a.round),
+                      );
+                      const row =
+                        approvals.find(
+                          (a) => a.round === latestRound && a.level === 0,
+                        ) ?? approvals[0];
+                      const creator = task.assignees.find(
+                        (a) => a.user_id === row.approver_id,
+                      );
+                      return (
+                        <div className="flex items-center gap-2 text-xs border rounded px-2 py-1.5">
+                          <Badge variant="outline" className="font-mono">
+                            R{row.round}
+                          </Badge>
+                          <span className="font-medium truncate">
+                            {creator?.full_name ?? row.approver_id.slice(0, 8)}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className={APPROVAL_DECISION_CLASS[row.decision]}
                           >
-                            <Badge variant="outline" className="font-mono">
-                              L{ap.level} · R{ap.round}
-                            </Badge>
-                            <Badge
-                              variant="secondary"
-                              className={APPROVAL_DECISION_CLASS[ap.decision]}
-                            >
-                              {APPROVAL_DECISION_LABEL[ap.decision]}
-                            </Badge>
-                            {ap.reason && (
-                              <span className="text-muted-foreground truncate">
-                                {ap.reason}
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                    </ol>
+                            {APPROVAL_DECISION_LABEL[row.decision]}
+                          </Badge>
+                          {row.reason && (
+                            <span className="text-muted-foreground truncate">
+                              {row.reason}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </section>
+                )}
+
+                {(isAssignee || isCreator) && !isTerminal && (
+                  <section>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSubTaskOpen(true)}
+                    >
+                      Sub-topshiriq yaratish
+                    </Button>
+                  </section>
+                )}
+
+                {children && children.length > 0 && (
+                  <section>
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      Sub-topshiriqlar ({children.length})
+                    </h3>
+                    <ul className="space-y-1">
+                      {children.map((c) => (
+                        <li
+                          key={c.id}
+                          className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
+                        >
+                          <span className="flex-1 truncate" title={c.title}>
+                            {c.title}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className={STATUS_CLASS[c.status]}
+                          >
+                            {STATUS_LABEL[c.status]}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
                   </section>
                 )}
 
@@ -783,6 +882,14 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
           </>
         )}
       </SheetContent>
+      {task && (
+        <CreateTaskForm
+          open={subTaskOpen}
+          onClose={() => setSubTaskOpen(false)}
+          parentTaskId={task.id}
+          parentDeadline={task.deadline ?? null}
+        />
+      )}
     </Sheet>
   );
 }

@@ -52,6 +52,21 @@ interface TaskApi {
     @POST("tasks")
     suspend fun create(@Body body: TaskCreateBody): TaskDto
 
+    /**
+     * projects-rl1p — direct sub-tasks for a parent task. Mirrors
+     * `GET /v1/tasks/{id}/children` on the backend and is used by the task
+     * detail screen's "Sub-topshiriqlar" section.
+     */
+    @GET("tasks/{id}/children")
+    suspend fun children(@Path("id") id: String): List<TaskChildDto>
+
+    /**
+     * projects-rl1p — root → parent → current breadcrumb chain. Empty for a
+     * task with no parent (returns just itself).
+     */
+    @GET("tasks/{id}/ancestors")
+    suspend fun ancestors(@Path("id") id: String): List<TaskAncestorDto>
+
     companion object {
         const val DEFAULT_PAGE_SIZE: Int = 100
     }
@@ -95,6 +110,12 @@ data class TaskCreateBody(
     @SerialName("department_id") val departmentId: String? = null,
     val deadline: String? = null,
     val tags: List<String> = emptyList(),
+    /**
+     * projects-rl1p: when set, this task is a sub-task. Backend validates
+     * that the caller is on the parent's assignee list and that the deadline
+     * fits inside the parent window.
+     */
+    @SerialName("parent_task_id") val parentTaskId: String? = null,
 )
 
 @Serializable
@@ -118,6 +139,38 @@ data class TaskDto(
     /** TASK_FLOW.md §2.2 sub-state flags surfaced from `task_flags` (resolved_at IS NULL). */
     @SerialName("active_flags") val activeFlags: List<String> = emptyList(),
     val assignees: List<TaskAssigneeDto> = emptyList(),
+    /**
+     * projects-rl1p: hierarchical creator-chain. NULL → this task is a root.
+     */
+    @SerialName("parent_task_id") val parentTaskId: String? = null,
+)
+
+
+/**
+ * Direct sub-task projection — projects-rl1p. Light shape so the tree view
+ * doesn't pay for the full TaskDto for each child.
+ */
+@Serializable
+data class TaskChildDto(
+    val id: String,
+    val title: String,
+    val status: String,
+    @SerialName("creator_id") val creatorId: String,
+    val deadline: String? = null,
+    @SerialName("assignee_ids") val assigneeIds: List<String> = emptyList(),
+)
+
+
+/**
+ * One ancestor entry in the breadcrumb chain — projects-rl1p.
+ */
+@Serializable
+data class TaskAncestorDto(
+    val id: String,
+    val title: String,
+    val status: String,
+    @SerialName("creator_id") val creatorId: String,
+    val deadline: String? = null,
 )
 
 @Serializable

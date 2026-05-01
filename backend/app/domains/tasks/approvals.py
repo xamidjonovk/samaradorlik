@@ -1,12 +1,13 @@
-"""Approval-chain service per TASK_FLOW.md §9.
+"""Approval-chain service.
 
-When a task transitions IN_PROGRESS → IN_REVIEW we snapshot a chain of
-approvers: walk the task's department up via parent_id, collecting each
-department's head_id. The chain is appended with any active Rahbar so the
-final decision always lands at top management. The snapshot lives in
-task_approvals as PENDING rows numbered by `level` (0 = closest to executor,
-N = Rahbar). Repeat rejection→resubmit cycles increment `round` rather than
-overwriting history.
+projects-rl1p: per the new hierarchical task model, approval is single-level
+and creator-only. The task's own creator is the sole approver; their decision
+is final for that task. Approval delegation up the org tree happens implicitly
+by the parent task being a separate entity with its own creator.
+
+Rounds still increment on rejection→resubmit so historical decisions are
+preserved. The active round always has exactly one row (level=0,
+approver_id = task.creator_id).
 """
 from __future__ import annotations
 
@@ -22,34 +23,11 @@ from app.domains.tasks.models import (
     TaskApprovalDecision,
 )
 from app.shared.audit import AuditEvent, publisher as audit_publisher
-from app.shared.identity import find_active_rahbar_ids, walk_department_chain
 
 
 async def build_approval_chain(db: AsyncSession, task: Task) -> list[uuid.UUID]:
-    """Compute approver user_ids in approval order (low → high).
-
-    Department heads walked via parent_id, deduped, then any active Rahbar
-    appended if not already present.
-    """
-    chain: list[uuid.UUID] = []
-    seen: set[uuid.UUID] = set()
-
-    if task.department_id is not None:
-        nodes = await walk_department_chain(db, task.department_id)
-        for node in nodes:
-            if node.head_id and node.head_id not in seen:
-                # Creator can't approve own task — skip if head matches.
-                if node.head_id != task.creator_id:
-                    chain.append(node.head_id)
-                    seen.add(node.head_id)
-
-    for uid in await find_active_rahbar_ids(db):
-        if uid not in seen and uid != task.creator_id:
-            chain.append(uid)
-            seen.add(uid)
-            break  # first active rahbar is enough — final decision
-
-    return chain
+    """Return the approver chain for `task`. New rl1p model: always [creator]."""
+    return [task.creator_id]
 
 
 async def start_approval_round(
