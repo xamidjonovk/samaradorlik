@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Cookies from "js-cookie";
+import type { AxiosError } from "axios";
 import { Menu } from "lucide-react";
 import { usersApi } from "@hokimiyat/shared/api";
 import { clearTokens } from "@/lib/auth";
@@ -26,6 +27,43 @@ function AuthSplash() {
           aria-hidden
         />
         <p className="text-sm text-muted-foreground">Tekshirilmoqda...</p>
+      </div>
+    </div>
+  );
+}
+
+function AuthError({
+  status,
+  onRetry,
+  onLogout,
+}: {
+  status: number | null;
+  onRetry: () => void;
+  onLogout: () => void;
+}) {
+  const isServer = status !== null && status >= 500;
+  const title = status === null ? "Tarmoq xatosi" : isServer ? "Server ishlamayapti" : "Xato";
+  const detail =
+    status === null
+      ? "Internet aloqasini tekshiring va qayta urinib ko‘ring."
+      : isServer
+      ? `Server javob bermayapti (${status}). Biroz kutib qayta urinib ko‘ring.`
+      : `Kutilmagan xato (${status}).`;
+  return (
+    <div
+      role="alert"
+      className="flex min-h-screen items-center justify-center bg-background p-6"
+    >
+      <div className="max-w-sm w-full text-center space-y-4">
+        <div className="text-4xl">⚠️</div>
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <p className="text-sm text-muted-foreground">{detail}</p>
+        <div className="flex gap-2 justify-center pt-2">
+          <Button onClick={onRetry}>Qayta urinish</Button>
+          <Button variant="outline" onClick={onLogout}>
+            Chiqish
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -137,7 +175,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, logout, hydrate, setUser } = useAuthStore();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [authStatus, setAuthStatus] = useState<"checking" | "authed">("checking");
+  const [authStatus, setAuthStatus] = useState<"checking" | "authed" | "error">(
+    "checking"
+  );
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const verify = useCallback(() => {
+    setAuthStatus("checking");
+    setErrorStatus(null);
+    setRetryNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -156,25 +204,44 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         setUser(res.data as User);
         setAuthStatus("authed");
       })
-      .catch(() => {
+      .catch((err: AxiosError) => {
         if (cancelled) return;
-        // Any failure (401 after refresh, 403, network) ⇒ session unusable.
-        clearTokens();
-        router.replace("/login");
+        const status = err.response?.status ?? null;
+        // Auth-class failure ⇒ session unusable; force re-login.
+        // No response (network) or 5xx ⇒ server-side issue; show retry UI, keep tokens.
+        if (status === 401 || status === 403) {
+          clearTokens();
+          router.replace("/login");
+          return;
+        }
+        setErrorStatus(status);
+        setAuthStatus("error");
       });
 
     return () => {
       cancelled = true;
     };
-  }, [hydrate, router, setUser]);
+  }, [hydrate, router, setUser, retryNonce]);
 
   // Close drawer on route change
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
 
-  if (authStatus !== "authed") {
+  if (authStatus === "checking") {
     return <AuthSplash />;
+  }
+  if (authStatus === "error") {
+    return (
+      <AuthError
+        status={errorStatus}
+        onRetry={verify}
+        onLogout={() => {
+          clearTokens();
+          router.replace("/login");
+        }}
+      />
+    );
   }
 
   const visibleNav = NAV.filter((item) => {
