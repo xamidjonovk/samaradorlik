@@ -15,6 +15,7 @@ from app.domains.auth.deps import get_current_user
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_created,
+    publish_task_response_created,
     publish_task_status_changed,
 )
 from app.domains.tasks.models import (
@@ -97,6 +98,9 @@ _NOTIF_TASK_CANCELLED = "task_cancelled"
 _NOTIF_TASK_STATUS_CHANGED = "task_status_changed"
 _NOTIF_APPROVAL_LEVEL_DECIDED = "approval_level_decided"
 _NOTIF_APPROVAL_REJECTED = "approval_rejected"
+_NOTIF_TASK_RESPONSE_CREATED = "task_response_created"
+
+TASK_RESPONSE_CREATED_EVENT = "task.response_created"
 
 
 async def _notify_task_assigned(
@@ -1495,6 +1499,60 @@ async def _load_response_with_files(db: AsyncSession, response_id: UUID) -> Task
     return res.scalar_one()
 
 
+async def _walk_ancestor_chain(db: AsyncSession, leaf: Task) -> list[Task]:
+    """Return [leaf, parent, grandparent, ..., root] — sequential walk with
+    cycle guard so a malformed parent_task_id loop can't hang the request."""
+    chain: list[Task] = [leaf]
+    seen: set[UUID] = {leaf.id}
+    cursor: Task | None = leaf
+    while cursor and cursor.parent_task_id and cursor.parent_task_id not in seen:
+        seen.add(cursor.parent_task_id)
+        cursor = await db.get(Task, cursor.parent_task_id)
+        if cursor is None:
+            break
+        chain.append(cursor)
+    return chain
+
+
+async def _notify_response_created_chain(
+    db: AsyncSession,
+    task: Task,
+    response: TaskResponse,
+    author: User,
+    chain: list[Task],
+) -> None:
+    """One in-app/push per distinct creator across the ancestor chain.
+
+    Excludes the response author so an executor who is also a chain creator
+    (uncommon but possible) doesn't notify themselves.
+    """
+    title = f"Yangi javob: {task.title}"
+    body = (response.comment or "Ijrochi javob taqdim etdi.")[:240]
+    data = {
+        "task_id": str(task.id),
+        "response_id": str(response.id),
+        "root_task_id": str(chain[-1].id),
+    }
+    seen: set[UUID] = set()
+    for ancestor in chain:
+        cid = ancestor.creator_id
+        if cid == author.id or cid in seen:
+            continue
+        seen.add(cid)
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=cid,
+                notif_type=_NOTIF_TASK_RESPONSE_CREATED,
+                event_type=TASK_RESPONSE_CREATED_EVENT,
+                title=title,
+                body=body,
+                data=data,
+                sender_id=author.id,
+            ),
+        )
+
+
 @router.post(
     "/{task_id}/responses",
     response_model=TaskResponseOut,
@@ -1566,7 +1624,21 @@ async def create_task_response(
         },
         user_id=current_user.id, user_email=current_user.email,
     ))
+
+    chain = await _walk_ancestor_chain(db, task)
+    await _notify_response_created_chain(db, task, response, current_user, chain)
+
     await db.commit()
+
+    root = chain[-1]
+    await publish_task_response_created(
+        task_id=str(task.id),
+        response_id=str(response.id),
+        author_id=str(current_user.id),
+        dept_id=str(task.department_id) if task.department_id else None,
+        root_task_id=str(root.id),
+        root_creator_id=str(root.creator_id),
+    )
 
     loaded = await _load_response_with_files(db, response.id)
     return TaskResponseOut.model_validate(loaded)

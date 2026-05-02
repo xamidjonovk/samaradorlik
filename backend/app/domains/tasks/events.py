@@ -85,6 +85,34 @@ async def publish_task_status_changed(
     )
 
 
+async def publish_task_response_created(
+    task_id: str,
+    response_id: str,
+    author_id: str,
+    dept_id: str | None,
+    root_task_id: str,
+    root_creator_id: str,
+):
+    """projects-xldl: lifecycle event for executor work submission.
+
+    `creator_id` is the ROOT-task creator so the dashboard fan-out routes the
+    WS broadcast to whoever started the chain. Per-ancestor in-app/push
+    delivery is handled by the notifier (one row per chain creator).
+    """
+    await publish(
+        Topics.TASK_RESPONSE_CREATED,
+        {
+            "task_id": task_id,
+            "response_id": response_id,
+            "author_id": author_id,
+            "dept_id": dept_id,
+            "root_task_id": root_task_id,
+            "creator_id": root_creator_id,
+        },
+        key=root_task_id,
+    )
+
+
 # ---- score_calc consumer ---------------------------------------------------
 
 
@@ -272,6 +300,7 @@ async def run_dashboard_consumer():
         Topics.BLOCKER_CREATED,
         Topics.BLOCKER_RESOLVED,
         Topics.TASK_CREATED,
+        Topics.TASK_RESPONSE_CREATED,
         Topics.SCORE_UPDATE,
     ]
 

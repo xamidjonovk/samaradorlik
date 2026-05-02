@@ -52,6 +52,7 @@ class NotificationType(str, enum.Enum):
     APPROVAL_LEVEL_DECIDED = "approval_level_decided"
     DEPENDENT_CANCELLED = "dependent_cancelled"
     AUTO_BLOCKER = "auto_blocker"
+    TASK_RESPONSE_CREATED = "task_response_created"
 
 
 class NotificationChannel(str, enum.Enum):
