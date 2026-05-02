@@ -35,6 +35,7 @@ fun LoginRoute(
         onUsernameChange = viewModel::onUsernameChange,
         onPasswordChange = viewModel::onPasswordChange,
         onTotpChange = viewModel::onTotpChange,
+        onLocaleChange = viewModel::onLocaleChange,
         onSubmit = viewModel::login,
     )
 }

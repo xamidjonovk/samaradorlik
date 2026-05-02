@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +20,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,6 +71,7 @@ fun LoginScreen(
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onTotpChange: (String) -> Unit,
+    onLocaleChange: (String) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -83,65 +89,133 @@ fun LoginScreen(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            BrandHeader()
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                BrandHeader()
 
-            Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(32.dp))
 
-            UsernameField(
-                value = state.username,
-                error = state.usernameError,
-                enabled = !state.isSubmitting,
-                onChange = onUsernameChange,
-                onNext = { passwordFocus.requestFocus() },
-            )
-            Spacer(Modifier.height(16.dp))
-
-            PasswordField(
-                value = state.password,
-                error = state.passwordError,
-                enabled = !state.isSubmitting,
-                visible = passwordVisible,
-                onToggleVisibility = { passwordVisible = !passwordVisible },
-                onChange = onPasswordChange,
-                imeAction = if (state.needsTotp) ImeAction.Next else ImeAction.Done,
-                onImeAction = {
-                    if (state.needsTotp) totpFocus.requestFocus() else submit()
-                },
-                focusRequester = passwordFocus,
-            )
-
-            if (state.needsTotp) {
-                Spacer(Modifier.height(16.dp))
-                TotpField(
-                    value = state.totpCode,
-                    error = state.totpError,
+                UsernameField(
+                    value = state.username,
+                    error = state.usernameError,
                     enabled = !state.isSubmitting,
-                    onChange = onTotpChange,
-                    onDone = submit,
-                    focusRequester = totpFocus,
+                    onChange = onUsernameChange,
+                    onNext = { passwordFocus.requestFocus() },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                PasswordField(
+                    value = state.password,
+                    error = state.passwordError,
+                    enabled = !state.isSubmitting,
+                    visible = passwordVisible,
+                    onToggleVisibility = { passwordVisible = !passwordVisible },
+                    onChange = onPasswordChange,
+                    imeAction = if (state.needsTotp) ImeAction.Next else ImeAction.Done,
+                    onImeAction = {
+                        if (state.needsTotp) totpFocus.requestFocus() else submit()
+                    },
+                    focusRequester = passwordFocus,
+                )
+
+                if (state.needsTotp) {
+                    Spacer(Modifier.height(16.dp))
+                    TotpField(
+                        value = state.totpCode,
+                        error = state.totpError,
+                        enabled = !state.isSubmitting,
+                        onChange = onTotpChange,
+                        onDone = submit,
+                        focusRequester = totpFocus,
+                    )
+                }
+
+                if (state.serverError != null) {
+                    Spacer(Modifier.height(16.dp))
+                    ServerErrorBanner(state.serverError)
+                }
+
+                Spacer(Modifier.height(24.dp))
+
+                SubmitButton(
+                    isSubmitting = state.isSubmitting,
+                    enabled = state.canSubmit,
+                    isConfirmStep = state.needsTotp,
+                    onClick = onSubmit,
                 )
             }
 
-            if (state.serverError != null) {
-                Spacer(Modifier.height(16.dp))
-                ServerErrorBanner(state.serverError)
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            SubmitButton(
-                isSubmitting = state.isSubmitting,
-                enabled = state.canSubmit,
-                isConfirmStep = state.needsTotp,
-                onClick = onSubmit,
+            LocaleSwitcher(
+                activeTag = state.activeLocaleTag,
+                onSelect = onLocaleChange,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 12.dp, end = 12.dp),
             )
+        }
+    }
+}
+
+private data class LocaleOption(
+    val tag: String,
+    val flagRes: Int,
+    val labelRes: Int,
+)
+
+private val LocaleOptions: List<LocaleOption> = listOf(
+    LocaleOption("uz", I18nR.string.auth_login_locale_uzbek_flag, I18nR.string.auth_login_locale_uzbek),
+    LocaleOption("en", I18nR.string.auth_login_locale_english_flag, I18nR.string.auth_login_locale_english),
+)
+
+@Composable
+private fun LocaleSwitcher(
+    activeTag: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Box(modifier = modifier.testTag("login-locale-switcher")) {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = stringResource(I18nR.string.auth_login_change_language),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            LocaleOptions.forEach { option ->
+                val isActive = option.tag == activeTag
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(option.flagRes),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(option.labelRes),
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option.tag)
+                    },
+                )
+            }
         }
     }
 }
@@ -365,6 +439,7 @@ private fun LoginScreenIdlePreview() {
             onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
+            onLocaleChange = {},
             onSubmit = {},
         )
     }
@@ -385,6 +460,7 @@ private fun LoginScreenWith2faPreview() {
             onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
+            onLocaleChange = {},
             onSubmit = {},
         )
     }
@@ -403,6 +479,7 @@ private fun LoginScreenSubmittingPreview() {
             onUsernameChange = {},
             onPasswordChange = {},
             onTotpChange = {},
+            onLocaleChange = {},
             onSubmit = {},
         )
     }

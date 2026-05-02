@@ -90,6 +90,11 @@
     <string name="auth_login_password_required">Password is required</string>
     <string name="auth_login_totp_required">2FA code is required</string>
     <string name="auth_login_totp_format">Code must be 6 digits</string>
+    <string name="auth_login_change_language">Change language</string>
+    <string name="auth_login_locale_uzbek_flag">🇺🇿</string>
+    <string name="auth_login_locale_english_flag">🇬🇧</string>
+    <string name="auth_login_locale_uzbek">Uzbek</string>
+    <string name="auth_login_locale_english">English</string>
 
     <!-- ===== Auth — Setup 2FA ===== -->
     <string name="auth_setup2fa_title">2FA setup</string>

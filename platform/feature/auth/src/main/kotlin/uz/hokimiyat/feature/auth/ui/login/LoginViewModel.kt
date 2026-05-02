@@ -8,21 +8,36 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.data.repository.LoginOutcome
+import uz.hokimiyat.core.datastore.preferences.AppPreferences
+import uz.hokimiyat.core.i18n.LocaleManager
+import uz.hokimiyat.core.i18n.SupportedLocales
 import uz.hokimiyat.feature.auth.domain.LoginUseCase
 
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val loginUseCase: LoginUseCase,
+    private val localeManager: LocaleManager,
+    private val preferences: AppPreferences,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val stored = preferences.localeOverride.first()
+            val resolved = stored?.takeIf(SupportedLocales::isSupported)
+                ?: SupportedLocales.DEFAULT_TAG
+            _state.update { it.copy(activeLocaleTag = resolved) }
+        }
+    }
 
     // Navigation events are one-shot: consumed by the route, not state-restored.
     // Channel.BUFFERED so a fast double-tap doesn't drop the success event.
@@ -44,6 +59,12 @@ class LoginViewModel @Inject constructor(
     fun onTotpChange(value: String) {
         val digits = value.filter(Char::isDigit).take(LoginUiState.TOTP_LENGTH)
         _state.update { it.copy(totpCode = digits, totpError = null, serverError = null) }
+    }
+
+    fun onLocaleChange(tag: String) {
+        if (!SupportedLocales.isSupported(tag) || tag == _state.value.activeLocaleTag) return
+        _state.update { it.copy(activeLocaleTag = tag) }
+        viewModelScope.launch { localeManager.setOverride(tag) }
     }
 
     fun login() {

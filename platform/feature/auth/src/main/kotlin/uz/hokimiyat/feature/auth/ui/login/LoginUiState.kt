@@ -18,6 +18,7 @@ data class LoginUiState(
     val totpError: FieldError? = null,
     val serverError: ServerError? = null,
     val isSubmitting: Boolean = false,
+    val activeLocaleTag: String = "uz",
 ) {
     val canSubmit: Boolean
         get() = !isSubmitting && username.isNotBlank() && password.isNotBlank() &&
