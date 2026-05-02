@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -74,6 +76,8 @@ fun TaskListScreen(
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onTaskClick: (String) -> Unit,
+    onCreateTask: () -> Unit,
+    canCreateTask: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -86,9 +90,11 @@ fun TaskListScreen(
                 statusFilter = state.statusFilter,
                 priorityFilter = state.priorityFilter,
                 searchQuery = state.searchQuery,
+                canCreateTask = canCreateTask,
                 onStatusFilter = onStatusFilter,
                 onPriorityFilter = onPriorityFilter,
                 onSearchQueryChange = onSearchQueryChange,
+                onCreateTask = onCreateTask,
             )
 
             if (state.error != null && state.items.isEmpty() && !state.isLoading) {
@@ -125,9 +131,11 @@ private fun FilterHeader(
     statusFilter: TaskStatus?,
     priorityFilter: TaskPriority?,
     searchQuery: String,
+    canCreateTask: Boolean,
     onStatusFilter: (TaskStatus?) -> Unit,
     onPriorityFilter: (TaskPriority?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onCreateTask: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -139,16 +147,38 @@ private fun FilterHeader(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (isFetching) {
+            if (canCreateTask || isFetching) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(14.dp),
-                    )
+                    if (isFetching) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    if (canCreateTask) {
+                        Button(
+                            onClick = onCreateTask,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(I18nR.string.nav_task_new),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -566,6 +596,8 @@ private fun TaskListScreenPopulatedPreview() {
             onSearchQueryChange = {},
             onRefresh = {},
             onTaskClick = {},
+            onCreateTask = {},
+            canCreateTask = true,
         )
     }
 }
@@ -581,6 +613,8 @@ private fun TaskListScreenEmptyPreview() {
             onSearchQueryChange = {},
             onRefresh = {},
             onTaskClick = {},
+            onCreateTask = {},
+            canCreateTask = false,
         )
     }
 }
