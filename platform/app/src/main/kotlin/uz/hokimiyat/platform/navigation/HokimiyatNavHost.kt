@@ -151,6 +151,10 @@ fun HokimiyatNavHost(
                             onTaskClick = { id ->
                                 navController.navigate(Route.TaskDetail(id = id))
                             },
+                            onCreateTask = {
+                                navController.navigate(Route.TaskNew())
+                            },
+                            canCreateTask = canCreateTask(userRole),
                         )
                     }
                     composable<Route.TaskDetail> {

@@ -13,6 +13,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun TaskListRoute(
     onTaskClick: (taskId: String) -> Unit,
+    onCreateTask: () -> Unit,
+    canCreateTask: Boolean,
     viewModel: TaskListViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -23,5 +25,7 @@ fun TaskListRoute(
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onRefresh = viewModel::refresh,
         onTaskClick = onTaskClick,
+        onCreateTask = onCreateTask,
+        canCreateTask = canCreateTask,
     )
 }

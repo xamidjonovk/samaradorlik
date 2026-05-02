@@ -1,5 +1,10 @@
 package uz.hokimiyat.feature.tasks.ui.list
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,13 +25,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +43,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,48 +88,119 @@ fun TaskListScreen(
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onTaskClick: (String) -> Unit,
+    onCreateTask: () -> Unit,
+    canCreateTask: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    val fabVisible = rememberFabVisibility(listState)
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            FilterHeader(
-                isFetching = state.isRefreshing,
-                statusFilter = state.statusFilter,
-                priorityFilter = state.priorityFilter,
-                searchQuery = state.searchQuery,
-                onStatusFilter = onStatusFilter,
-                onPriorityFilter = onPriorityFilter,
-                onSearchQueryChange = onSearchQueryChange,
-            )
-
-            if (state.error != null && state.items.isEmpty() && !state.isLoading) {
-                val fallback = stringResource(I18nR.string.common_unexpected_error)
-                ErrorBanner(
-                    message = state.error.userMessage() ?: fallback,
-                    onRetry = onRefresh,
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                FilterHeader(
+                    isFetching = state.isRefreshing,
+                    statusFilter = state.statusFilter,
+                    priorityFilter = state.priorityFilter,
+                    searchQuery = state.searchQuery,
+                    onStatusFilter = onStatusFilter,
+                    onPriorityFilter = onPriorityFilter,
+                    onSearchQueryChange = onSearchQueryChange,
                 )
+
+                if (state.error != null && state.items.isEmpty() && !state.isLoading) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    ErrorBanner(
+                        message = state.error.userMessage() ?: fallback,
+                        onRetry = onRefresh,
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when {
+                        state.isLoading && state.items.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                        else -> TaskList(
+                            items = state.items,
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = onRefresh,
+                            onTaskClick = onTaskClick,
+                            listState = listState,
+                        )
+                    }
+                }
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                when {
-                    state.isLoading && state.items.isEmpty() -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                    else -> TaskList(
-                        items = state.items,
-                        isRefreshing = state.isRefreshing,
-                        onRefresh = onRefresh,
-                        onTaskClick = onTaskClick,
+            if (canCreateTask) {
+                AnimatedVisibility(
+                    visible = fabVisible,
+                    enter = fadeIn() + slideInVertically { it },
+                    exit = fadeOut() + slideOutVertically { it },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        // Clear the floating tab bar (~76dp + 12dp halo for FAB ring).
+                        .padding(start = 20.dp, bottom = 96.dp),
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = onCreateTask,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = stringResource(I18nR.string.nav_task_new),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
                     )
                 }
             }
         }
     }
+}
+
+/**
+ * Hides the FAB while the user scrolls down, shows it on scroll-up and
+ * whenever the list is parked at the top. Tracks the previous
+ * (firstVisibleItemIndex, firstVisibleItemScrollOffset) to derive a
+ * direction signal from `LazyListState` without sampling deltas in a
+ * coroutine.
+ */
+@Composable
+private fun rememberFabVisibility(listState: LazyListState): Boolean {
+    var prevIndex by remember { mutableIntStateOf(listState.firstVisibleItemIndex) }
+    var prevOffset by remember { mutableIntStateOf(listState.firstVisibleItemScrollOffset) }
+    var visible by remember { androidx.compose.runtime.mutableStateOf(true) }
+
+    val atTop by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset == 0
+        }
+    }
+
+    val index = listState.firstVisibleItemIndex
+    val offset = listState.firstVisibleItemScrollOffset
+    if (atTop) {
+        visible = true
+    } else if (index != prevIndex || offset != prevOffset) {
+        val scrollingDown = index > prevIndex || (index == prevIndex && offset > prevOffset)
+        visible = !scrollingDown
+    }
+    prevIndex = index
+    prevOffset = offset
+    return visible
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -249,6 +334,7 @@ private fun TaskList(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onTaskClick: (String) -> Unit,
+    listState: LazyListState,
 ) {
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -259,6 +345,7 @@ private fun TaskList(
             EmptyState()
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -569,6 +656,8 @@ private fun TaskListScreenPopulatedPreview() {
             onSearchQueryChange = {},
             onRefresh = {},
             onTaskClick = {},
+            onCreateTask = {},
+            canCreateTask = true,
         )
     }
 }
@@ -584,6 +673,8 @@ private fun TaskListScreenEmptyPreview() {
             onSearchQueryChange = {},
             onRefresh = {},
             onTaskClick = {},
+            onCreateTask = {},
+            canCreateTask = false,
         )
     }
 }

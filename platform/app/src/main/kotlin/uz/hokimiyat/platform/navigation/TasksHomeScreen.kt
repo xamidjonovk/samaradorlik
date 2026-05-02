@@ -42,6 +42,8 @@ import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 @Composable
 fun TasksHomeRoute(
     onTaskClick: (taskId: String) -> Unit,
+    onCreateTask: () -> Unit,
+    canCreateTask: Boolean,
     viewModel: TasksHomeViewModel = hiltViewModel(),
 ) {
     val badge by viewModel.newTaskListBadge.collectAsStateWithLifecycle()
@@ -75,7 +77,11 @@ fun TasksHomeRoute(
         Box(modifier = Modifier.fillMaxSize()) {
             when (selectedIndex) {
                 0 -> DashboardRoute(onTaskClick = onTaskClick)
-                else -> TaskListRoute(onTaskClick = onTaskClick)
+                else -> TaskListRoute(
+                    onTaskClick = onTaskClick,
+                    onCreateTask = onCreateTask,
+                    canCreateTask = canCreateTask,
+                )
             }
         }
     }
