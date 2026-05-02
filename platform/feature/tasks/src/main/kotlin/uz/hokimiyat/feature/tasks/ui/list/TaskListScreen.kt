@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,11 +44,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,8 +147,12 @@ fun TaskListScreen(
                     exit = fadeOut() + slideOutVertically { it },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        // Clear the floating tab bar (~76dp + 12dp halo for FAB ring).
-                        .padding(start = 20.dp, bottom = 96.dp),
+                        // FloatingTabBar lives in HokimiyatNavHost above the
+                        // system nav inset: outer 12dp + 22dp FAB halo + 60dp
+                        // bar surface + 12dp ≈ 106dp. Pad past that so the
+                        // FAB clears the bar on every device.
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, bottom = 120.dp),
                 ) {
                     ExtendedFloatingActionButton(
                         onClick = onCreateTask,
@@ -172,34 +179,30 @@ fun TaskListScreen(
 
 /**
  * Hides the FAB while the user scrolls down, shows it on scroll-up and
- * whenever the list is parked at the top. Tracks the previous
- * (firstVisibleItemIndex, firstVisibleItemScrollOffset) to derive a
- * direction signal from `LazyListState` without sampling deltas in a
- * coroutine.
+ * whenever the list is parked at the top. Reads `LazyListState` via
+ * `snapshotFlow` so direction tracking happens off the composition.
  */
 @Composable
 private fun rememberFabVisibility(listState: LazyListState): Boolean {
-    var prevIndex by remember { mutableIntStateOf(listState.firstVisibleItemIndex) }
-    var prevOffset by remember { mutableIntStateOf(listState.firstVisibleItemScrollOffset) }
-    var visible by remember { androidx.compose.runtime.mutableStateOf(true) }
-
-    val atTop by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 &&
-                listState.firstVisibleItemScrollOffset == 0
+    var visible by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        var prevIndex = listState.firstVisibleItemIndex
+        var prevOffset = listState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                val atTop = index == 0 && offset == 0
+                visible = when {
+                    atTop -> true
+                    index > prevIndex || (index == prevIndex && offset > prevOffset) -> false
+                    else -> true
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
     }
-
-    val index = listState.firstVisibleItemIndex
-    val offset = listState.firstVisibleItemScrollOffset
-    if (atTop) {
-        visible = true
-    } else if (index != prevIndex || offset != prevOffset) {
-        val scrollingDown = index > prevIndex || (index == prevIndex && offset > prevOffset)
-        visible = !scrollingDown
-    }
-    prevIndex = index
-    prevOffset = offset
     return visible
 }
 
