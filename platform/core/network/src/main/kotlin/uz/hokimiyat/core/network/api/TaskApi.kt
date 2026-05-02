@@ -80,6 +80,17 @@ interface TaskApi {
     suspend fun listResponses(@Path("id") id: String): List<TaskResponseDto>
 
     /**
+     * projects-xehn — every TaskResponse from the descendant subtree of [id]
+     * so the root creator reviews delegated work without drilling per
+     * sub-task. Server gates this to the caller's creator chain (inclusive)
+     * + SUPER_ADMIN; non-chain callers get HTTP 403.
+     */
+    @GET("tasks/{id}/descendant-responses")
+    suspend fun listDescendantResponses(
+        @Path("id") id: String,
+    ): List<DescendantTaskResponseDto>
+
+    /**
      * Create a task. Server enforces creator role + the urgent-deadline
      * window; client gates the same constraints earlier (see
      * `feature:tasks` validators) so users get inline errors before round
@@ -176,6 +187,30 @@ data class TaskResponseDto(
     val comment: String? = null,
     @SerialName("created_at") val createdAt: String,
     val files: List<TaskFileDto> = emptyList(),
+)
+
+/**
+ * projects-xehn — wire shape for `GET /tasks/{id}/descendant-responses`.
+ * Same fields as [TaskResponseDto] plus the originating sub-task's identity
+ * + depth (1 = direct child) so the root view can group without an extra
+ * metadata round-trip.
+ */
+@Serializable
+data class DescendantTaskResponseDto(
+    val id: String,
+    @SerialName("task_id") val taskId: String,
+    @SerialName("author_id") val authorId: String,
+    val comment: String? = null,
+    @SerialName("created_at") val createdAt: String,
+    val files: List<TaskFileDto> = emptyList(),
+    @SerialName("sub_task") val subTask: SubTaskRefDto,
+)
+
+@Serializable
+data class SubTaskRefDto(
+    val id: String,
+    val title: String,
+    val depth: Int,
 )
 
 /**

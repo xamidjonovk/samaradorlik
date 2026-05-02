@@ -346,6 +346,8 @@
     <string name="tasks_detail_completed_at">Completed: {value}</string>
     <string name="tasks_detail_title">Task</string>
     <string name="tasks_detail_create_subtask">Create sub-task</string>
+    <string name="tasks_detail_descendant_responses">Sub-task responses ({count})</string>
+    <string name="tasks_detail_descendant_response_depth">L{depth}</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>

@@ -37,6 +37,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -142,6 +146,7 @@ fun TaskDetailScreen(
                     responses = state.responses,
                     responseDraft = state.responseDraft,
                     canSubmitResponse = state.canSubmitResponse,
+                    descendantResponseGroups = state.descendantResponseGroups,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onTransitionCancel = onTransitionCancel,
@@ -171,6 +176,7 @@ private fun DetailBody(
     responses: List<TaskResponseModel>,
     responseDraft: ResponseDraft,
     canSubmitResponse: Boolean,
+    descendantResponseGroups: List<DescendantResponseGroup>,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onTransitionCancel: () -> Unit,
@@ -319,6 +325,23 @@ private fun DetailBody(
                             ?.fullName
                             ?: r.authorId.take(8),
                     )
+                }
+            }
+        }
+
+        // projects-xehn: aggregated TaskResponses from descendant sub-tasks,
+        // grouped per sub-task so the creator-chain reviewer scans them
+        // without drilling per node. Backend gates to the chain; section is
+        // hidden when caller is outside it (server returns 403, ViewModel
+        // leaves the list empty).
+        if (descendantResponseGroups.isNotEmpty()) {
+            val totalCount = descendantResponseGroups.sumOf { it.items.size }
+            SectionCard(
+                title = stringResource(I18nR.string.tasks_detail_descendant_responses)
+                    .replace("{count}", totalCount.toString()),
+            ) {
+                descendantResponseGroups.forEach { group ->
+                    DescendantResponseGroupCard(group = group)
                 }
             }
         }
@@ -823,6 +846,69 @@ private fun ResponseComposer(
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
+                }
+            }
+        }
+    }
+}
+
+// projects-xehn: one collapsible per descendant sub-task. Default collapsed
+// so the reviewer scans the list of contributing sub-tasks first, then
+// drills into the comments + attachments they care about.
+@Composable
+private fun DescendantResponseGroupCard(group: DescendantResponseGroup) {
+    var open by remember(group.subTaskId) { mutableStateOf(false) }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { open = !open }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (open) "▾" else "▸",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(
+                    text = group.subTaskTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_descendant_response_depth)
+                        .replace("{depth}", group.depth.toString()),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = group.items.size.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (open) {
+                Column(
+                    modifier = Modifier.padding(
+                        start = 12.dp, end = 12.dp, bottom = 10.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    group.items.forEach { r ->
+                        ResponseRow(
+                            response = r,
+                            authorLabel = r.authorId.take(8),
+                        )
+                    }
                 }
             }
         }

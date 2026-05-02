@@ -14,6 +14,7 @@ import uz.hokimiyat.core.data.mapper.toEntity
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.database.entity.TaskEntity
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
+import uz.hokimiyat.core.network.api.DescendantTaskResponseDto
 import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
@@ -178,6 +179,19 @@ class TaskRepository @Inject constructor(
 
     suspend fun listResponses(taskId: String): Result<List<TaskResponseDto>> = resultOf {
         taskApi.listResponses(taskId)
+    }
+
+    /**
+     * projects-xehn — every TaskResponse from the descendant subtree of
+     * [taskId], with the originating sub-task's identity and depth. Backend
+     * gates this to the caller's creator chain (inclusive); non-chain
+     * callers get a [Result.Failure] which the UI silently treats as
+     * "section unavailable".
+     */
+    suspend fun descendantResponses(
+        taskId: String,
+    ): Result<List<DescendantTaskResponseDto>> = resultOf {
+        taskApi.listDescendantResponses(taskId)
     }
 
     /**

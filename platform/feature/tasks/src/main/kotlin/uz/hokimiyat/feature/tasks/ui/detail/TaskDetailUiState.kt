@@ -53,6 +53,20 @@ data class TaskDetailUiState(
     val responseDraft: ResponseDraft = ResponseDraft(),
     /** projects-q7t9.3: viewer is an assignee on the task — gates the composer. */
     val canSubmitResponse: Boolean = false,
+    /**
+     * projects-xehn: aggregated TaskResponses from this task's descendant
+     * subtree, grouped per sub-task. Empty when caller is outside the
+     * creator chain (backend 403) or no descendant has responded.
+     */
+    val descendantResponseGroups: List<DescendantResponseGroup> = emptyList(),
+)
+
+
+data class DescendantResponseGroup(
+    val subTaskId: String,
+    val subTaskTitle: String,
+    val depth: Int,
+    val items: List<TaskResponseModel>,
 )
 
 

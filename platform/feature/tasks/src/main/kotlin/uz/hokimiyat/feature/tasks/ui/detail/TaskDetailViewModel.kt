@@ -62,6 +62,8 @@ class TaskDetailViewModel @Inject constructor(
     private val _lastRejection = MutableStateFlow<TaskRejectionModel?>(null)
     private val _responses = MutableStateFlow<List<TaskResponseModel>>(emptyList())
     private val _responseDraft = MutableStateFlow(ResponseDraft())
+    private val _descendantResponseGroups =
+        MutableStateFlow<List<DescendantResponseGroup>>(emptyList())
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -112,6 +114,7 @@ class TaskDetailViewModel @Inject constructor(
                 }
                 walk(taskId, 0)
                 _children.value = flat
+                if (flat.isNotEmpty()) refreshDescendantResponses()
             }
             taskRepository.ancestors(taskId).onSuccess { list ->
                 // Drop the trailing "self" entry; the breadcrumb only shows
@@ -138,6 +141,44 @@ class TaskDetailViewModel @Inject constructor(
                 }
             }
             refreshResponses()
+        }
+    }
+
+    /**
+     * projects-xehn — pull aggregated descendant responses + group per
+     * sub-task. Server 403s callers outside the creator chain; we swallow
+     * the failure so the section simply stays hidden in that case.
+     */
+    private suspend fun refreshDescendantResponses() {
+        taskRepository.descendantResponses(taskId).onSuccess { list ->
+            val grouped = list.groupBy { it.subTask.id }
+                .map { (_, rows) ->
+                    val first = rows.first().subTask
+                    DescendantResponseGroup(
+                        subTaskId = first.id,
+                        subTaskTitle = first.title,
+                        depth = first.depth,
+                        items = rows.map { dto ->
+                            TaskResponseModel(
+                                id = dto.id,
+                                authorId = dto.authorId,
+                                comment = dto.comment?.takeIf { it.isNotBlank() },
+                                createdAt = runCatching {
+                                    java.time.Instant.parse(dto.createdAt)
+                                }.getOrDefault(java.time.Instant.EPOCH),
+                                files = dto.files.map {
+                                    TaskResponseFileModel(
+                                        id = it.id,
+                                        filename = it.filename,
+                                        sizeBytes = it.sizeBytes,
+                                    )
+                                },
+                            )
+                        }.sortedBy { it.createdAt },
+                    )
+                }
+                .sortedWith(compareBy({ it.depth }, { it.subTaskTitle }))
+            _descendantResponseGroups.value = grouped
         }
     }
 
@@ -176,6 +217,7 @@ class TaskDetailViewModel @Inject constructor(
             viewerId,
             _responses,
             _responseDraft,
+            _descendantResponseGroups,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -188,6 +230,8 @@ class TaskDetailViewModel @Inject constructor(
         @Suppress("UNCHECKED_CAST")
         val responses = values[10] as List<TaskResponseModel>
         val draft = values[11] as ResponseDraft
+        @Suppress("UNCHECKED_CAST")
+        val descendantGroups = values[12] as List<DescendantResponseGroup>
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -202,6 +246,7 @@ class TaskDetailViewModel @Inject constructor(
             responses = responses,
             responseDraft = draft,
             canSubmitResponse = cachedRow.canSubmitResponse(viewer),
+            descendantResponseGroups = descendantGroups,
         )
     }.stateIn(
         scope = viewModelScope,

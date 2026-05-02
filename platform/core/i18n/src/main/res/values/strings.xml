@@ -353,6 +353,8 @@
     <string name="tasks_detail_completed_at">Bajarilgan: {value}</string>
     <string name="tasks_detail_title">Topshiriq</string>
     <string name="tasks_detail_create_subtask">Sub-topshiriq yaratish</string>
+    <string name="tasks_detail_descendant_responses">Sub-topshiriq javoblari ({count})</string>
+    <string name="tasks_detail_descendant_response_depth">L{depth}</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>
