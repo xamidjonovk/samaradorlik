@@ -151,6 +151,11 @@ export const createTasksApi = (api: AxiosInstance) => ({
     body: { comment?: string | null; attachment_ids?: string[] },
   ) => api.post(`/tasks/${id}/responses`, body),
   listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
+  // projects-xehn: aggregated TaskResponses across the descendant subtree
+  // for the root creator's review surface. Backend gates to caller's
+  // creator-chain — non-chain users get 403.
+  listDescendantResponses: (id: string) =>
+    api.get(`/tasks/${id}/descendant-responses`),
   updateAssigneeStatus: (id: string, userId: string, status: string) =>
     api.post(`/tasks/${id}/assignees/${userId}/status`, { status }),
   updateAssignees: (

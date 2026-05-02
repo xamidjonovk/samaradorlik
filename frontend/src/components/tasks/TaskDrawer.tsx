@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
+  DescendantTaskResponse,
   Holiday,
   Task,
   TaskAncestor,
@@ -262,6 +263,22 @@ export function TaskDrawer({
       tasksApi.listResponses(taskId).then((r) => r.data as TaskResponse[]),
     enabled: !!task,
   });
+
+  // projects-xehn: aggregated descendant responses for creator-chain review.
+  // Fires only when the subtree has nodes; backend 403s non-chain callers
+  // (we hide the section on any non-200 / empty result).
+  const { data: descendantResponses } = useQuery({
+    queryKey: ["task", taskId, "descendant-responses"],
+    queryFn: () =>
+      tasksApi
+        .listDescendantResponses(taskId)
+        .then((r) => r.data as DescendantTaskResponse[]),
+    enabled: !!task && (descendants?.length ?? 0) > 0,
+    retry: false,
+  });
+  const [expandedDescendantTasks, setExpandedDescendantTasks] = useState<
+    Set<string>
+  >(new Set());
 
   function invalidateAll() {
     qc.invalidateQueries({ queryKey: ["task", taskId] });
@@ -959,6 +976,160 @@ export function TaskDrawer({
                           )}
                         </li>
                       ))}
+                    </ul>
+                  </section>
+                )}
+
+                {/* projects-xehn: aggregated TaskResponses from descendant
+                    sub-tasks, grouped per sub-task. Backend gates to caller's
+                    creator-chain; section is hidden when result is empty/403. */}
+                {(descendantResponses?.length ?? 0) > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      Sub-topshiriq javoblari
+                    </h3>
+                    <ul className="space-y-2">
+                      {Array.from(
+                        descendantResponses!
+                          .reduce((acc, r) => {
+                            const k = r.sub_task.id;
+                            const bucket = acc.get(k) ?? {
+                              sub_task: r.sub_task,
+                              items: [] as DescendantTaskResponse[],
+                            };
+                            bucket.items.push(r);
+                            acc.set(k, bucket);
+                            return acc;
+                          }, new Map<string, { sub_task: DescendantTaskResponse["sub_task"]; items: DescendantTaskResponse[] }>())
+                          .values(),
+                      )
+                        .sort((a, b) => {
+                          if (a.sub_task.depth !== b.sub_task.depth)
+                            return a.sub_task.depth - b.sub_task.depth;
+                          return a.sub_task.title.localeCompare(b.sub_task.title);
+                        })
+                        .map(({ sub_task, items }) => {
+                          const open = expandedDescendantTasks.has(sub_task.id);
+                          return (
+                            <li
+                              key={sub_task.id}
+                              className="rounded-md border bg-muted/30"
+                            >
+                              <button
+                                type="button"
+                                className="flex w-full items-center justify-between px-3 py-2 text-left text-xs"
+                                onClick={() =>
+                                  setExpandedDescendantTasks((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(sub_task.id))
+                                      next.delete(sub_task.id);
+                                    else next.add(sub_task.id);
+                                    return next;
+                                  })
+                                }
+                              >
+                                <span className="flex items-center gap-2 truncate">
+                                  <span
+                                    className="text-muted-foreground tabular-nums"
+                                    aria-hidden
+                                  >
+                                    {open ? "▾" : "▸"}
+                                  </span>
+                                  <span className="truncate font-medium">
+                                    {sub_task.title}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground shrink-0">
+                                    L{sub_task.depth}
+                                  </span>
+                                </span>
+                                <span className="text-[11px] text-muted-foreground shrink-0">
+                                  {items.length}
+                                </span>
+                              </button>
+                              {open && (
+                                <ul className="space-y-2 border-t px-3 py-2">
+                                  {items
+                                    .slice()
+                                    .sort((a, b) =>
+                                      a.created_at.localeCompare(b.created_at),
+                                    )
+                                    .map((r) => (
+                                      <li
+                                        key={r.id}
+                                        className="rounded-md bg-background/60 px-2 py-1.5 text-xs space-y-1.5"
+                                      >
+                                        <div className="text-[11px] text-muted-foreground">
+                                          {new Date(r.created_at).toLocaleString(
+                                            "uz-UZ",
+                                            {
+                                              dateStyle: "short",
+                                              timeStyle: "short",
+                                            },
+                                          )}
+                                        </div>
+                                        {r.comment && (
+                                          <p className="whitespace-pre-wrap break-words">
+                                            {r.comment}
+                                          </p>
+                                        )}
+                                        {r.files.length > 0 && (
+                                          <ul className="space-y-1">
+                                            {r.files.map((f) => (
+                                              <li
+                                                key={f.id}
+                                                className="flex items-center gap-2 text-[11px]"
+                                              >
+                                                <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />
+                                                <button
+                                                  type="button"
+                                                  className="flex-1 truncate text-left text-primary hover:underline"
+                                                  title={f.filename}
+                                                  onClick={async () => {
+                                                    try {
+                                                      const res =
+                                                        await tasksApi.downloadFile(
+                                                          f.task_id,
+                                                          f.id,
+                                                        );
+                                                      const blob = res.data as Blob;
+                                                      const url =
+                                                        URL.createObjectURL(blob);
+                                                      const a =
+                                                        document.createElement("a");
+                                                      a.href = url;
+                                                      a.download = f.filename;
+                                                      a.rel = "noopener";
+                                                      document.body.appendChild(a);
+                                                      a.click();
+                                                      a.remove();
+                                                      setTimeout(
+                                                        () =>
+                                                          URL.revokeObjectURL(url),
+                                                        0,
+                                                      );
+                                                    } catch (err) {
+                                                      setMutationError(
+                                                        asDetail(err),
+                                                      );
+                                                    }
+                                                  }}
+                                                >
+                                                  {f.filename}
+                                                </button>
+                                                <span className="text-muted-foreground shrink-0">
+                                                  {formatBytes(f.size_bytes)}
+                                                </span>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        )}
+                                      </li>
+                                    ))}
+                                </ul>
+                              )}
+                            </li>
+                          );
+                        })}
                     </ul>
                   </section>
                 )}

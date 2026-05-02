@@ -242,6 +242,13 @@ export interface TaskResponse {
   files: TaskFile[];
 }
 
+// projects-xehn: aggregated descendant TaskResponse with the originating
+// sub-task's identity + depth (1 = direct child) so the root view can group
+// without an extra metadata round-trip.
+export interface DescendantTaskResponse extends TaskResponse {
+  sub_task: { id: string; title: string; depth: number };
+}
+
 export interface TaskFlag {
   id: string;
   task_id: string;
