@@ -31,6 +31,13 @@ data class TaskNewUiState(
     val submitError: AppError? = null,
     val createdTaskId: String? = null,
     val forbidden: Boolean = false,
+    /**
+     * projects-l34g: when non-null, the form spawns a sub-task. Forwarded
+     * to `TaskCreateBody.parentTaskId` on submit. Mirrors frontend's
+     * `CreateTaskForm({ parentTaskId })` flow — silent in the UI, just
+     * scopes the create payload under the parent task.
+     */
+    val parentTaskId: String? = null,
 ) {
     /**
      * Filtered + sorted picker view. Drops users whose name/email don't

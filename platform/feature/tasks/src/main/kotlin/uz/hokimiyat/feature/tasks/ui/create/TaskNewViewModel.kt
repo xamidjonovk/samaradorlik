@@ -1,5 +1,6 @@
 package uz.hokimiyat.feature.tasks.ui.create
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,12 +25,20 @@ import uz.hokimiyat.feature.tasks.domain.TaskPriority
 
 @HiltViewModel
 class TaskNewViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
     private val taskRepository: TaskRepository,
     private val userRepository: UserRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(TaskNewUiState(isLoadingUsers = true))
+    // projects-l34g: nav arg from `Route.TaskNew(parentTaskId)`. Non-null
+    // means the form is creating a sub-task; the id flows into the create
+    // payload as `parent_task_id`.
+    private val parentTaskId: String? = savedStateHandle.get<String>(ARG_PARENT_TASK_ID)
+
+    private val _state = MutableStateFlow(
+        TaskNewUiState(isLoadingUsers = true, parentTaskId = parentTaskId),
+    )
     val state: StateFlow<TaskNewUiState> = _state.asStateFlow()
 
     init {
@@ -123,6 +132,7 @@ class TaskNewViewModel @Inject constructor(
             priority = current.priority.wire,
             assigneeIds = current.selectedAssigneeIds.toList(),
             deadline = current.deadline?.let { ISO_FMT.format(it) },
+            parentTaskId = current.parentTaskId,
         )
 
         _state.update { it.copy(isSubmitting = true, submitError = null) }
@@ -179,6 +189,7 @@ class TaskNewViewModel @Inject constructor(
         val TASK_CREATE_ROLES = setOf("super_admin", "rahbar", "bolim_boshlighi")
         const val TITLE_MIN_LEN = 3
         const val EOD_HOUR = 18
+        const val ARG_PARENT_TASK_ID = "parentTaskId"
         val ISO_FMT: DateTimeFormatter = DateTimeFormatter.ISO_INSTANT
     }
 }

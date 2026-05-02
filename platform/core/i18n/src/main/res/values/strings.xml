@@ -331,6 +331,7 @@
     <string name="tasks_detail_created_at">Yaratildi: {value}</string>
     <string name="tasks_detail_completed_at">Bajarilgan: {value}</string>
     <string name="tasks_detail_title">Topshiriq</string>
+    <string name="tasks_detail_create_subtask">Sub-topshiriq yaratish</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>

@@ -124,7 +124,12 @@ fun HokimiyatNavHost(
                         )
                     }
                     composable<Route.TaskDetail> {
-                        TaskDetailRoute(onBack = { navController.popBackStack() })
+                        TaskDetailRoute(
+                            onBack = { navController.popBackStack() },
+                            onCreateSubtask = { parentId ->
+                                navController.navigate(Route.TaskNew(parentTaskId = parentId))
+                            },
+                        )
                     }
                     composable<Route.TaskNew> {
                         TaskNewRoute(

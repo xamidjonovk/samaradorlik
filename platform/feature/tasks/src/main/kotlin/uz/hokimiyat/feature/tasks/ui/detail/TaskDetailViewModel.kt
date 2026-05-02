@@ -24,6 +24,7 @@ import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
+import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
@@ -36,8 +37,15 @@ class TaskDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val taskRepository: TaskRepository,
     private val transitions: TaskTransitionsUseCase,
+    authRepository: AuthRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
+
+    // projects-l34g: signed-in user id drives the subtask-create gate
+    // (creator or assignee + non-terminal status). Eager hot value so the
+    // first state emission has a viewer rather than null.
+    private val viewerId: StateFlow<String?> = authRepository.userIdFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val taskId: String = checkNotNull(savedStateHandle.get<String>(ARG_ID)) {
         "TaskDetailViewModel requires \"$ARG_ID\" in SavedStateHandle"
@@ -141,11 +149,14 @@ class TaskDetailViewModel @Inject constructor(
             _ancestors,
             _children,
             _lastRejection,
+            viewerId,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
+        val cachedRow = values[0] as TaskWithAssignees?
+        val viewer = values[9] as String?
         TaskDetailUiState(
-            task = (values[0] as TaskWithAssignees?)?.toModel(),
+            task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
             isRefreshing = values[2] as Boolean,
             error = values[3] as AppError?,
@@ -154,6 +165,7 @@ class TaskDetailViewModel @Inject constructor(
             ancestors = values[6] as List<TaskAncestorModel>,
             children = values[7] as List<TaskChildModel>,
             lastRejection = values[8] as TaskRejectionModel?,
+            canCreateSubtask = cachedRow.canCreateSubtask(viewer),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -397,9 +409,23 @@ class TaskDetailViewModel @Inject constructor(
         )
     }
 
+    /**
+     * projects-l34g: mirror frontend's `(isAssignee || isCreator) && !isTerminal`
+     * gate. `locked` is also excluded — it sits outside the terminal set in
+     * TASK_FLOW.md but still blocks new actions on the row, matching the
+     * frontend's `removalEligible` carve-out.
+     */
+    private fun TaskWithAssignees?.canCreateSubtask(viewerId: String?): Boolean {
+        if (this == null || viewerId == null) return false
+        if (task.status in TERMINAL_STATUSES) return false
+        if (task.creatorId == viewerId) return true
+        return assignees.any { it.userId == viewerId }
+    }
+
     private companion object {
         const val ARG_ID = "id"
         const val STOP_TIMEOUT_MS = 5_000L
         const val REASON_MIN_LEN = 3
+        val TERMINAL_STATUSES = setOf("completed", "cancelled", "archived")
     }
 }

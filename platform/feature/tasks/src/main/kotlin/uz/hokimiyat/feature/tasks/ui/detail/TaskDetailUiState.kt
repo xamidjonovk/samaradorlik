@@ -34,6 +34,12 @@ data class TaskDetailUiState(
      * status drops to in_progress for the resubmit cycle.
      */
     val lastRejection: TaskRejectionModel? = null,
+    /**
+     * projects-l34g: viewer is creator or assignee on a non-terminal task.
+     * Drives the "Sub-topshiriq yaratish" CTA — mirrors frontend's
+     * `(isAssignee || isCreator) && !isTerminal` gate.
+     */
+    val canCreateSubtask: Boolean = false,
 )
 
 

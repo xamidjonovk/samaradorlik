@@ -324,6 +324,7 @@
     <string name="tasks_detail_created_at">Created: {value}</string>
     <string name="tasks_detail_completed_at">Completed: {value}</string>
     <string name="tasks_detail_title">Task</string>
+    <string name="tasks_detail_create_subtask">Create sub-task</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>

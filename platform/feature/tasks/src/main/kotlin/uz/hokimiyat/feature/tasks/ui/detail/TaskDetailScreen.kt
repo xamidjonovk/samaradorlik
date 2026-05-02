@@ -86,6 +86,7 @@ fun TaskDetailScreen(
     onFileRemoved: (String) -> Unit = {},
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
+    onCreateSubtask: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -136,6 +137,7 @@ fun TaskDetailScreen(
                     ancestors = state.ancestors,
                     children = state.children,
                     lastRejection = state.lastRejection,
+                    canCreateSubtask = state.canCreateSubtask,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onCommentChanged = onCommentChanged,
@@ -143,6 +145,7 @@ fun TaskDetailScreen(
                     onFileRemoved = onFileRemoved,
                     onTransitionCancel = onTransitionCancel,
                     onTransitionSubmit = onTransitionSubmit,
+                    onCreateSubtask = onCreateSubtask,
                 )
             }
         }
@@ -159,6 +162,7 @@ private fun DetailBody(
     ancestors: List<TaskAncestorModel>,
     children: List<TaskChildModel>,
     lastRejection: TaskRejectionModel?,
+    canCreateSubtask: Boolean,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onCommentChanged: (String) -> Unit,
@@ -166,6 +170,7 @@ private fun DetailBody(
     onFileRemoved: (String) -> Unit,
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
+    onCreateSubtask: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     Column(
@@ -216,6 +221,10 @@ private fun DetailBody(
         }
 
         DeadlineCard(deadline = task.deadline, isOverdue = task.isOverdue())
+
+        if (canCreateSubtask) {
+            CreateSubtaskCard(onClick = onCreateSubtask)
+        }
 
         if (children.isNotEmpty()) {
             SectionCard(title = "Sub-topshiriqlar (${children.size})") {
@@ -432,6 +441,38 @@ private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
                     fontWeight = FontWeight.Medium,
                 )
             }
+        }
+    }
+}
+
+/**
+ * projects-l34g — entry point to spawn a sub-task under the current task.
+ * Mirrors frontend's `Sub-topshiriq yaratish` outline button. Visible only
+ * when [TaskDetailUiState.canCreateSubtask] is true (creator or assignee on
+ * a non-terminal task).
+ */
+@Composable
+private fun CreateSubtaskCard(onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .heightIn(min = 44.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_create_subtask),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

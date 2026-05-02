@@ -167,7 +167,7 @@ fun FloatingTabBar(
             onClick = {
                 // Dual-purpose: creators jump to TaskNew, everyone else lands
                 // on Dashboard.
-                onNavigate(if (canCreateTask) Route.TaskNew else Route.Dashboard)
+                onNavigate(if (canCreateTask) Route.TaskNew() else Route.Dashboard)
             },
             modifier = Modifier.align(Alignment.TopCenter),
         )

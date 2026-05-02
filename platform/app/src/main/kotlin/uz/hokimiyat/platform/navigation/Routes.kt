@@ -7,7 +7,7 @@ sealed interface Route {
     @Serializable data class Setup2fa(val bootstrapToken: String, val expiresInSeconds: Long) : Route
     @Serializable data object Tasks : Route
     @Serializable data class TaskDetail(val id: String) : Route
-    @Serializable data object TaskNew : Route
+    @Serializable data class TaskNew(val parentTaskId: String? = null) : Route
     @Serializable data object Kanban : Route
     @Serializable data object Calendar : Route
     @Serializable data object Dashboard : Route

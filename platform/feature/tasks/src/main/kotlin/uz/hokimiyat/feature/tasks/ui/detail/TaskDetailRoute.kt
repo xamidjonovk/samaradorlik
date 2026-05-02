@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun TaskDetailRoute(
     onBack: () -> Unit,
+    onCreateSubtask: (parentTaskId: String) -> Unit,
     viewModel: TaskDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -27,5 +28,6 @@ fun TaskDetailRoute(
         onFileRemoved = viewModel::onFileRemoved,
         onTransitionCancel = viewModel::onTransitionCancel,
         onTransitionSubmit = viewModel::submitTransition,
+        onCreateSubtask = { state.task?.id?.let(onCreateSubtask) },
     )
 }
