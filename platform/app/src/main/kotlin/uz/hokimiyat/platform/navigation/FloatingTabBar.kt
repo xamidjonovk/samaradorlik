@@ -125,7 +125,7 @@ fun FloatingTabBar(
             shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 22.dp),
+                .padding(top = if (canCreateTask) 22.dp else 0.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -144,7 +144,7 @@ fun FloatingTabBar(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Box(modifier = Modifier.weight(1f))
+                if (canCreateTask) Box(modifier = Modifier.weight(1f))
                 right.forEach { tab ->
                     val badge = if (tab == Tab.Notifications) unread else 0
                     TabButton(
@@ -157,18 +157,12 @@ fun FloatingTabBar(
                 }
             }
         }
-        CenterFab(
-            canCreateTask = canCreateTask,
-            activeTasks = destination?.hasRoute<Route.Tasks>() == true,
-            onClick = {
-                // Creators jump to TaskNew. Non-creators get the Tasks home
-                // (Dashboard sub-tab is the default landing). projects-l8er.4
-                // tracks revisiting whether the FAB should hide entirely for
-                // non-creators.
-                onNavigate(if (canCreateTask) Route.TaskNew() else Route.Tasks)
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        if (canCreateTask) {
+            CenterFab(
+                onClick = { onNavigate(Route.TaskNew()) },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
     }
 }
 
@@ -282,13 +276,9 @@ private fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
 
 @Composable
 private fun CenterFab(
-    canCreateTask: Boolean,
-    activeTasks: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val labelRes = if (canCreateTask) R.string.nav_task_new else R.string.nav_tasks
-    val icon = if (canCreateTask) Icons.Outlined.Add else Icons.Outlined.FormatListBulleted
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -296,39 +286,24 @@ private fun CenterFab(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "fabPressScale",
     )
-    val ringColor by animateColorAsState(
-        targetValue = if (!canCreateTask && activeTasks) Color.White else Color.Transparent,
-        animationSpec = tween(durationMillis = 220),
-        label = "fabRing",
-    )
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center,
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = INDIGO_500,
+        shadowElevation = 8.dp,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .size(56.dp)
+            .scale(scale)
+            .semantics { role = Role.Button },
     ) {
-        Surface(
-            shape = CircleShape,
-            color = ringColor,
-            modifier = Modifier.size(64.dp),
-        ) {}
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = INDIGO_500,
-            shadowElevation = 8.dp,
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .size(56.dp)
-                .scale(scale)
-                .semantics { role = Role.Button },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = stringResource(labelRes),
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.Add,
+                contentDescription = stringResource(R.string.nav_task_new),
+                tint = Color.White,
+                modifier = Modifier.size(28.dp),
+            )
         }
     }
 }
