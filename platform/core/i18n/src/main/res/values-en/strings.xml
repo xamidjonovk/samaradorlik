@@ -90,6 +90,7 @@
     <string name="auth_login_password_required">Password is required</string>
     <string name="auth_login_totp_required">2FA code is required</string>
     <string name="auth_login_totp_format">Code must be 6 digits</string>
+    <string name="auth_login_totp_invalid">Invalid 2FA code. Try again.</string>
     <string name="auth_login_change_language">Change language</string>
     <string name="auth_login_locale_uzbek_flag">🇺🇿</string>
     <string name="auth_login_locale_english_flag">🇬🇧</string>
@@ -109,6 +110,19 @@
     <string name="auth_setup2fa_verify_failed">Verification failed.</string>
     <string name="auth_setup2fa_loading">Setting up...</string>
     <string name="auth_setup2fa_back_to_login">Back to sign in</string>
+
+    <!-- ===== Auth — Change password ===== -->
+    <string name="auth_change_password_title">Set a new password</string>
+    <string name="auth_change_password_subtitle">An administrator reset your password. Enter a new one to continue.</string>
+    <string name="auth_change_password_new_label">New password (min 8 characters)</string>
+    <string name="auth_change_password_confirm_label">Confirm password</string>
+    <string name="auth_change_password_save">Save</string>
+    <string name="auth_change_password_too_short">New password must be at least 8 characters.</string>
+    <string name="auth_change_password_mismatch">Passwords do not match.</string>
+    <string name="auth_change_password_same_as_temp">New password must differ from the temporary one.</string>
+    <string name="auth_change_password_invalid">Password does not meet requirements (8–128 characters).</string>
+    <string name="auth_change_password_session_expired">Temporary token expired. Sign in again.</string>
+    <string name="auth_change_password_generic_error">Could not update password. Please try again.</string>
 
     <!-- ===== Auth — Biometric ===== -->
     <string name="auth_biometric_unavailable_title">Biometrics unavailable</string>

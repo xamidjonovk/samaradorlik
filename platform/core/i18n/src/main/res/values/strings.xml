@@ -92,6 +92,7 @@
     <string name="auth_login_password_required">Parol kerak</string>
     <string name="auth_login_totp_required">2FA kodi kerak</string>
     <string name="auth_login_totp_format">Kod 6 xonali bo\'lishi kerak</string>
+    <string name="auth_login_totp_invalid">Noto\'g\'ri 2FA kodi. Qayta urinib ko\'ring.</string>
     <string name="auth_login_change_language">Tilni o\'zgartirish</string>
     <string name="auth_login_locale_uzbek_flag">🇺🇿</string>
     <string name="auth_login_locale_english_flag">🇬🇧</string>
@@ -111,6 +112,19 @@
     <string name="auth_setup2fa_verify_failed">Tasdiqlash muvaffaqiyatsiz.</string>
     <string name="auth_setup2fa_loading">Sozlanmoqda...</string>
     <string name="auth_setup2fa_back_to_login">Kirish sahifasiga qaytish</string>
+
+    <!-- ===== Auth — Change password ===== -->
+    <string name="auth_change_password_title">Yangi parol o\'rnatish</string>
+    <string name="auth_change_password_subtitle">Administrator parolingizni vaqtincha o\'zgartirdi. Davom etish uchun yangi parol kiriting.</string>
+    <string name="auth_change_password_new_label">Yangi parol (kamida 8 belgi)</string>
+    <string name="auth_change_password_confirm_label">Parolni tasdiqlang</string>
+    <string name="auth_change_password_save">Saqlash</string>
+    <string name="auth_change_password_too_short">Yangi parol kamida 8 belgi bo\'lishi kerak.</string>
+    <string name="auth_change_password_mismatch">Parollar mos kelmadi.</string>
+    <string name="auth_change_password_same_as_temp">Yangi parol vaqtinchalik paroldan farq qilishi kerak.</string>
+    <string name="auth_change_password_invalid">Parol talablarga javob bermaydi (8–128 belgi).</string>
+    <string name="auth_change_password_session_expired">Vaqtinchalik token muddati tugadi. Qayta kiring.</string>
+    <string name="auth_change_password_generic_error">Parolni yangilab bo\'lmadi. Qayta urinib ko\'ring.</string>
 
     <!-- ===== Auth — Biometric ===== -->
     <string name="auth_biometric_unavailable_title">Biometrika mavjud emas</string>

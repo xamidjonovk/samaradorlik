@@ -108,15 +108,29 @@ class LoginViewModel @Inject constructor(
             is LoginOutcome.Needs2faSetup -> _events.send(
                 LoginEvent.Needs2faSetup(outcome.bootstrapToken, outcome.expiresInSeconds),
             )
+            is LoginOutcome.NeedsPasswordChange -> _events.send(
+                LoginEvent.NeedsPasswordChange(
+                    outcome.passwordChangeToken,
+                    outcome.expiresInSeconds,
+                ),
+            )
         }
     }
 
     private fun handleFailure(error: AppError) {
-        // Mirror mobile/app/login.tsx: a 401 with "2FA" detail means password was
-        // correct but the user must supply a TOTP — flip into the 2FA-prompt
-        // mode instead of showing the generic invalid-credentials banner.
-        val needs2fa = error is AppError.Http && error.status == 401 &&
-            error.detail.orEmpty().contains("2FA", ignoreCase = true)
+        // Mirror frontend (auth)/login/page.tsx: a 401 with "2FA" detail means
+        // password was correct but the user must supply a TOTP — flip into the
+        // 2FA-prompt mode instead of showing the invalid-credentials banner.
+        // ErrorMapper routes 401 to AppError.Unauthorized (carrying the detail
+        // as `message`), so check that variant first; the AppError.Http branch
+        // covers any non-canonical 401 path that bypassed the mapper.
+        val detail = when (error) {
+            is AppError.Unauthorized -> error.message
+            is AppError.Http -> if (error.status == 401) error.detail else null
+            else -> null
+        }.orEmpty()
+        val needs2fa = detail.contains("2FA", ignoreCase = true)
+        val wasOnTotpStep = _state.value.needsTotp
 
         val server = when {
             needs2fa -> null
@@ -126,10 +140,18 @@ class LoginViewModel @Inject constructor(
             else -> ServerError.Generic
         }
 
+        // Field-level feedback for the TOTP retry path: if the TOTP form was
+        // already showing and the server rejected the code with another 2FA
+        // 401, surface a wrong-code error inline so the user knows the submit
+        // happened. The first-time 2FA detection (form just opened) stays
+        // silent — there's nothing wrong yet.
+        val totpFieldError = if (needs2fa && wasOnTotpStep) FieldError.TotpInvalid else null
+
         _state.update {
             it.copy(
                 isSubmitting = false,
                 needsTotp = it.needsTotp || needs2fa,
+                totpError = totpFieldError ?: it.totpError,
                 serverError = server,
             )
         }

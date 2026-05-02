@@ -31,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.MutableStateFlow
 import uz.hokimiyat.core.datastore.preferences.ThemeMode
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.feature.auth.ui.changepassword.ChangePasswordRoute
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.calendar.ui.CalendarRoute
@@ -94,10 +95,41 @@ fun HokimiyatNavHost(
                                     launchSingleTop = true
                                 }
                             },
+                            onNeedsPasswordChange = { token, expiresIn ->
+                                navController.navigate(
+                                    Route.ChangePassword(
+                                        passwordChangeToken = token,
+                                        expiresInSeconds = expiresIn,
+                                    ),
+                                ) {
+                                    popUpTo<Route.Login> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
                         )
                     }
                     composable<Route.Setup2fa> {
                         Setup2faRoute(
+                            onAuthenticated = {
+                                navController.navigate(Route.Dashboard) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                            onBackToLogin = {
+                                navController.navigate(Route.Login) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
+                    composable<Route.ChangePassword> {
+                        ChangePasswordRoute(
                             onAuthenticated = {
                                 navController.navigate(Route.Dashboard) {
                                     popUpTo(navController.graph.findStartDestination().id) {
@@ -258,7 +290,9 @@ private fun ConsumeDeepLink(
 }
 
 private fun NavDestination.isPastAuth(): Boolean =
-    !hasRoute<Route.Login>() && !hasRoute<Route.Setup2fa>()
+    !hasRoute<Route.Login>() &&
+        !hasRoute<Route.Setup2fa>() &&
+        !hasRoute<Route.ChangePassword>()
 
 private fun Route.isTopLevel(): Boolean = when (this) {
     Route.Tasks, Route.Kanban, Route.Calendar,

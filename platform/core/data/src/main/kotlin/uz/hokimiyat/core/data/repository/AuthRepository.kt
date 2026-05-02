@@ -10,6 +10,7 @@ import uz.hokimiyat.core.common.result.resultOf
 import uz.hokimiyat.core.datastore.tokens.TokenStore
 import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.AuthUser
+import uz.hokimiyat.core.network.api.ChangePasswordRequest
 import uz.hokimiyat.core.network.api.LoginRequest
 import uz.hokimiyat.core.network.api.LoginResponse
 import uz.hokimiyat.core.network.api.Setup2faChallenge
@@ -61,6 +62,12 @@ class AuthRepository @Inject constructor(
             }
             is LoginResponse.Setup2faRequired ->
                 LoginOutcome.Needs2faSetup(response.bootstrapToken, response.expiresIn, response.user)
+            is LoginResponse.PasswordChangeRequired ->
+                LoginOutcome.NeedsPasswordChange(
+                    response.passwordChangeToken,
+                    response.expiresIn,
+                    response.user,
+                )
         }
     }
 
@@ -70,6 +77,18 @@ class AuthRepository @Inject constructor(
 
     suspend fun verify2fa(bootstrapToken: String, totpCode: String): Result<AuthUser> = resultOf {
         val session = authApi.verify2fa(bearer(bootstrapToken), Verify2faRequest(totpCode))
+        persistSession(session.accessToken, session.refreshToken, session.user)
+        session.user
+    }
+
+    suspend fun changePassword(
+        passwordChangeToken: String,
+        newPassword: String,
+    ): Result<AuthUser> = resultOf {
+        val session = authApi.changePassword(
+            bearer(passwordChangeToken),
+            ChangePasswordRequest(newPassword),
+        )
         persistSession(session.accessToken, session.refreshToken, session.user)
         session.user
     }
@@ -105,6 +124,11 @@ sealed interface LoginOutcome {
     data class Authenticated(val user: AuthUser) : LoginOutcome
     data class Needs2faSetup(
         val bootstrapToken: String,
+        val expiresInSeconds: Long,
+        val user: AuthUser,
+    ) : LoginOutcome
+    data class NeedsPasswordChange(
+        val passwordChangeToken: String,
         val expiresInSeconds: Long,
         val user: AuthUser,
     ) : LoginOutcome

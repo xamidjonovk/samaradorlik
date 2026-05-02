@@ -17,6 +17,7 @@ import uz.hokimiyat.core.network.api.AuthUser
 fun LoginRoute(
     onAuthenticated: (AuthUser) -> Unit,
     onNeeds2faSetup: (bootstrapToken: String, expiresInSeconds: Long) -> Unit,
+    onNeedsPasswordChange: (passwordChangeToken: String, expiresInSeconds: Long) -> Unit,
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -26,6 +27,8 @@ fun LoginRoute(
             when (event) {
                 is LoginEvent.Authenticated -> onAuthenticated(event.user)
                 is LoginEvent.Needs2faSetup -> onNeeds2faSetup(event.bootstrapToken, event.expiresInSeconds)
+                is LoginEvent.NeedsPasswordChange ->
+                    onNeedsPasswordChange(event.passwordChangeToken, event.expiresInSeconds)
             }
         }
     }

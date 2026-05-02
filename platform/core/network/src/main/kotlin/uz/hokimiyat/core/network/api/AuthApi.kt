@@ -38,6 +38,17 @@ interface AuthApi {
         @Header("Authorization") bearer: String,
         @Body body: Verify2faRequest,
     ): AuthSession
+
+    /**
+     * Exchange an admin-issued temp password for a permanent one. The
+     * password-change token from [LoginResponse.PasswordChangeRequired]
+     * authorizes the call; success returns the real session tokens.
+     */
+    @POST("auth/change-password")
+    suspend fun changePassword(
+        @Header("Authorization") bearer: String,
+        @Body body: ChangePasswordRequest,
+    ): AuthSession
 }
 
 @Serializable
@@ -48,10 +59,13 @@ data class LoginRequest(
 )
 
 /**
- * Discriminated union for the `/auth/login` response. The backend returns
- * either a full session (after password+TOTP succeeds) or a 2FA bootstrap
- * payload (when the user must still set up TOTP) — same `setup_2fa_required`
- * flag the mobile client uses to switch flows.
+ * Discriminated union for the `/auth/login` response. Backend returns one of:
+ * - a full session (password + TOTP succeeded),
+ * - a 2FA bootstrap payload (`setup_2fa_required`, user must set up TOTP),
+ * - a password-change handoff (`must_change_password`, admin issued a temp
+ *   password and the user must replace it before any further API access).
+ *
+ * Same flags the frontend uses to switch flows.
  */
 @Serializable(with = LoginResponseSerializer::class)
 sealed interface LoginResponse {
@@ -70,15 +84,25 @@ sealed interface LoginResponse {
         @SerialName("expires_in") val expiresIn: Long,
         val user: AuthUser,
     ) : LoginResponse
+
+    @Serializable
+    data class PasswordChangeRequired(
+        @SerialName("must_change_password") val flag: Boolean = true,
+        @SerialName("password_change_token") val passwordChangeToken: String,
+        @SerialName("expires_in") val expiresIn: Long,
+        val user: AuthUser,
+    ) : LoginResponse
 }
 
 internal object LoginResponseSerializer :
     JsonContentPolymorphicSerializer<LoginResponse>(LoginResponse::class) {
-    override fun selectDeserializer(element: JsonElement) =
-        when (element.jsonObject["setup_2fa_required"]?.jsonPrimitive?.boolean) {
-            true -> LoginResponse.Setup2faRequired.serializer()
-            else -> LoginResponse.Tokens.serializer()
-        }
+    override fun selectDeserializer(element: JsonElement) = when {
+        element.jsonObject["setup_2fa_required"]?.jsonPrimitive?.boolean == true ->
+            LoginResponse.Setup2faRequired.serializer()
+        element.jsonObject["must_change_password"]?.jsonPrimitive?.boolean == true ->
+            LoginResponse.PasswordChangeRequired.serializer()
+        else -> LoginResponse.Tokens.serializer()
+    }
 }
 
 @Serializable
@@ -107,4 +131,9 @@ data class Setup2faChallenge(
 @Serializable
 data class Verify2faRequest(
     @SerialName("totp_code") val totpCode: String,
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    @SerialName("new_password") val newPassword: String,
 )

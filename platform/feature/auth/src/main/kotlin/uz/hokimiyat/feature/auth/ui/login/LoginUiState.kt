@@ -36,6 +36,9 @@ enum class FieldError {
     PasswordRequired,
     TotpRequired,
     TotpFormat,
+
+    /** Backend rejected a submitted TOTP — wrong/expired code. */
+    TotpInvalid,
 }
 
 /** Server-error banner keys. UI maps to localized strings. */
@@ -52,4 +55,8 @@ enum class ServerError {
 sealed interface LoginEvent {
     data class Authenticated(val user: AuthUser) : LoginEvent
     data class Needs2faSetup(val bootstrapToken: String, val expiresInSeconds: Long) : LoginEvent
+    data class NeedsPasswordChange(
+        val passwordChangeToken: String,
+        val expiresInSeconds: Long,
+    ) : LoginEvent
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -93,6 +94,11 @@ fun LoginScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // imePadding shrinks the column height by the keyboard
+                    // inset; combined with verticalScroll, the focused
+                    // TextField's built-in BringIntoViewRequester can scroll
+                    // it into the visible (post-IME) viewport.
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 32.dp),
                 verticalArrangement = Arrangement.Center,
@@ -422,6 +428,7 @@ private fun FieldError.messageRes(): Int = when (this) {
     FieldError.PasswordRequired -> I18nR.string.auth_login_password_required
     FieldError.TotpRequired -> I18nR.string.auth_login_totp_required
     FieldError.TotpFormat -> I18nR.string.auth_login_totp_format
+    FieldError.TotpInvalid -> I18nR.string.auth_login_totp_invalid
 }
 
 private fun ServerError.messageRes(): Int = when (this) {
