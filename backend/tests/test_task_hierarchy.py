@@ -526,3 +526,103 @@ async def test_descendants_endpoint_returns_full_subtree(actors):
     assert ids["c"] in by_id
     assert by_id[ids["b"]]["parent_task_id"] == ids["a"]
     assert by_id[ids["c"]]["parent_task_id"] == ids["b"]
+
+
+async def _start_and_submit_response(uid: uuid.UUID, tid: str, comment: str):
+    """Push task to IN_PROGRESS (idempotent) then submit a TaskResponse."""
+    client = await _client_for(uid)
+    try:
+        async with AsyncSessionLocal() as db:
+            t = await db.get(Task, uuid.UUID(tid))
+            already_in_progress = t.status == TaskStatus.IN_PROGRESS
+        if not already_in_progress:
+            await _push_status(client, tid, "in_progress")
+        r = await client.post(
+            f"/v1/tasks/{tid}/responses",
+            json={"comment": comment, "attachment_ids": []},
+        )
+        assert r.status_code == 201, r.text
+        return r.json()
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_descendant_responses_aggregates_subtree(actors):
+    """projects-xehn: root creator (hokim) sees TaskResponses submitted on
+    every descendant in one call. Excludes responses on the root itself."""
+    ids = await _build_three_level_chain(actors)
+
+    # xodim1 submits on B (depth 1), xodim2 on C (depth 2)
+    await _start_and_submit_response(actors["xodim1"], ids["b"], "B-javob")
+    await _start_and_submit_response(actors["xodim2"], ids["c"], "C-javob")
+
+    hokim = await _client_for(actors["hokim"])
+    try:
+        r = await hokim.get(f"/v1/tasks/{ids['a']}/descendant-responses")
+        assert r.status_code == 200, r.text
+        items = r.json()
+    finally:
+        await hokim.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    by_task = {it["task_id"]: it for it in items}
+    assert ids["a"] not in by_task  # root excluded
+    assert by_task[ids["b"]]["comment"] == "B-javob"
+    assert by_task[ids["b"]]["sub_task"]["depth"] == 1
+    assert by_task[ids["b"]]["sub_task"]["title"] == "beta"
+    assert by_task[ids["c"]]["comment"] == "C-javob"
+    assert by_task[ids["c"]]["sub_task"]["depth"] == 2
+    assert by_task[ids["c"]]["sub_task"]["title"] == "gamma"
+
+
+async def test_descendant_responses_creator_chain_only(actors):
+    """Non-chain user (assignee-only) cannot read aggregated descendant
+    responses on a root they don't create."""
+    ids = await _build_three_level_chain(actors)
+    await _start_and_submit_response(actors["xodim2"], ids["c"], "leaf")
+
+    # xodim2 is assignee of gamma but creator of nothing in A's chain.
+    x2 = await _client_for(actors["xodim2"])
+    try:
+        r = await x2.get(f"/v1/tasks/{ids['a']}/descendant-responses")
+        assert r.status_code == 403
+    finally:
+        await x2.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+async def test_descendant_responses_mid_chain_creator_sees_own_subtree(actors):
+    """boshlik (creator of B) cannot view descendants of A but CAN view
+    descendants of B — endpoint scopes to caller's own creator subtree."""
+    ids = await _build_three_level_chain(actors)
+    await _start_and_submit_response(actors["xodim2"], ids["c"], "C-only")
+
+    boshlik = await _client_for(actors["boshlik"])
+    try:
+        r_a = await boshlik.get(f"/v1/tasks/{ids['a']}/descendant-responses")
+        assert r_a.status_code == 403
+        r_b = await boshlik.get(f"/v1/tasks/{ids['b']}/descendant-responses")
+        assert r_b.status_code == 200, r_b.text
+        items = r_b.json()
+    finally:
+        await boshlik.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert len(items) == 1
+    assert items[0]["task_id"] == ids["c"]
+    assert items[0]["sub_task"]["depth"] == 1  # C is direct child of B
+
+
+async def test_descendant_responses_empty_for_leaf(actors):
+    """Creator on a task with no descendants gets empty list, not 404."""
+    ids = await _build_three_level_chain(actors)
+    x1 = await _client_for(actors["xodim1"])
+    try:
+        # xodim1 creates gamma → no descendants beneath it.
+        r = await x1.get(f"/v1/tasks/{ids['c']}/descendant-responses")
+        assert r.status_code == 200, r.text
+        assert r.json() == []
+    finally:
+        await x1.aclose()
+        app.dependency_overrides.pop(get_current_user, None)

@@ -312,6 +312,23 @@ class TaskDescendantOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# projects-xehn: aggregate descendant TaskResponses on root task view.
+class SubTaskRef(BaseModel):
+    id: UUID
+    title: str
+    depth: int  # 1 = direct child, 2 = grandchild, ...
+
+
+class DescendantTaskResponseOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    author_id: UUID
+    comment: Optional[str] = None
+    created_at: datetime
+    files: List[TaskFileOut] = []
+    sub_task: SubTaskRef
+
+
 class TaskListFilter(BaseModel):
     status: Optional[TaskStatus] = None
     priority: Optional[TaskPriority] = None

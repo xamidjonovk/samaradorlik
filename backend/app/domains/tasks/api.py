@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Integer, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -54,6 +54,8 @@ from app.domains.tasks.schemas import (
     TaskChildOut,
     TaskCreate,
     TaskDescendantOut,
+    DescendantTaskResponseOut,
+    SubTaskRef,
     TaskFileOut,
     TaskResponseCreate,
     TaskResponseOut,
@@ -2295,6 +2297,90 @@ async def list_task_descendants(
         )
         for t in rows
     ]
+
+
+async def _is_in_creator_chain(db: AsyncSession, task: Task, user: User) -> bool:
+    """projects-xehn: caller is a creator anywhere on the ancestor chain
+    rooted at `task` (inclusive). SUPER_ADMIN bypasses the walk."""
+    if user.role == Role.SUPER_ADMIN:
+        return True
+    current: Task | None = task
+    seen: set[UUID] = set()
+    while current is not None and current.id not in seen:
+        seen.add(current.id)
+        if current.creator_id == user.id:
+            return True
+        if current.parent_task_id is None:
+            break
+        current = await db.get(Task, current.parent_task_id)
+    return False
+
+
+@router.get(
+    "/{task_id}/descendant-responses",
+    response_model=List[DescendantTaskResponseOut],
+)
+async def list_descendant_task_responses(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """projects-xehn: surface every TaskResponse from `task_id`'s descendant
+    subtree so the root creator can review work product without drilling
+    into each sub-task. Excludes responses on `task_id` itself — those are
+    served by GET /tasks/{id}/responses. Auth: caller must be a creator
+    anywhere on the ancestor chain (inclusive) or SUPER_ADMIN."""
+    task = await db.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404)
+    if not await _is_in_creator_chain(db, task, current_user):
+        raise HTTPException(status_code=403)
+
+    anchor = (
+        select(
+            Task.id.label("id"),
+            Task.title.label("title"),
+            Task.parent_task_id.label("parent_task_id"),
+            func.cast(1, Integer).label("depth"),
+        )
+        .where(Task.parent_task_id == task_id)
+    )
+    cte = anchor.cte(name="task_descendants_with_depth", recursive=True)
+    step = select(
+        Task.id,
+        Task.title,
+        Task.parent_task_id,
+        (cte.c.depth + 1).label("depth"),
+    ).join(cte, Task.parent_task_id == cte.c.id)
+    cte = cte.union_all(step)
+
+    rows = (await db.execute(
+        select(cte.c.id, cte.c.title, cte.c.depth)
+    )).all()
+    if not rows:
+        return []
+    sub_task_meta = {r.id: (r.title, r.depth) for r in rows}
+
+    responses = (await db.execute(
+        select(TaskResponse)
+        .options(selectinload(TaskResponse.files))
+        .where(TaskResponse.task_id.in_(sub_task_meta.keys()))
+        .order_by(TaskResponse.task_id, TaskResponse.created_at.asc())
+    )).scalars().all()
+
+    out: list[DescendantTaskResponseOut] = []
+    for r in responses:
+        title, depth = sub_task_meta[r.task_id]
+        out.append(DescendantTaskResponseOut(
+            id=r.id,
+            task_id=r.task_id,
+            author_id=r.author_id,
+            comment=r.comment,
+            created_at=r.created_at,
+            files=[TaskFileOut.model_validate(f) for f in r.files],
+            sub_task=SubTaskRef(id=r.task_id, title=title, depth=depth),
+        ))
+    return out
 
 
 @router.get("/{task_id}/ancestors", response_model=List[TaskAncestorOut])
