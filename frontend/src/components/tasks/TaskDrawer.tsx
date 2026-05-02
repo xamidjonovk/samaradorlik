@@ -23,6 +23,7 @@ import type {
   TaskDescendant,
   TaskFlagType,
   TaskPriority,
+  TaskResponse,
   TaskStatus,
   TaskType,
   WorkConfig,
@@ -148,10 +149,6 @@ type Prompt =
   | { kind: "cancel" }
   | { kind: "reject" }
   | { kind: "removal" }
-  // projects-f9cv: send-for-review prompt collects executor comment + file
-  // attachments. Files are uploaded eagerly via tasksApi.uploadFile; their
-  // IDs are referenced in tasksApi.updateStatus(in_review, …, attachment_ids).
-  | { kind: "review" }
   | null;
 
 function formatBytes(n: number): string {
@@ -175,14 +172,15 @@ export function TaskDrawer({
   const [tab, setTab] = useState<"details" | "history">("details");
   // projects-rl1p: sub-task creation modal state.
   const [subTaskOpen, setSubTaskOpen] = useState(false);
-  // projects-f9cv: send-for-review prompt state. `reviewFiles` holds rows
-  // already uploaded (so user can stage / remove before submitting); the
-  // status flip references their IDs via attachment_ids.
-  const [reviewFiles, setReviewFiles] = useState<
+  // projects-q7t9.2: in_progress executor response composer state. Files are
+  // uploaded eagerly so server-side checks fail fast; submit groups them into
+  // a TaskResponse via POST /tasks/{id}/responses.
+  const [responseComment, setResponseComment] = useState("");
+  const [responseFiles, setResponseFiles] = useState<
     { id: string; filename: string; size_bytes: number }[]
   >([]);
-  const [reviewUploading, setReviewUploading] = useState(false);
-  const reviewFileInput = useRef<HTMLInputElement | null>(null);
+  const [responseUploading, setResponseUploading] = useState(false);
+  const responseFileInput = useRef<HTMLInputElement | null>(null);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
@@ -255,14 +253,26 @@ export function TaskDrawer({
     staleTime: 0,
   });
 
+  // projects-q7t9.2: list of executor responses on the task. Visible to
+  // anyone who can read the task; composer below is gated to executors when
+  // status === IN_PROGRESS.
+  const { data: responses } = useQuery({
+    queryKey: ["task", taskId, "responses"],
+    queryFn: () =>
+      tasksApi.listResponses(taskId).then((r) => r.data as TaskResponse[]),
+    enabled: !!task,
+  });
+
   function invalidateAll() {
     qc.invalidateQueries({ queryKey: ["task", taskId] });
     qc.invalidateQueries({ queryKey: ["tasks"] });
     setPrompt(null);
     setReasonText("");
     setMutationError(null);
-    setReviewFiles([]);
-    setReviewUploading(false);
+    setResponseComment("");
+    setResponseFiles([]);
+    setResponseUploading(false);
+    qc.invalidateQueries({ queryKey: ["task", taskId, "responses"] });
   }
 
   function asDetail(err: unknown): string {
@@ -273,12 +283,16 @@ export function TaskDrawer({
   }
 
   const statusMutation = useMutation({
-    mutationFn: (args: {
-      next: TaskStatus;
-      comment?: string;
-      attachment_ids?: string[];
-    }) =>
-      tasksApi.updateStatus(taskId, args.next, args.comment, args.attachment_ids),
+    mutationFn: (args: { next: TaskStatus }) =>
+      tasksApi.updateStatus(taskId, args.next),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  // projects-q7t9.2: executor response submission while task is IN_PROGRESS.
+  const responseMutation = useMutation({
+    mutationFn: (args: { comment?: string | null; attachment_ids: string[] }) =>
+      tasksApi.createResponse(taskId, args),
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
@@ -319,15 +333,6 @@ export function TaskDrawer({
       setPrompt({ kind: "delayed", next });
       return;
     }
-    // projects-f9cv: send-for-review collects executor comment + attachments
-    // before flipping the status, so the audit trail records why the task is
-    // ready for approval and the files referenced in TaskStatusUpdate exist.
-    if (next === "in_review") {
-      setPrompt({ kind: "review" });
-      setReasonText("");
-      setReviewFiles([]);
-      return;
-    }
     statusMutation.mutate({ next });
   }
 
@@ -352,14 +357,13 @@ export function TaskDrawer({
     }
   }
 
-  // projects-f9cv: stage one or more files for the in_review prompt. Each is
-  // uploaded immediately so server-side size + ownership checks fail fast;
-  // staged rows can be removed (DELETE /tasks/{id}/files/{file_id}) before
-  // the status flip.
-  async function onReviewFilesPicked(files: FileList | null) {
+  // projects-q7t9.2: in_progress executor response composer. Files are
+  // uploaded eagerly so server-side size/ownership checks fail fast; staged
+  // rows can be removed before submitting the response.
+  async function onResponseFilesPicked(files: FileList | null) {
     if (!files || files.length === 0 || !task) return;
     setMutationError(null);
-    setReviewUploading(true);
+    setResponseUploading(true);
     try {
       for (const f of Array.from(files)) {
         const res = await tasksApi.uploadFile(task.id, f);
@@ -368,7 +372,7 @@ export function TaskDrawer({
           filename: string;
           size_bytes: number;
         };
-        setReviewFiles((prev) => [
+        setResponseFiles((prev) => [
           ...prev,
           { id: row.id, filename: row.filename, size_bytes: row.size_bytes },
         ]);
@@ -376,42 +380,28 @@ export function TaskDrawer({
     } catch (err) {
       setMutationError(asDetail(err));
     } finally {
-      setReviewUploading(false);
-      if (reviewFileInput.current) reviewFileInput.current.value = "";
+      setResponseUploading(false);
+      if (responseFileInput.current) responseFileInput.current.value = "";
     }
   }
 
-  async function removeStagedFile(fileId: string) {
+  async function removeStagedResponseFile(fileId: string) {
     if (!task) return;
     try {
       await tasksApi.deleteFile(task.id, fileId);
-      setReviewFiles((prev) => prev.filter((f) => f.id !== fileId));
+      setResponseFiles((prev) => prev.filter((f) => f.id !== fileId));
     } catch (err) {
       setMutationError(asDetail(err));
     }
   }
 
-  function submitReview() {
-    statusMutation.mutate({
-      next: "in_review",
-      comment: reasonText.trim() || undefined,
-      attachment_ids: reviewFiles.map((f) => f.id),
+  function submitResponse() {
+    const comment = responseComment.trim();
+    if (!comment && responseFiles.length === 0) return;
+    responseMutation.mutate({
+      comment: comment || null,
+      attachment_ids: responseFiles.map((f) => f.id),
     });
-  }
-
-  function cancelReviewPrompt() {
-    // Discard staged uploads server-side so abandoned files don't pile up
-    // against the task. Best-effort: failures are silent — uploader already
-    // owns them and can clean up later.
-    if (task) {
-      for (const f of reviewFiles) {
-        tasksApi.deleteFile(task.id, f.id).catch(() => undefined);
-      }
-    }
-    setPrompt(null);
-    setReasonText("");
-    setReviewFiles([]);
-    setMutationError(null);
   }
 
   const deadline = task?.deadline ? new Date(task.deadline) : null;
@@ -472,9 +462,7 @@ export function TaskDrawer({
           ? "Olib tashlash so'rovi sababi"
           : prompt?.kind === "delayed"
             ? "Kechikish sababi (majburiy)"
-            : prompt?.kind === "review"
-              ? "Ko'rib chiqishga yuborish — izoh va fayllar"
-              : "";
+            : "";
 
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
@@ -900,6 +888,164 @@ export function TaskDrawer({
                 </section>
 
                 <Separator />
+                {/* projects-q7t9.2: in_progress executor response composer +
+                    chronological list of submitted responses. Replaces the
+                    prior pattern of stuffing comment + files into IN_REVIEW. */}
+                {(responses?.length ?? 0) > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      Ijro javoblari
+                    </h3>
+                    <ul className="space-y-2">
+                      {responses!.map((r) => (
+                        <li
+                          key={r.id}
+                          className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span>
+                              {new Date(r.created_at).toLocaleString("uz-UZ", {
+                                dateStyle: "short",
+                                timeStyle: "short",
+                              })}
+                            </span>
+                          </div>
+                          {r.comment && (
+                            <p className="whitespace-pre-wrap break-words">
+                              {r.comment}
+                            </p>
+                          )}
+                          {r.files.length > 0 && (
+                            <ul className="space-y-1">
+                              {r.files.map((f) => (
+                                <li
+                                  key={f.id}
+                                  className="flex items-center gap-2 text-[11px]"
+                                >
+                                  <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />
+                                  <button
+                                    type="button"
+                                    className="flex-1 truncate text-left text-primary hover:underline"
+                                    title={f.filename}
+                                    onClick={async () => {
+                                      try {
+                                        const res = await tasksApi.downloadFile(
+                                          taskId,
+                                          f.id,
+                                        );
+                                        const blob = res.data as Blob;
+                                        const url = URL.createObjectURL(blob);
+                                        const a = document.createElement("a");
+                                        a.href = url;
+                                        a.download = f.filename;
+                                        a.rel = "noopener";
+                                        document.body.appendChild(a);
+                                        a.click();
+                                        a.remove();
+                                        setTimeout(() => URL.revokeObjectURL(url), 0);
+                                      } catch (err) {
+                                        setMutationError(asDetail(err));
+                                      }
+                                    }}
+                                  >
+                                    {f.filename}
+                                  </button>
+                                  <span className="text-muted-foreground shrink-0">
+                                    {formatBytes(f.size_bytes)}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
+                {task.status === "in_progress" && isAssignee && (
+                  <section className="space-y-2">
+                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      Javob qo'shish
+                    </h3>
+                    <Textarea
+                      value={responseComment}
+                      onChange={(e) => setResponseComment(e.target.value)}
+                      rows={3}
+                      placeholder="Bajarilgan ish bo'yicha izoh (ixtiyoriy)..."
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="gap-1"
+                        disabled={responseUploading}
+                        onClick={() => responseFileInput.current?.click()}
+                      >
+                        <Paperclip className="h-3.5 w-3.5" />
+                        Fayl qo'shish
+                      </Button>
+                      {responseUploading && (
+                        <span className="text-xs text-muted-foreground">
+                          Yuklanmoqda…
+                        </span>
+                      )}
+                      <input
+                        ref={responseFileInput}
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={(e) =>
+                          onResponseFilesPicked(e.currentTarget.files)
+                        }
+                      />
+                    </div>
+                    {responseFiles.length > 0 && (
+                      <ul className="space-y-1">
+                        {responseFiles.map((f) => (
+                          <li
+                            key={f.id}
+                            className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
+                          >
+                            <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <span
+                              className="flex-1 truncate"
+                              title={f.filename}
+                            >
+                              {f.filename}
+                            </span>
+                            <span className="text-muted-foreground shrink-0">
+                              {formatBytes(f.size_bytes)}
+                            </span>
+                            <button
+                              type="button"
+                              className="text-muted-foreground hover:text-destructive shrink-0"
+                              onClick={() => removeStagedResponseFile(f.id)}
+                              aria-label="O'chirish"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <Button
+                      variant="default"
+                      className="w-full"
+                      disabled={
+                        responseUploading ||
+                        responseMutation.isPending ||
+                        (!responseComment.trim() && responseFiles.length === 0)
+                      }
+                      onClick={submitResponse}
+                    >
+                      Yuborish
+                    </Button>
+                  </section>
+                )}
+
+                <Separator />
                 <section className="text-xs text-muted-foreground">
                   <p>
                     Yaratildi:{" "}
@@ -933,93 +1079,6 @@ export function TaskDrawer({
             {tab === "details" && !isTerminal && (
               <SheetFooter className="px-4 sm:px-6 py-4 border-t flex-col items-stretch gap-2 sm:flex-col sm:space-x-0">
                 {prompt ? (
-                  prompt.kind === "review" ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="prompt-reason" className="text-xs">
-                        {promptTitle}
-                      </Label>
-                      <Textarea
-                        id="prompt-reason"
-                        value={reasonText}
-                        onChange={(e) => setReasonText(e.target.value)}
-                        rows={3}
-                        placeholder="Bajarilgan ish bo'yicha izoh (ixtiyoriy)..."
-                      />
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="gap-1"
-                          disabled={reviewUploading}
-                          onClick={() => reviewFileInput.current?.click()}
-                        >
-                          <Paperclip className="h-3.5 w-3.5" />
-                          Fayl qo'shish
-                        </Button>
-                        {reviewUploading && (
-                          <span className="text-xs text-muted-foreground">
-                            Yuklanmoqda…
-                          </span>
-                        )}
-                        <input
-                          ref={reviewFileInput}
-                          type="file"
-                          multiple
-                          className="hidden"
-                          onChange={(e) =>
-                            onReviewFilesPicked(e.currentTarget.files)
-                          }
-                        />
-                      </div>
-                      {reviewFiles.length > 0 && (
-                        <ul className="space-y-1">
-                          {reviewFiles.map((f) => (
-                            <li
-                              key={f.id}
-                              className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
-                            >
-                              <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                              <span
-                                className="flex-1 truncate"
-                                title={f.filename}
-                              >
-                                {f.filename}
-                              </span>
-                              <span className="text-muted-foreground shrink-0">
-                                {formatBytes(f.size_bytes)}
-                              </span>
-                              <button
-                                type="button"
-                                className="text-muted-foreground hover:text-destructive shrink-0"
-                                onClick={() => removeStagedFile(f.id)}
-                                aria-label="O'chirish"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="flex gap-2">
-                        <Button
-                          variant="ghost"
-                          className="flex-1"
-                          onClick={cancelReviewPrompt}
-                        >
-                          Bekor
-                        </Button>
-                        <Button
-                          variant="default"
-                          className="flex-1"
-                          disabled={reviewUploading || statusMutation.isPending}
-                          onClick={submitReview}
-                        >
-                          Yuborish
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
                   <div className="space-y-2">
                     {prompt.kind === "cancel" && (
                       <div className="rounded-md border border-rose-200 bg-rose-50/60 p-2 text-xs text-rose-800">
@@ -1097,7 +1156,6 @@ export function TaskDrawer({
                       </Button>
                     </div>
                   </div>
-                  )
                 ) : (
                   <>
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">

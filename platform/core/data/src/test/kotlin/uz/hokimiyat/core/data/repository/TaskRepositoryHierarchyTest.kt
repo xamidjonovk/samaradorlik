@@ -147,10 +147,10 @@ class TaskRepositoryHierarchyTest {
     }
 
     @Test
-    fun `updateStatus forwards comment and attachment ids`() = runTest {
-        // projects-f9cv.3 — review submission carries an optional comment +
-        // list of previously uploaded attachment ids; this test pins the wire
-        // shape so a typo in serial names doesn't silently drop them.
+    fun `updateStatus carries no payload other than status and overdue reason`() = runTest {
+        // projects-q7t9.1 — status transitions are now plain. Comment +
+        // attachment_ids belong on the separate TaskResponse resource. Pin
+        // the wire shape so reintroducing those fields would fail compile.
         val api: TaskApi = mockk()
         val bodySlot = slot<TaskStatusUpdateBody>()
         val returned = TaskDto(
@@ -167,19 +167,42 @@ class TaskRepositoryHierarchyTest {
         val dao: TaskDao = mockk(relaxed = true)
         val repo = TaskRepository(api, dao)
 
-        repo.updateStatus(
-            id = parentId,
-            wireStatus = "in_review",
-            overdueReason = null,
+        repo.updateStatus(id = parentId, wireStatus = "in_review")
+
+        val body = bodySlot.captured
+        assertThat(body.status).isEqualTo("in_review")
+        assertThat(body.overdueReason).isNull()
+        coVerify(exactly = 1) { api.updateStatus(parentId, any()) }
+    }
+
+    @Test
+    fun `createResponse forwards comment and attachment ids`() = runTest {
+        // projects-q7t9.1 — executor work response: optional comment + linked
+        // attachment ids. Server requires task.status == IN_PROGRESS and
+        // caller is an assignee; the wire shape is asserted here.
+        val api: TaskApi = mockk()
+        val bodySlot = slot<uz.hokimiyat.core.network.api.TaskResponseCreateBody>()
+        val returned = uz.hokimiyat.core.network.api.TaskResponseDto(
+            id = "00000000-0000-0000-0000-0000000000aa",
+            taskId = parentId,
+            authorId = "u1",
+            comment = "Yakuniy hisobot biriktirildi",
+            createdAt = "2026-05-02T00:00:00Z",
+            files = emptyList(),
+        )
+        coEvery { api.createResponse(parentId, capture(bodySlot)) } returns returned
+        val dao: TaskDao = mockk(relaxed = true)
+        val repo = TaskRepository(api, dao)
+
+        repo.createResponse(
+            taskId = parentId,
             comment = "Yakuniy hisobot biriktirildi",
             attachmentIds = listOf("a1", "a2"),
         )
 
         val body = bodySlot.captured
-        assertThat(body.status).isEqualTo("in_review")
         assertThat(body.comment).isEqualTo("Yakuniy hisobot biriktirildi")
         assertThat(body.attachmentIds).containsExactly("a1", "a2").inOrder()
-        assertThat(body.overdueReason).isNull()
-        coVerify(exactly = 1) { api.updateStatus(parentId, any()) }
+        coVerify(exactly = 1) { api.createResponse(parentId, any()) }
     }
 }

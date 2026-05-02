@@ -60,6 +60,8 @@ class TaskDetailViewModel @Inject constructor(
     private val _ancestors = MutableStateFlow<List<TaskAncestorModel>>(emptyList())
     private val _children = MutableStateFlow<List<TaskChildModel>>(emptyList())
     private val _lastRejection = MutableStateFlow<TaskRejectionModel?>(null)
+    private val _responses = MutableStateFlow<List<TaskResponseModel>>(emptyList())
+    private val _responseDraft = MutableStateFlow(ResponseDraft())
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -135,6 +137,28 @@ class TaskDetailViewModel @Inject constructor(
                     )
                 }
             }
+            refreshResponses()
+        }
+    }
+
+    private suspend fun refreshResponses() {
+        taskRepository.listResponses(taskId).onSuccess { list ->
+            _responses.value = list.map { dto ->
+                TaskResponseModel(
+                    id = dto.id,
+                    authorId = dto.authorId,
+                    comment = dto.comment?.takeIf { it.isNotBlank() },
+                    createdAt = runCatching { java.time.Instant.parse(dto.createdAt) }
+                        .getOrDefault(java.time.Instant.EPOCH),
+                    files = dto.files.map {
+                        TaskResponseFileModel(
+                            id = it.id,
+                            filename = it.filename,
+                            sizeBytes = it.sizeBytes,
+                        )
+                    },
+                )
+            }
         }
     }
 
@@ -150,11 +174,20 @@ class TaskDetailViewModel @Inject constructor(
             _children,
             _lastRejection,
             viewerId,
+            _responses,
+            _responseDraft,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val cachedRow = values[0] as TaskWithAssignees?
         val viewer = values[9] as String?
+        @Suppress("UNCHECKED_CAST")
+        val ancestors = values[6] as List<TaskAncestorModel>
+        @Suppress("UNCHECKED_CAST")
+        val children = values[7] as List<TaskChildModel>
+        @Suppress("UNCHECKED_CAST")
+        val responses = values[10] as List<TaskResponseModel>
+        val draft = values[11] as ResponseDraft
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -162,10 +195,13 @@ class TaskDetailViewModel @Inject constructor(
             error = values[3] as AppError?,
             transition = values[4] as PendingTransition?,
             transitionError = values[5] as AppError?,
-            ancestors = values[6] as List<TaskAncestorModel>,
-            children = values[7] as List<TaskChildModel>,
+            ancestors = ancestors,
+            children = children,
             lastRejection = values[8] as TaskRejectionModel?,
             canCreateSubtask = cachedRow.canCreateSubtask(viewer),
+            responses = responses,
+            responseDraft = draft,
+            canSubmitResponse = cachedRow.canSubmitResponse(viewer),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -187,55 +223,22 @@ class TaskDetailViewModel @Inject constructor(
     /**
      * Stage a status change. Transitions that need a reason stay pending
      * until [submitTransition] — the screen renders the reason field.
-     * Send-for-review opens the comment + file form (projects-f9cv); both
-     * fields are optional but uploads happen before the transition fires.
-     * Silent transitions fire immediately.
+     * projects-q7t9.3: send-for-review is now a plain status flip — executor
+     * submits a TaskResponse separately while task is IN_PROGRESS.
      */
     fun onTransitionRequested(to: TaskStatus) {
         val current = cached.value?.task?.status?.let(TaskStatus::fromWire) ?: return
         if (!transitions.canTransition(current, to)) return
         _transitionError.value = null
-        when {
-            transitions.needsReason(current, to) ->
-                _transition.update { PendingTransition(to = to, kind = TransitionFormKind.Reason) }
-            transitions.needsReviewSubmission(current, to) ->
-                _transition.update { PendingTransition(to = to, kind = TransitionFormKind.Review) }
-            else -> fireTransition(to = to, reason = null, comment = null, attachmentIds = emptyList())
+        if (transitions.needsReason(current, to)) {
+            _transition.update { PendingTransition(to = to, kind = TransitionFormKind.Reason) }
+        } else {
+            fireTransition(to = to, reason = null)
         }
     }
 
     fun onReasonChanged(reason: String) {
         _transition.update { it?.copy(reason = reason) }
-    }
-
-    fun onCommentChanged(comment: String) {
-        _transition.update { it?.copy(comment = comment) }
-    }
-
-    /**
-     * projects-f9cv — files queued from the system picker. Resolved here so
-     * the screen only forwards opaque [Uri] strings; metadata feeds the chip
-     * row without re-querying the resolver on each recomposition.
-     */
-    fun onFilesPicked(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        val resolved = uris.mapNotNull { uri -> resolveFileMeta(uri) }
-        if (resolved.isEmpty()) return
-        _transition.update { current ->
-            val pending = current ?: PendingTransition(
-                to = TaskStatus.InReview,
-                kind = TransitionFormKind.Review,
-            )
-            // Dedupe by uri so re-picking the same file is a no-op.
-            val existing = pending.pendingFiles.map { it.uri }.toSet()
-            pending.copy(pendingFiles = pending.pendingFiles + resolved.filter { it.uri !in existing })
-        }
-    }
-
-    fun onFileRemoved(uri: String) {
-        _transition.update { current ->
-            current?.copy(pendingFiles = current.pendingFiles.filterNot { it.uri == uri })
-        }
     }
 
     fun onTransitionCancel() {
@@ -244,12 +247,9 @@ class TaskDetailViewModel @Inject constructor(
     }
 
     /**
-     * Submit a pending transition. The flow depends on [PendingTransition.kind]:
-     *  - Reason: validates ≥3 chars then fires the status mutation.
-     *  - Review (projects-f9cv): uploads each pending file in order, collects
-     *    the persisted ids, then fires the status mutation with comment +
-     *    attachment ids. Upload failure aborts the submission and surfaces
-     *    the error; already-uploaded ids stay so a retry doesn't double-upload.
+     * Submit a pending transition. Currently only Reason kind requires a
+     * separate submit step (≥3-char justification); silent transitions fire
+     * directly from [onTransitionRequested].
      */
     fun submitTransition() {
         val pending = _transition.value ?: return
@@ -257,26 +257,60 @@ class TaskDetailViewModel @Inject constructor(
         when (pending.kind) {
             TransitionFormKind.Reason -> {
                 if (pending.reason.trim().length < REASON_MIN_LEN) return
-                fireTransition(
-                    to = pending.to,
-                    reason = pending.reason.trim(),
-                    comment = null,
-                    attachmentIds = emptyList(),
-                )
+                fireTransition(to = pending.to, reason = pending.reason.trim())
             }
-            TransitionFormKind.Review -> submitReviewSubmission(pending)
             TransitionFormKind.None -> Unit
         }
     }
 
-    private fun submitReviewSubmission(pending: PendingTransition) {
-        _transition.update { it?.copy(isSubmitting = true) }
+    // ---- response composer (q7t9.3) ----------------------------------------
+
+    fun onResponseCommentChanged(comment: String) {
+        _responseDraft.update { it.copy(comment = comment) }
+    }
+
+    /**
+     * Files queued from the system picker. Resolved here so the screen
+     * forwards only opaque [Uri] strings; metadata feeds the chip row without
+     * re-querying the resolver on every recomposition.
+     */
+    fun onResponseFilesPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val resolved = uris.mapNotNull { uri -> resolveFileMeta(uri) }
+        if (resolved.isEmpty()) return
+        _responseDraft.update { current ->
+            val existing = current.pendingFiles.map { it.uri }.toSet()
+            current.copy(pendingFiles = current.pendingFiles + resolved.filter { it.uri !in existing })
+        }
+    }
+
+    fun onResponseFileRemoved(uri: String) {
+        _responseDraft.update { it.copy(pendingFiles = it.pendingFiles.filterNot { f -> f.uri == uri }) }
+    }
+
+    /**
+     * Upload pending files in order, collect ids, then POST the response.
+     * Upload failure preserves already-collected ids so a retry resumes
+     * instead of replaying. Server enforces task.status === IN_PROGRESS and
+     * caller is an assignee.
+     */
+    fun submitResponse() {
+        val draft = _responseDraft.value
+        if (draft.isSubmitting) return
+        if (draft.comment.isBlank() && draft.pendingFiles.isEmpty() && draft.uploadedAttachmentIds.isEmpty()) {
+            return
+        }
+        _responseDraft.update { it.copy(isSubmitting = true, error = null) }
         viewModelScope.launch {
-            val collected = pending.uploadedAttachmentIds.toMutableList()
-            for (file in pending.pendingFiles) {
+            val collected = draft.uploadedAttachmentIds.toMutableList()
+            for (file in draft.pendingFiles) {
                 val bytes = readBytes(file.uri) ?: run {
-                    _transitionError.value = AppError.Unknown(message = "Faylni o'qib bo'lmadi")
-                    _transition.update { it?.copy(isSubmitting = false) }
+                    _responseDraft.update {
+                        it.copy(
+                            isSubmitting = false,
+                            error = AppError.Unknown(message = "Faylni o'qib bo'lmadi"),
+                        )
+                    }
                     return@launch
                 }
                 val result = taskRepository.uploadFile(
@@ -288,46 +322,35 @@ class TaskDetailViewModel @Inject constructor(
                 when (result) {
                     is Result.Success -> {
                         collected += result.data.id
-                        // Drop the uploaded file from the queue so a retry
-                        // resumes from where it failed instead of replaying.
-                        _transition.update { cur ->
-                            cur?.copy(
+                        _responseDraft.update { cur ->
+                            cur.copy(
                                 pendingFiles = cur.pendingFiles.filterNot { it.uri == file.uri },
                                 uploadedAttachmentIds = collected.toList(),
                             )
                         }
                     }
                     is Result.Failure -> {
-                        _transitionError.value = result.error
-                        _transition.update { it?.copy(isSubmitting = false) }
+                        _responseDraft.update { it.copy(isSubmitting = false, error = result.error) }
                         return@launch
                     }
                 }
             }
-            taskRepository.updateStatus(
-                id = taskId,
-                wireStatus = pending.to.wire,
-                overdueReason = null,
-                comment = pending.comment.trim().takeIf { it.isNotBlank() },
+            taskRepository.createResponse(
+                taskId = taskId,
+                comment = draft.comment.trim().takeIf { it.isNotBlank() },
                 attachmentIds = collected,
             )
                 .onSuccess {
-                    _transition.value = null
-                    _transitionError.value = null
+                    _responseDraft.value = ResponseDraft()
+                    refreshResponses()
                 }
                 .onFailure { err ->
-                    _transitionError.value = err
-                    _transition.update { it?.copy(isSubmitting = false) }
+                    _responseDraft.update { it.copy(isSubmitting = false, error = err) }
                 }
         }
     }
 
-    private fun fireTransition(
-        to: TaskStatus,
-        reason: String?,
-        comment: String?,
-        attachmentIds: List<String>,
-    ) {
+    private fun fireTransition(to: TaskStatus, reason: String?) {
         _transition.update {
             it?.copy(isSubmitting = true)
                 ?: PendingTransition(to = to, kind = TransitionFormKind.None, isSubmitting = true)
@@ -337,8 +360,6 @@ class TaskDetailViewModel @Inject constructor(
                 id = taskId,
                 wireStatus = to.wire,
                 overdueReason = reason,
-                comment = comment,
-                attachmentIds = attachmentIds,
             )
                 .onSuccess {
                     _transition.value = null
@@ -419,6 +440,16 @@ class TaskDetailViewModel @Inject constructor(
         if (this == null || viewerId == null) return false
         if (task.status in TERMINAL_STATUSES) return false
         if (task.creatorId == viewerId) return true
+        return assignees.any { it.userId == viewerId }
+    }
+
+    /**
+     * projects-q7t9.3: composer is gated to assignees while task is in_progress.
+     * Mirrors backend `_is_executor + status === IN_PROGRESS` check.
+     */
+    private fun TaskWithAssignees?.canSubmitResponse(viewerId: String?): Boolean {
+        if (this == null || viewerId == null) return false
+        if (task.status != "in_progress") return false
         return assignees.any { it.userId == viewerId }
     }
 

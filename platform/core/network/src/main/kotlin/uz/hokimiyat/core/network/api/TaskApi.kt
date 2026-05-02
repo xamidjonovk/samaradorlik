@@ -54,11 +54,9 @@ interface TaskApi {
     ): TaskDto
 
     /**
-     * projects-f9cv.3 — multipart upload of an attachment to a task. The
-     * executor uploads files first (returning the persisted [TaskFileDto]
-     * rows), then submits the status transition with the collected ids in
-     * `TaskStatusUpdateBody.attachmentIds` so the audit log links files to
-     * the in_review submission.
+     * projects-q7t9.1 — multipart upload of an attachment to a task. Files
+     * live standalone on the task; group them into a [TaskResponseDto] by
+     * passing the returned ids to [createResponse] while task is IN_PROGRESS.
      */
     @Multipart
     @POST("tasks/{id}/files")
@@ -66,6 +64,20 @@ interface TaskApi {
         @Path("id") id: String,
         @Part file: MultipartBody.Part,
     ): TaskFileDto
+
+    /**
+     * projects-q7t9.1 — executor's work submission. Backend gates this to
+     * `task.status === IN_PROGRESS` and to assignees of the task. Either
+     * `comment` or `attachment_ids` (or both) must be present.
+     */
+    @POST("tasks/{id}/responses")
+    suspend fun createResponse(
+        @Path("id") id: String,
+        @Body body: TaskResponseCreateBody,
+    ): TaskResponseDto
+
+    @GET("tasks/{id}/responses")
+    suspend fun listResponses(@Path("id") id: String): List<TaskResponseDto>
 
     /**
      * Create a task. Server enforces creator role + the urgent-deadline
@@ -124,24 +136,14 @@ data class TaskListDto(
 data class TaskStatusUpdateBody(
     val status: String,
     @SerialName("overdue_reason") val overdueReason: String? = null,
-    /**
-     * projects-f9cv — free-text comment carried alongside the transition. For
-     * the in_review submission this is the executor's note to the approver;
-     * recorded on the audit row and visible in task history.
-     */
-    val comment: String? = null,
-    /**
-     * projects-f9cv — ids of [TaskFileDto] rows previously uploaded to this
-     * task that the caller wants to associate with the transition. Backend
-     * validates that each id belongs to the task before linking.
-     */
-    @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
 )
 
 /**
- * projects-f9cv — wire shape for `POST /tasks/{id}/files` and the listing
+ * projects-q7t9.1 — wire shape for `POST /tasks/{id}/files` and the listing
  * endpoint. Only the fields the platform consumes are decoded; presigned
- * URLs come from a separate endpoint and are not modeled here yet.
+ * URLs come from a separate endpoint and are not modeled here yet. Standalone
+ * uploads carry `responseId == null`; uploads grouped into a TaskResponse
+ * share that response's id.
  */
 @Serializable
 data class TaskFileDto(
@@ -151,7 +153,29 @@ data class TaskFileDto(
     val filename: String,
     @SerialName("size_bytes") val sizeBytes: Long,
     @SerialName("content_type") val contentType: String? = null,
+    @SerialName("response_id") val responseId: String? = null,
     @SerialName("created_at") val createdAt: String,
+)
+
+/**
+ * projects-q7t9.1 — executor work submission. Server requires either a
+ * non-empty `comment` or at least one entry in `attachment_ids` (which must
+ * already belong to the task via prior `uploadFile` calls).
+ */
+@Serializable
+data class TaskResponseCreateBody(
+    val comment: String? = null,
+    @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class TaskResponseDto(
+    val id: String,
+    @SerialName("task_id") val taskId: String,
+    @SerialName("author_id") val authorId: String,
+    val comment: String? = null,
+    @SerialName("created_at") val createdAt: String,
+    val files: List<TaskFileDto> = emptyList(),
 )
 
 /**

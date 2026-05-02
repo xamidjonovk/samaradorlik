@@ -81,11 +81,12 @@ fun TaskDetailScreen(
     onRefresh: () -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
-    onCommentChanged: (String) -> Unit = {},
-    onFilesPicked: (List<Uri>) -> Unit = {},
-    onFileRemoved: (String) -> Unit = {},
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
+    onResponseCommentChanged: (String) -> Unit = {},
+    onResponseFilesPicked: (List<Uri>) -> Unit = {},
+    onResponseFileRemoved: (String) -> Unit = {},
+    onResponseSubmit: () -> Unit = {},
     onCreateSubtask: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -138,13 +139,17 @@ fun TaskDetailScreen(
                     children = state.children,
                     lastRejection = state.lastRejection,
                     canCreateSubtask = state.canCreateSubtask,
+                    responses = state.responses,
+                    responseDraft = state.responseDraft,
+                    canSubmitResponse = state.canSubmitResponse,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
-                    onCommentChanged = onCommentChanged,
-                    onFilesPicked = onFilesPicked,
-                    onFileRemoved = onFileRemoved,
                     onTransitionCancel = onTransitionCancel,
                     onTransitionSubmit = onTransitionSubmit,
+                    onResponseCommentChanged = onResponseCommentChanged,
+                    onResponseFilesPicked = onResponseFilesPicked,
+                    onResponseFileRemoved = onResponseFileRemoved,
+                    onResponseSubmit = onResponseSubmit,
                     onCreateSubtask = onCreateSubtask,
                 )
             }
@@ -163,13 +168,17 @@ private fun DetailBody(
     children: List<TaskChildModel>,
     lastRejection: TaskRejectionModel?,
     canCreateSubtask: Boolean,
+    responses: List<TaskResponseModel>,
+    responseDraft: ResponseDraft,
+    canSubmitResponse: Boolean,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
-    onCommentChanged: (String) -> Unit,
-    onFilesPicked: (List<Uri>) -> Unit,
-    onFileRemoved: (String) -> Unit,
     onTransitionCancel: () -> Unit,
     onTransitionSubmit: () -> Unit,
+    onResponseCommentChanged: (String) -> Unit,
+    onResponseFilesPicked: (List<Uri>) -> Unit,
+    onResponseFileRemoved: (String) -> Unit,
+    onResponseSubmit: () -> Unit,
     onCreateSubtask: () -> Unit,
 ) {
     val scroll = rememberScrollState()
@@ -298,24 +307,50 @@ private fun DetailBody(
             }
         }
 
+        // projects-q7t9.3: chronological list of executor responses on this
+        // task. Visible to anyone reading the task; composer below is gated.
+        if (responses.isNotEmpty()) {
+            SectionCard(title = "Ijro javoblari (${responses.size})") {
+                responses.forEach { r ->
+                    ResponseRow(
+                        response = r,
+                        authorLabel = task.assignees
+                            .firstOrNull { it.userId == r.authorId }
+                            ?.fullName
+                            ?: r.authorId.take(8),
+                    )
+                }
+            }
+        }
+
+        if (canSubmitResponse) {
+            SectionCard(title = "Javob qo'shish") {
+                ResponseComposer(
+                    draft = responseDraft,
+                    onCommentChanged = onResponseCommentChanged,
+                    onFilesPicked = onResponseFilesPicked,
+                    onFileRemoved = onResponseFileRemoved,
+                    onSubmit = onResponseSubmit,
+                )
+                if (responseDraft.error != null) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    Spacer(Modifier.height(8.dp))
+                    ErrorBanner(message = responseDraft.error.userMessage() ?: fallback)
+                }
+            }
+        }
+
         if (task.allowedTransitions.isNotEmpty()) {
             SectionCard(title = stringResource(I18nR.string.tasks_detail_change_status)) {
-                when {
-                    transition?.needsReason == true -> ReasonForm(
+                if (transition?.needsReason == true) {
+                    ReasonForm(
                         transition = transition,
                         onReasonChanged = onReasonChanged,
                         onCancel = onTransitionCancel,
                         onSubmit = onTransitionSubmit,
                     )
-                    transition?.needsReviewSubmission == true -> ReviewSubmissionForm(
-                        transition = transition,
-                        onCommentChanged = onCommentChanged,
-                        onFilesPicked = onFilesPicked,
-                        onFileRemoved = onFileRemoved,
-                        onCancel = onTransitionCancel,
-                        onSubmit = onTransitionSubmit,
-                    )
-                    else -> TransitionRow(
+                } else {
+                    TransitionRow(
                         statuses = task.allowedTransitions,
                         isSubmitting = transition?.isSubmitting == true,
                         onClick = onTransitionRequested,
@@ -685,37 +720,33 @@ private fun ReasonForm(
 }
 
 /**
- * projects-f9cv — send-for-review submission form. Optional comment + queued
- * file attachments. Files are uploaded sequentially when the user submits;
- * the transition only fires after every upload succeeds. Submit stays
- * enabled with an empty comment + zero files (backend allows it) — both are
- * informational signals for the approver, not gates.
+ * projects-q7t9.3 — executor work-response composer. Visible only when task
+ * is IN_PROGRESS and viewer is an assignee. Files are uploaded sequentially
+ * when the user submits; the response is created in a single round trip
+ * after every upload succeeds. Submit gated: requires non-empty comment OR
+ * at least one queued/uploaded file.
  */
 @Composable
-private fun ReviewSubmissionForm(
-    transition: PendingTransition,
+private fun ResponseComposer(
+    draft: ResponseDraft,
     onCommentChanged: (String) -> Unit,
     onFilesPicked: (List<Uri>) -> Unit,
     onFileRemoved: (String) -> Unit,
-    onCancel: () -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val canSubmit = !transition.isSubmitting
+    val hasContent = draft.comment.isNotBlank() ||
+        draft.pendingFiles.isNotEmpty() ||
+        draft.uploadedAttachmentIds.isNotEmpty()
+    val canSubmit = hasContent && !draft.isSubmitting
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents(),
     ) { uris -> if (uris.isNotEmpty()) onFilesPicked(uris) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(I18nR.string.tasks_detail_review_comment_label),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         OutlinedTextField(
-            value = transition.comment,
+            value = draft.comment,
             onValueChange = onCommentChanged,
-            placeholder = { Text(stringResource(I18nR.string.tasks_detail_review_comment_placeholder)) },
+            placeholder = { Text("Bajarilgan ish bo'yicha izoh (ixtiyoriy)") },
             shape = RoundedCornerShape(10.dp),
             minLines = 3,
             modifier = Modifier
@@ -731,35 +762,34 @@ private fun ReviewSubmissionForm(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
-                .clickable(enabled = !transition.isSubmitting) { picker.launch("*/*") },
+                .clickable(enabled = !draft.isSubmitting) { picker.launch("*/*") },
         ) {
             Box(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = stringResource(I18nR.string.tasks_detail_review_attach_files),
+                    text = "Fayl qo'shish",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
         }
 
-        if (transition.pendingFiles.isNotEmpty() || transition.uploadedAttachmentIds.isNotEmpty()) {
+        if (draft.pendingFiles.isNotEmpty() || draft.uploadedAttachmentIds.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                transition.uploadedAttachmentIds.forEach { id ->
+                draft.uploadedAttachmentIds.forEach { id ->
                     AttachmentRow(
-                        label = stringResource(I18nR.string.tasks_detail_review_uploaded)
-                            .replace("{id}", id.take(8)),
+                        label = "Yuklandi · ${id.take(8)}",
                         sublabel = null,
                         onRemove = null,
                     )
                 }
-                transition.pendingFiles.forEach { file ->
+                draft.pendingFiles.forEach { file ->
                     AttachmentRow(
                         label = file.name,
                         sublabel = formatBytes(file.sizeBytes),
-                        onRemove = if (transition.isSubmitting) null else {
+                        onRemove = if (draft.isSubmitting) null else {
                             { onFileRemoved(file.uri) }
                         },
                     )
@@ -767,56 +797,78 @@ private fun ReviewSubmissionForm(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
+        val confirmBg = if (canSubmit) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.primaryContainer
+        val confirmFg = if (canSubmit) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onPrimaryContainer
+        Surface(
+            color = confirmBg,
+            contentColor = confirmFg,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(enabled = canSubmit, onClick = onSubmit),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clickable(enabled = !transition.isSubmitting, onClick = onCancel),
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                if (draft.isSubmitting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = confirmFg,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
                     Text(
-                        text = stringResource(I18nR.string.common_cancel),
+                        text = "Yuborish",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
-            val confirmBg = if (canSubmit) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.primaryContainer
-            val confirmFg = if (canSubmit) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onPrimaryContainer
-            Surface(
-                color = confirmBg,
-                contentColor = confirmFg,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clickable(enabled = canSubmit, onClick = onSubmit),
+        }
+    }
+}
+
+@Composable
+private fun ResponseRow(response: TaskResponseModel, authorLabel: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    if (transition.isSubmitting) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = confirmFg,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(I18nR.string.tasks_detail_review_submit),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                Text(
+                    text = authorLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatLongDateTime(response.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (!response.comment.isNullOrBlank()) {
+                Text(
+                    text = response.comment,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            response.files.forEach { f ->
+                AttachmentRow(
+                    label = f.filename,
+                    sublabel = formatBytes(f.sizeBytes),
+                    onRemove = null,
+                )
             }
         }
     }

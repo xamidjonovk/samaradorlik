@@ -56,5 +56,21 @@ def presigned_get_url(key: str, expires_seconds: int = 3600) -> str:
     )
 
 
+def get_object_stream(key: str):
+    """Open a streaming read against MinIO. Caller MUST close the returned
+    response (urllib3.HTTPResponse) after consuming or releasing the body —
+    use it inside a generator that closes in `finally`. Raises if the object
+    is missing.
+    """
+    return minio_client().get_object(settings.MINIO_BUCKET, key)
+
+
+def stat_object(key: str):
+    """Server-side stat — used to set Content-Length on streamed responses
+    when the row's cached size_bytes is missing or stale.
+    """
+    return minio_client().stat_object(settings.MINIO_BUCKET, key)
+
+
 def delete_object(key: str) -> None:
     minio_client().remove_object(settings.MINIO_BUCKET, key)

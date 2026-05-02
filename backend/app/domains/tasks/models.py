@@ -126,6 +126,12 @@ class Task(Base):
     dependencies: Mapped[list["TaskDependency"]] = relationship("TaskDependency", foreign_keys="TaskDependency.task_id", cascade="all, delete-orphan")
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
     files: Mapped[list["TaskFile"]] = relationship("TaskFile", back_populates="task", cascade="all, delete-orphan")
+    responses: Mapped[list["TaskResponse"]] = relationship(
+        "TaskResponse",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="TaskResponse.created_at",
+    )
     blockers: Mapped[list["Blocker"]] = relationship(
         "Blocker", back_populates="task", foreign_keys="Blocker.task_id"
     )
@@ -191,10 +197,52 @@ class TaskFile(Base):
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, default=0)
     content_type: Mapped[str | None] = mapped_column(String(100))
+    # projects-q7t9.1: optional grouping FK — files attached as part of a
+    # TaskResponse share the same response_id; standalone uploads keep NULL.
+    response_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("task_responses.id", ondelete="SET NULL"),
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
 
     task: Mapped["Task"] = relationship("Task", back_populates="files")
     user: Mapped["User"] = relationship("User")
+    response: Mapped["TaskResponse | None"] = relationship(
+        "TaskResponse", back_populates="files", foreign_keys=[response_id]
+    )
+
+
+class TaskResponse(Base):
+    """Executor's work submission while task is IN_PROGRESS — projects-q7t9.1.
+
+    Replaces the prior pattern of stuffing comment + attachment_ids into the
+    IN_REVIEW status transition. Status transitions stay payload-free; the
+    response is its own resource that the creator chain reads when reviewing.
+    """
+    __tablename__ = "task_responses"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False,
+    )
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=datetime.utcnow, nullable=False,
+    )
+
+    task: Mapped["Task"] = relationship("Task", back_populates="responses")
+    author: Mapped["User"] = relationship("User")
+    files: Mapped[list["TaskFile"]] = relationship(
+        "TaskFile",
+        back_populates="response",
+        foreign_keys="TaskFile.response_id",
+        order_by="TaskFile.created_at",
+    )
 
 
 class TaskTemplate(Base):

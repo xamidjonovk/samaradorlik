@@ -210,9 +210,9 @@ export interface TaskDescendant {
   assignee_ids: string[];
 }
 
-// projects-f9cv: file attachment row uploaded against a task. Used by the
-// send-for-review flow — executor uploads first, then references the IDs in
-// TaskStatusUpdate.attachment_ids to bind them to the in_review transition.
+// projects-q7t9.1: file attachment row on a task. Standalone uploads carry
+// response_id=null; files grouped into a TaskResponse share that response's id.
+// Status transitions no longer carry attachment_ids — see TaskResponse below.
 export interface TaskFile {
   id: string;
   task_id: string;
@@ -220,6 +220,7 @@ export interface TaskFile {
   filename: string;
   size_bytes: number;
   content_type?: string | null;
+  response_id?: string | null;
   created_at: string;
 }
 
@@ -227,6 +228,18 @@ export interface TaskFileUrl {
   id: string;
   url: string;
   expires_in: number;
+}
+
+// projects-q7t9.1: executor's work submission while task is IN_PROGRESS —
+// optional comment + linked files. Replaces the prior pattern of bundling
+// comment + attachment_ids into the IN_REVIEW status transition.
+export interface TaskResponse {
+  id: string;
+  task_id: string;
+  author_id: string;
+  comment?: string | null;
+  created_at: string;
+  files: TaskFile[];
 }
 
 export interface TaskFlag {

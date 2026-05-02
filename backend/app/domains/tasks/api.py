@@ -4,7 +4,9 @@ from typing import List, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import and_, func, or_, select
+from fastapi.responses import StreamingResponse
+from urllib.parse import quote
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,6 +30,7 @@ from app.domains.tasks.models import (
     TaskFile,
     TaskFlagType,
     TaskHistoryGrant,
+    TaskResponse,
     TaskStatus,
     TaskType,
 )
@@ -52,7 +55,8 @@ from app.domains.tasks.schemas import (
     TaskCreate,
     TaskDescendantOut,
     TaskFileOut,
-    TaskFileUrlOut,
+    TaskResponseCreate,
+    TaskResponseOut,
     TaskHistoryCanViewOut,
     TaskHistoryEntryOut,
     TaskHistoryGrantCreate,
@@ -77,7 +81,7 @@ from app.shared.notifications import (
 from app.shared.storage import (
     MAX_UPLOAD_BYTES,
     delete_object,
-    presigned_get_url,
+    get_object_stream,
     put_object,
 )
 
@@ -1288,32 +1292,11 @@ async def update_status(
     if body.proposed_deadline:
         task.proposed_deadline = body.proposed_deadline
 
-    attachment_ids: list[str] = []
-    if body.attachment_ids:
-        rows = await db.execute(
-            select(TaskFile.id).where(
-                TaskFile.task_id == task.id,
-                TaskFile.id.in_(body.attachment_ids),
-            )
-        )
-        valid = {r[0] for r in rows.all()}
-        missing = [aid for aid in body.attachment_ids if aid not in valid]
-        if missing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"attachment_ids not found on this task: {[str(m) for m in missing]}",
-            )
-        attachment_ids = [str(aid) for aid in body.attachment_ids]
-
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
         action="status_changed",
         old_data={"status": old_status.value},
-        new_data={
-            "status": body.status.value,
-            "comment": body.comment,
-            "attachment_ids": attachment_ids,
-        },
+        new_data={"status": body.status.value},
         user_id=current_user.id, user_email=current_user.email,
     ))
 
@@ -1353,8 +1336,9 @@ async def upload_task_file(
 ):
     """Upload an attachment to a task.
 
-    Used by send-for-review flow: executor uploads files first, then submits
-    the status transition with `attachment_ids` referencing the uploaded rows.
+    projects-q7t9.1: file lives standalone on the task; group it into a
+    TaskResponse via POST /tasks/{id}/responses (executor work submission
+    while in_progress). Status transitions carry no attachments.
     """
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one_or_none()
@@ -1417,18 +1401,48 @@ async def list_task_files(
     return [TaskFileOut.model_validate(r) for r in rows.scalars().all()]
 
 
-@router.get("/{task_id}/files/{file_id}", response_model=TaskFileUrlOut)
-async def get_task_file_url(
+@router.get("/{task_id}/files/{file_id}")
+async def download_task_file(
     task_id: UUID,
     file_id: UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
 ):
+    """projects-4q04: stream the file bytes through the API instead of
+    returning a presigned MinIO URL. Internal `minio:9000` is unreachable
+    from browsers/mobile, and routing through the API keeps every download
+    behind the existing Bearer-token auth.
+    """
     row = await db.get(TaskFile, file_id)
     if not row or row.task_id != task_id:
         raise HTTPException(status_code=404)
-    expires = 3600
-    return TaskFileUrlOut(id=row.id, url=presigned_get_url(row.minio_key, expires), expires_in=expires)
+
+    try:
+        upstream = get_object_stream(row.minio_key)
+    except Exception as exc:  # noqa: BLE001 — surface as 404 to the client
+        raise HTTPException(status_code=404, detail="File missing in storage") from exc
+
+    def _iter_and_release():
+        try:
+            for chunk in upstream.stream(64 * 1024):
+                yield chunk
+        finally:
+            upstream.close()
+            upstream.release_conn()
+
+    # RFC 5987 filename* handles non-ASCII names (Cyrillic/Latin-Uzbek) which
+    # plain Content-Disposition can't encode safely.
+    quoted = quote(row.filename, safe="")
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quoted}",
+    }
+    if row.size_bytes:
+        headers["Content-Length"] = str(row.size_bytes)
+    return StreamingResponse(
+        _iter_and_release(),
+        media_type=row.content_type or "application/octet-stream",
+        headers=headers,
+    )
 
 
 @router.delete("/{task_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1458,6 +1472,120 @@ async def delete_task_file(
     ))
     await db.commit()
     return None
+
+
+# ---- task responses (q7t9.1) ------------------------------------------------
+# Executor's work submission while task is IN_PROGRESS. Replaces the previous
+# pattern of attaching comment + attachment_ids to the IN_REVIEW status
+# transition. Status changes stay payload-free.
+
+
+def _is_executor(task: Task, user: User) -> bool:
+    return any(a.user_id == user.id for a in task.assignees)
+
+
+async def _load_response_with_files(db: AsyncSession, response_id: UUID) -> TaskResponse:
+    res = await db.execute(
+        select(TaskResponse)
+        .options(selectinload(TaskResponse.files))
+        .where(TaskResponse.id == response_id)
+    )
+    return res.scalar_one()
+
+
+@router.post(
+    "/{task_id}/responses",
+    response_model=TaskResponseOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_task_response(
+    task_id: UUID,
+    body: TaskResponseCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    if task.status != TaskStatus.IN_PROGRESS:
+        raise HTTPException(
+            status_code=400,
+            detail="Responses can only be added while task is IN_PROGRESS",
+        )
+    if not _is_executor(task, current_user) and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Only executors may submit a response",
+        )
+
+    if body.attachment_ids:
+        rows = await db.execute(
+            select(TaskFile.id).where(
+                TaskFile.task_id == task.id,
+                TaskFile.id.in_(body.attachment_ids),
+            )
+        )
+        valid = {r[0] for r in rows.all()}
+        missing = [aid for aid in body.attachment_ids if aid not in valid]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"attachment_ids not found on this task: {[str(m) for m in missing]}",
+            )
+
+    response = TaskResponse(
+        task_id=task.id,
+        author_id=current_user.id,
+        comment=body.comment,
+    )
+    db.add(response)
+    await db.flush()
+
+    if body.attachment_ids:
+        await db.execute(
+            update(TaskFile)
+            .where(
+                TaskFile.task_id == task.id,
+                TaskFile.id.in_(body.attachment_ids),
+            )
+            .values(response_id=response.id)
+        )
+
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id),
+        action="response_submitted",
+        old_data={},
+        new_data={
+            "response_id": str(response.id),
+            "comment": body.comment,
+            "attachment_ids": [str(a) for a in body.attachment_ids],
+        },
+        user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.commit()
+
+    loaded = await _load_response_with_files(db, response.id)
+    return TaskResponseOut.model_validate(loaded)
+
+
+@router.get("/{task_id}/responses", response_model=List[TaskResponseOut])
+async def list_task_responses(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    task = await db.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404)
+    rows = await db.execute(
+        select(TaskResponse)
+        .options(selectinload(TaskResponse.files))
+        .where(TaskResponse.task_id == task_id)
+        .order_by(TaskResponse.created_at.asc())
+    )
+    return [TaskResponseOut.model_validate(r) for r in rows.scalars().all()]
 
 
 @router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)

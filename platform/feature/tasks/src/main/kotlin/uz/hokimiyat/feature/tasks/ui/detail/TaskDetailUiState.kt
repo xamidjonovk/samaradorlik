@@ -6,6 +6,10 @@ import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 
+// projects-q7t9.3: executor work-response composer + chronological list.
+// Replaces the prior pattern of stuffing comment + files into the IN_REVIEW
+// transition. Status changes stay payload-free.
+
 /**
  * Screen state for `TaskDetailScreen`. Mirrors the read-only scope of
  * `mobile/app/tasks/[id].tsx`: header card (status + priority + blockers),
@@ -40,6 +44,45 @@ data class TaskDetailUiState(
      * `(isAssignee || isCreator) && !isTerminal` gate.
      */
     val canCreateSubtask: Boolean = false,
+    /** projects-q7t9.3: chronological list of executor responses on this task. */
+    val responses: List<TaskResponseModel> = emptyList(),
+    /**
+     * projects-q7t9.3: in-flight executor response composer. Visible only when
+     * task.status === IN_PROGRESS AND viewer is an assignee.
+     */
+    val responseDraft: ResponseDraft = ResponseDraft(),
+    /** projects-q7t9.3: viewer is an assignee on the task — gates the composer. */
+    val canSubmitResponse: Boolean = false,
+)
+
+
+data class TaskResponseModel(
+    val id: String,
+    val authorId: String,
+    val comment: String?,
+    val createdAt: Instant,
+    val files: List<TaskResponseFileModel> = emptyList(),
+)
+
+
+data class TaskResponseFileModel(
+    val id: String,
+    val filename: String,
+    val sizeBytes: Long,
+)
+
+
+/**
+ * projects-q7t9.3 — composer state for the executor's work response. Files
+ * are uploaded eagerly so size/ownership checks fail fast; submit groups the
+ * collected ids into a TaskResponse via createResponse.
+ */
+data class ResponseDraft(
+    val comment: String = "",
+    val pendingFiles: List<PendingFile> = emptyList(),
+    val uploadedAttachmentIds: List<String> = emptyList(),
+    val isSubmitting: Boolean = false,
+    val error: AppError? = null,
 )
 
 
@@ -111,30 +154,23 @@ data class TaskDetailAssignee(
  * depends on [kind]:
  *  - [TransitionFormKind.None]      — no inline form; mutation already firing.
  *  - [TransitionFormKind.Reason]    — required ≥3-char justification (cancel).
- *  - [TransitionFormKind.Review]    — projects-f9cv send-for-review submission;
- *    optional comment + queued file attachments uploaded before the status
- *    transition fires.
+ *
+ * projects-q7t9.3: send-for-review no longer carries comment/attachments —
+ * executor submits a TaskResponse separately while task is IN_PROGRESS.
  */
 data class PendingTransition(
     val to: TaskStatus,
     val kind: TransitionFormKind = TransitionFormKind.None,
     val reason: String = "",
-    val comment: String = "",
-    /** projects-f9cv: files queued by the picker, not yet uploaded. */
-    val pendingFiles: List<PendingFile> = emptyList(),
-    /** projects-f9cv: ids of files already uploaded for this submission. */
-    val uploadedAttachmentIds: List<String> = emptyList(),
     val isSubmitting: Boolean = false,
 ) {
-    /** Convenience kept for backwards-readable call sites in the screen. */
     val needsReason: Boolean get() = kind == TransitionFormKind.Reason
-    val needsReviewSubmission: Boolean get() = kind == TransitionFormKind.Review
 }
 
-enum class TransitionFormKind { None, Reason, Review }
+enum class TransitionFormKind { None, Reason }
 
 /**
- * projects-f9cv — file the user picked from the system picker, awaiting
+ * projects-q7t9.3 — file the user picked from the system picker, awaiting
  * upload. Carries display metadata so the form can render a chip without
  * re-querying the [android.content.ContentResolver]. [uri] is opaque to the
  * UI layer and forwarded to the ViewModel for byte resolution.

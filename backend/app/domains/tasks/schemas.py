@@ -65,13 +65,8 @@ class TaskUpdate(BaseModel):
 
 class TaskStatusUpdate(BaseModel):
     status: TaskStatus
-    comment: Optional[str] = None  # reason for status change
     overdue_reason: Optional[str] = None
     proposed_deadline: Optional[datetime] = None
-    # IDs of TaskFile rows previously uploaded to this task that the caller
-    # wants to associate with this transition (recorded in AuditLog.new_data
-    # — files themselves stay attached to the task).
-    attachment_ids: List[UUID] = []
 
 
 class TaskFileOut(BaseModel):
@@ -81,15 +76,33 @@ class TaskFileOut(BaseModel):
     filename: str
     size_bytes: int
     content_type: Optional[str] = None
+    response_id: Optional[UUID] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
 
 
-class TaskFileUrlOut(BaseModel):
+# projects-q7t9.1: executor's work submission while task is IN_PROGRESS.
+class TaskResponseCreate(BaseModel):
+    comment: Optional[str] = Field(None, max_length=4000)
+    attachment_ids: List[UUID] = []
+
+    @model_validator(mode="after")
+    def _at_least_one(self):
+        if not self.comment and not self.attachment_ids:
+            raise ValueError("Response must include comment or at least one attachment")
+        return self
+
+
+class TaskResponseOut(BaseModel):
     id: UUID
-    url: str
-    expires_in: int
+    task_id: UUID
+    author_id: UUID
+    comment: Optional[str] = None
+    created_at: datetime
+    files: List[TaskFileOut] = []
+
+    model_config = {"from_attributes": True}
 
 
 # Spec §5: per-executor state — narrower than full TaskStatus.

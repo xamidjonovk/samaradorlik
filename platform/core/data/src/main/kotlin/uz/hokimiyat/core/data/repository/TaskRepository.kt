@@ -22,6 +22,8 @@ import uz.hokimiyat.core.network.api.LastRejectionDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
 import uz.hokimiyat.core.network.api.TaskDto
 import uz.hokimiyat.core.network.api.TaskFileDto
+import uz.hokimiyat.core.network.api.TaskResponseCreateBody
+import uz.hokimiyat.core.network.api.TaskResponseDto
 import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 
 @Singleton
@@ -122,27 +124,23 @@ class TaskRepository @Inject constructor(
         id: String,
         wireStatus: String,
         overdueReason: String? = null,
-        comment: String? = null,
-        attachmentIds: List<String> = emptyList(),
     ): Result<Unit> = resultOf {
         val dto = taskApi.updateStatus(
             id = id,
             body = TaskStatusUpdateBody(
                 status = wireStatus,
                 overdueReason = overdueReason?.takeIf { it.isNotBlank() },
-                comment = comment?.takeIf { it.isNotBlank() },
-                attachmentIds = attachmentIds,
             ),
         )
         persist(dto)
     }
 
     /**
-     * projects-f9cv.3 — multipart upload of one attachment to a task. Caller
+     * projects-q7t9.1 — multipart upload of one attachment to a task. Caller
      * resolves the file (e.g. via [android.content.ContentResolver]) and
      * passes the raw bytes; this layer stays free of Android types so the
-     * repository remains testable. Returns the persisted row so the UI can
-     * collect the id for a follow-up status transition.
+     * repository remains testable. Standalone uploads carry `responseId == null`;
+     * the UI groups them into a TaskResponse via [createResponse].
      */
     suspend fun uploadFile(
         taskId: String,
@@ -157,6 +155,29 @@ class TaskRepository @Inject constructor(
             body = bytes.toRequestBody(mediaType),
         )
         taskApi.uploadFile(id = taskId, file = part)
+    }
+
+    /**
+     * projects-q7t9.1 — submit an executor work response (comment + grouped
+     * attachments) while task is IN_PROGRESS. Server validates the gate and
+     * returns the persisted [TaskResponseDto] with files inlined.
+     */
+    suspend fun createResponse(
+        taskId: String,
+        comment: String?,
+        attachmentIds: List<String>,
+    ): Result<TaskResponseDto> = resultOf {
+        taskApi.createResponse(
+            id = taskId,
+            body = TaskResponseCreateBody(
+                comment = comment?.takeIf { it.isNotBlank() },
+                attachmentIds = attachmentIds,
+            ),
+        )
+    }
+
+    suspend fun listResponses(taskId: String): Result<List<TaskResponseDto>> = resultOf {
+        taskApi.listResponses(taskId)
     }
 
     /**

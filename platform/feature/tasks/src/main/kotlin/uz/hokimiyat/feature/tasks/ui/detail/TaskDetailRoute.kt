@@ -23,11 +23,12 @@ fun TaskDetailRoute(
         onRefresh = viewModel::refresh,
         onTransitionRequested = viewModel::onTransitionRequested,
         onReasonChanged = viewModel::onReasonChanged,
-        onCommentChanged = viewModel::onCommentChanged,
-        onFilesPicked = viewModel::onFilesPicked,
-        onFileRemoved = viewModel::onFileRemoved,
         onTransitionCancel = viewModel::onTransitionCancel,
         onTransitionSubmit = viewModel::submitTransition,
+        onResponseCommentChanged = viewModel::onResponseCommentChanged,
+        onResponseFilesPicked = viewModel::onResponseFilesPicked,
+        onResponseFileRemoved = viewModel::onResponseFileRemoved,
+        onResponseSubmit = viewModel::submitResponse,
         onCreateSubtask = { state.task?.id?.let(onCreateSubtask) },
     )
 }

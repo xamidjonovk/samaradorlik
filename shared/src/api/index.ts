@@ -125,16 +125,10 @@ export const createTasksApi = (api: AxiosInstance) => ({
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
-  updateStatus: (
-    id: string,
-    status: string,
-    comment?: string,
-    attachment_ids?: string[],
-  ) =>
-    api.post(`/tasks/${id}/status`, { status, comment, attachment_ids }),
-  // projects-f9cv: send-for-review attachment lifecycle. Executor uploads
-  // each file via uploadFile, then references the returned IDs in
-  // updateStatus(..., attachment_ids).
+  updateStatus: (id: string, status: string) =>
+    api.post(`/tasks/${id}/status`, { status }),
+  // projects-q7t9.1: standalone file uploads on a task. Group them into a
+  // TaskResponse via createResponse() while task.status === IN_PROGRESS.
   uploadFile: (id: string, file: File) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -143,10 +137,20 @@ export const createTasksApi = (api: AxiosInstance) => ({
     });
   },
   listFiles: (id: string) => api.get(`/tasks/${id}/files`),
-  fileUrl: (id: string, fileId: string) =>
-    api.get(`/tasks/${id}/files/${fileId}`),
+  // projects-4q04: backend streams the file bytes through this endpoint
+  // (instead of returning a presigned MinIO URL the browser couldn't reach).
+  // Bearer auth is enforced; callers consume `data` as a Blob.
+  downloadFile: (id: string, fileId: string) =>
+    api.get(`/tasks/${id}/files/${fileId}`, { responseType: "blob" }),
   deleteFile: (id: string, fileId: string) =>
     api.delete(`/tasks/${id}/files/${fileId}`),
+  // projects-q7t9.1: executor work submission. Server validates
+  // status===IN_PROGRESS and that the caller is an assignee.
+  createResponse: (
+    id: string,
+    body: { comment?: string | null; attachment_ids?: string[] },
+  ) => api.post(`/tasks/${id}/responses`, body),
+  listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
   updateAssigneeStatus: (id: string, userId: string, status: string) =>
     api.post(`/tasks/${id}/assignees/${userId}/status`, { status }),
   updateAssignees: (
