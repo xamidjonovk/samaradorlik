@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
@@ -95,9 +94,6 @@ private fun Tab.isActive(destination: NavDestination?): Boolean = when (this) {
     Tab.More -> destination?.hasRoute<Route.More>() == true
 }
 
-private fun isDashboardActive(destination: NavDestination?): Boolean =
-    destination?.hasRoute<Route.Dashboard>() == true
-
 @Composable
 fun FloatingTabBar(
     destination: NavDestination?,
@@ -163,11 +159,13 @@ fun FloatingTabBar(
         }
         CenterFab(
             canCreateTask = canCreateTask,
-            activeDashboard = isDashboardActive(destination),
+            activeTasks = destination?.hasRoute<Route.Tasks>() == true,
             onClick = {
-                // Dual-purpose: creators jump to TaskNew, everyone else lands
-                // on Dashboard.
-                onNavigate(if (canCreateTask) Route.TaskNew() else Route.Dashboard)
+                // Creators jump to TaskNew. Non-creators get the Tasks home
+                // (Dashboard sub-tab is the default landing). projects-l8er.4
+                // tracks revisiting whether the FAB should hide entirely for
+                // non-creators.
+                onNavigate(if (canCreateTask) Route.TaskNew() else Route.Tasks)
             },
             modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -285,12 +283,12 @@ private fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun CenterFab(
     canCreateTask: Boolean,
-    activeDashboard: Boolean,
+    activeTasks: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val labelRes = if (canCreateTask) R.string.nav_task_new else R.string.nav_dashboard
-    val icon = if (canCreateTask) Icons.Outlined.Add else Icons.Outlined.Dashboard
+    val labelRes = if (canCreateTask) R.string.nav_task_new else R.string.nav_tasks
+    val icon = if (canCreateTask) Icons.Outlined.Add else Icons.Outlined.FormatListBulleted
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -299,7 +297,7 @@ private fun CenterFab(
         label = "fabPressScale",
     )
     val ringColor by animateColorAsState(
-        targetValue = if (activeDashboard) Color.White else Color.Transparent,
+        targetValue = if (!canCreateTask && activeTasks) Color.White else Color.Transparent,
         animationSpec = tween(durationMillis = 220),
         label = "fabRing",
     )

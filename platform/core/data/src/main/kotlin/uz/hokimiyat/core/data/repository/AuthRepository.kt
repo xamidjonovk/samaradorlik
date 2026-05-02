@@ -3,10 +3,14 @@ package uz.hokimiyat.core.data.repository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import uz.hokimiyat.core.common.di.IoDispatcher
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.resultOf
+import uz.hokimiyat.core.database.HokimiyatDatabase
 import uz.hokimiyat.core.datastore.tokens.TokenStore
 import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.AuthUser
@@ -30,6 +34,8 @@ class AuthRepository @Inject constructor(
     private val tokenStore: TokenStore,
     private val json: Json,
     private val notificationRepository: NotificationRepository,
+    private val database: HokimiyatDatabase,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) {
 
     val accessTokenFlow: Flow<String?> = tokenStore.accessTokenFlow
@@ -106,15 +112,32 @@ class AuthRepository @Inject constructor(
             if (t is CancellationException) throw t
             // server-side revoke is best-effort; local wipe is the source of truth.
         }
-        tokenStore.clear()
-        // Drop the cross-user in-memory unread snapshot so the next sign-in
-        // doesn't inherit user A's badge total before user B's first fetch.
+        // Wipe Room before tokens — live observers (TaskList, Dashboard, etc.)
+        // emit empty under the still-valid session, then nav flips to Login as
+        // the token flow clears. Skipping this leaks user A's rows into the
+        // next sign-in until refresh overwrites, and never deletes rows that
+        // don't exist for the next user at all.
+        clearLocalCache()
         notificationRepository.clearSession()
+        tokenStore.clear()
     }
 
     private suspend fun persistSession(accessToken: String, refreshToken: String, user: AuthUser) {
+        // User-switch guard: if a different account was last persisted (token
+        // expired without an explicit logout, or previous logout was killed
+        // mid-flight), wipe Room before the new session installs so observers
+        // never see the prior user's rows under the new token.
+        val previousUserId = tokenStore.userId()
+        if (previousUserId != null && previousUserId != user.id) {
+            clearLocalCache()
+            notificationRepository.clearSession()
+        }
         tokenStore.setTokens(accessToken, refreshToken)
         tokenStore.setUser(user.id, json.encodeToString(AuthUser.serializer(), user))
+    }
+
+    private suspend fun clearLocalCache() {
+        withContext(ioDispatcher) { database.clearAllTables() }
     }
 
     private fun bearer(token: String): String = "Bearer $token"

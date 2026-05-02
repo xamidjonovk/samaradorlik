@@ -36,9 +36,12 @@ class PushRouteTest {
     }
 
     @Test
-    fun `route_type dashboard resolves to Dashboard`() {
+    fun `route_type dashboard resolves to Tasks home`() {
+        // projects-l8er.2: Dashboard moved into the Tasks home as the
+        // default sub-tab — server-side `route_type=dashboard` payloads keep
+        // working by landing on Route.Tasks (which opens the Dashboard tab).
         val route = PushRoute.fromData(mapOf("route_type" to "dashboard"))
-        assertThat(route).isEqualTo(Route.Dashboard)
+        assertThat(route).isEqualTo(Route.Tasks)
     }
 
     @Test

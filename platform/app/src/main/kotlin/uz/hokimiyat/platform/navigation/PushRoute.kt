@@ -38,7 +38,7 @@ internal object PushRoute {
         data["blocker_task_id"]?.takeIf { it.isNotBlank() }?.let { return Route.TaskDetail(it) }
 
         if (data["reports"] == "1" || data["route_type"] == "reports") return Route.Reports
-        if (data["route_type"] == "dashboard") return Route.Dashboard
+        if (data["route_type"] == "dashboard") return Route.Tasks
 
         return null
     }
@@ -53,7 +53,7 @@ internal object PushRoute {
                 else -> Route.Tasks
             }
             "reports" -> Route.Reports
-            "dashboard" -> Route.Dashboard
+            "dashboard" -> Route.Tasks
             "calendar" -> Route.Calendar
             "notifications" -> Route.Notifications
             else -> null

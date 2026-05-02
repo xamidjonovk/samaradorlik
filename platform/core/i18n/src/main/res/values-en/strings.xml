@@ -19,6 +19,8 @@
     <string name="nav_setup_2fa">2FA setup</string>
     <string name="nav_calendar">Calendar</string>
     <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_list">List</string>
     <string name="nav_kanban">Kanban</string>
     <string name="nav_reports">Reports</string>
     <string name="nav_quick_action">Quick board</string>

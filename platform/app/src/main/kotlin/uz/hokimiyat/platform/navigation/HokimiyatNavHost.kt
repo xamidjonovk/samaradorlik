@@ -35,12 +35,10 @@ import uz.hokimiyat.feature.auth.ui.changepassword.ChangePasswordRoute
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.calendar.ui.CalendarRoute
-import uz.hokimiyat.feature.dashboard.ui.DashboardRoute
 import uz.hokimiyat.feature.kanban.ui.KanbanRoute
 import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
-import uz.hokimiyat.feature.tasks.ui.list.TaskListRoute
 import uz.hokimiyat.feature.tasks.ui.create.TaskNewRoute
 
 @Composable
@@ -82,7 +80,7 @@ fun HokimiyatNavHost(
                     composable<Route.Login> {
                         LoginRoute(
                             onAuthenticated = {
-                                navController.navigate(Route.Dashboard) {
+                                navController.navigate(Route.Tasks) {
                                     popUpTo<Route.Login> { inclusive = true }
                                     launchSingleTop = true
                                 }
@@ -111,7 +109,7 @@ fun HokimiyatNavHost(
                     composable<Route.Setup2fa> {
                         Setup2faRoute(
                             onAuthenticated = {
-                                navController.navigate(Route.Dashboard) {
+                                navController.navigate(Route.Tasks) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         inclusive = true
                                     }
@@ -131,7 +129,7 @@ fun HokimiyatNavHost(
                     composable<Route.ChangePassword> {
                         ChangePasswordRoute(
                             onAuthenticated = {
-                                navController.navigate(Route.Dashboard) {
+                                navController.navigate(Route.Tasks) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         inclusive = true
                                     }
@@ -149,14 +147,10 @@ fun HokimiyatNavHost(
                         )
                     }
                     composable<Route.Tasks> {
-                        TaskListRoute(
+                        TasksHomeRoute(
                             onTaskClick = { id ->
                                 navController.navigate(Route.TaskDetail(id = id))
                             },
-                            onCreateTask = {
-                                navController.navigate(Route.TaskNew())
-                            },
-                            canCreateTask = canCreateTask(userRole),
                         )
                     }
                     composable<Route.TaskDetail> {
@@ -192,13 +186,6 @@ fun HokimiyatNavHost(
                             },
                         )
                     }
-                    composable<Route.Dashboard> {
-                        DashboardRoute(
-                            onTaskClick = { id ->
-                                navController.navigate(Route.TaskDetail(id = id))
-                            },
-                        )
-                    }
                     composable<Route.Reports> { ReportsRoute() }
                     composable<Route.Notifications> {
                         NotificationsRoute(
@@ -206,7 +193,7 @@ fun HokimiyatNavHost(
                                 navController.navigate(Route.TaskDetail(id = id))
                             },
                             onOpenReports = { navController.navigateTopLevel(Route.Reports) },
-                            onOpenDashboard = { navController.navigateTopLevel(Route.Dashboard) },
+                            onOpenDashboard = { navController.navigateTopLevel(Route.Tasks) },
                         )
                     }
                     composable<Route.More> {
@@ -296,6 +283,6 @@ private fun NavDestination.isPastAuth(): Boolean =
 
 private fun Route.isTopLevel(): Boolean = when (this) {
     Route.Tasks, Route.Kanban, Route.Calendar,
-    Route.Dashboard, Route.Reports, Route.Notifications, Route.More, Route.Settings -> true
+    Route.Reports, Route.Notifications, Route.More, Route.Settings -> true
     else -> false
 }

@@ -338,7 +338,7 @@ private fun buildSections(modules: DynamicModules): List<MoreSection> {
                 MoreEntry(
                     I18nR.string.more_admin_panel,
                     Icons.Outlined.AdminPanelSettings,
-                    Route.Dashboard,
+                    Route.Tasks,
                 ),
             )
         }

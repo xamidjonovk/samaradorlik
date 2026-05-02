@@ -21,6 +21,8 @@
     <string name="nav_setup_2fa">2FA sozlash</string>
     <string name="nav_calendar">Kalendar</string>
     <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_list">Ro\'yxat</string>
     <string name="nav_kanban">Kanban</string>
     <string name="nav_reports">Hisobotlar</string>
     <string name="nav_quick_action">Tezkor doska</string>

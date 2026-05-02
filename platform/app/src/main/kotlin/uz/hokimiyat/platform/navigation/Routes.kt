@@ -14,7 +14,6 @@ sealed interface Route {
     @Serializable data class TaskNew(val parentTaskId: String? = null) : Route
     @Serializable data object Kanban : Route
     @Serializable data object Calendar : Route
-    @Serializable data object Dashboard : Route
     @Serializable data object Reports : Route
     @Serializable data object Notifications : Route
     @Serializable data object More : Route

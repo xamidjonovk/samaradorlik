@@ -78,7 +78,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             AuthGuard(viewModel = bootViewModel) { authenticated, userRole ->
                 val navController = rememberNavController()
-                val startDestination = if (authenticated) Route.Dashboard else Route.Login
+                val startDestination = if (authenticated) Route.Tasks else Route.Login
 
                 if (authenticated) {
                     BiometricGate(
