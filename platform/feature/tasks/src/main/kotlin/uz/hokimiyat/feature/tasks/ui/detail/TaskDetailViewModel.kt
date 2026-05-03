@@ -38,7 +38,7 @@ class TaskDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val taskRepository: TaskRepository,
     private val transitions: TaskTransitionsUseCase,
-    authRepository: AuthRepository,
+    private val authRepository: AuthRepository,
     private val commentRealtime: TaskCommentRealtime,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
@@ -48,6 +48,12 @@ class TaskDetailViewModel @Inject constructor(
     // first state emission has a viewer rather than null.
     private val viewerId: StateFlow<String?> = authRepository.userIdFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // projects-2jnn.5: super-admin gate for comment access mirrors the
+    // backend `_can_access_task_comments` (super_admin OR creator OR
+    // assignee). Loaded once from cached AuthUser; a null role downgrades
+    // gracefully to participant-only checks.
+    private val _viewerRole = MutableStateFlow<String?>(null)
 
     private val taskId: String = checkNotNull(savedStateHandle.get<String>(ARG_ID)) {
         "TaskDetailViewModel requires \"$ARG_ID\" in SavedStateHandle"
@@ -109,6 +115,9 @@ class TaskDetailViewModel @Inject constructor(
             }
             .launchIn(viewModelScope)
         viewModelScope.launch { refreshComments() }
+        viewModelScope.launch {
+            _viewerRole.value = authRepository.currentUser()?.role
+        }
     }
 
     override fun onCleared() {
@@ -290,11 +299,13 @@ class TaskDetailViewModel @Inject constructor(
             _commentPageSize,
             _commentDraft,
             _commentsError,
+            _viewerRole,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val cachedRow = values[0] as TaskWithAssignees?
         val viewer = values[9] as String?
+        val viewerRole = values[21] as String?
         @Suppress("UNCHECKED_CAST")
         val ancestors = values[6] as List<TaskAncestorModel>
         @Suppress("UNCHECKED_CAST")
@@ -328,7 +339,7 @@ class TaskDetailViewModel @Inject constructor(
             commentTotal = values[17] as Int,
             commentPageSize = values[18] as Int,
             commentDraft = values[19] as CommentDraft,
-            canPostComment = cachedRow.canPostComment(viewer),
+            canPostComment = cachedRow.canPostComment(viewer, viewerRole),
             commentsError = values[20] as AppError?,
             viewerId = viewer,
         )
@@ -719,8 +730,13 @@ class TaskDetailViewModel @Inject constructor(
      * server-side; the platform treats them as read-only here, which is fine
      * since hokimiyat super admins won't be on the platform app in v1.
      */
-    private fun TaskWithAssignees?.canPostComment(viewerId: String?): Boolean {
-        if (this == null || viewerId == null) return false
+    private fun TaskWithAssignees?.canPostComment(
+        viewerId: String?,
+        viewerRole: String?,
+    ): Boolean {
+        if (this == null) return false
+        if (viewerRole == ROLE_SUPER_ADMIN) return true
+        if (viewerId == null) return false
         if (task.creatorId == viewerId) return true
         return assignees.any { it.userId == viewerId }
     }
@@ -735,6 +751,7 @@ class TaskDetailViewModel @Inject constructor(
         const val ARG_ID = "id"
         const val STOP_TIMEOUT_MS = 5_000L
         const val REASON_MIN_LEN = 3
+        const val ROLE_SUPER_ADMIN = "super_admin"
         val TERMINAL_STATUSES = setOf("completed", "cancelled", "archived")
     }
 }
