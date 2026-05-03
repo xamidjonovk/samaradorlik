@@ -117,6 +117,27 @@ interface TaskApi {
     suspend fun create(@Body body: TaskCreateBody): TaskDto
 
     /**
+     * projects-2jnn.5 — paginated comment thread on a task. Asc by
+     * `created_at`. Backend gates to creator + assignees + super-admin.
+     */
+    @GET("tasks/{id}/comments")
+    suspend fun listComments(
+        @Path("id") id: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 50,
+    ): TaskCommentListDto
+
+    /**
+     * projects-2jnn.5 — append-only comment create. Backend fans out to the
+     * per-task WS channel as `task.comment_created`.
+     */
+    @POST("tasks/{id}/comments")
+    suspend fun createComment(
+        @Path("id") id: String,
+        @Body body: TaskCommentCreateBody,
+    ): TaskCommentDto
+
+    /**
      * projects-rl1p — direct sub-tasks for a parent task. Mirrors
      * `GET /v1/tasks/{id}/children` on the backend and is used by the task
      * detail screen's "Sub-topshiriqlar" section.
@@ -360,6 +381,42 @@ data class TaskDescendantDto(
     @SerialName("parent_task_id") val parentTaskId: String? = null,
     val deadline: String? = null,
     @SerialName("assignee_ids") val assigneeIds: List<String> = emptyList(),
+)
+
+/**
+ * projects-2jnn.5 — wire shape for `POST /tasks/{id}/comments`. Server caps
+ * length at 4000; client mirrors the gate before round-trip.
+ */
+@Serializable
+data class TaskCommentCreateBody(
+    val content: String,
+)
+
+/**
+ * projects-2jnn.5 — single comment row. `author` is the embedded {id,
+ * full_name} so the UI renders without joining the assignee list (commenter
+ * may be the creator who isn't an assignee).
+ */
+@Serializable
+data class TaskCommentDto(
+    val id: String,
+    @SerialName("task_id") val taskId: String,
+    @SerialName("user_id") val userId: String,
+    val author: AuthorRefDto = AuthorRefDto(id = "", fullName = ""),
+    val content: String,
+    @SerialName("created_at") val createdAt: String,
+)
+
+/**
+ * projects-2jnn.5 — paginated envelope for `GET /tasks/{id}/comments`.
+ * Mirrors `TaskCommentListOut` in `backend/app/domains/tasks/schemas.py`.
+ */
+@Serializable
+data class TaskCommentListDto(
+    val total: Int = 0,
+    val page: Int = 1,
+    @SerialName("page_size") val pageSize: Int = 0,
+    val data: List<TaskCommentDto> = emptyList(),
 )
 
 @Serializable

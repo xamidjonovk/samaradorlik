@@ -84,6 +84,11 @@ class WebSocketClient @Inject constructor(
     private var explicitlyClosed = true
     private var foregrounded = false
 
+    // projects-2jnn.5: per-task channel intents. Persisted across reconnects so
+    // the comment thread on a still-open detail screen rebinds without help
+    // from the caller. Cleared on disconnect (logout).
+    private val taskSubs: MutableSet<String> = mutableSetOf()
+
     @Volatile private var socket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
@@ -115,6 +120,7 @@ class WebSocketClient @Inject constructor(
             mutex.withLock {
                 explicitlyClosed = true
                 userId = null
+                taskSubs.clear()
                 cancelReconnectLocked()
                 closeSocketLocked()
             }
@@ -122,6 +128,54 @@ class WebSocketClient @Inject constructor(
     }
 
     fun topic(name: String): Flow<WsEvent> = events.filter { it.type == name }
+
+    // ── Per-task channel (projects-2jnn.5) ─────────────────────────────────
+
+    /**
+     * Mark intent to receive `comment.created`/`updated`/`deleted` events for
+     * [taskId]. The actual `subscribe_task` frame is sent if a socket is open;
+     * otherwise the intent is replayed on the next [Listener.onOpen]. Idempotent.
+     */
+    fun subscribeTask(taskId: String) {
+        if (!taskId.isWireSafe()) return
+        scope.launch {
+            mutex.withLock {
+                if (!taskSubs.add(taskId)) return@withLock
+                socket?.let { sendActionLocked(it, "subscribe_task", taskId) }
+            }
+        }
+    }
+
+    /**
+     * Drop the subscription intent for [taskId] and tell the server. Safe to
+     * call when the socket is down — the intent is just removed from the
+     * replay set so a future reconnect won't re-bind it.
+     */
+    fun unsubscribeTask(taskId: String) {
+        if (!taskId.isWireSafe()) return
+        scope.launch {
+            mutex.withLock {
+                if (!taskSubs.remove(taskId)) return@withLock
+                socket?.let { sendActionLocked(it, "unsubscribe_task", taskId) }
+            }
+        }
+    }
+
+    private fun sendActionLocked(ws: WebSocket, action: String, taskId: String) {
+        // Hand-roll the JSON: payload is two opaque strings (action +
+        // server-generated UUID) so a templated string is safer than pulling
+        // kotlinx.serialization for a 60-byte frame on the hot path. Inputs
+        // are pre-validated by [isWireSafe] so the literal can't escape.
+        ws.send("{\"action\":\"$action\",\"task_id\":\"$taskId\"}")
+    }
+
+    /**
+     * Conservative whitelist for inputs that go straight into a literal JSON
+     * string without escaping. UUIDs satisfy this trivially; any other shape
+     * the server might accept later should switch to a real encoder.
+     */
+    private fun String.isWireSafe(): Boolean =
+        isNotBlank() && all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     // ── Lifecycle ──────────────────────────────────────────────────────────
 
@@ -206,6 +260,15 @@ class WebSocketClient @Inject constructor(
             _connectionState.value = ConnectionState.Connected
             reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
             startHeartbeat()
+            // projects-2jnn.5: replay every still-active per-task subscription
+            // so a reconnect (backgrounded app, network hiccup) restores the
+            // detail screen's comment fan-out without UI involvement.
+            scope.launch {
+                mutex.withLock {
+                    val ws = socket ?: return@withLock
+                    for (id in taskSubs) sendActionLocked(ws, "subscribe_task", id)
+                }
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

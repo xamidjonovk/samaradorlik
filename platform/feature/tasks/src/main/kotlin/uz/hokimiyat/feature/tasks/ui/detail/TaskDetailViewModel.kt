@@ -24,6 +24,7 @@ import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
+import uz.hokimiyat.core.data.realtime.TaskCommentRealtime
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
@@ -38,6 +39,7 @@ class TaskDetailViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
     private val transitions: TaskTransitionsUseCase,
     authRepository: AuthRepository,
+    private val commentRealtime: TaskCommentRealtime,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -67,6 +69,11 @@ class TaskDetailViewModel @Inject constructor(
     private val _downloadingAttachmentKey = MutableStateFlow<String?>(null)
     private val _openAttachment = MutableStateFlow<OpenAttachmentEvent?>(null)
     private val _attachmentError = MutableStateFlow<AppError?>(null)
+    private val _comments = MutableStateFlow<List<TaskCommentModel>>(emptyList())
+    private val _commentTotal = MutableStateFlow(0)
+    private val _commentPageSize = MutableStateFlow(COMMENT_PAGE_DEFAULT)
+    private val _commentDraft = MutableStateFlow(CommentDraft())
+    private val _commentsError = MutableStateFlow<AppError?>(null)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -86,6 +93,27 @@ class TaskDetailViewModel @Inject constructor(
             }
             .launchIn(viewModelScope)
         loadHierarchy()
+        // projects-2jnn.5: bind the per-task WS channel for comment fan-out.
+        // Subscription intent persists across reconnects (handled inside
+        // WebSocketClient); we only need to (re)load the thread on each event.
+        commentRealtime.subscribe(taskId)
+        commentRealtime.commentCreated(taskId)
+            .onEach { evt ->
+                // Skip our own optimistic-then-confirmed insert: the
+                // server-echoed event arrives after the mutation already wrote
+                // the row, and a refetch would redundantly rebuild the list.
+                if (evt.commentId != null && _comments.value.any { it.id == evt.commentId }) {
+                    return@onEach
+                }
+                refreshComments()
+            }
+            .launchIn(viewModelScope)
+        viewModelScope.launch { refreshComments() }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        commentRealtime.unsubscribe(taskId)
     }
 
     private fun loadHierarchy() {
@@ -187,6 +215,35 @@ class TaskDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * projects-2jnn.5 — refetch the comment thread at the current cumulative
+     * page size. Errors flip [_commentsError] without dropping the existing
+     * rows so the UI keeps showing the last good thread under a soft banner.
+     */
+    private suspend fun refreshComments() {
+        taskRepository.listComments(
+            taskId = taskId,
+            page = 1,
+            pageSize = _commentPageSize.value,
+        )
+            .onSuccess { dto ->
+                _comments.value = dto.data.map { row ->
+                    TaskCommentModel(
+                        id = row.id,
+                        taskId = row.taskId,
+                        authorId = row.userId,
+                        authorFullName = row.author.fullName,
+                        content = row.content,
+                        createdAt = runCatching { java.time.Instant.parse(row.createdAt) }
+                            .getOrDefault(java.time.Instant.EPOCH),
+                    )
+                }
+                _commentTotal.value = dto.total
+                _commentsError.value = null
+            }
+            .onFailure { _commentsError.value = it }
+    }
+
     private suspend fun refreshResponses() {
         taskRepository.listResponses(taskId).onSuccess { list ->
             _responses.value = list.map { dto ->
@@ -228,6 +285,11 @@ class TaskDetailViewModel @Inject constructor(
             _downloadingAttachmentKey,
             _openAttachment,
             _attachmentError,
+            _comments,
+            _commentTotal,
+            _commentPageSize,
+            _commentDraft,
+            _commentsError,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -242,6 +304,8 @@ class TaskDetailViewModel @Inject constructor(
         val draft = values[11] as ResponseDraft
         @Suppress("UNCHECKED_CAST")
         val descendantGroups = values[12] as List<DescendantResponseGroup>
+        @Suppress("UNCHECKED_CAST")
+        val comments = values[16] as List<TaskCommentModel>
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -260,6 +324,13 @@ class TaskDetailViewModel @Inject constructor(
             downloadingAttachmentKey = values[13] as String?,
             openAttachment = values[14] as OpenAttachmentEvent?,
             attachmentError = values[15] as AppError?,
+            comments = comments,
+            commentTotal = values[17] as Int,
+            commentPageSize = values[18] as Int,
+            commentDraft = values[19] as CommentDraft,
+            canPostComment = cachedRow.canPostComment(viewer),
+            commentsError = values[20] as AppError?,
+            viewerId = viewer,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -406,6 +477,88 @@ class TaskDetailViewModel @Inject constructor(
                     _responseDraft.update { it.copy(isSubmitting = false, error = err) }
                 }
         }
+    }
+
+    // ---- comment thread (2jnn.5) -------------------------------------------
+
+    fun onCommentDraftChanged(content: String) {
+        _commentDraft.update { it.copy(content = content, error = null) }
+    }
+
+    /**
+     * Pull older messages by widening the cumulative page size and refetching.
+     * No client-side merge: the list endpoint is asc + paginated, so a single
+     * larger window is simpler than reconciling overlapping pages on insert.
+     */
+    fun loadOlderComments() {
+        val current = _commentPageSize.value
+        if (current >= _commentTotal.value && _commentTotal.value > 0) return
+        _commentPageSize.value = current + COMMENT_PAGE_DEFAULT
+        viewModelScope.launch { refreshComments() }
+    }
+
+    /**
+     * Post the trimmed draft. Optimistic insert with a `tmp-` id so the
+     * thread updates immediately; on success we replace it with the
+     * server-echoed row (carrying the canonical id, formatted timestamp, and
+     * the resolved author full_name). Failure rolls the optimistic row back
+     * and surfaces the server's detail under the input.
+     */
+    fun submitComment() {
+        val draft = _commentDraft.value
+        val content = draft.content.trim()
+        if (content.isEmpty() || draft.isSubmitting) return
+        val viewer = viewerId.value
+        val tempId = "tmp-${System.currentTimeMillis()}"
+        val optimistic = TaskCommentModel(
+            id = tempId,
+            taskId = taskId,
+            authorId = viewer.orEmpty(),
+            authorFullName = viewerFullName() ?: "…",
+            content = content,
+            createdAt = java.time.Instant.now(),
+        )
+        _comments.update { it + optimistic }
+        _commentTotal.update { it + 1 }
+        _commentDraft.update { it.copy(isSubmitting = true, error = null) }
+
+        viewModelScope.launch {
+            taskRepository.createComment(taskId = taskId, content = content)
+                .onSuccess { dto ->
+                    val confirmed = TaskCommentModel(
+                        id = dto.id,
+                        taskId = dto.taskId,
+                        authorId = dto.userId,
+                        authorFullName = dto.author.fullName,
+                        content = dto.content,
+                        createdAt = runCatching { java.time.Instant.parse(dto.createdAt) }
+                            .getOrDefault(optimistic.createdAt),
+                    )
+                    _comments.update { list ->
+                        list.map { if (it.id == tempId) confirmed else it }
+                    }
+                    _commentDraft.value = CommentDraft()
+                }
+                .onFailure { err ->
+                    _comments.update { list -> list.filterNot { it.id == tempId } }
+                    _commentTotal.update { (it - 1).coerceAtLeast(0) }
+                    _commentDraft.update {
+                        it.copy(isSubmitting = false, error = err, content = content)
+                    }
+                }
+        }
+    }
+
+    /**
+     * Best-effort viewer display name pulled from the cached task's assignee
+     * list — covers the common case where the commenter is an assignee. The
+     * creator may not be in that list; in that case the optimistic row falls
+     * back to "…" until the server echo replaces it.
+     */
+    private fun viewerFullName(): String? {
+        val viewer = viewerId.value ?: return null
+        val task = cached.value ?: return null
+        return task.assignees.firstOrNull { it.userId == viewer }?.fullName
     }
 
     // ---- attachment download (3dz9) ----------------------------------------
@@ -559,6 +712,19 @@ class TaskDetailViewModel @Inject constructor(
      * projects-q7t9.3: composer is gated to assignees while task is in_progress.
      * Mirrors backend `_is_executor + status === IN_PROGRESS` check.
      */
+    /**
+     * projects-2jnn.5: viewer can post on the thread iff they're a participant.
+     * Mirrors backend `_can_access_task_comments` for non-super-admin callers
+     * (creator OR assignee). Non-participant super admins bypass the gate
+     * server-side; the platform treats them as read-only here, which is fine
+     * since hokimiyat super admins won't be on the platform app in v1.
+     */
+    private fun TaskWithAssignees?.canPostComment(viewerId: String?): Boolean {
+        if (this == null || viewerId == null) return false
+        if (task.creatorId == viewerId) return true
+        return assignees.any { it.userId == viewerId }
+    }
+
     private fun TaskWithAssignees?.canSubmitResponse(viewerId: String?): Boolean {
         if (this == null || viewerId == null) return false
         if (task.status != "in_progress") return false

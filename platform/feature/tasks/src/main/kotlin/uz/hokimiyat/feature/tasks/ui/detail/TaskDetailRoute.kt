@@ -51,6 +51,9 @@ fun TaskDetailRoute(
         onResponseSubmit = viewModel::submitResponse,
         onAttachmentClicked = viewModel::onAttachmentClicked,
         onCreateSubtask = { state.task?.id?.let(onCreateSubtask) },
+        onCommentDraftChanged = viewModel::onCommentDraftChanged,
+        onCommentSubmit = viewModel::submitComment,
+        onLoadOlderComments = viewModel::loadOlderComments,
     )
 }
 

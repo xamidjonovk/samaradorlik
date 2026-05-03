@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -93,6 +95,9 @@ fun TaskDetailScreen(
     onResponseSubmit: () -> Unit = {},
     onCreateSubtask: () -> Unit = {},
     onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
+    onCommentDraftChanged: (String) -> Unit = {},
+    onCommentSubmit: () -> Unit = {},
+    onLoadOlderComments: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -149,6 +154,12 @@ fun TaskDetailScreen(
                     canSubmitResponse = state.canSubmitResponse,
                     descendantResponseGroups = state.descendantResponseGroups,
                     downloadingAttachmentKey = state.downloadingAttachmentKey,
+                    comments = state.comments,
+                    commentTotal = state.commentTotal,
+                    commentDraft = state.commentDraft,
+                    canPostComment = state.canPostComment,
+                    commentsError = state.commentsError,
+                    viewerId = state.viewerId,
                     onAttachmentClicked = onAttachmentClicked,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
@@ -159,6 +170,9 @@ fun TaskDetailScreen(
                     onResponseFileRemoved = onResponseFileRemoved,
                     onResponseSubmit = onResponseSubmit,
                     onCreateSubtask = onCreateSubtask,
+                    onCommentDraftChanged = onCommentDraftChanged,
+                    onCommentSubmit = onCommentSubmit,
+                    onLoadOlderComments = onLoadOlderComments,
                 )
             }
         }
@@ -181,6 +195,12 @@ private fun DetailBody(
     canSubmitResponse: Boolean,
     descendantResponseGroups: List<DescendantResponseGroup>,
     downloadingAttachmentKey: String?,
+    comments: List<TaskCommentModel>,
+    commentTotal: Int,
+    commentDraft: CommentDraft,
+    canPostComment: Boolean,
+    commentsError: uz.hokimiyat.core.common.error.AppError?,
+    viewerId: String?,
     onAttachmentClicked: (TaskResponseFileModel) -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
@@ -191,6 +211,9 @@ private fun DetailBody(
     onResponseFileRemoved: (String) -> Unit,
     onResponseSubmit: () -> Unit,
     onCreateSubtask: () -> Unit,
+    onCommentDraftChanged: (String) -> Unit,
+    onCommentSubmit: () -> Unit,
+    onLoadOlderComments: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     Column(
@@ -395,8 +418,222 @@ private fun DetailBody(
             }
         }
 
+        // projects-2jnn.5: comment thread between executor(s) and creator chain.
+        // Always rendered when the viewer is a participant (read OR write); the
+        // composer below is hidden for read-only viewers (only super admins on
+        // a non-participant view, server-gated only for now).
+        if (canPostComment || comments.isNotEmpty()) {
+            SectionCard(title = "Izohlar (${commentTotal})") {
+                CommentThreadBlock(
+                    comments = comments,
+                    commentTotal = commentTotal,
+                    viewerId = viewerId,
+                    canPost = canPostComment,
+                    draft = commentDraft,
+                    error = commentsError,
+                    onLoadOlder = onLoadOlderComments,
+                    onDraftChanged = onCommentDraftChanged,
+                    onSubmit = onCommentSubmit,
+                )
+            }
+        }
+
         TimestampFooter(task = task)
         Spacer(Modifier.height(72.dp)) // breathing room above the floating tab bar
+    }
+}
+
+/**
+ * projects-2jnn.5 — append-only thread renderer + composer. Mirrors
+ * frontend/src/components/tasks/CommentThread.tsx scope: asc list, "Eskilarni
+ * ko'rish" pager, optimistic-friendly bubbles (own messages right-aligned),
+ * and a Send button gated on a non-blank trimmed body.
+ */
+@Composable
+private fun CommentThreadBlock(
+    comments: List<TaskCommentModel>,
+    commentTotal: Int,
+    viewerId: String?,
+    canPost: Boolean,
+    draft: CommentDraft,
+    error: uz.hokimiyat.core.common.error.AppError?,
+    onLoadOlder: () -> Unit,
+    onDraftChanged: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val hasOlder = comments.size < commentTotal
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (hasOlder) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .clickable(onClick = onLoadOlder),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = "Eskilarni ko'rish (${commentTotal - comments.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+        if (error != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            ErrorBanner(message = error.userMessage() ?: fallback)
+        }
+        if (comments.isEmpty()) {
+            Text(
+                text = "Izohlar yo'q. Birinchi bo'lib yozing.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            )
+        }
+        comments.forEach { c ->
+            CommentBubble(comment = c, isMine = viewerId != null && c.authorId == viewerId)
+        }
+        if (canPost) {
+            CommentComposer(
+                draft = draft,
+                onChange = onDraftChanged,
+                onSubmit = onSubmit,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentBubble(comment: TaskCommentModel, isMine: Boolean) {
+    val isPending = comment.id.startsWith("tmp-")
+    val initial = comment.authorFullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top,
+    ) {
+        if (!isMine) {
+            CommentAvatar(initial = initial, isMine = false)
+            Spacer(Modifier.width(8.dp))
+        }
+        Surface(
+            color = if (isMine) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .alpha(if (isPending) 0.6f else 1f),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = comment.authorFullName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatLongDateTime(comment.createdAt),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Text(
+                    text = comment.content,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (isMine) {
+            Spacer(Modifier.width(8.dp))
+            CommentAvatar(initial = initial, isMine = true)
+        }
+    }
+}
+
+@Composable
+private fun CommentAvatar(initial: String, isMine: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(
+                if (isMine) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initial,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isMine) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CommentComposer(
+    draft: CommentDraft,
+    onChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val canSubmit = draft.content.trim().isNotEmpty() && !draft.isSubmitting
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = draft.content,
+            onValueChange = onChange,
+            placeholder = { Text("Izoh yozing…") },
+            shape = RoundedCornerShape(10.dp),
+            minLines = 2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp),
+        )
+        if (draft.error != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            ErrorBanner(message = draft.error.userMessage() ?: fallback)
+        }
+        Surface(
+            color = if (canSubmit) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.primaryContainer,
+            contentColor = if (canSubmit) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clickable(enabled = canSubmit, onClick = onSubmit),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                if (draft.isSubmitting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(
+                        text = "Yuborish",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 

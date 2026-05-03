@@ -21,6 +21,9 @@ import uz.hokimiyat.core.network.api.DescendantTaskResponseDto
 import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskChildDto
+import uz.hokimiyat.core.network.api.TaskCommentCreateBody
+import uz.hokimiyat.core.network.api.TaskCommentDto
+import uz.hokimiyat.core.network.api.TaskCommentListDto
 import uz.hokimiyat.core.network.api.TaskCreateBody
 import uz.hokimiyat.core.network.api.LastRejectionDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
@@ -209,6 +212,31 @@ class TaskRepository @Inject constructor(
 
     suspend fun listResponses(taskId: String): Result<List<TaskResponseDto>> = resultOf {
         taskApi.listResponses(taskId)
+    }
+
+    /**
+     * projects-2jnn.5 — paginated comment thread on a task. Asc by created_at;
+     * caller sets [pageSize] to the cumulative window so the screen shows
+     * older messages on demand without juggling pages.
+     */
+    suspend fun listComments(
+        taskId: String,
+        page: Int = 1,
+        pageSize: Int = 50,
+    ): Result<TaskCommentListDto> = resultOf {
+        taskApi.listComments(id = taskId, page = page, pageSize = pageSize)
+    }
+
+    /**
+     * projects-2jnn.5 — append-only create. Server fans out via
+     * `task.comment_created` on the per-task WS channel; the local UI inserts
+     * the returned row immediately so the author doesn't wait on the round-trip.
+     */
+    suspend fun createComment(
+        taskId: String,
+        content: String,
+    ): Result<TaskCommentDto> = resultOf {
+        taskApi.createComment(id = taskId, body = TaskCommentCreateBody(content = content))
     }
 
     /**

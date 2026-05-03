@@ -68,6 +68,67 @@ data class TaskDetailUiState(
     val openAttachment: OpenAttachmentEvent? = null,
     /** projects-3dz9: last download failure, surfaced as a soft banner. */
     val attachmentError: AppError? = null,
+    /**
+     * projects-2jnn.5: chronological comment thread (asc by created_at). The
+     * tail entry may be an optimistic insert (id starts with "tmp-") while the
+     * server round-trip is in flight.
+     */
+    val comments: List<TaskCommentModel> = emptyList(),
+    /**
+     * projects-2jnn.5: cumulative paging size driving the next list call. The
+     * list endpoint is asc + paginated; pulling older messages just bumps
+     * page_size on the next refetch instead of merging windows client-side.
+     */
+    val commentPageSize: Int = COMMENT_PAGE_DEFAULT,
+    /** projects-2jnn.5: total messages on the server — drives the "Eskilarni" CTA. */
+    val commentTotal: Int = 0,
+    val commentDraft: CommentDraft = CommentDraft(),
+    /**
+     * projects-2jnn.5: viewer can post a comment iff they're a participant
+     * (creator or assignee). Mirrors backend `_can_access_task_comments` for
+     * non-super-admins; the platform doesn't carry a role flag, so super-admin
+     * UX is server-gated only.
+     */
+    val canPostComment: Boolean = false,
+    /**
+     * projects-2jnn.5: signed-in user id, exposed so the comment thread can
+     * render the viewer's own messages right-aligned (mirrors the frontend
+     * `isMine` carve-out). Null until [AuthRepository.userIdFlow] emits.
+     */
+    val viewerId: String? = null,
+    /**
+     * projects-2jnn.5: list refresh state — null when idle, populated for an
+     * inline error banner when the (re)load fails. Distinct from [error] so
+     * a stale comment list doesn't suppress the cached task body's banner.
+     */
+    val commentsError: AppError? = null,
+)
+
+const val COMMENT_PAGE_DEFAULT: Int = 50
+
+/**
+ * projects-2jnn.5 — single thread row. `authorFullName` is server-resolved
+ * (mirrors the executor-response model); avatar initial is computed at render
+ * time so the model stays UI-agnostic.
+ */
+data class TaskCommentModel(
+    val id: String,
+    val taskId: String,
+    val authorId: String,
+    val authorFullName: String,
+    val content: String,
+    val createdAt: Instant,
+)
+
+/**
+ * projects-2jnn.5 — composer state for the comment thread. Submit is gated
+ * on a non-blank trimmed body; failures restore the draft and surface as
+ * [error] under the input.
+ */
+data class CommentDraft(
+    val content: String = "",
+    val isSubmitting: Boolean = false,
+    val error: AppError? = null,
 )
 
 
