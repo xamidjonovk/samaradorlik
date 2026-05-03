@@ -54,6 +54,7 @@ fun TaskDetailRoute(
         onCommentDraftChanged = viewModel::onCommentDraftChanged,
         onCommentSubmit = viewModel::submitComment,
         onLoadOlderComments = viewModel::loadOlderComments,
+        onCommentsTabActivated = viewModel::markCommentsSeen,
     )
 }
 

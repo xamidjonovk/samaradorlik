@@ -221,6 +221,18 @@ async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> Task
         )
     ).scalar_one_or_none()
 
+    # projects-raq5: comment counters for detail view (parity with bulk).
+    cmt_row = (
+        await db.execute(
+            select(
+                func.count(TaskComment.id),
+                func.max(TaskComment.created_at),
+            ).where(TaskComment.task_id == task.id)
+        )
+    ).one()
+    comment_count = cmt_row[0] or 0
+    last_comment_at = cmt_row[1]
+
     return out.model_copy(
         update={
             "active_flags": flags,
@@ -229,6 +241,8 @@ async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> Task
             "last_rejection": (
                 LastRejectionOut.model_validate(last_rej) if last_rej else None
             ),
+            "comment_count": comment_count,
+            "last_comment_at": last_comment_at,
         }
     )
 
@@ -282,6 +296,23 @@ async def _attach_flow_state_bulk(
     for r in rej_rows.scalars().all():
         last_rej_by.setdefault(r.task_id, r)
 
+    # projects-raq5: comment count + most recent comment timestamp per task,
+    # surfaced so the list view can render a count badge + "new comment"
+    # indicator (the latter compared client-side against a locally-stored
+    # last-seen-at, since there's no TaskCommentRead table).
+    cmt_rows = await db.execute(
+        select(
+            TaskComment.task_id,
+            func.count(TaskComment.id),
+            func.max(TaskComment.created_at),
+        )
+        .where(TaskComment.task_id.in_(task_ids))
+        .group_by(TaskComment.task_id)
+    )
+    comment_stats: dict[UUID, tuple[int, datetime]] = {
+        tid: (cnt, last) for tid, cnt, last in cmt_rows.all()
+    }
+
     review_ids = [t.id for t in tasks if t.status == TaskStatus.IN_REVIEW]
     pending_by: dict[UUID, dict] = {}
     if review_ids:
@@ -318,6 +349,7 @@ async def _attach_flow_state_bulk(
 
     decorated: list[TaskOut] = []
     for t, o in zip(tasks, outs):
+        cnt, last = comment_stats.get(t.id, (0, None))
         decorated.append(
             o.model_copy(
                 update={
@@ -328,6 +360,8 @@ async def _attach_flow_state_bulk(
                         LastRejectionOut.model_validate(last_rej_by[t.id])
                         if t.id in last_rej_by else None
                     ),
+                    "comment_count": cnt,
+                    "last_comment_at": last,
                 }
             )
         )

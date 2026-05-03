@@ -311,6 +311,13 @@ class TaskOut(BaseModel):
     last_rejection: Optional[LastRejectionOut] = None
     # projects-rl1p: hierarchical creator-chain. NULL → root task.
     parent_task_id: Optional[UUID] = None
+    # projects-raq5: comment thread counters surfaced on list/detail so clients
+    # can render badge + "new comment" dot without an extra round-trip per row.
+    # `last_comment_at` is null when the task has no comments. Unread is computed
+    # client-side by comparing against a locally-stored last-seen-at per task —
+    # the backend has no TaskCommentRead table.
+    comment_count: int = 0
+    last_comment_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 

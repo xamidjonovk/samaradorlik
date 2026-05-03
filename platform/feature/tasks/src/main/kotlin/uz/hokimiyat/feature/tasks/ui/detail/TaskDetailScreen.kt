@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,12 +36,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +103,7 @@ fun TaskDetailScreen(
     onCommentDraftChanged: (String) -> Unit = {},
     onCommentSubmit: () -> Unit = {},
     onLoadOlderComments: () -> Unit = {},
+    onCommentsTabActivated: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -140,26 +146,8 @@ fun TaskDetailScreen(
                         onRetry = onRefresh,
                     )
                 }
-                else -> DetailBody(
-                    task = state.task,
-                    softError = state.error,
-                    transition = state.transition,
-                    transitionError = state.transitionError,
-                    ancestors = state.ancestors,
-                    children = state.children,
-                    lastRejection = state.lastRejection,
-                    canCreateSubtask = state.canCreateSubtask,
-                    responses = state.responses,
-                    responseDraft = state.responseDraft,
-                    canSubmitResponse = state.canSubmitResponse,
-                    descendantResponseGroups = state.descendantResponseGroups,
-                    downloadingAttachmentKey = state.downloadingAttachmentKey,
-                    comments = state.comments,
-                    commentTotal = state.commentTotal,
-                    commentDraft = state.commentDraft,
-                    canPostComment = state.canPostComment,
-                    commentsError = state.commentsError,
-                    viewerId = state.viewerId,
+                else -> DetailTabs(
+                    state = state,
                     onAttachmentClicked = onAttachmentClicked,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
@@ -173,6 +161,7 @@ fun TaskDetailScreen(
                     onCommentDraftChanged = onCommentDraftChanged,
                     onCommentSubmit = onCommentSubmit,
                     onLoadOlderComments = onLoadOlderComments,
+                    onCommentsTabActivated = onCommentsTabActivated,
                 )
             }
         }
@@ -195,12 +184,6 @@ private fun DetailBody(
     canSubmitResponse: Boolean,
     descendantResponseGroups: List<DescendantResponseGroup>,
     downloadingAttachmentKey: String?,
-    comments: List<TaskCommentModel>,
-    commentTotal: Int,
-    commentDraft: CommentDraft,
-    canPostComment: Boolean,
-    commentsError: uz.hokimiyat.core.common.error.AppError?,
-    viewerId: String?,
     onAttachmentClicked: (TaskResponseFileModel) -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
@@ -211,14 +194,12 @@ private fun DetailBody(
     onResponseFileRemoved: (String) -> Unit,
     onResponseSubmit: () -> Unit,
     onCreateSubtask: () -> Unit,
-    onCommentDraftChanged: (String) -> Unit,
-    onCommentSubmit: () -> Unit,
-    onLoadOlderComments: () -> Unit,
 ) {
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .verticalScroll(scroll)
             .padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -418,10 +399,146 @@ private fun DetailBody(
             }
         }
 
-        // projects-2jnn.5: comment thread between executor(s) and creator chain.
-        // Always rendered when the viewer is a participant (read OR write); the
-        // composer below is hidden for read-only viewers (only super admins on
-        // a non-participant view, server-gated only for now).
+        // projects-vn02: comment thread moved to its own tab — see CommentsTabBody.
+
+        TimestampFooter(task = task)
+        Spacer(Modifier.height(72.dp)) // breathing room above the floating tab bar
+    }
+}
+
+/**
+ * projects-vn02: tabbed shell over the existing detail body — splits "Vazifa"
+ * (status, deadline, description, sub-tasks, responses, transitions) from
+ * "Izohlar" (the comment thread + composer) so mobile users don't scroll past
+ * the entire detail to read or post a comment. Selection is `rememberSaveable`
+ * so config changes / process-death restoration land back on the same pane.
+ * The Izohlar tab carries a count + an unread dot — the dot clears when the
+ * tab activates (see [onCommentsTabActivated]).
+ */
+@Composable
+private fun DetailTabs(
+    state: TaskDetailUiState,
+    onAttachmentClicked: (TaskResponseFileModel) -> Unit,
+    onTransitionRequested: (TaskStatus) -> Unit,
+    onReasonChanged: (String) -> Unit,
+    onTransitionCancel: () -> Unit,
+    onTransitionSubmit: () -> Unit,
+    onResponseCommentChanged: (String) -> Unit,
+    onResponseFilesPicked: (List<Uri>) -> Unit,
+    onResponseFileRemoved: (String) -> Unit,
+    onResponseSubmit: () -> Unit,
+    onCreateSubtask: () -> Unit,
+    onCommentDraftChanged: (String) -> Unit,
+    onCommentSubmit: () -> Unit,
+    onLoadOlderComments: () -> Unit,
+    onCommentsTabActivated: () -> Unit,
+) {
+    val task = state.task ?: return
+    var selected by rememberSaveable { mutableStateOf(0) }
+
+    LaunchedEffect(selected, state.lastCommentAt) {
+        if (selected == 1) onCommentsTabActivated()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = selected) {
+            Tab(
+                selected = selected == 0,
+                onClick = { selected = 0 },
+                text = { Text(stringResource(I18nR.string.tasks_detail_tab_task)) },
+            )
+            Tab(
+                selected = selected == 1,
+                onClick = { selected = 1 },
+                text = {
+                    Box {
+                        Text(
+                            text = stringResource(I18nR.string.tasks_detail_tab_comments)
+                                .replace("{count}", state.commentTotal.toString()),
+                        )
+                        if (state.hasUnreadComments && selected != 1) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(8.dp)
+                                    .background(
+                                        HokimiyatColors.semantic.danger,
+                                        CircleShape,
+                                    ),
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+        when (selected) {
+            0 -> DetailBody(
+                task = task,
+                softError = state.error,
+                transition = state.transition,
+                transitionError = state.transitionError,
+                ancestors = state.ancestors,
+                children = state.children,
+                lastRejection = state.lastRejection,
+                canCreateSubtask = state.canCreateSubtask,
+                responses = state.responses,
+                responseDraft = state.responseDraft,
+                canSubmitResponse = state.canSubmitResponse,
+                descendantResponseGroups = state.descendantResponseGroups,
+                downloadingAttachmentKey = state.downloadingAttachmentKey,
+                onAttachmentClicked = onAttachmentClicked,
+                onTransitionRequested = onTransitionRequested,
+                onReasonChanged = onReasonChanged,
+                onTransitionCancel = onTransitionCancel,
+                onTransitionSubmit = onTransitionSubmit,
+                onResponseCommentChanged = onResponseCommentChanged,
+                onResponseFilesPicked = onResponseFilesPicked,
+                onResponseFileRemoved = onResponseFileRemoved,
+                onResponseSubmit = onResponseSubmit,
+                onCreateSubtask = onCreateSubtask,
+            )
+            else -> CommentsTabBody(
+                comments = state.comments,
+                commentTotal = state.commentTotal,
+                viewerId = state.viewerId,
+                canPostComment = state.canPostComment,
+                commentDraft = state.commentDraft,
+                commentsError = state.commentsError,
+                onLoadOlderComments = onLoadOlderComments,
+                onCommentDraftChanged = onCommentDraftChanged,
+                onCommentSubmit = onCommentSubmit,
+            )
+        }
+    }
+}
+
+/**
+ * projects-vn02: comment-thread pane. Same content as the prior inline
+ * SectionCard, lifted into its own scrollable so the composer's keyboard
+ * doesn't fight with the rest of the detail body.
+ */
+@Composable
+private fun CommentsTabBody(
+    comments: List<TaskCommentModel>,
+    commentTotal: Int,
+    viewerId: String?,
+    canPostComment: Boolean,
+    commentDraft: CommentDraft,
+    commentsError: uz.hokimiyat.core.common.error.AppError?,
+    onLoadOlderComments: () -> Unit,
+    onCommentDraftChanged: (String) -> Unit,
+    onCommentSubmit: () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(scroll)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         if (canPostComment || comments.isNotEmpty()) {
             SectionCard(title = "Izohlar (${commentTotal})") {
                 CommentThreadBlock(
@@ -436,10 +553,15 @@ private fun DetailBody(
                     onSubmit = onCommentSubmit,
                 )
             }
+        } else {
+            Text(
+                text = "Izoh mavjud emas",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
         }
-
-        TimestampFooter(task = task)
-        Spacer(Modifier.height(72.dp)) // breathing room above the floating tab bar
+        Spacer(Modifier.height(72.dp))
     }
 }
 

@@ -24,7 +24,14 @@ fun TaskListRoute(
         onPriorityFilter = viewModel::onPriorityFilter,
         onSearchQueryChange = viewModel::onSearchQueryChange,
         onRefresh = viewModel::refresh,
-        onTaskClick = onTaskClick,
+        onTaskClick = { taskId ->
+            // projects-raq5: clearing the unread dot uses the row's currently-known
+            // last_comment_at, so any newer comments arriving after this tap still
+            // surface as unread on next render.
+            val opened = state.items.firstOrNull { it.id == taskId }
+            viewModel.onTaskOpened(taskId, opened?.lastCommentAt)
+            onTaskClick(taskId)
+        },
         onCreateTask = onCreateTask,
         canCreateTask = canCreateTask,
     )

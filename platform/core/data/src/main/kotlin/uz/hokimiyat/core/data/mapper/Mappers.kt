@@ -41,6 +41,8 @@ internal fun TaskDto.toEntity(now: Instant): TaskEntity = TaskEntity(
     activeBlockerCount = activeBlockerCount,
     activeFlags = activeFlags,
     parentTaskId = parentTaskId,
+    commentCount = commentCount,
+    lastCommentAt = lastCommentAt?.toInstantOrNull(),
     cachedAt = now,
 )
 

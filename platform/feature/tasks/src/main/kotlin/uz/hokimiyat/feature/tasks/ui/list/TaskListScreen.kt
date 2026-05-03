@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -102,7 +103,11 @@ fun TaskListScreen(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        // projects-fp0v: imePadding on the root container shrinks the lazy
+        // column when the search field's keyboard opens, so the focused row
+        // stays visible. The keyboard otherwise overlays the bottom of the
+        // list because PullToRefreshBox doesn't insert a soft-input window.
+        Box(modifier = Modifier.fillMaxSize().imePadding()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 FilterHeader(
                     isFetching = state.isRefreshing,
@@ -131,6 +136,7 @@ fun TaskListScreen(
                         }
                         else -> TaskList(
                             items = state.items,
+                            unreadCommentTaskIds = state.unreadCommentTaskIds,
                             isRefreshing = state.isRefreshing,
                             onRefresh = onRefresh,
                             onTaskClick = onTaskClick,
@@ -334,6 +340,7 @@ private fun FilterChip(
 @Composable
 private fun TaskList(
     items: List<TaskListItem>,
+    unreadCommentTaskIds: Set<String>,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onTaskClick: (String) -> Unit,
@@ -354,7 +361,11 @@ private fun TaskList(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(items, key = { it.id }) { item ->
-                    TaskRow(item = item, onClick = { onTaskClick(item.id) })
+                    TaskRow(
+                        item = item,
+                        hasUnreadComment = item.id in unreadCommentTaskIds,
+                        onClick = { onTaskClick(item.id) },
+                    )
                 }
             }
         }
@@ -362,7 +373,7 @@ private fun TaskList(
 }
 
 @Composable
-private fun TaskRow(item: TaskListItem, onClick: () -> Unit) {
+private fun TaskRow(item: TaskListItem, hasUnreadComment: Boolean, onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(12.dp),
@@ -422,6 +433,12 @@ private fun TaskRow(item: TaskListItem, onClick: () -> Unit) {
                             foreground = sem.danger,
                         )
                     }
+                    if (item.commentCount > 0) {
+                        CommentBadge(
+                            count = item.commentCount,
+                            unread = hasUnreadComment,
+                        )
+                    }
                     Spacer(Modifier.weight(1f))
                     AssigneeStack(item.assignees)
                 }
@@ -472,6 +489,33 @@ private fun DeadlineLabel(deadline: Instant?, isOverdue: Boolean) {
         color = color,
         fontWeight = FontWeight.Medium,
     )
+}
+
+/**
+ * projects-raq5: comment count chip + unread dot. The dot is purely
+ * client-derived (last_comment_at vs locally-stored last-seen-at) — backend
+ * has no read tracking. Uses a Box overlay so the dot lifts into the row's
+ * negative margin without expanding the row's vertical metrics.
+ */
+@Composable
+private fun CommentBadge(count: Int, unread: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    Box {
+        Pill(
+            text = "💬 $count",
+            background = scheme.surfaceVariant,
+            foreground = scheme.onSurfaceVariant,
+        )
+        if (unread) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(8.dp)
+                    .background(HokimiyatColors.semantic.danger, CircleShape),
+            )
+        }
+    }
 }
 
 @Composable

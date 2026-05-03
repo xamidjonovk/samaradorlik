@@ -22,14 +22,18 @@ import uz.hokimiyat.core.common.result.onSuccess
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
+import uz.hokimiyat.core.datastore.preferences.AppPreferences
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
 class TaskListViewModel @Inject constructor(
     private val taskRepository: TaskRepository,
+    private val appPreferences: AppPreferences,
     authRepository: AuthRepository,
 ) : ViewModel() {
 
@@ -45,6 +49,8 @@ class TaskListViewModel @Inject constructor(
     private val _error = MutableStateFlow<AppError?>(null)
 
     private val cachedAggregate = MutableStateFlow<List<TaskWithAssignees>?>(null)
+    private val seenAt: StateFlow<Map<String, String>> = appPreferences.taskCommentSeen
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     init {
         // Single hot subscription to the repo Flow — cache snapshot updates
@@ -72,11 +78,10 @@ class TaskListViewModel @Inject constructor(
         _statusFilter,
         _priorityFilter,
         _searchQueryRaw.debounce(SEARCH_DEBOUNCE_MS),
-        combine(_isRefreshing, _error, currentUserId) { refreshing, err, uid ->
-            Triple(refreshing, err, uid)
+        combine(_isRefreshing, _error, currentUserId, seenAt) { refreshing, err, uid, seen ->
+            FilterMeta(refreshing, err, uid, seen)
         },
-    ) { aggregate, status, priority, search, refreshErrUser ->
-        val (refreshing, error, viewerId) = refreshErrUser
+    ) { aggregate, status, priority, search, meta ->
         val raw = aggregate.orEmpty()
         val items = raw
             .filter { withAssignees ->
@@ -87,17 +92,27 @@ class TaskListViewModel @Inject constructor(
                     task.title.contains(search.trim(), ignoreCase = true)
                 statusOk && priorityOk && searchOk
             }
-            .map { it.toListItem(viewerId) }
+            .map { it.toListItem(meta.viewerId) }
             .sortedWith(deadlineThenPriorityComparator)
+        val unread = items
+            .asSequence()
+            .filter { it.commentCount > 0 && it.lastCommentAt != null }
+            .filter { item ->
+                val lastSeen = meta.seen[item.id]?.let(::parseInstantOrNull)
+                lastSeen == null || item.lastCommentAt!!.isAfter(lastSeen)
+            }
+            .map { it.id }
+            .toSet()
         TaskListUiState(
             items = items,
             total = raw.size,
             statusFilter = status,
             priorityFilter = priority,
             searchQuery = search,
-            isLoading = aggregate == null && error == null,
-            isRefreshing = refreshing,
-            error = error,
+            isLoading = aggregate == null && meta.error == null,
+            isRefreshing = meta.refreshing,
+            error = meta.error,
+            unreadCommentTaskIds = unread,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -111,6 +126,18 @@ class TaskListViewModel @Inject constructor(
 
     fun onSearchQueryChange(value: String) = _searchQueryRaw.update { value }
 
+    /**
+     * projects-raq5: clear the unread-comment dot for [taskId]. Called when
+     * the user opens TaskDetail — `lastCommentAt` is the row's currently-known
+     * timestamp so any newer comments arriving afterward still surface.
+     */
+    fun onTaskOpened(taskId: String, lastCommentAt: Instant?) {
+        if (lastCommentAt == null) return
+        viewModelScope.launch {
+            appPreferences.markTaskCommentSeen(taskId, lastCommentAt.toString())
+        }
+    }
+
     fun refresh() {
         if (_isRefreshing.value) return
         _isRefreshing.value = true
@@ -121,6 +148,13 @@ class TaskListViewModel @Inject constructor(
             _isRefreshing.value = false
         }
     }
+
+    private data class FilterMeta(
+        val refreshing: Boolean,
+        val error: AppError?,
+        val viewerId: String?,
+        val seen: Map<String, String>,
+    )
 
     private companion object {
         const val SEARCH_DEBOUNCE_MS = 250L
@@ -137,6 +171,12 @@ class TaskListViewModel @Inject constructor(
             }
         }
     }
+}
+
+private fun parseInstantOrNull(raw: String): Instant? = try {
+    Instant.parse(raw)
+} catch (_: DateTimeParseException) {
+    null
 }
 
 private fun TaskWithAssignees.toListItem(viewerId: String?): TaskListItem {
@@ -163,5 +203,7 @@ private fun TaskWithAssignees.toListItem(viewerId: String?): TaskListItem {
             )
         },
         direction = direction,
+        commentCount = task.commentCount,
+        lastCommentAt = task.lastCommentAt,
     )
 }

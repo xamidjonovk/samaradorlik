@@ -355,6 +355,8 @@
     <string name="tasks_detail_create_subtask">Sub-topshiriq yaratish</string>
     <string name="tasks_detail_descendant_responses">Sub-topshiriq javoblari ({count})</string>
     <string name="tasks_detail_descendant_response_depth">L{depth}</string>
+    <string name="tasks_detail_tab_task">Vazifa</string>
+    <string name="tasks_detail_tab_comments">Izohlar ({count})</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>

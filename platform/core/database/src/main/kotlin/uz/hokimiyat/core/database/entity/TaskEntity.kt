@@ -47,6 +47,13 @@ data class TaskEntity(
      * driven by the parent task.
      */
     @ColumnInfo(name = "parent_task_id", defaultValue = "NULL") val parentTaskId: String? = null,
+    /**
+     * projects-raq5: comment thread counters cached so the list row renders
+     * the badge without a per-task round-trip. `lastCommentAt` is null when
+     * no comments exist; sync rewrites both authoritatively.
+     */
+    @ColumnInfo(name = "comment_count", defaultValue = "0") val commentCount: Int = 0,
+    @ColumnInfo(name = "last_comment_at", defaultValue = "NULL") val lastCommentAt: Instant? = null,
     /** Last sync timestamp — drives stale-while-revalidate in projects-yjc.12.2. */
     @ColumnInfo(name = "cached_at") val cachedAt: Instant,
 )

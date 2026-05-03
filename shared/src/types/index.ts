@@ -168,6 +168,11 @@ export interface Task {
   last_rejection?: LastRejection | null;
   // projects-rl1p: hierarchical creator-chain. NULL → root task.
   parent_task_id?: string | null;
+  // projects-raq5: comment thread counters. `last_comment_at` is null when
+  // the task has no comments. Unread is computed client-side by comparing
+  // against a locally-stored last-seen-at — backend has no read tracking.
+  comment_count?: number;
+  last_comment_at?: string | null;
 }
 
 // projects-l350: latest REJECTED approval surfaced on the Task — persists

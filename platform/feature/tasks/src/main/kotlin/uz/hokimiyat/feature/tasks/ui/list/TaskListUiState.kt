@@ -23,6 +23,12 @@ data class TaskListUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val error: AppError? = null,
+    /**
+     * projects-raq5: ids of tasks whose `lastCommentAt` is newer than the
+     * locally-stored last-seen-at. Driven by [AppPreferences.taskCommentSeen]
+     * — backend has no read-tracking table.
+     */
+    val unreadCommentTaskIds: Set<String> = emptySet(),
 )
 
 /**
@@ -40,6 +46,14 @@ data class TaskListItem(
     val assignees: List<TaskAssigneeChip>,
     /** projects-wtrk: relative direction so the row badge can mark inbound vs outgoing. */
     val direction: TaskDirection = TaskDirection.None,
+    /**
+     * projects-raq5: comment thread counters. `lastCommentAt` is null when no
+     * comments exist. The list screen pairs these with a per-user
+     * "last seen" map (DataStore) to render an unread dot — backend has no
+     * read tracking.
+     */
+    val commentCount: Int = 0,
+    val lastCommentAt: Instant? = null,
 )
 
 

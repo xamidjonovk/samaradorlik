@@ -47,7 +47,7 @@ abstract class HokimiyatDatabase : RoomDatabase() {
     abstract fun holidayDao(): HolidayDao
 
     companion object {
-        const val VERSION = 4
+        const val VERSION = 5
         const val FILE_NAME = "hokimiyat.db"
     }
 }

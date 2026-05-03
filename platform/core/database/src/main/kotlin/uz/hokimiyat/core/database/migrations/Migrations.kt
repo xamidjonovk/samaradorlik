@@ -55,8 +55,22 @@ internal val MIGRATION_3_4: Migration = object : Migration(3, 4) {
     }
 }
 
+/**
+ * v4 → v5: add `comment_count` + `last_comment_at` to `tasks` per projects-raq5
+ * so list rows can render a comment-count badge + unread dot without a
+ * per-task round-trip. Existing rows default to zero / null; the next sync
+ * overwrites with authoritative server values.
+ */
+internal val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN comment_count INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN last_comment_at INTEGER DEFAULT NULL")
+    }
+}
+
 internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
     MIGRATION_3_4,
+    MIGRATION_4_5,
 )

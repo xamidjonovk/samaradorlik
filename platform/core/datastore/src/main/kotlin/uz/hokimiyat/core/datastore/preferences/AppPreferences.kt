@@ -41,6 +41,17 @@ class AppPreferences @Inject constructor(
     /** `null` / unknown ⇒ system. Otherwise `light` or `dark`. */
     val themeMode: Flow<ThemeMode> = store.data.map { ThemeMode.fromTag(it[KEY_THEME]) }
 
+    /**
+     * projects-raq5: per-task last-seen comment timestamp. Stored as a flat
+     * `taskId|isoInstant;...` blob to avoid pulling in a JSON dep — values are
+     * opaque ISO-8601 timestamps. The list screen pairs this with each task's
+     * server-side `last_comment_at` to render the "new comment" dot. Resets on
+     * logout via [clearTaskCommentSeen].
+     */
+    val taskCommentSeen: Flow<Map<String, String>> = store.data.map {
+        decodeSeenBlob(it[KEY_TASK_COMMENT_SEEN])
+    }
+
     suspend fun setBiometricEnabled(enabled: Boolean) {
         store.edit { it[KEY_BIOMETRIC] = enabled }
     }
@@ -71,14 +82,43 @@ class AppPreferences @Inject constructor(
         }
     }
 
+    suspend fun markTaskCommentSeen(taskId: String, isoInstant: String) {
+        if (taskId.isBlank()) return
+        store.edit { prefs ->
+            val current = decodeSeenBlob(prefs[KEY_TASK_COMMENT_SEEN]).toMutableMap()
+            current[taskId] = isoInstant
+            prefs[KEY_TASK_COMMENT_SEEN] = encodeSeenBlob(current)
+        }
+    }
+
+    suspend fun clearTaskCommentSeen() {
+        store.edit { it.remove(KEY_TASK_COMMENT_SEEN) }
+    }
+
     private companion object {
         val KEY_BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val KEY_DEVICE_ID = stringPreferencesKey("push_device_id")
         val KEY_FCM_TOKEN = stringPreferencesKey("push_fcm_token")
         val KEY_LOCALE = stringPreferencesKey("locale_override")
         val KEY_THEME = stringPreferencesKey("theme_mode")
+        val KEY_TASK_COMMENT_SEEN = stringPreferencesKey("task_comment_seen_v1")
     }
 }
+
+private fun decodeSeenBlob(raw: String?): Map<String, String> {
+    if (raw.isNullOrEmpty()) return emptyMap()
+    return raw.split(';')
+        .asSequence()
+        .mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep <= 0 || sep == entry.lastIndex) null
+            else entry.substring(0, sep) to entry.substring(sep + 1)
+        }
+        .toMap()
+}
+
+private fun encodeSeenBlob(map: Map<String, String>): String =
+    map.entries.joinToString(";") { (id, ts) -> "$id|$ts" }
 
 enum class ThemeMode(val tag: String) {
     System("system"),

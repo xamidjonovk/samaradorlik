@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal } from "lucide-react";
+import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal, MessageSquare } from "lucide-react";
 import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/hooks/use-debounce";
+import { useCommentSeen } from "@/hooks/use-comment-seen";
 import { FLAG_CLASS, FLAG_LABEL, STATUS_CLASS, STATUS_LABEL } from "@/lib/taskStatus";
 import { useAuthStore } from "@/store/authStore";
 
@@ -117,6 +118,15 @@ export default function TasksPage() {
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const { hasUnread, markSeen } = useCommentSeen();
+
+  // projects-raq5: opening a task drawer clears its unread-comment indicator —
+  // mark seen at the row's currently-known last_comment_at so any newer comments
+  // arriving via WS still surface as unread.
+  function openTask(task: Task) {
+    if (task.last_comment_at) markSeen(task.id, task.last_comment_at);
+    setOpenTaskId(task.id);
+  }
 
   const { data: users } = useQuery({
     queryKey: ["users"],
@@ -381,6 +391,7 @@ export default function TasksPage() {
               <TableHead>Ijrochilar</TableHead>
               <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <TableHead>Teglar</TableHead>
+              <TableHead className="text-right">Izoh</TableHead>
               <TableHead className="text-right">Blokerlar</TableHead>
             </TableRow>
           </TableHeader>
@@ -388,7 +399,7 @@ export default function TasksPage() {
             {isLoading ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: 7 }).map((__, j) => (
+                  {Array.from({ length: 8 }).map((__, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-4 w-full" />
                     </TableCell>
@@ -397,7 +408,7 @@ export default function TasksPage() {
               ))
             ) : filteredSorted.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
                   Topshiriq topilmadi
                 </TableCell>
               </TableRow>
@@ -412,7 +423,7 @@ export default function TasksPage() {
                 return (
                   <TableRow
                     key={task.id}
-                    onClick={() => setOpenTaskId(task.id)}
+                    onClick={() => openTask(task)}
                     className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
                   >
                     <TableCell className="font-medium max-w-[320px]">
@@ -486,6 +497,12 @@ export default function TasksPage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-right">
+                      <CommentBadge
+                        count={task.comment_count ?? 0}
+                        unread={hasUnread(task.id, task.last_comment_at)}
+                      />
+                    </TableCell>
+                    <TableCell className="text-right">
                       {task.active_blocker_count > 0 ? (
                         <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
                           <AlertOctagon className="h-3 w-3" />
@@ -523,7 +540,7 @@ export default function TasksPage() {
             return (
               <Card
                 key={task.id}
-                onClick={() => setOpenTaskId(task.id)}
+                onClick={() => openTask(task)}
                 className={cn(
                   "p-3 cursor-pointer active:bg-muted/50",
                   isOverdue && "border-destructive/40 bg-destructive/5"
@@ -551,6 +568,10 @@ export default function TasksPage() {
                       {task.active_blocker_count}
                     </span>
                   )}
+                  <CommentBadge
+                    count={task.comment_count ?? 0}
+                    unread={hasUnread(task.id, task.last_comment_at)}
+                  />
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex -space-x-1">
@@ -648,6 +669,27 @@ function DirectionBadge({ direction }: { direction: TaskDirection }) {
       className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 shrink-0 mt-0.5"
     >
       <ArrowDown className="h-3 w-3" />
+    </span>
+  );
+}
+
+// projects-raq5: comment count chip + unread dot. Renders an em-dash when no
+// comments exist so list rows stay aligned. The red dot is purely
+// client-derived from useCommentSeen (last_comment_at vs locally-stored
+// last-seen-at) — backend has no read tracking.
+function CommentBadge({ count, unread }: { count: number; unread: boolean }) {
+  if (count <= 0) return <span className="text-muted-foreground text-xs">—</span>;
+  return (
+    <span className="relative inline-flex items-center gap-1 text-xs font-medium">
+      <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
+      {count}
+      {unread && (
+        <span
+          aria-label="Yangi izoh"
+          title="Yangi izoh"
+          className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-destructive ring-2 ring-background"
+        />
+      )}
     </span>
   );
 }

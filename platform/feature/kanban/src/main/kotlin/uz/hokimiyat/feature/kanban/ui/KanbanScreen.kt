@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -156,7 +157,10 @@ fun KanbanScreen(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // projects-fp0v: imePadding shrinks usable area when the chip-row
+        // search field's keyboard opens, so the active board column scrolls
+        // up rather than being hidden behind the keyboard.
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().imePadding()) {
             val density = LocalDensity.current
             val containerMaxWidth = maxWidth
             val widthPx = with(density) { containerMaxWidth.toPx() }
@@ -1183,9 +1187,12 @@ private fun SaveViewSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
+        // projects-fp0v: imePadding lets the sheet rise above the keyboard
+        // when the name field is focused, so the Save button stays tappable.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

@@ -28,6 +28,8 @@ import uz.hokimiyat.core.data.realtime.TaskCommentRealtime
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.TaskRepository
 import uz.hokimiyat.core.database.entity.TaskWithAssignees
+import uz.hokimiyat.core.datastore.preferences.AppPreferences
+import java.time.format.DateTimeParseException
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
@@ -40,6 +42,7 @@ class TaskDetailViewModel @Inject constructor(
     private val transitions: TaskTransitionsUseCase,
     private val authRepository: AuthRepository,
     private val commentRealtime: TaskCommentRealtime,
+    private val appPreferences: AppPreferences,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -300,6 +303,7 @@ class TaskDetailViewModel @Inject constructor(
             _commentDraft,
             _commentsError,
             _viewerRole,
+            appPreferences.taskCommentSeen,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -317,6 +321,11 @@ class TaskDetailViewModel @Inject constructor(
         val descendantGroups = values[12] as List<DescendantResponseGroup>
         @Suppress("UNCHECKED_CAST")
         val comments = values[16] as List<TaskCommentModel>
+        @Suppress("UNCHECKED_CAST")
+        val seenMap = values[22] as Map<String, String>
+        val lastCommentAt = cachedRow?.task?.lastCommentAt
+        val seenAt = seenMap[cachedRow?.task?.id]?.let(::parseInstantOrNull)
+        val hasUnread = lastCommentAt != null && (seenAt == null || lastCommentAt.isAfter(seenAt))
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -342,6 +351,8 @@ class TaskDetailViewModel @Inject constructor(
             canPostComment = cachedRow.canPostComment(viewer, viewerRole),
             commentsError = values[20] as AppError?,
             viewerId = viewer,
+            lastCommentAt = lastCommentAt,
+            hasUnreadComments = hasUnread,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -357,6 +368,18 @@ class TaskDetailViewModel @Inject constructor(
                 .onSuccess { _error.value = null }
                 .onFailure { _error.value = it }
             _isRefreshing.value = false
+        }
+    }
+
+    /**
+     * projects-vn02: clear the unread-comment dot when the user activates the
+     * Izohlar tab. Persists the row's currently-known [last_comment_at] so
+     * any newer comments arriving via WS still surface on next render.
+     */
+    fun markCommentsSeen() {
+        val ts = cached.value?.task?.lastCommentAt ?: return
+        viewModelScope.launch {
+            appPreferences.markTaskCommentSeen(taskId, ts.toString())
         }
     }
 
@@ -754,4 +777,10 @@ class TaskDetailViewModel @Inject constructor(
         const val ROLE_SUPER_ADMIN = "super_admin"
         val TERMINAL_STATUSES = setOf("completed", "cancelled", "archived")
     }
+}
+
+private fun parseInstantOrNull(raw: String): java.time.Instant? = try {
+    java.time.Instant.parse(raw)
+} catch (_: DateTimeParseException) {
+    null
 }

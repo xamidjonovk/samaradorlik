@@ -322,6 +322,13 @@ data class TaskDto(
      * the chain can read the rejector's reason without polling /approvals.
      */
     @SerialName("last_rejection") val lastRejection: LastRejectionDto? = null,
+    /**
+     * projects-raq5: comment thread counters. `lastCommentAt` is null when the
+     * task has no comments. Unread is computed client-side by comparing
+     * against a locally-stored last-seen-at — backend has no read tracking.
+     */
+    @SerialName("comment_count") val commentCount: Int = 0,
+    @SerialName("last_comment_at") val lastCommentAt: String? = null,
 )
 
 

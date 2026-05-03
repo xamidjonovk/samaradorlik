@@ -102,6 +102,18 @@ data class TaskDetailUiState(
      * a stale comment list doesn't suppress the cached task body's banner.
      */
     val commentsError: AppError? = null,
+    /**
+     * projects-vn02: server-side most-recent comment timestamp on the task,
+     * surfaced so the detail screen's "Izohlar" tab can render an unread dot
+     * by comparing against the locally-stored last-seen-at.
+     */
+    val lastCommentAt: Instant? = null,
+    /**
+     * projects-vn02: true when [lastCommentAt] is newer than the locally
+     * stored last-seen-at for this task. Cleared once the user activates
+     * the Izohlar tab — the route notifies the ViewModel to bump seen.
+     */
+    val hasUnreadComments: Boolean = false,
 )
 
 const val COMMENT_PAGE_DEFAULT: Int = 50
