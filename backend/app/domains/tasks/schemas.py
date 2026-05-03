@@ -118,8 +118,12 @@ class TaskResponseOut(BaseModel):
 
 
 # projects-2jnn.1: free-form thread between executors and creator chain.
-# Append-only by design (audit trail) — no edit/delete in v1.
+# projects-lpsi: edit/delete by author within a short window (see api).
 class TaskCommentCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class TaskCommentUpdate(BaseModel):
     content: str = Field(..., min_length=1, max_length=4000)
 
 
@@ -130,6 +134,7 @@ class TaskCommentOut(BaseModel):
     author: AuthorRef
     content: str
     created_at: datetime
+    edited_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 

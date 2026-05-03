@@ -12,6 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
+// projects-lpsi: keep in sync with backend tasks.api._COMMENT_EDIT_WINDOW.
+const EDIT_WINDOW_MS = 5 * 60 * 1000;
+
+function isWithinEditWindow(createdAt: string): boolean {
+  return Date.now() - new Date(createdAt).getTime() <= EDIT_WINDOW_MS;
+}
 
 export function CommentThread({
   taskId,
@@ -25,6 +31,9 @@ export function CommentThread({
   const [draft, setDraft] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const lastSeenIdRef = useRef<string | null>(null);
 
@@ -40,19 +49,24 @@ export function CommentThread({
   const total = data?.total ?? 0;
   const hasOlder = comments.length < total;
 
-  // projects-2jnn.3: subscribe to per-task WS channel; refetch on remote
-  // create so other participants see new comments live. Author's optimistic
-  // insert lands first via the mutation success path — invalidation is a
-  // no-op churn (server already echoes the same row).
+  // projects-2jnn.3 / projects-lpsi: subscribe to per-task WS channel and
+  // refetch on remote create/update/delete. The author's own optimistic
+  // updates land first via mutation paths — invalidation is a no-op churn
+  // (server echoes the same row) but keeps cross-client state in sync.
   useEffect(() => {
     wsClient.subscribeTask(taskId);
-    const off = wsClient.on("task.comment_created", (e: WsEvent) => {
+    const onAny = (e: WsEvent) => {
       const evTaskId = (e.data as { task_id?: string })?.task_id;
       if (evTaskId !== taskId) return;
       qc.invalidateQueries({ queryKey });
-    });
+    };
+    const offC = wsClient.on("task.comment_created", onAny);
+    const offU = wsClient.on("task.comment_updated", onAny);
+    const offD = wsClient.on("task.comment_deleted", onAny);
     return () => {
-      off();
+      offC();
+      offU();
+      offD();
       wsClient.unsubscribeTask(taskId);
     };
     // queryKey is stable per taskId; safe to omit.
@@ -86,6 +100,7 @@ export function CommentThread({
         author: { id: meId ?? "", full_name: "…" },
         content,
         created_at: new Date().toISOString(),
+        edited_at: null,
       };
       qc.setQueriesData<TaskCommentList>({ queryKey }, (old) => {
         if (!old) return old;
@@ -113,11 +128,103 @@ export function CommentThread({
     },
   });
 
+  const editMutation = useMutation({
+    mutationFn: async ({ id, content }: { id: string; content: string }) => {
+      const res = await tasksApi.editComment(taskId, id, content);
+      return res.data as TaskComment;
+    },
+    onMutate: async ({ id, content }) => {
+      await qc.cancelQueries({ queryKey });
+      const prev = qc.getQueriesData<TaskCommentList>({ queryKey });
+      const nowIso = new Date().toISOString();
+      qc.setQueriesData<TaskCommentList>({ queryKey }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          data: old.data.map((c) =>
+            c.id === id ? { ...c, content, edited_at: nowIso } : c,
+          ),
+        };
+      });
+      return { prev };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) {
+        for (const [k, v] of ctx.prev) qc.setQueryData(k, v);
+      }
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Tahrirlash imkonsiz";
+      setEditError(detail);
+    },
+    onSuccess: () => {
+      setEditingId(null);
+      setEditDraft("");
+      setEditError(null);
+      qc.invalidateQueries({ queryKey });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      await tasksApi.deleteComment(taskId, id);
+      return id;
+    },
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey });
+      const prev = qc.getQueriesData<TaskCommentList>({ queryKey });
+      qc.setQueriesData<TaskCommentList>({ queryKey }, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          total: Math.max(0, old.total - 1),
+          data: old.data.filter((c) => c.id !== id),
+        };
+      });
+      return { prev };
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prev) {
+        for (const [k, v] of ctx.prev) qc.setQueryData(k, v);
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey });
+    },
+  });
+
   function onSubmit() {
     const content = draft.trim();
     if (!content || createMutation.isPending) return;
     setSubmitError(null);
     createMutation.mutate(content);
+  }
+
+  function startEdit(c: TaskComment) {
+    setEditingId(c.id);
+    setEditDraft(c.content);
+    setEditError(null);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditDraft("");
+    setEditError(null);
+  }
+
+  function submitEdit(c: TaskComment) {
+    const content = editDraft.trim();
+    if (!content) return;
+    if (content === c.content) {
+      cancelEdit();
+      return;
+    }
+    editMutation.mutate({ id: c.id, content });
+  }
+
+  function confirmDelete(c: TaskComment) {
+    if (!window.confirm("Izohni o'chirilsinmi?")) return;
+    deleteMutation.mutate(c.id);
   }
 
   return (
@@ -156,11 +263,14 @@ export function CommentThread({
           const isMine = !!meId && c.author.id === meId;
           const isPending = c.id.startsWith("tmp-");
           const initial = (c.author.full_name?.[0] ?? "?").toUpperCase();
+          const canModify =
+            isMine && !isPending && isWithinEditWindow(c.created_at);
+          const isEditing = editingId === c.id;
           return (
             <div
               key={c.id}
               className={cn(
-                "flex items-start gap-2",
+                "flex items-start gap-2 group",
                 isMine ? "flex-row-reverse" : "",
               )}
             >
@@ -195,8 +305,88 @@ export function CommentThread({
                       locale: uz,
                     })}
                   </span>
+                  {c.edited_at && (
+                    <span
+                      className="italic"
+                      title={new Date(c.edited_at).toLocaleString("uz-UZ")}
+                    >
+                      · tahrirlangan
+                    </span>
+                  )}
                 </div>
-                <p className="whitespace-pre-wrap break-words">{c.content}</p>
+                {isEditing ? (
+                  <div className="space-y-2">
+                    <Textarea
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      rows={2}
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelEdit();
+                        } else if (
+                          e.key === "Enter" &&
+                          (e.metaKey || e.ctrlKey)
+                        ) {
+                          e.preventDefault();
+                          submitEdit(c);
+                        }
+                      }}
+                      disabled={editMutation.isPending}
+                    />
+                    {editError && (
+                      <p className="text-[11px] text-destructive">{editError}</p>
+                    )}
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={cancelEdit}
+                        disabled={editMutation.isPending}
+                      >
+                        Bekor qilish
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => submitEdit(c)}
+                        disabled={
+                          !editDraft.trim() || editMutation.isPending
+                        }
+                      >
+                        Saqlash
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap break-words">{c.content}</p>
+                )}
+                {canModify && !isEditing && (
+                  <div
+                    className={cn(
+                      "flex gap-3 pt-0.5 text-[11px] opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity",
+                      isMine ? "justify-start" : "justify-end",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-foreground"
+                      onClick={() => startEdit(c)}
+                    >
+                      Tahrirlash
+                    </button>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => confirmDelete(c)}
+                      disabled={deleteMutation.isPending}
+                    >
+                      O'chirish
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           );

@@ -1,13 +1,15 @@
 """Free-form task comment thread between executors and creator chain
 (projects-2jnn.1, projects-2jnn.2).
 
-Append-only by design — covers POST + GET. Edit/delete intentionally
-omitted in v1 (audit trail). Notification fan-out covered too: one
-in-app/push per distinct participant, author excluded.
+Covers POST + GET. projects-lpsi adds PATCH/DELETE within a 5-minute window;
+edits land with edited_at set, and Kafka comment.updated/deleted events are
+emitted so the per-task WS channel can fan out. Notification fan-out covered
+too: one in-app/push per distinct participant on create, author excluded.
 """
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -36,6 +38,8 @@ pytestmark = pytest.mark.asyncio
 def captured_notify(monkeypatch):
     events: list = []
     kafka: list[dict] = []
+    kafka_updated: list[dict] = []
+    kafka_deleted: list[dict] = []
 
     async def _capture_event(db, event):  # noqa: ARG001
         events.append(event)
@@ -43,11 +47,26 @@ def captured_notify(monkeypatch):
     async def _capture_kafka(**kw):
         kafka.append(kw)
 
+    async def _capture_updated(**kw):
+        kafka_updated.append(kw)
+
+    async def _capture_deleted(**kw):
+        kafka_deleted.append(kw)
+
     monkeypatch.setattr(tasks_api.notifier, "publish",
                         AsyncMock(side_effect=_capture_event))
     monkeypatch.setattr(tasks_api, "publish_task_comment_created",
                         AsyncMock(side_effect=_capture_kafka))
-    return {"events": events, "kafka": kafka}
+    monkeypatch.setattr(tasks_api, "publish_task_comment_updated",
+                        AsyncMock(side_effect=_capture_updated))
+    monkeypatch.setattr(tasks_api, "publish_task_comment_deleted",
+                        AsyncMock(side_effect=_capture_deleted))
+    return {
+        "events": events,
+        "kafka": kafka,
+        "kafka_updated": kafka_updated,
+        "kafka_deleted": kafka_deleted,
+    }
 
 
 @pytest.fixture
@@ -286,3 +305,137 @@ async def test_prior_commenter_added_to_recipients(comment_actors, captured_noti
     assert r.status_code == 201, r.text
     recipients = {e.user_id for e in captured_notify["events"]}
     assert recipients == {comment_actors["creator"], comment_actors["stranger"]}
+
+
+# projects-lpsi — edit/delete own comment within 5 min window
+
+
+async def _post_comment(client: AsyncClient, task_id: uuid.UUID, content: str) -> dict:
+    r = await client.post(f"/v1/tasks/{task_id}/comments", json={"content": content})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def _backdate_comment(comment_id: uuid.UUID, minutes: int) -> None:
+    """Push the comment's created_at into the past to simulate window expiry."""
+    when = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    async with AsyncSessionLocal() as db:
+        c = await db.get(TaskComment, comment_id)
+        c.created_at = when
+        await db.commit()
+
+
+async def test_author_can_edit_within_window(comment_actors, captured_notify):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "first draft")
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{created['id']}",
+            json={"content": "fixed typo"},
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["content"] == "fixed typo"
+    assert body["edited_at"] is not None
+    assert captured_notify["kafka_updated"][-1]["task_id"] == str(task_id)
+    assert captured_notify["kafka_updated"][-1]["comment_id"] == created["id"]
+
+
+async def test_edit_noop_skips_kafka(comment_actors, captured_notify):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "same")
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{created['id']}",
+            json={"content": "same"},
+        )
+    assert r.status_code == 200
+    assert r.json()["edited_at"] is None
+    assert captured_notify["kafka_updated"] == []
+
+
+async def test_edit_blocked_for_non_author(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    creator = await _get(comment_actors["creator"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "by executor")
+    async with await _client_for(creator) as client:
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{created['id']}",
+            json={"content": "hijack"},
+        )
+    assert r.status_code == 403
+
+
+async def test_edit_blocked_after_window(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "old")
+        await _backdate_comment(uuid.UUID(created["id"]), minutes=10)
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{created['id']}",
+            json={"content": "too late"},
+        )
+    assert r.status_code == 410
+
+
+async def test_edit_empty_content_rejected(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "draft")
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{created['id']}",
+            json={"content": "   "},
+        )
+    assert r.status_code == 422
+
+
+async def test_author_can_delete_within_window(comment_actors, captured_notify):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "drop me")
+        r = await client.delete(f"/v1/tasks/{task_id}/comments/{created['id']}")
+    assert r.status_code == 204
+    async with AsyncSessionLocal() as db:
+        gone = await db.get(TaskComment, uuid.UUID(created["id"]))
+        assert gone is None
+    assert captured_notify["kafka_deleted"][-1]["task_id"] == str(task_id)
+    assert captured_notify["kafka_deleted"][-1]["deleted_by"] == str(comment_actors["executor"])
+
+
+async def test_delete_blocked_for_non_author(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    creator = await _get(comment_actors["creator"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "by executor")
+    async with await _client_for(creator) as client:
+        r = await client.delete(f"/v1/tasks/{task_id}/comments/{created['id']}")
+    assert r.status_code == 403
+
+
+async def test_delete_blocked_after_window(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        created = await _post_comment(client, task_id, "old")
+        await _backdate_comment(uuid.UUID(created["id"]), minutes=10)
+        r = await client.delete(f"/v1/tasks/{task_id}/comments/{created['id']}")
+    assert r.status_code == 410
+
+
+async def test_edit_missing_comment_returns_404(comment_actors):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        r = await client.patch(
+            f"/v1/tasks/{task_id}/comments/{uuid.uuid4()}",
+            json={"content": "ghost"},
+        )
+    assert r.status_code == 404

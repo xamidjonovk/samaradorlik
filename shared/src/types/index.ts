@@ -259,7 +259,8 @@ export interface DescendantTaskResponse extends TaskResponse {
 }
 
 // projects-2jnn.1: free-form thread between executors and creator chain.
-// Append-only — no edit/delete in v1 (audit trail).
+// projects-lpsi: edit/delete by author within a 5-minute window. edited_at
+// is non-null once the comment has been touched; UI shows "(tahrirlangan)".
 export interface TaskComment {
   id: string;
   task_id: string;
@@ -267,6 +268,7 @@ export interface TaskComment {
   author: AuthorRef;
   content: string;
   created_at: string;
+  edited_at?: string | null;
 }
 
 export interface TaskCommentList {

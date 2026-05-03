@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 from uuid import UUID
 
@@ -15,6 +15,8 @@ from app.domains.auth.deps import get_current_user
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_comment_created,
+    publish_task_comment_deleted,
+    publish_task_comment_updated,
     publish_task_created,
     publish_task_response_created,
     publish_task_status_changed,
@@ -63,6 +65,7 @@ from app.domains.tasks.schemas import (
     TaskCommentCreate,
     TaskCommentListOut,
     TaskCommentOut,
+    TaskCommentUpdate,
     TaskFileOut,
     TaskResponseCreate,
     TaskResponseOut,
@@ -109,6 +112,12 @@ _NOTIF_NEW_COMMENT = "new_comment"
 
 TASK_RESPONSE_CREATED_EVENT = "task.response_created"
 TASK_COMMENT_CREATED_EVENT = "task.comment_created"
+
+# projects-lpsi: edit/delete affordance window. Past this point, the comment
+# is locked (preserves audit trail for anything older than the window). Slack-
+# style soft cap — kept short to limit revisionism while still letting authors
+# fix typos.
+_COMMENT_EDIT_WINDOW = timedelta(minutes=5)
 
 
 async def _notify_task_assigned(
@@ -1694,7 +1703,23 @@ def _build_comment_out(comment: TaskComment) -> TaskCommentOut:
         author=AuthorRef(id=comment.user.id, full_name=comment.user.full_name),
         content=comment.content,
         created_at=comment.created_at,
+        edited_at=comment.edited_at,
     )
+
+
+def _ensure_within_edit_window(comment: TaskComment) -> None:
+    """projects-lpsi: 410 once the edit/delete window has elapsed.
+
+    `created_at` is timezone-aware (DateTime(timezone=True)); compare in UTC.
+    Outside the window the comment is locked — author owns the fix-typo
+    affordance, not perpetual revisionism.
+    """
+    age = datetime.now(timezone.utc) - comment.created_at
+    if age > _COMMENT_EDIT_WINDOW:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Edit/delete window has expired",
+        )
 
 
 async def _notify_comment_created(
@@ -1817,6 +1842,85 @@ async def list_task_comments(
     )
     data = [_build_comment_out(c) for c in rows.scalars().all()]
     return TaskCommentListOut(total=total, page=page, page_size=page_size, data=data)
+
+
+# projects-lpsi: edit/delete own comment within the window.
+# Authz: only the author. SUPER_ADMIN bypass intentionally omitted — admin
+# moderation is a separate concern (file followup if product asks).
+@router.patch(
+    "/{task_id}/comments/{comment_id}",
+    response_model=TaskCommentOut,
+)
+async def update_task_comment(
+    task_id: UUID,
+    comment_id: UUID,
+    body: TaskCommentUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(TaskComment)
+        .options(selectinload(TaskComment.user))
+        .where(TaskComment.id == comment_id, TaskComment.task_id == task_id)
+    )
+    comment = res.scalar_one_or_none()
+    if not comment:
+        raise HTTPException(status_code=404)
+    if comment.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not the comment author")
+    _ensure_within_edit_window(comment)
+
+    new_content = body.content.strip()
+    if not new_content:
+        raise HTTPException(status_code=422, detail="Empty content")
+    if new_content == comment.content:
+        return _build_comment_out(comment)
+
+    comment.content = new_content
+    comment.edited_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(comment, ["user"])
+
+    await publish_task_comment_updated(
+        task_id=str(task_id),
+        comment_id=str(comment.id),
+        author_id=str(current_user.id),
+    )
+    return _build_comment_out(comment)
+
+
+@router.delete(
+    "/{task_id}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_task_comment(
+    task_id: UUID,
+    comment_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(TaskComment).where(
+            TaskComment.id == comment_id,
+            TaskComment.task_id == task_id,
+        )
+    )
+    comment = res.scalar_one_or_none()
+    if not comment:
+        raise HTTPException(status_code=404)
+    if comment.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not the comment author")
+    _ensure_within_edit_window(comment)
+
+    await db.delete(comment)
+    await db.commit()
+
+    await publish_task_comment_deleted(
+        task_id=str(task_id),
+        comment_id=str(comment_id),
+        deleted_by=str(current_user.id),
+    )
+    return None
 
 
 @router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)

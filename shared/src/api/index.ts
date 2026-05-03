@@ -159,6 +159,12 @@ export const createTasksApi = (api: AxiosInstance) => ({
   ) => api.get(`/tasks/${id}/comments`, { params }),
   createComment: (id: string, content: string) =>
     api.post(`/tasks/${id}/comments`, { content }),
+  // projects-lpsi: author-only edit/delete within a 5-minute window. Server
+  // returns 410 once the window has elapsed; FE surfaces "vaqt tugadi".
+  editComment: (id: string, commentId: string, content: string) =>
+    api.patch(`/tasks/${id}/comments/${commentId}`, { content }),
+  deleteComment: (id: string, commentId: string) =>
+    api.delete(`/tasks/${id}/comments/${commentId}`),
   // projects-xehn: aggregated TaskResponses across the descendant subtree
   // for the root creator's review surface. Backend gates to caller's
   // creator-chain — non-chain users get 403.

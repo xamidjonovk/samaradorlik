@@ -181,7 +181,10 @@ class TaskComment(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
-    # Append-only — no update allowed.
+    # projects-lpsi: edit/delete allowed only to author within EDIT_WINDOW
+    # (see api._COMMENT_EDIT_WINDOW). edited_at distinguishes a touched
+    # comment from a fresh one in the UI; null = never edited.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     task: Mapped["Task"] = relationship("Task", back_populates="comments")
     user: Mapped["User"] = relationship("User")
