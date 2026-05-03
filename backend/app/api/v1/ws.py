@@ -1,16 +1,60 @@
 """
 WebSocket endpoint for real-time dashboard updates.
 Client connects with JWT token as query param.
+
+Per-task subscription (projects-2jnn.3): clients send
+`{"action": "subscribe_task", "task_id": "..."}` after connect to receive
+comment.created/updated/deleted fan-out for that task. Server enforces the
+same authz as the comment-list endpoint (super admin, task creator, or
+assignee). Unknown text/JSON is ignored — keeps the legacy "ping" keepalive
+working.
 """
+import json
+import logging
+import uuid
+
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
+from app.domains.tasks.models import Task, TaskAssignee
 from app.domains.users.models import User
+from app.shared.core.rbac import Role
 from app.shared.core.security import verify_token
 from app.shared.db.session import AsyncSessionLocal
-from app.shared.kafka.ws_client import register_ws, unregister_ws
+from app.shared.kafka.ws_client import (
+    register_ws,
+    subscribe_task,
+    unregister_ws,
+    unsubscribe_task,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["websocket"])
+
+
+async def _can_view_task(db, task_id_str: str, user: User) -> bool:
+    """Mirror of tasks.api._can_access_task_comments — duplicated to avoid
+    a circular import from a shared low-level layer into the tasks domain
+    API module. Keep in sync with that function."""
+    if user.role == Role.SUPER_ADMIN:
+        return True
+    try:
+        tid = uuid.UUID(task_id_str)
+    except (ValueError, AttributeError):
+        return False
+    task = await db.get(Task, tid)
+    if not task:
+        return False
+    if task.creator_id == user.id:
+        return True
+    res = await db.execute(
+        select(TaskAssignee).where(
+            TaskAssignee.task_id == tid,
+            TaskAssignee.user_id == user.id,
+        )
+    )
+    return res.scalar_one_or_none() is not None
 
 
 @router.websocket("/ws/{user_id}")
@@ -24,22 +68,64 @@ async def websocket_endpoint(
         await websocket.close(code=4001)
         return
 
-    dept_id = None
+    user: User | None = None
+    dept_id: str | None = None
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()
         if user:
             dept_id = str(user.department_id) if user.department_id else None
 
+    if user is None:
+        await websocket.close(code=4001)
+        return
+
     await websocket.accept()
     register_ws(user_id, dept_id, websocket)
+    task_subs: set[str] = set()
 
     try:
         while True:
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
+                continue
+
+            try:
+                msg = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            action = msg.get("action")
+            task_id = msg.get("task_id")
+            if not isinstance(task_id, str) or not task_id:
+                continue
+
+            if action == "subscribe_task":
+                async with AsyncSessionLocal() as db:
+                    if not await _can_view_task(db, task_id, user):
+                        await websocket.send_json({
+                            "event": "subscribe_task.denied",
+                            "data": {"task_id": task_id},
+                        })
+                        continue
+                subscribe_task(task_id, websocket)
+                task_subs.add(task_id)
+                await websocket.send_json({
+                    "event": "subscribe_task.ok",
+                    "data": {"task_id": task_id},
+                })
+            elif action == "unsubscribe_task":
+                unsubscribe_task(task_id, websocket)
+                task_subs.discard(task_id)
+                await websocket.send_json({
+                    "event": "unsubscribe_task.ok",
+                    "data": {"task_id": task_id},
+                })
     except WebSocketDisconnect:
         pass
     finally:
+        for tid in task_subs:
+            unsubscribe_task(tid, websocket)
         unregister_ws(user_id, dept_id, websocket)

@@ -17,7 +17,11 @@ from aiokafka import AIOKafkaConsumer
 
 from app.shared.core.config import settings
 from app.shared.kafka.producer import Topics, publish
-from app.shared.kafka.ws_client import broadcast_to_dept, broadcast_to_user
+from app.shared.kafka.ws_client import (
+    broadcast_to_dept,
+    broadcast_to_task,
+    broadcast_to_user,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -123,8 +127,8 @@ async def publish_task_comment_created(
     """projects-2jnn.2: lifecycle event for free-form task comment.
 
     Per-recipient in-app/push delivery is handled by the notifier (one row
-    per distinct participant). Kafka event is for downstream fan-out
-    (dashboard tickers, realtime subscribers — see 2jnn.3).
+    per distinct participant). Kafka event drives the per-task WS channel
+    fan-out in run_dashboard_consumer (projects-2jnn.3).
     """
     await publish(
         Topics.TASK_COMMENT_CREATED,
@@ -134,6 +138,44 @@ async def publish_task_comment_created(
             "author_id": author_id,
             "dept_id": dept_id,
             "creator_id": creator_id,
+        },
+        key=task_id,
+    )
+
+
+async def publish_task_comment_updated(
+    task_id: str,
+    comment_id: str,
+    author_id: str,
+):
+    """projects-2jnn.3: edit event placeholder.
+
+    TaskComment is append-only in v1 — no caller exists yet. Topic + helper
+    reserved so when edit lands the WS channel already routes it.
+    """
+    await publish(
+        Topics.TASK_COMMENT_UPDATED,
+        {
+            "task_id": task_id,
+            "comment_id": comment_id,
+            "author_id": author_id,
+        },
+        key=task_id,
+    )
+
+
+async def publish_task_comment_deleted(
+    task_id: str,
+    comment_id: str,
+    deleted_by: str,
+):
+    """projects-2jnn.3: delete event placeholder. See note on _updated."""
+    await publish(
+        Topics.TASK_COMMENT_DELETED,
+        {
+            "task_id": task_id,
+            "comment_id": comment_id,
+            "deleted_by": deleted_by,
         },
         key=task_id,
     )
@@ -327,8 +369,17 @@ async def run_dashboard_consumer():
         Topics.BLOCKER_RESOLVED,
         Topics.TASK_CREATED,
         Topics.TASK_RESPONSE_CREATED,
+        Topics.TASK_COMMENT_CREATED,
+        Topics.TASK_COMMENT_UPDATED,
+        Topics.TASK_COMMENT_DELETED,
         Topics.SCORE_UPDATE,
     ]
+
+    comment_topics = {
+        Topics.TASK_COMMENT_CREATED,
+        Topics.TASK_COMMENT_UPDATED,
+        Topics.TASK_COMMENT_DELETED,
+    }
 
     consumer = AIOKafkaConsumer(
         *topics,
@@ -347,6 +398,13 @@ async def run_dashboard_consumer():
                 "event": msg.topic,
                 "data": msg.value,
             }
+
+            if msg.topic in comment_topics:
+                task_id = msg.value.get("task_id")
+                if task_id:
+                    await broadcast_to_task(task_id, event)
+                continue
+
             dept_id = msg.value.get("dept_id")
 
             if dept_id:

@@ -47,6 +47,8 @@ class Topics:
     TASK_CANCELLED = "task.cancelled"
     TASK_RESPONSE_CREATED = "task.response_created"
     TASK_COMMENT_CREATED = "task.comment_created"
+    TASK_COMMENT_UPDATED = "task.comment_updated"
+    TASK_COMMENT_DELETED = "task.comment_deleted"
     BLOCKER_CREATED = "blocker.created"
     BLOCKER_RESOLVED = "blocker.resolved"
     NOTIFICATION_DISPATCH = "notification.dispatch"
