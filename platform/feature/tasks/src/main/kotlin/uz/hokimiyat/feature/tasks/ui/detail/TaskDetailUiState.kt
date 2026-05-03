@@ -59,6 +59,15 @@ data class TaskDetailUiState(
      * creator chain (backend 403) or no descendant has responded.
      */
     val descendantResponseGroups: List<DescendantResponseGroup> = emptyList(),
+    /**
+     * projects-3dz9: in-flight attachment download id (`taskId:fileId`) so
+     * the row renders a spinner instead of a tap target while bytes stream.
+     */
+    val downloadingAttachmentKey: String? = null,
+    /** projects-3dz9: signal to open a freshly downloaded attachment. */
+    val openAttachment: OpenAttachmentEvent? = null,
+    /** projects-3dz9: last download failure, surfaced as a soft banner. */
+    val attachmentError: AppError? = null,
 )
 
 
@@ -73,6 +82,12 @@ data class DescendantResponseGroup(
 data class TaskResponseModel(
     val id: String,
     val authorId: String,
+    /**
+     * projects-3f0g: backend-resolved author display name, embedded so the
+     * UI can render it without joining the root task's assignees (which
+     * don't include sub-task executors on descendant responses).
+     */
+    val authorFullName: String,
     val comment: String?,
     val createdAt: Instant,
     val files: List<TaskResponseFileModel> = emptyList(),
@@ -81,8 +96,26 @@ data class TaskResponseModel(
 
 data class TaskResponseFileModel(
     val id: String,
+    /**
+     * projects-3dz9: which task the file lives under. For own-task responses
+     * this matches the detail task; for descendant responses it's the
+     * sub-task's id. The download endpoint is `tasks/{taskId}/files/{id}`.
+     */
+    val taskId: String,
     val filename: String,
     val sizeBytes: Long,
+)
+
+
+/**
+ * projects-3dz9 — single-shot signal that an attachment finished downloading
+ * to [filePath] and should be opened by the OS. Mirrors ReportsUiState's
+ * exportEvent: the Route consumes it via FileProvider+ACTION_VIEW and calls
+ * back into the ViewModel to clear the field.
+ */
+data class OpenAttachmentEvent(
+    val filePath: String,
+    val contentType: String?,
 )
 
 

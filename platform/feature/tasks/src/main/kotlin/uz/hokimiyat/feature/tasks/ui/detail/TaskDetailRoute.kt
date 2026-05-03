@@ -1,9 +1,17 @@
 package uz.hokimiyat.feature.tasks.ui.detail
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
 
 /**
  * Stateful entry point for [TaskDetailScreen]. Hilt instantiates the
@@ -17,6 +25,18 @@ fun TaskDetailRoute(
     viewModel: TaskDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    // projects-3dz9: ViewModel emits an OpenAttachmentEvent once a download
+    // lands in cacheDir; the route grants a scoped read URI via FileProvider
+    // and hands the blob to the system viewer. Consume after launch so the
+    // intent doesn't re-fire on recomposition.
+    LaunchedEffect(state.openAttachment) {
+        val event = state.openAttachment ?: return@LaunchedEffect
+        viewModel.consumeOpenAttachment()
+        openAttachment(context, File(event.filePath), event.contentType)
+    }
+
     TaskDetailScreen(
         state = state,
         onBack = onBack,
@@ -29,6 +49,28 @@ fun TaskDetailRoute(
         onResponseFilesPicked = viewModel::onResponseFilesPicked,
         onResponseFileRemoved = viewModel::onResponseFileRemoved,
         onResponseSubmit = viewModel::submitResponse,
+        onAttachmentClicked = viewModel::onAttachmentClicked,
         onCreateSubtask = { state.task?.id?.let(onCreateSubtask) },
     )
+}
+
+private fun openAttachment(context: Context, file: File, contentType: String?) {
+    val authority = "${context.packageName}.tasksfileprovider"
+    val uri = try {
+        FileProvider.getUriForFile(context, authority, file)
+    } catch (e: IllegalArgumentException) {
+        Toast.makeText(context, e.message ?: "Open failed", Toast.LENGTH_LONG).show()
+        return
+    }
+    val mime = contentType ?: "application/octet-stream"
+    val view = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(view)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Hech qaysi ilova bu turdagi faylni ocha olmaydi", Toast.LENGTH_LONG).show()
+    }
 }

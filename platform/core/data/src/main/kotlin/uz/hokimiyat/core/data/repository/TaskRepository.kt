@@ -1,5 +1,8 @@
 package uz.hokimiyat.core.data.repository
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +34,7 @@ import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
 class TaskRepository @Inject constructor(
     private val taskApi: TaskApi,
     private val taskDao: TaskDao,
+    @ApplicationContext private val context: Context,
 ) {
 
     /**
@@ -159,6 +163,32 @@ class TaskRepository @Inject constructor(
     }
 
     /**
+     * projects-3dz9 — stream a TaskFile attachment to
+     * `cacheDir/attachments/<taskId>/<fileId>-<safe filename>` for FileProvider
+     * sharing. Mirrors `ReportRepository.downloadXlsx`: heap stays flat via
+     * `ResponseBody.byteStream()`. Filename is sanitised to drop path
+     * separators that a malicious server payload could inject.
+     */
+    suspend fun downloadAttachment(
+        taskId: String,
+        fileId: String,
+        fileName: String,
+    ): Result<File> = resultOf {
+        val dir = File(context.cacheDir, "attachments/$taskId").apply { mkdirs() }
+        val safeName = fileName.replace(Regex("""[/\\\s]"""), "_").take(120)
+        val out = File(dir, "$fileId-$safeName")
+        val body = taskApi.downloadFile(id = taskId, fileId = fileId)
+        body.use { rb ->
+            rb.byteStream().use { input ->
+                out.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = COPY_BUFFER)
+                }
+            }
+        }
+        out
+    }
+
+    /**
      * projects-q7t9.1 — submit an executor work response (comment + grouped
      * attachments) while task is IN_PROGRESS. Server validates the gate and
      * returns the persisted [TaskResponseDto] with files inlined.
@@ -249,5 +279,9 @@ class TaskRepository @Inject constructor(
             task = dto.toEntity(now),
             assignees = dto.assignees.map { it.toEntity(dto.id) },
         )
+    }
+
+    private companion object {
+        const val COPY_BUFFER = 64 * 1024
     }
 }

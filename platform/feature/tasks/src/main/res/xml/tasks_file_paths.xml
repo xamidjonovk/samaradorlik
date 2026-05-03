@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!--
+        TaskRepository.downloadAttachment writes to
+        context.cacheDir/attachments/<taskId>/<fileId>-<filename>; this path
+        scopes the FileProvider read URI to that subtree.
+    -->
+    <cache-path name="task-attachments" path="attachments/" />
+</paths>

@@ -920,6 +920,9 @@ export function TaskDrawer({
                           className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1.5"
                         >
                           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span className="font-medium text-foreground truncate">
+                              {r.author.full_name}
+                            </span>
                             <span>
                               {new Date(r.created_at).toLocaleString("uz-UZ", {
                                 dateStyle: "short",
@@ -1058,14 +1061,19 @@ export function TaskDrawer({
                                         key={r.id}
                                         className="rounded-md bg-background/60 px-2 py-1.5 text-xs space-y-1.5"
                                       >
-                                        <div className="text-[11px] text-muted-foreground">
-                                          {new Date(r.created_at).toLocaleString(
-                                            "uz-UZ",
-                                            {
-                                              dateStyle: "short",
-                                              timeStyle: "short",
-                                            },
-                                          )}
+                                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                          <span className="font-medium text-foreground truncate">
+                                            {r.author.full_name}
+                                          </span>
+                                          <span>
+                                            {new Date(r.created_at).toLocaleString(
+                                              "uz-UZ",
+                                              {
+                                                dateStyle: "short",
+                                                timeStyle: "short",
+                                              },
+                                            )}
+                                          </span>
                                         </div>
                                         {r.comment && (
                                           <p className="whitespace-pre-wrap break-words">

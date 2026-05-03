@@ -94,10 +94,22 @@ class TaskResponseCreate(BaseModel):
         return self
 
 
+class AuthorRef(BaseModel):
+    """Embedded {id, full_name} for response authors — projects-3f0g.
+
+    Lets descendant-response consumers render the author without joining
+    the root task's assignees (which won't include sub-task executors)."""
+    id: UUID
+    full_name: str
+
+    model_config = {"from_attributes": True}
+
+
 class TaskResponseOut(BaseModel):
     id: UUID
     task_id: UUID
     author_id: UUID
+    author: AuthorRef
     comment: Optional[str] = None
     created_at: datetime
     files: List[TaskFileOut] = []
@@ -323,6 +335,7 @@ class DescendantTaskResponseOut(BaseModel):
     id: UUID
     task_id: UUID
     author_id: UUID
+    author: AuthorRef
     comment: Optional[str] = None
     created_at: datetime
     files: List[TaskFileOut] = []

@@ -64,6 +64,9 @@ class TaskDetailViewModel @Inject constructor(
     private val _responseDraft = MutableStateFlow(ResponseDraft())
     private val _descendantResponseGroups =
         MutableStateFlow<List<DescendantResponseGroup>>(emptyList())
+    private val _downloadingAttachmentKey = MutableStateFlow<String?>(null)
+    private val _openAttachment = MutableStateFlow<OpenAttachmentEvent?>(null)
+    private val _attachmentError = MutableStateFlow<AppError?>(null)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -162,6 +165,7 @@ class TaskDetailViewModel @Inject constructor(
                             TaskResponseModel(
                                 id = dto.id,
                                 authorId = dto.authorId,
+                                authorFullName = dto.author.fullName,
                                 comment = dto.comment?.takeIf { it.isNotBlank() },
                                 createdAt = runCatching {
                                     java.time.Instant.parse(dto.createdAt)
@@ -169,6 +173,7 @@ class TaskDetailViewModel @Inject constructor(
                                 files = dto.files.map {
                                     TaskResponseFileModel(
                                         id = it.id,
+                                        taskId = it.taskId,
                                         filename = it.filename,
                                         sizeBytes = it.sizeBytes,
                                     )
@@ -188,12 +193,14 @@ class TaskDetailViewModel @Inject constructor(
                 TaskResponseModel(
                     id = dto.id,
                     authorId = dto.authorId,
+                    authorFullName = dto.author.fullName,
                     comment = dto.comment?.takeIf { it.isNotBlank() },
                     createdAt = runCatching { java.time.Instant.parse(dto.createdAt) }
                         .getOrDefault(java.time.Instant.EPOCH),
                     files = dto.files.map {
                         TaskResponseFileModel(
                             id = it.id,
+                            taskId = it.taskId,
                             filename = it.filename,
                             sizeBytes = it.sizeBytes,
                         )
@@ -218,6 +225,9 @@ class TaskDetailViewModel @Inject constructor(
             _responses,
             _responseDraft,
             _descendantResponseGroups,
+            _downloadingAttachmentKey,
+            _openAttachment,
+            _attachmentError,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -247,6 +257,9 @@ class TaskDetailViewModel @Inject constructor(
             responseDraft = draft,
             canSubmitResponse = cachedRow.canSubmitResponse(viewer),
             descendantResponseGroups = descendantGroups,
+            downloadingAttachmentKey = values[13] as String?,
+            openAttachment = values[14] as OpenAttachmentEvent?,
+            attachmentError = values[15] as AppError?,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -392,6 +405,60 @@ class TaskDetailViewModel @Inject constructor(
                 .onFailure { err ->
                     _responseDraft.update { it.copy(isSubmitting = false, error = err) }
                 }
+        }
+    }
+
+    // ---- attachment download (3dz9) ----------------------------------------
+
+    /**
+     * projects-3dz9 — stream a TaskFile attachment to cacheDir and emit
+     * [OpenAttachmentEvent]. The Route opens it via FileProvider+ACTION_VIEW.
+     * Per-row spinner driven by [downloadingAttachmentKey] (`taskId:fileId`)
+     * so taps on other attachments stay live.
+     */
+    fun onAttachmentClicked(file: TaskResponseFileModel) {
+        val key = "${file.taskId}:${file.id}"
+        if (_downloadingAttachmentKey.value == key) return
+        _downloadingAttachmentKey.value = key
+        _attachmentError.value = null
+        viewModelScope.launch {
+            taskRepository.downloadAttachment(
+                taskId = file.taskId,
+                fileId = file.id,
+                fileName = file.filename,
+            )
+                .onSuccess { f ->
+                    _openAttachment.value = OpenAttachmentEvent(
+                        filePath = f.absolutePath,
+                        contentType = guessContentType(file.filename),
+                    )
+                }
+                .onFailure { _attachmentError.value = it }
+            _downloadingAttachmentKey.value = null
+        }
+    }
+
+    fun consumeOpenAttachment() {
+        _openAttachment.value = null
+    }
+
+    fun dismissAttachmentError() {
+        _attachmentError.value = null
+    }
+
+    private fun guessContentType(filename: String): String? {
+        val ext = filename.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "txt" -> "text/plain"
+            else -> null
         }
     }
 

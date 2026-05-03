@@ -233,10 +233,19 @@ export interface TaskFileUrl {
 // projects-q7t9.1: executor's work submission while task is IN_PROGRESS —
 // optional comment + linked files. Replaces the prior pattern of bundling
 // comment + attachment_ids into the IN_REVIEW status transition.
+// projects-3f0g: embedded {id, full_name} so descendant-response consumers
+// can render the author without joining the root task's assignees (which
+// don't include sub-task executors). `author_id` kept for compatibility.
+export interface AuthorRef {
+  id: string;
+  full_name: string;
+}
+
 export interface TaskResponse {
   id: string;
   task_id: string;
   author_id: string;
+  author: AuthorRef;
   comment?: string | null;
   created_at: string;
   files: TaskFile[];

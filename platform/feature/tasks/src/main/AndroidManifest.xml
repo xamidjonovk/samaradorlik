@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+            projects-3dz9 — FileProvider for TaskResponse attachments downloaded
+            via TaskRepository.downloadAttachment to context.cacheDir/attachments.
+            Authority is namespaced (.tasksfileprovider) so it doesn't collide
+            with the reports module's own provider on the same applicationId.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.tasksfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/tasks_file_paths" />
+        </provider>
+    </application>
+</manifest>

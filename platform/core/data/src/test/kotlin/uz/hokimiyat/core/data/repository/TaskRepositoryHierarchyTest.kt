@@ -1,14 +1,19 @@
 package uz.hokimiyat.core.data.repository
 
+import android.content.Context
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import okhttp3.MultipartBody
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.database.dao.TaskDao
 import uz.hokimiyat.core.network.api.TaskAncestorDto
@@ -27,6 +32,12 @@ import uz.hokimiyat.core.network.api.TaskStatusUpdateBody
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskRepositoryHierarchyTest {
+
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val context: Context get() = mockk<Context>().apply {
+        every { cacheDir } returns tmp.root
+    }
 
     private val parentId = "11111111-1111-1111-1111-111111111111"
     private val childId = "22222222-2222-2222-2222-222222222222"
@@ -53,7 +64,7 @@ class TaskRepositoryHierarchyTest {
         val api: TaskApi = mockk()
         coEvery { api.children(parentId) } returns listOf(sampleChild)
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         val result = repo.children(parentId)
 
@@ -66,7 +77,7 @@ class TaskRepositoryHierarchyTest {
         val api: TaskApi = mockk()
         coEvery { api.ancestors(childId) } returns listOf(sampleAncestor)
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         val result = repo.ancestors(childId)
 
@@ -90,7 +101,7 @@ class TaskRepositoryHierarchyTest {
         val api: TaskApi = mockk()
         coEvery { api.descendants(parentId) } returns listOf(descendant)
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         val result = repo.descendants(parentId)
 
@@ -103,7 +114,7 @@ class TaskRepositoryHierarchyTest {
         val api: TaskApi = mockk()
         coEvery { api.children(parentId) } throws RuntimeException("offline")
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         val result = repo.children(parentId)
 
@@ -129,7 +140,7 @@ class TaskRepositoryHierarchyTest {
         )
         coEvery { api.uploadFile(parentId, capture(partSlot)) } returns dto
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         val result = repo.uploadFile(
             taskId = parentId,
@@ -165,7 +176,7 @@ class TaskRepositoryHierarchyTest {
         )
         coEvery { api.updateStatus(parentId, capture(bodySlot)) } returns returned
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         repo.updateStatus(id = parentId, wireStatus = "in_review")
 
@@ -192,7 +203,7 @@ class TaskRepositoryHierarchyTest {
         )
         coEvery { api.createResponse(parentId, capture(bodySlot)) } returns returned
         val dao: TaskDao = mockk(relaxed = true)
-        val repo = TaskRepository(api, dao)
+        val repo = TaskRepository(api, dao, context)
 
         repo.createResponse(
             taskId = parentId,

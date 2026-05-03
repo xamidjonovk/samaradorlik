@@ -44,6 +44,7 @@ from app.shared import task_flow
 from app.domains.tasks.schemas import (
     AssigneeStatusUpdate,
     AssigneesUpdate,
+    AuthorRef,
     ExecutorRemovalDecision,
     ExecutorRemovalRequestCreate,
     ExecutorRemovalRequestOut,
@@ -1493,7 +1494,10 @@ def _is_executor(task: Task, user: User) -> bool:
 async def _load_response_with_files(db: AsyncSession, response_id: UUID) -> TaskResponse:
     res = await db.execute(
         select(TaskResponse)
-        .options(selectinload(TaskResponse.files))
+        .options(
+            selectinload(TaskResponse.files),
+            selectinload(TaskResponse.author),
+        )
         .where(TaskResponse.id == response_id)
     )
     return res.scalar_one()
@@ -1655,7 +1659,10 @@ async def list_task_responses(
         raise HTTPException(status_code=404)
     rows = await db.execute(
         select(TaskResponse)
-        .options(selectinload(TaskResponse.files))
+        .options(
+            selectinload(TaskResponse.files),
+            selectinload(TaskResponse.author),
+        )
         .where(TaskResponse.task_id == task_id)
         .order_by(TaskResponse.created_at.asc())
     )
@@ -2435,7 +2442,10 @@ async def list_descendant_task_responses(
 
     responses = (await db.execute(
         select(TaskResponse)
-        .options(selectinload(TaskResponse.files))
+        .options(
+            selectinload(TaskResponse.files),
+            selectinload(TaskResponse.author),
+        )
         .where(TaskResponse.task_id.in_(sub_task_meta.keys()))
         .order_by(TaskResponse.task_id, TaskResponse.created_at.asc())
     )).scalars().all()
@@ -2447,6 +2457,7 @@ async def list_descendant_task_responses(
             id=r.id,
             task_id=r.task_id,
             author_id=r.author_id,
+            author=AuthorRef.model_validate(r.author),
             comment=r.comment,
             created_at=r.created_at,
             files=[TaskFileOut.model_validate(f) for f in r.files],

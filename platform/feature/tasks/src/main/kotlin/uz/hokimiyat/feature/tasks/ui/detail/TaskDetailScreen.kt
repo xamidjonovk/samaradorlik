@@ -92,6 +92,7 @@ fun TaskDetailScreen(
     onResponseFileRemoved: (String) -> Unit = {},
     onResponseSubmit: () -> Unit = {},
     onCreateSubtask: () -> Unit = {},
+    onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -147,6 +148,8 @@ fun TaskDetailScreen(
                     responseDraft = state.responseDraft,
                     canSubmitResponse = state.canSubmitResponse,
                     descendantResponseGroups = state.descendantResponseGroups,
+                    downloadingAttachmentKey = state.downloadingAttachmentKey,
+                    onAttachmentClicked = onAttachmentClicked,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onTransitionCancel = onTransitionCancel,
@@ -177,6 +180,8 @@ private fun DetailBody(
     responseDraft: ResponseDraft,
     canSubmitResponse: Boolean,
     descendantResponseGroups: List<DescendantResponseGroup>,
+    downloadingAttachmentKey: String?,
+    onAttachmentClicked: (TaskResponseFileModel) -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onTransitionCancel: () -> Unit,
@@ -320,10 +325,9 @@ private fun DetailBody(
                 responses.forEach { r ->
                     ResponseRow(
                         response = r,
-                        authorLabel = task.assignees
-                            .firstOrNull { it.userId == r.authorId }
-                            ?.fullName
-                            ?: r.authorId.take(8),
+                        authorLabel = r.authorFullName,
+                        onAttachmentClicked = onAttachmentClicked,
+                        downloadingAttachmentKey = downloadingAttachmentKey,
                     )
                 }
             }
@@ -341,7 +345,11 @@ private fun DetailBody(
                     .replace("{count}", totalCount.toString()),
             ) {
                 descendantResponseGroups.forEach { group ->
-                    DescendantResponseGroupCard(group = group)
+                    DescendantResponseGroupCard(
+                        group = group,
+                        onAttachmentClicked = onAttachmentClicked,
+                        downloadingAttachmentKey = downloadingAttachmentKey,
+                    )
                 }
             }
         }
@@ -856,7 +864,11 @@ private fun ResponseComposer(
 // so the reviewer scans the list of contributing sub-tasks first, then
 // drills into the comments + attachments they care about.
 @Composable
-private fun DescendantResponseGroupCard(group: DescendantResponseGroup) {
+private fun DescendantResponseGroupCard(
+    group: DescendantResponseGroup,
+    onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
+    downloadingAttachmentKey: String? = null,
+) {
     var open by remember(group.subTaskId) { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -906,7 +918,9 @@ private fun DescendantResponseGroupCard(group: DescendantResponseGroup) {
                     group.items.forEach { r ->
                         ResponseRow(
                             response = r,
-                            authorLabel = r.authorId.take(8),
+                            authorLabel = r.authorFullName,
+                            onAttachmentClicked = onAttachmentClicked,
+                            downloadingAttachmentKey = downloadingAttachmentKey,
                         )
                     }
                 }
@@ -916,7 +930,12 @@ private fun DescendantResponseGroupCard(group: DescendantResponseGroup) {
 }
 
 @Composable
-private fun ResponseRow(response: TaskResponseModel, authorLabel: String) {
+private fun ResponseRow(
+    response: TaskResponseModel,
+    authorLabel: String,
+    onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
+    downloadingAttachmentKey: String? = null,
+) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -954,6 +973,8 @@ private fun ResponseRow(response: TaskResponseModel, authorLabel: String) {
                     label = f.filename,
                     sublabel = formatBytes(f.sizeBytes),
                     onRemove = null,
+                    onClick = { onAttachmentClicked(f) },
+                    isLoading = downloadingAttachmentKey == "${f.taskId}:${f.id}",
                 )
             }
         }
@@ -965,12 +986,19 @@ private fun AttachmentRow(
     label: String,
     sublabel: String?,
     onRemove: (() -> Unit)?,
+    onClick: (() -> Unit)? = null,
+    isLoading: Boolean = false,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null && !isLoading) Modifier.clickable(onClick = onClick)
+                else Modifier,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -991,6 +1019,12 @@ private fun AttachmentRow(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
+            }
+            if (isLoading) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp),
+                )
             }
             if (onRemove != null) {
                 Surface(

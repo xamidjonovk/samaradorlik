@@ -3,6 +3,7 @@ package uz.hokimiyat.core.network.api
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.MultipartBody
+import okhttp3.ResponseBody
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Multipart
@@ -10,6 +11,7 @@ import retrofit2.http.POST
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 /**
  * Read + status-mutation surface used by `TaskRepository`. Richer mutations
@@ -64,6 +66,21 @@ interface TaskApi {
         @Path("id") id: String,
         @Part file: MultipartBody.Part,
     ): TaskFileDto
+
+    /**
+     * projects-3dz9 — stream attachment bytes off the heap. Backend
+     * (`backend/app/domains/tasks/api.py: download_task_file`, projects-4q04)
+     * routes through Bearer auth; the response is the raw blob with
+     * Content-Disposition holding the original filename. Pair with
+     * `TaskRepository.downloadAttachment` which copies into cacheDir for
+     * FileProvider sharing.
+     */
+    @Streaming
+    @GET("tasks/{id}/files/{fileId}")
+    suspend fun downloadFile(
+        @Path("id") id: String,
+        @Path("fileId") fileId: String,
+    ): ResponseBody
 
     /**
      * projects-q7t9.1 — executor's work submission. Backend gates this to
@@ -179,11 +196,25 @@ data class TaskResponseCreateBody(
     @SerialName("attachment_ids") val attachmentIds: List<String> = emptyList(),
 )
 
+/**
+ * projects-3f0g — embedded {id, full_name} so descendant-response consumers
+ * can render the author without joining the root task's assignees (which
+ * don't include sub-task executors). `authorId` kept for compatibility.
+ */
+@Serializable
+data class AuthorRefDto(
+    val id: String,
+    @SerialName("full_name") val fullName: String,
+)
+
 @Serializable
 data class TaskResponseDto(
     val id: String,
     @SerialName("task_id") val taskId: String,
     @SerialName("author_id") val authorId: String,
+    // Default keeps test fixtures and any pre-3f0g cached payload deserializing.
+    // Backend (post-3f0g) always sends a populated value.
+    val author: AuthorRefDto = AuthorRefDto(id = "", fullName = ""),
     val comment: String? = null,
     @SerialName("created_at") val createdAt: String,
     val files: List<TaskFileDto> = emptyList(),
@@ -200,6 +231,7 @@ data class DescendantTaskResponseDto(
     val id: String,
     @SerialName("task_id") val taskId: String,
     @SerialName("author_id") val authorId: String,
+    val author: AuthorRefDto = AuthorRefDto(id = "", fullName = ""),
     val comment: String? = null,
     @SerialName("created_at") val createdAt: String,
     val files: List<TaskFileDto> = emptyList(),
