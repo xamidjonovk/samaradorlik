@@ -151,6 +151,14 @@ export const createTasksApi = (api: AxiosInstance) => ({
     body: { comment?: string | null; attachment_ids?: string[] },
   ) => api.post(`/tasks/${id}/responses`, body),
   listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
+  // projects-2jnn.1: append-only comment thread between executors and the
+  // creator chain. Server returns asc, paginated; UI scrolls to bottom.
+  listComments: (
+    id: string,
+    params?: { page?: number; page_size?: number },
+  ) => api.get(`/tasks/${id}/comments`, { params }),
+  createComment: (id: string, content: string) =>
+    api.post(`/tasks/${id}/comments`, { content }),
   // projects-xehn: aggregated TaskResponses across the descendant subtree
   // for the root creator's review surface. Backend gates to caller's
   // creator-chain — non-chain users get 403.

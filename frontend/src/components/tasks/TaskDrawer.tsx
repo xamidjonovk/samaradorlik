@@ -31,6 +31,7 @@ import type {
 } from "@hokimiyat/shared/types";
 import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
+import { CommentThread } from "./CommentThread";
 import { CreateTaskForm } from "./CreateTaskForm";
 import {
   DEFAULT_WORK_CONFIG,
@@ -170,7 +171,9 @@ export function TaskDrawer({
   const [prompt, setPrompt] = useState<Prompt>(null);
   const [reasonText, setReasonText] = useState("");
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"details" | "history">("details");
+  const [tab, setTab] = useState<"details" | "comments" | "history">(
+    "details",
+  );
   // projects-rl1p: sub-task creation modal state.
   const [subTaskOpen, setSubTaskOpen] = useState(false);
   // projects-q7t9.2: in_progress executor response composer state. Files are
@@ -446,6 +449,12 @@ export function TaskDrawer({
     !!me && !!task && task.assignees.some((a) => a.user_id === me.id);
   const isPendingApprover =
     !!me && task?.pending_approval?.approver_id === me.id;
+  // projects-2jnn.4: comment thread is participant-only (matches backend
+  // _can_access_task_comments: super admin / creator / assignee).
+  const showCommentsTab =
+    !!task &&
+    !!me &&
+    (me.role === "super_admin" || isCreator || isAssignee);
 
   // TASK_FLOW.md §4: only the creator can complete IN_REVIEW → COMPLETED,
   // and only after the approval chain is fully approved.
@@ -529,7 +538,7 @@ export function TaskDrawer({
               <SheetTitle className="text-lg leading-snug text-left">
                 {task.title}
               </SheetTitle>
-              {showHistoryTab && (
+              {(showHistoryTab || showCommentsTab) && (
                 <div className="flex gap-1 border-b -mx-4 sm:-mx-6 px-4 sm:px-6 pt-2">
                   <button
                     type="button"
@@ -543,18 +552,34 @@ export function TaskDrawer({
                   >
                     Tafsilotlar
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab("history")}
-                    className={cn(
-                      "px-3 py-1.5 text-sm font-medium border-b-2 -mb-px transition-colors",
-                      tab === "history"
-                        ? "border-primary text-primary"
-                        : "border-transparent text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    Tarix
-                  </button>
+                  {showCommentsTab && (
+                    <button
+                      type="button"
+                      onClick={() => setTab("comments")}
+                      className={cn(
+                        "px-3 py-1.5 text-sm font-medium border-b-2 -mb-px transition-colors",
+                        tab === "comments"
+                          ? "border-primary text-primary"
+                          : "border-transparent text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Izohlar
+                    </button>
+                  )}
+                  {showHistoryTab && (
+                    <button
+                      type="button"
+                      onClick={() => setTab("history")}
+                      className={cn(
+                        "px-3 py-1.5 text-sm font-medium border-b-2 -mb-px transition-colors",
+                        tab === "history"
+                          ? "border-primary text-primary"
+                          : "border-transparent text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Tarix
+                    </button>
+                  )}
                 </div>
               )}
             </SheetHeader>
@@ -562,6 +587,10 @@ export function TaskDrawer({
             {tab === "history" && showHistoryTab ? (
               <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
                 <TaskHistoryPanel taskId={taskId} />
+              </div>
+            ) : tab === "comments" && showCommentsTab ? (
+              <div className="flex-1 min-h-0 flex flex-col px-4 sm:px-6 py-4 sm:py-5">
+                <CommentThread taskId={taskId} meId={me?.id ?? null} />
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">

@@ -10,6 +10,10 @@ class WebSocketClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 2000;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
+  // projects-2jnn.3 — task subscriptions persist across reconnects so
+  // mounted views (TaskDrawer) keep receiving comment.* events without
+  // re-subscribing themselves.
+  private taskSubs: Set<string> = new Set();
 
   connect(userId: string) {
     this.userId = userId;
@@ -30,6 +34,10 @@ class WebSocketClient {
     this.ws.onopen = () => {
       console.log("[WS] Connected");
       this.reconnectDelay = 2000;
+
+      for (const taskId of this.taskSubs) {
+        this._send({ action: "subscribe_task", task_id: taskId });
+      }
 
       // Heartbeat
       this.pingInterval = setInterval(() => {
@@ -76,6 +84,24 @@ class WebSocketClient {
     this.ws?.close();
     this.ws = null;
     this.userId = null;
+    this.taskSubs.clear();
+  }
+
+  private _send(payload: Record<string, unknown>) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  subscribeTask(taskId: string) {
+    if (this.taskSubs.has(taskId)) return;
+    this.taskSubs.add(taskId);
+    this._send({ action: "subscribe_task", task_id: taskId });
+  }
+
+  unsubscribeTask(taskId: string) {
+    if (!this.taskSubs.delete(taskId)) return;
+    this._send({ action: "unsubscribe_task", task_id: taskId });
   }
 
   on(eventType: string, handler: EventHandler) {

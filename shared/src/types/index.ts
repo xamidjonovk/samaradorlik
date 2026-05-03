@@ -258,6 +258,24 @@ export interface DescendantTaskResponse extends TaskResponse {
   sub_task: { id: string; title: string; depth: number };
 }
 
+// projects-2jnn.1: free-form thread between executors and creator chain.
+// Append-only — no edit/delete in v1 (audit trail).
+export interface TaskComment {
+  id: string;
+  task_id: string;
+  user_id: string;
+  author: AuthorRef;
+  content: string;
+  created_at: string;
+}
+
+export interface TaskCommentList {
+  total: number;
+  page: number;
+  page_size: number;
+  data: TaskComment[];
+}
+
 export interface TaskFlag {
   id: string;
   task_id: string;
