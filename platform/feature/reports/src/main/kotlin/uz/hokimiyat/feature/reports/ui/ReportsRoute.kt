@@ -43,7 +43,7 @@ fun ReportsRoute(viewModel: ReportsViewModel = hiltViewModel()) {
 }
 
 private fun shareXlsx(context: Context, file: File, chooserTitle: String) {
-    val authority = "${context.packageName}.fileprovider"
+    val authority = "${context.packageName}.reportsfileprovider"
     val uri = try {
         FileProvider.getUriForFile(context, authority, file)
     } catch (e: IllegalArgumentException) {

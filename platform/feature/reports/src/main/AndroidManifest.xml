@@ -3,14 +3,13 @@
 
     <application>
         <!--
-            Authority is appended to the install package id so debug + release
-            variants don't collide if both are sideloaded onto the same device.
-            Mirrors how `uz.hokimiyat.mobile.android.fileprovider` resolves
-            against `applicationId`.
+            Subclassed FileProvider so the manifest merger keys this provider
+            separately from :feature:tasks's provider on the same applicationId.
+            Authority is namespaced (.reportsfileprovider) for the same reason.
         -->
         <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
+            android:name="uz.hokimiyat.feature.reports.ui.ReportsFileProvider"
+            android:authorities="${applicationId}.reportsfileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
