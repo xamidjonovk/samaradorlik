@@ -117,6 +117,30 @@ class TaskResponseOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+# projects-2jnn.1: free-form thread between executors and creator chain.
+# Append-only by design (audit trail) — no edit/delete in v1.
+class TaskCommentCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class TaskCommentOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    user_id: UUID
+    author: AuthorRef
+    content: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TaskCommentListOut(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    data: List[TaskCommentOut]
+
+
 # Spec §5: per-executor state — narrower than full TaskStatus.
 _PER_EXECUTOR_ALLOWED = {
     TaskStatus.ASSIGNED,

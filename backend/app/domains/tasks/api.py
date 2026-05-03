@@ -27,6 +27,7 @@ from app.domains.tasks.models import (
     TaskApproval,
     TaskApprovalDecision,
     TaskAssignee,
+    TaskComment,
     TaskDependency,
     TaskFile,
     TaskFlagType,
@@ -58,6 +59,9 @@ from app.domains.tasks.schemas import (
     TaskDescendantOut,
     DescendantTaskResponseOut,
     SubTaskRef,
+    TaskCommentCreate,
+    TaskCommentListOut,
+    TaskCommentOut,
     TaskFileOut,
     TaskResponseCreate,
     TaskResponseOut,
@@ -1667,6 +1671,94 @@ async def list_task_responses(
         .order_by(TaskResponse.created_at.asc())
     )
     return [TaskResponseOut.model_validate(r) for r in rows.scalars().all()]
+
+
+# projects-2jnn.1: free-form comment thread between executors and creator chain.
+# Append-only — edit/delete intentionally omitted (audit trail).
+def _can_access_task_comments(task: Task, user: User) -> bool:
+    if user.role == Role.SUPER_ADMIN:
+        return True
+    if task.creator_id == user.id:
+        return True
+    return _is_executor(task, user)
+
+
+def _build_comment_out(comment: TaskComment) -> TaskCommentOut:
+    return TaskCommentOut(
+        id=comment.id,
+        task_id=comment.task_id,
+        user_id=comment.user_id,
+        author=AuthorRef(id=comment.user.id, full_name=comment.user.full_name),
+        content=comment.content,
+        created_at=comment.created_at,
+    )
+
+
+@router.post(
+    "/{task_id}/comments",
+    response_model=TaskCommentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_task_comment(
+    task_id: UUID,
+    body: TaskCommentCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+    if not _can_access_task_comments(task, current_user):
+        raise HTTPException(status_code=403, detail="Not a participant of this task")
+
+    comment = TaskComment(
+        task_id=task.id,
+        user_id=current_user.id,
+        content=body.content,
+    )
+    db.add(comment)
+    await db.flush()
+    await db.commit()
+
+    loaded = await db.execute(
+        select(TaskComment)
+        .options(selectinload(TaskComment.user))
+        .where(TaskComment.id == comment.id)
+    )
+    return _build_comment_out(loaded.scalar_one())
+
+
+@router.get("/{task_id}/comments", response_model=TaskCommentListOut)
+async def list_task_comments(
+    task_id: UUID,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+    if not _can_access_task_comments(task, current_user):
+        raise HTTPException(status_code=403, detail="Not a participant of this task")
+
+    total_row = await db.execute(
+        select(func.count()).select_from(TaskComment).where(TaskComment.task_id == task_id)
+    )
+    total = int(total_row.scalar() or 0)
+
+    rows = await db.execute(
+        select(TaskComment)
+        .options(selectinload(TaskComment.user))
+        .where(TaskComment.task_id == task_id)
+        .order_by(TaskComment.created_at.asc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    data = [_build_comment_out(c) for c in rows.scalars().all()]
+    return TaskCommentListOut(total=total, page=page, page_size=page_size, data=data)
 
 
 @router.post("/{task_id}/assignees/{user_id}/status", response_model=TaskOut)
