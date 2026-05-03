@@ -14,6 +14,7 @@ from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user
 from app.domains.tasks.events import (
     publish_task_cancelled,
+    publish_task_comment_created,
     publish_task_created,
     publish_task_response_created,
     publish_task_status_changed,
@@ -104,8 +105,10 @@ _NOTIF_TASK_STATUS_CHANGED = "task_status_changed"
 _NOTIF_APPROVAL_LEVEL_DECIDED = "approval_level_decided"
 _NOTIF_APPROVAL_REJECTED = "approval_rejected"
 _NOTIF_TASK_RESPONSE_CREATED = "task_response_created"
+_NOTIF_NEW_COMMENT = "new_comment"
 
 TASK_RESPONSE_CREATED_EVENT = "task.response_created"
+TASK_COMMENT_CREATED_EVENT = "task.comment_created"
 
 
 async def _notify_task_assigned(
@@ -1694,6 +1697,50 @@ def _build_comment_out(comment: TaskComment) -> TaskCommentOut:
     )
 
 
+async def _notify_comment_created(
+    db: AsyncSession,
+    task: Task,
+    comment: TaskComment,
+    author: User,
+) -> None:
+    """projects-2jnn.2: fan out one in-app/push per distinct participant.
+
+    Recipients = task.creator ∪ task.assignees ∪ prior commenters, minus
+    the comment author. One row per distinct user_id.
+    """
+    prior = await db.execute(
+        select(TaskComment.user_id)
+        .where(TaskComment.task_id == task.id, TaskComment.id != comment.id)
+        .distinct()
+    )
+    recipients: set[UUID] = {task.creator_id}
+    recipients.update(a.user_id for a in task.assignees)
+    recipients.update(prior.scalars().all())
+    recipients.discard(author.id)
+    if not recipients:
+        return
+
+    title = f"Yangi izoh: {task.title}"
+    body = comment.content[:240]
+    data = {
+        "task_id": str(task.id),
+        "comment_id": str(comment.id),
+    }
+    for uid in recipients:
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=uid,
+                notif_type=_NOTIF_NEW_COMMENT,
+                event_type=TASK_COMMENT_CREATED_EVENT,
+                title=title,
+                body=body,
+                data=data,
+                sender_id=author.id,
+            ),
+        )
+
+
 @router.post(
     "/{task_id}/comments",
     response_model=TaskCommentOut,
@@ -1719,7 +1766,18 @@ async def create_task_comment(
     )
     db.add(comment)
     await db.flush()
+
+    await _notify_comment_created(db, task, comment, current_user)
+
     await db.commit()
+
+    await publish_task_comment_created(
+        task_id=str(task.id),
+        comment_id=str(comment.id),
+        author_id=str(current_user.id),
+        dept_id=str(task.department_id) if task.department_id else None,
+        creator_id=str(task.creator_id),
+    )
 
     loaded = await db.execute(
         select(TaskComment)

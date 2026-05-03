@@ -46,6 +46,7 @@ class Topics:
     TASK_OVERDUE = "task.overdue"
     TASK_CANCELLED = "task.cancelled"
     TASK_RESPONSE_CREATED = "task.response_created"
+    TASK_COMMENT_CREATED = "task.comment_created"
     BLOCKER_CREATED = "blocker.created"
     BLOCKER_RESOLVED = "blocker.resolved"
     NOTIFICATION_DISPATCH = "notification.dispatch"

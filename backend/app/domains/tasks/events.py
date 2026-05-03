@@ -113,6 +113,32 @@ async def publish_task_response_created(
     )
 
 
+async def publish_task_comment_created(
+    task_id: str,
+    comment_id: str,
+    author_id: str,
+    dept_id: str | None,
+    creator_id: str,
+):
+    """projects-2jnn.2: lifecycle event for free-form task comment.
+
+    Per-recipient in-app/push delivery is handled by the notifier (one row
+    per distinct participant). Kafka event is for downstream fan-out
+    (dashboard tickers, realtime subscribers — see 2jnn.3).
+    """
+    await publish(
+        Topics.TASK_COMMENT_CREATED,
+        {
+            "task_id": task_id,
+            "comment_id": comment_id,
+            "author_id": author_id,
+            "dept_id": dept_id,
+            "creator_id": creator_id,
+        },
+        key=task_id,
+    )
+
+
 # ---- score_calc consumer ---------------------------------------------------
 
 

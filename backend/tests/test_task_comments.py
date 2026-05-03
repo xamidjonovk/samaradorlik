@@ -1,12 +1,14 @@
 """Free-form task comment thread between executors and creator chain
-(projects-2jnn.1).
+(projects-2jnn.1, projects-2jnn.2).
 
-Append-only by design — covers POST + GET only. Edit/delete intentionally
-omitted in v1 (audit trail).
+Append-only by design — covers POST + GET. Edit/delete intentionally
+omitted in v1 (audit trail). Notification fan-out covered too: one
+in-app/push per distinct participant, author excluded.
 """
 from __future__ import annotations
 
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -14,6 +16,7 @@ from sqlalchemy import delete, select
 
 import app.main as app_main  # noqa: F401
 from app.domains.auth.deps import get_current_user
+from app.domains.tasks import api as tasks_api
 from app.domains.tasks.models import (
     Task,
     TaskAssignee,
@@ -27,6 +30,24 @@ from app.shared.db.session import AsyncSessionLocal
 
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def captured_notify(monkeypatch):
+    events: list = []
+    kafka: list[dict] = []
+
+    async def _capture_event(db, event):  # noqa: ARG001
+        events.append(event)
+
+    async def _capture_kafka(**kw):
+        kafka.append(kw)
+
+    monkeypatch.setattr(tasks_api.notifier, "publish",
+                        AsyncMock(side_effect=_capture_event))
+    monkeypatch.setattr(tasks_api, "publish_task_comment_created",
+                        AsyncMock(side_effect=_capture_kafka))
+    return {"events": events, "kafka": kafka}
 
 
 @pytest.fixture
@@ -182,3 +203,86 @@ async def test_missing_task_returns_404(comment_actors):
     async with await _client_for(executor) as client:
         r = await client.get(f"/v1/tasks/{uuid.uuid4()}/comments")
     assert r.status_code == 404
+
+
+# projects-2jnn.2 — notification fan-out
+
+async def test_executor_comment_notifies_creator_only(comment_actors, captured_notify):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        r = await client.post(f"/v1/tasks/{task_id}/comments", json={"content": "ping"})
+    assert r.status_code == 201, r.text
+    events = captured_notify["events"]
+    assert len(events) == 1
+    ev = events[0]
+    assert ev.user_id == comment_actors["creator"]
+    assert ev.notif_type == "new_comment"
+    assert ev.event_type == "task.comment_created"
+    assert ev.sender_id == comment_actors["executor"]
+    assert ev.data["task_id"] == str(task_id)
+    assert "comment_id" in ev.data
+    assert ev.body == "ping"
+    kafka = captured_notify["kafka"]
+    assert len(kafka) == 1
+    assert kafka[0]["task_id"] == str(task_id)
+    assert kafka[0]["author_id"] == str(comment_actors["executor"])
+    assert kafka[0]["creator_id"] == str(comment_actors["creator"])
+
+
+async def test_creator_comment_notifies_executor(comment_actors, captured_notify):
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    creator = await _get(comment_actors["creator"])
+    async with await _client_for(creator) as client:
+        r = await client.post(f"/v1/tasks/{task_id}/comments", json={"content": "status?"})
+    assert r.status_code == 201, r.text
+    events = captured_notify["events"]
+    assert len(events) == 1
+    assert events[0].user_id == comment_actors["executor"]
+    assert events[0].sender_id == comment_actors["creator"]
+
+
+async def test_author_excluded_from_recipients(comment_actors, captured_notify):
+    """Creator who is also an assignee on their own task gets exactly one
+    notification when the executor comments — and zero when they comment
+    themselves."""
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    # Add the creator as an assignee too — duplicate-safety check.
+    async with AsyncSessionLocal() as db:
+        db.add(TaskAssignee(
+            task_id=task_id,
+            user_id=comment_actors["creator"],
+            status=TaskStatus.IN_PROGRESS,
+        ))
+        await db.commit()
+
+    creator = await _get(comment_actors["creator"])
+    async with await _client_for(creator) as client:
+        r = await client.post(f"/v1/tasks/{task_id}/comments", json={"content": "self"})
+    assert r.status_code == 201, r.text
+    # Only the executor should be notified — author excluded even though
+    # they're both creator AND assignee.
+    events = captured_notify["events"]
+    assert len(events) == 1
+    assert events[0].user_id == comment_actors["executor"]
+
+
+async def test_prior_commenter_added_to_recipients(comment_actors, captured_notify):
+    """Stranger isn't a creator/assignee, but once they've commented
+    (admin-injected here) they should be looped in on the next comment."""
+    task_id = await _make_task(comment_actors["creator"], comment_actors["executor"])
+    # Inject a prior comment from "stranger" directly (bypass authz).
+    async with AsyncSessionLocal() as db:
+        db.add(TaskComment(
+            task_id=task_id,
+            user_id=comment_actors["stranger"],
+            content="legacy",
+        ))
+        await db.commit()
+
+    executor = await _get(comment_actors["executor"])
+    async with await _client_for(executor) as client:
+        r = await client.post(f"/v1/tasks/{task_id}/comments", json={"content": "next"})
+    assert r.status_code == 201, r.text
+    recipients = {e.user_id for e in captured_notify["events"]}
+    assert recipients == {comment_actors["creator"], comment_actors["stranger"]}
