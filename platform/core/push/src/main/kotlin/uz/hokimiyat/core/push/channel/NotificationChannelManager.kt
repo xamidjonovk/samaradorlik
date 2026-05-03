@@ -36,6 +36,10 @@ class NotificationChannelManager @Inject constructor(
         val nm = context.getSystemService<NotificationManager>() ?: return
         nm.createNotificationChannel(buildChannelById(DEFAULT_CHANNEL_ID, "General", PushPriority.HIGH))
         nm.createNotificationChannel(buildChannelById(TASKS_CHANNEL_ID, "Tasks", PushPriority.HIGH))
+        nm.createNotificationChannel(buildChannelById(DEADLINE_CHANNEL_ID, "Deadlines", PushPriority.HIGH))
+        nm.createNotificationChannel(buildChannelById(BLOCKER_CHANNEL_ID, "Blockers", PushPriority.HIGH))
+        nm.createNotificationChannel(buildChannelById(APPROVAL_CHANNEL_ID, "Approvals", PushPriority.HIGH))
+        nm.createNotificationChannel(buildChannelById(DIGEST_CHANNEL_ID, "Digests", PushPriority.NORMAL))
         // Drop legacy channels left over from previous sound versions so they
         // don't clutter the per-app notification settings list.
         LEGACY_CHANNEL_IDS.forEach { runCatching { nm.deleteNotificationChannel(it) } }
@@ -114,6 +118,15 @@ class NotificationChannelManager @Inject constructor(
         // new_comment events. Backend may set policy.android_channel_id to
         // this value to drive killed-state task pushes through here.
         const val TASKS_CHANNEL_ID = "tasks_v1"
+
+        // Per-domain channels — IDs match backend NotificationPolicy.android_channel_id
+        // values (deadline_v1, blocker_v1, approval_v1, digest_v1). Singular form
+        // is required so the deadline_/blocker_ prefix matchers in isTaskRelated
+        // continue to route them through task.mp3.
+        const val DEADLINE_CHANNEL_ID = "deadline_v1"
+        const val BLOCKER_CHANNEL_ID = "blocker_v1"
+        const val APPROVAL_CHANNEL_ID = "approval_v1"
+        const val DIGEST_CHANNEL_ID = "digest_v1"
 
         private const val SOUND_SINGLE = "single"
         private const val SOUND_TASK = "task"
