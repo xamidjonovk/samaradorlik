@@ -19,6 +19,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -90,6 +91,14 @@ class AudioSession(Base):
 
 class AudioChunk(Base):
     __tablename__ = "audio_chunks"
+    # Idempotent retry guarantee — a single (session, sequence) pair can only
+    # exist once. The API pre-checks this pair for fast happy-path reuse;
+    # the DB constraint is defense in depth against concurrent retries.
+    __table_args__ = (
+        UniqueConstraint(
+            "session_id", "sequence", name="uq_audio_chunks_session_sequence"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4

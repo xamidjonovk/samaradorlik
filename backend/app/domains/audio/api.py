@@ -129,12 +129,49 @@ async def ingest_chunk(
             detail=f"Session is {audio_session.status.value}, not accepting new chunks",
         )
 
-    # --- 2. Read upload bytes ---
+    # --- 2. Idempotent retry short-circuit ---
+    # If a row with this (session_id, sequence) already exists in QUEUED state,
+    # the previous attempt fully succeeded (Kafka ACKed) but the client may
+    # have missed our 201 (network drop after server commit, or a 503 from a
+    # later step that triggered SW retry). Return the existing ACK without
+    # re-running MinIO put + Kafka produce, so the client doesn't double-emit
+    # the chunk into the pipeline.
+    existing = await db.execute(
+        select(AudioChunk).where(
+            AudioChunk.session_id == session_id,
+            AudioChunk.sequence == sequence,
+        )
+    )
+    existing_chunk = existing.scalar_one_or_none()
+    if existing_chunk is not None and existing_chunk.status == AudioChunkStatus.QUEUED:
+        logger.info(
+            "Chunk replay (idempotent) session=%s seq=%d chunk=%s — returning prior ACK",
+            session_id, sequence, existing_chunk.id,
+        )
+        return ChunkACK(
+            chunk_id=existing_chunk.id,
+            session_id=session_id,
+            sequence=sequence,
+            minio_key=existing_chunk.minio_key,
+            status=AudioChunkStatus.QUEUED,
+        )
+    # If a row exists in PENDING/STORED/ERROR state, the previous attempt
+    # crashed mid-way. We delete it and recreate below — the unique constraint
+    # would otherwise reject the new insert.
+    if existing_chunk is not None:
+        logger.warning(
+            "Chunk replay over incomplete prior attempt session=%s seq=%d status=%s — replacing",
+            session_id, sequence, existing_chunk.status.value,
+        )
+        await db.delete(existing_chunk)
+        await db.flush()
+
+    # --- 3. Read upload bytes ---
     data = await chunk.read()
     if not data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty chunk body")
 
-    # --- 3. Validate checksum if provided ---
+    # --- 4. Validate checksum if provided ---
     if checksum:
         computed = hashlib.sha256(data).hexdigest()
         if computed != checksum.lower():
@@ -143,7 +180,7 @@ async def ingest_chunk(
                 detail=f"Checksum mismatch: expected {checksum}, got {computed}",
             )
 
-    # --- 4. Create DB record (PENDING) ---
+    # --- 5. Create DB record (PENDING) ---
     chunk_id = uuid.uuid4()
     audio_chunk = AudioChunk(
         id=chunk_id,
@@ -156,7 +193,7 @@ async def ingest_chunk(
     db.add(audio_chunk)
     await db.flush()  # get id without committing
 
-    # --- 5. Store to MinIO ---
+    # --- 6. Store to MinIO ---
     try:
         minio_key = audio_storage.store_chunk(
             session_id=str(session_id),
@@ -173,11 +210,11 @@ async def ingest_chunk(
             detail="Audio storage unavailable — please retry",
         ) from exc
 
-    # --- 6. Update chunk record with minio_key ---
+    # --- 7. Update chunk record with minio_key ---
     audio_chunk.minio_key = minio_key
     audio_chunk.status = AudioChunkStatus.STORED
 
-    # --- 7. Produce to Kafka — ACK ONLY after this succeeds ---
+    # --- 8. Produce to Kafka — ACK ONLY after this succeeds ---
     kafka_payload = {
         "session_id": str(session_id),
         "chunk_id": str(chunk_id),
@@ -203,7 +240,7 @@ async def ingest_chunk(
             detail="Event bus unavailable — chunk not accepted, please retry",
         ) from exc
 
-    # --- 8. Persist QUEUED status and commit ---
+    # --- 9. Persist QUEUED status and commit ---
     audio_chunk.status = AudioChunkStatus.QUEUED
     await db.commit()
 
