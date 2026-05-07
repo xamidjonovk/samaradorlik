@@ -1,0 +1,475 @@
+"""Unit tests for the STT Celery worker (projects-i33a).
+
+Tests run without real Kafka, MinIO, faster-whisper, or Celery installed
+locally — all external deps are stubbed at import time via sys.modules
+injection (same pattern as test_audio_api.py).
+
+Covers:
+- _transcribe_bytes: calls model, joins segment texts
+- _transcribe_bytes: empty segments → empty string
+- _handle_chunk_message: happy path (fetch + transcribe + DB + partial Kafka)
+- _handle_chunk_message: empty transcript → skip DB and Kafka
+- _handle_chunk_message: MinIO fetch failure → graceful skip
+- _handle_session_end: merges partials, saves final, marks DONE, Kafka publish
+- _handle_session_end: no partials → session marked DONE without final publish
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import sys
+import types
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+# ---------------------------------------------------------------------------
+# Stub heavy deps before loading stt_worker
+# ---------------------------------------------------------------------------
+
+def _inject_stubs():
+    # celery stub — shared_task just returns the function unchanged
+    celery_mod = types.ModuleType("celery")
+    celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
+    sys.modules.setdefault("celery", celery_mod)
+
+    # aiokafka stub
+    aio_mod = types.ModuleType("aiokafka")
+    aio_mod.AIOKafkaConsumer = MagicMock
+    sys.modules.setdefault("aiokafka", aio_mod)
+
+    # faster_whisper stub — will be monkeypatched per test
+    fw_mod = types.ModuleType("faster_whisper")
+    fw_mod.WhisperModel = MagicMock
+    sys.modules.setdefault("faster_whisper", fw_mod)
+
+    # minio stub
+    minio_mod = types.ModuleType("minio")
+    minio_mod.Minio = MagicMock
+    sys.modules.setdefault("minio", minio_mod)
+
+    # app.shared.db.session stub — provides AsyncSessionLocal
+    _ensure_package("app")
+    _ensure_package("app.shared")
+    _ensure_package("app.shared.db")
+    db_session_mod = types.ModuleType("app.shared.db.session")
+    db_session_mod.AsyncSessionLocal = MagicMock  # overridden per test via patch
+    db_session_mod.Base = MagicMock()
+    db_session_mod.get_db = MagicMock()
+    sys.modules.setdefault("app.shared.db.session", db_session_mod)
+
+    # app.shared.kafka.producer stub — provides get_producer and Topics
+    _ensure_package("app.shared.kafka")
+    producer_mod = types.ModuleType("app.shared.kafka.producer")
+    producer_mod.get_producer = AsyncMock()
+    class _Topics:
+        AUDIO_TRANSCRIPTS_PARTIAL = "audio.transcripts.partial"
+        AUDIO_TRANSCRIPTS_FINAL = "audio.transcripts.final"
+        AUDIO_RAW_CHUNKS = "audio.raw.chunks"
+        AI_ANALYSIS_REQUESTS = "ai.analysis.requests"
+    producer_mod.Topics = _Topics
+    sys.modules.setdefault("app.shared.kafka.producer", producer_mod)
+
+
+    # app.domains.audio.models stub — provides AudioTranscript, AudioSession, enums
+    import enum as _enum
+
+    class AudioSessionStatus(str, _enum.Enum):
+        RECORDING = "recording"
+        ENDED = "ended"
+        PROCESSING = "processing"
+        DONE = "done"
+        ERROR = "error"
+
+    class AudioChunkStatus(str, _enum.Enum):
+        PENDING = "pending"
+        STORED = "stored"
+        QUEUED = "queued"
+        ERROR = "error"
+
+    _col = MagicMock()  # generic column stub that supports == comparisons
+
+    class AudioTranscript:
+        # Class-level column stubs (ORM usage: AudioTranscript.session_id == x)
+        session_id = MagicMock()
+        is_final = MagicMock()
+        created_at = MagicMock()
+        id = MagicMock()
+
+        def __init__(self, session_id=None, text=None, is_final=False):
+            # Instance attributes override class ones
+            object.__setattr__(self, "session_id", session_id)
+            object.__setattr__(self, "text", text)
+            object.__setattr__(self, "is_final", is_final)
+            object.__setattr__(self, "id", None)
+
+    class AudioChunk:
+        pass
+
+    class AudioSession:
+        id = MagicMock()
+
+    _ensure_package("app.domains")
+    _ensure_package("app.domains.audio")
+    audio_models_mod = types.ModuleType("app.domains.audio.models")
+    audio_models_mod.AudioSessionStatus = AudioSessionStatus
+    audio_models_mod.AudioChunkStatus = AudioChunkStatus
+    audio_models_mod.AudioTranscript = AudioTranscript
+    audio_models_mod.AudioChunk = AudioChunk
+    audio_models_mod.AudioSession = AudioSession
+    sys.modules.setdefault("app.domains.audio.models", audio_models_mod)
+
+    # app.domains.audio.storage stub — provides _audio_client, AUDIO_BUCKET
+    audio_storage_mod = types.ModuleType("app.domains.audio.storage")
+    audio_storage_mod._audio_client = MagicMock()
+    audio_storage_mod.AUDIO_BUCKET = "audio-chunks"
+    sys.modules.setdefault("app.domains.audio.storage", audio_storage_mod)
+
+    # sqlalchemy.select stub — stt_worker uses `from sqlalchemy import select`
+    # inside the async functions. We override it with a no-op MagicMock so
+    # db.execute(select(...).where(...)) never hits real SQLAlchemy coercions.
+    import sqlalchemy as _sa
+    # Patch select on the real module so runtime `from sqlalchemy import select`
+    # returns a MagicMock that chains .where() / .order_by() calls.
+    _orig_select = _sa.select
+
+    def _mock_select(*args, **kwargs):
+        m = MagicMock()
+        m.where = MagicMock(return_value=m)
+        m.order_by = MagicMock(return_value=m)
+        return m
+
+    _sa.select = _mock_select
+
+
+def _ensure_package(name: str):
+    if name not in sys.modules:
+        mod = types.ModuleType(name)
+        mod.__path__ = []  # mark as package
+        sys.modules[name] = mod
+
+
+_inject_stubs()
+
+# ---------------------------------------------------------------------------
+# Load stt_worker module directly (bypass app.celery.__init__)
+# ---------------------------------------------------------------------------
+
+import pathlib
+
+_stt_path = (
+    pathlib.Path(__file__).parent.parent
+    / "app" / "celery" / "tasks" / "stt_worker.py"
+)
+_spec = importlib.util.spec_from_file_location("stt_worker_isolated", _stt_path)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+# Convenience aliases
+_transcribe_bytes = _mod._transcribe_bytes
+_fetch_chunk_bytes = _mod._fetch_chunk_bytes
+_handle_chunk_message = _mod._handle_chunk_message
+_handle_session_end = _mod._handle_session_end
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+SESSION_ID = str(uuid.uuid4())
+CHUNK_ID = str(uuid.uuid4())
+TRANSCRIPT_ID = str(uuid.uuid4())
+SEQUENCE = 2
+MINIO_KEY = f"sessions/{SESSION_ID}/chunks/000002-{CHUNK_ID}.opus"
+AUDIO_BYTES = b"\x00\xff" * 512
+TEXT = "Bu bir sinov matni."
+
+
+def _seg(text: str):
+    return SimpleNamespace(text=text)
+
+
+# ---------------------------------------------------------------------------
+# _transcribe_bytes
+# ---------------------------------------------------------------------------
+
+def test_transcribe_bytes_joins_segments(monkeypatch):
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = (
+        [_seg("Salom,"), _seg(" dunyo!")],
+        SimpleNamespace(language="uz"),
+    )
+    monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+
+    result = _transcribe_bytes(AUDIO_BYTES)
+    assert result == "Salom, dunyo!"
+
+
+def test_transcribe_bytes_empty_segments(monkeypatch):
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = ([], SimpleNamespace(language="uz"))
+    monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+
+    assert _transcribe_bytes(AUDIO_BYTES) == ""
+
+
+def test_transcribe_bytes_passes_language(monkeypatch):
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = (
+        [_seg("text")], SimpleNamespace(language="uz")
+    )
+    monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+
+    _transcribe_bytes(AUDIO_BYTES, language="uz")
+    _, kwargs = mock_model.transcribe.call_args
+    assert kwargs.get("language") == "uz"
+
+
+# ---------------------------------------------------------------------------
+# _handle_chunk_message — happy path
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_chunk_message_happy_path(monkeypatch):
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
+    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: TEXT)
+
+    added = []
+    mock_transcript = SimpleNamespace(id=uuid.UUID(TRANSCRIPT_ID))
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            added.append(obj)
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            obj.id = uuid.UUID(TRANSCRIPT_ID)
+
+    mock_producer = AsyncMock()
+    mock_producer.send_and_wait = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_chunk_message({
+            "session_id": SESSION_ID,
+            "chunk_id": CHUNK_ID,
+            "sequence": SEQUENCE,
+            "minio_key": MINIO_KEY,
+            "user_id": "user-1",
+        })
+
+    assert len(added) == 1
+    mock_producer.send_and_wait.assert_awaited_once()
+    topic = mock_producer.send_and_wait.call_args[0][0]
+    assert topic == "audio.transcripts.partial"
+    payload = mock_producer.send_and_wait.call_args[1]["value"]
+    assert payload["text"] == TEXT
+    assert payload["session_id"] == SESSION_ID
+
+
+# ---------------------------------------------------------------------------
+# _handle_chunk_message — empty transcription → skip
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_chunk_message_empty_transcript_skips(monkeypatch):
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
+    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: "")
+
+    added = []
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            added.append(obj)
+
+    mock_producer = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_chunk_message({
+            "session_id": SESSION_ID,
+            "chunk_id": CHUNK_ID,
+            "sequence": SEQUENCE,
+            "minio_key": MINIO_KEY,
+            "user_id": "user-1",
+        })
+
+    assert added == []
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# _handle_chunk_message — MinIO failure → graceful skip
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_chunk_message_minio_failure_skips(monkeypatch):
+    def boom(key):
+        raise ConnectionError("MinIO unavailable")
+
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", boom)
+
+    added = []
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            added.append(obj)
+
+    mock_producer = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        # Must not raise
+        await _handle_chunk_message({
+            "session_id": SESSION_ID,
+            "chunk_id": CHUNK_ID,
+            "sequence": SEQUENCE,
+            "minio_key": MINIO_KEY,
+            "user_id": "user-1",
+        })
+
+    assert added == []
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# _handle_session_end — happy path: merge partials → final + DONE
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_session_end_merges_and_publishes(monkeypatch):
+    """Two partial transcripts → merged final transcript published."""
+    # Import real enums from a lightweight path
+    from app.domains.audio.models import AudioSessionStatus
+
+    partial_1 = SimpleNamespace(text="Salom,", created_at=1)
+    partial_2 = SimpleNamespace(text=" dunyo!", created_at=2)
+
+    mock_session = MagicMock()
+    mock_session.id = uuid.UUID(SESSION_ID)
+    mock_session.status = AudioSessionStatus.PROCESSING
+
+    added = []
+
+    call_n = {"n": 0}
+
+    class FakeResult:
+        def __init__(self, items):
+            self._items = items
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return self._items
+
+        def scalar_one_or_none(self):
+            return self._items
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            added.append(obj)
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            obj.id = uuid.UUID(TRANSCRIPT_ID)
+        async def execute(self, stmt):
+            call_n["n"] += 1
+            if call_n["n"] == 1:
+                return FakeResult([partial_1, partial_2])
+            return FakeResult(mock_session)
+
+    mock_producer = AsyncMock()
+    mock_producer.send_and_wait = AsyncMock()
+
+    # AudioSessionStatus must be importable inside the async function
+    # — already imported above, so no patching needed.
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_session_end({
+            "session_id": SESSION_ID,
+            "user_id": "user-1",
+        })
+
+    assert len(added) == 1  # final AudioTranscript
+    assert mock_session.status == AudioSessionStatus.DONE
+    mock_producer.send_and_wait.assert_awaited_once()
+    topic = mock_producer.send_and_wait.call_args[0][0]
+    assert topic == "audio.transcripts.final"
+    payload = mock_producer.send_and_wait.call_args[1]["value"]
+    assert "Salom," in payload["text"]
+    assert "dunyo!" in payload["text"]
+    assert payload["partial_count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# _handle_session_end — no partials → mark DONE only
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_session_end_no_partials_marks_done(monkeypatch):
+    from app.domains.audio.models import AudioSessionStatus
+
+    mock_session = MagicMock()
+    mock_session.id = uuid.UUID(SESSION_ID)
+    mock_session.status = AudioSessionStatus.PROCESSING
+
+    call_n = {"n": 0}
+
+    class FakeResult:
+        def __init__(self, items):
+            self._items = items
+        def scalars(self):
+            return self
+        def all(self):
+            return self._items
+        def scalar_one_or_none(self):
+            return self._items
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            pass
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            pass
+        async def execute(self, stmt):
+            call_n["n"] += 1
+            if call_n["n"] == 1:
+                return FakeResult([])  # no partials
+            return FakeResult(mock_session)
+
+    mock_producer = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_session_end({
+            "session_id": SESSION_ID,
+            "user_id": "user-1",
+        })
+
+    assert mock_session.status == AudioSessionStatus.DONE
+    mock_producer.send_and_wait.assert_not_awaited()

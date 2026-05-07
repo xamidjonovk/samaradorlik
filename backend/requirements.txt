@@ -34,6 +34,9 @@ python-multipart==0.0.20
 boto3==1.35.81
 minio==7.2.11
 
+# STT — faster-whisper (CPU-compatible; GPU supported via WHISPER_DEVICE=cuda)
+faster-whisper==1.1.1
+
 # Push notifications
 firebase-admin==6.6.0
 

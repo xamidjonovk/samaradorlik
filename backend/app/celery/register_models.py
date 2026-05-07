@@ -18,6 +18,7 @@ from __future__ import annotations
 
 # Order matters only for readability — SQLAlchemy resolves names at configure
 # time, not import time.
+from app.domains.audio import models as _audio  # noqa: F401
 from app.domains.audit import models as _audit  # noqa: F401
 from app.domains.blockers import models as _blockers  # noqa: F401
 from app.domains.calendar import models as _calendar  # noqa: F401

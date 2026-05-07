@@ -188,6 +188,36 @@ services:
       - ./backend:/app
     command: celery -A app.celery.app worker --loglevel=info --concurrency=4
 
+  stt-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hokimiyat_stt_worker
+    restart: unless-stopped
+    depends_on:
+      - api
+      - redis
+      - kafka
+      - minio
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/1
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
+      # faster-whisper tuning — override in .env for GPU hosts
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+    volumes:
+      - ./backend:/app
+      - stt_model_cache:/root/.cache/huggingface
+    # Standalone async runner — no Celery broker overhead for long-running loops.
+    # Both consumer coroutines share a single event loop and one whisper model.
+    command: python scripts/run_stt_worker.py
+
   celery-beat:
     build:
       context: ./backend
@@ -270,6 +300,7 @@ volumes:
   kafka_data:
   zookeeper_data:
   minio_data:
+  stt_model_cache:
   frontend_root_node_modules:
   frontend_pkg_node_modules:
   shared_pkg_node_modules:
