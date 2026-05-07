@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     MINIO_SECURE: bool = False
     MINIO_BUCKET: str = "hokimiyat-files"
     MINIO_BACKUP_BUCKET: str = "backups"
+    MINIO_AUDIO_BUCKET: str = "audio-chunks"
 
     # Backup (TZ §11: every 6h, 30 daily + 12 weekly retention)
     # Disabled by default — flip BACKUP_ENABLED=true in .env to turn on.
@@ -105,6 +106,10 @@ class Settings(BaseSettings):
     ESCALATION_REPEAT_LIMIT: int = 3
     # How often the escalation_check celery beat task runs, in minutes.
     ESCALATION_SCAN_INTERVAL_MIN: int = 30
+
+    # AI analysis worker
+    ANTHROPIC_API_KEY: str = ""
+    AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
 
     # CORS
     CORS_ORIGINS: List[str] = ["*"]
