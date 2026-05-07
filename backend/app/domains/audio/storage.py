@@ -103,3 +103,32 @@ def delete_chunk(minio_key: str) -> None:
     """Remove a chunk object — used during session cleanup / GDPR delete."""
     _audio_client().remove_object(AUDIO_BUCKET, minio_key)
     logger.debug("Deleted audio chunk key=%s", minio_key)
+
+
+def list_session_chunk_keys(session_id: str) -> list[str]:
+    """Return all chunk object keys for a session, sorted lexicographically
+    (which matches upload order because keys use zero-padded sequence numbers).
+    """
+    client = _audio_client()
+    objects = client.list_objects(AUDIO_BUCKET, prefix=f"sessions/{session_id}/chunks/", recursive=True)
+    keys = sorted(obj.object_name for obj in objects)
+    logger.debug("Listed %d chunk keys for session=%s", len(keys), session_id)
+    return keys
+
+
+def stream_session_chunks(session_id: str):
+    """Generator that yields raw bytes for each chunk in order.
+
+    Caller concatenates them to get the full session audio stream.
+    MinIO get_object returns a response that must be closed — this generator
+    handles cleanup via try/finally on each chunk.
+    """
+    client = _audio_client()
+    keys = list_session_chunk_keys(session_id)
+    for key in keys:
+        response = client.get_object(AUDIO_BUCKET, key)
+        try:
+            yield response.read()
+        finally:
+            response.close()
+            response.release_conn()

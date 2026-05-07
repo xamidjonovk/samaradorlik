@@ -14,13 +14,14 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum as SAEnum,
+    Float,
     ForeignKey,
     Integer,
     String,
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.db.session import Base
@@ -142,6 +143,15 @@ class AudioTranscript(Base):
     )
     # Optional speaker label (set after diarization in Phase 3)
     speaker_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Segment-level timing (seconds relative to session start)
+    start_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_time: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Chunk sequence — which audio chunk this transcript came from
+    chunk_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Word-level timestamps: list of {word, start, end} dicts (nullable JSONB).
+    # NULL means STT ran without word_timestamps=True — UI falls back to
+    # segment-level highlighting only.
+    word_timestamps: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

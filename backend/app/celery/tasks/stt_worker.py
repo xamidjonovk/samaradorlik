@@ -93,8 +93,17 @@ def _fetch_chunk_bytes(minio_key: str) -> bytes:
         response.release_conn()
 
 
-def _transcribe_bytes(data: bytes, language: str | None = None) -> str:
-    """Run faster-whisper on raw audio bytes and return the full text."""
+def _transcribe_bytes(
+    data: bytes, language: str | None = None
+) -> tuple[str, float | None, float | None, list[dict] | None]:
+    """Run faster-whisper on raw audio bytes.
+
+    Returns (text, start_time, end_time, word_timestamps).
+    word_timestamps is a list of {word, start, end} dicts when available,
+    or None if word_timestamps is disabled.
+    start_time / end_time are the segment boundaries in seconds from the
+    beginning of this chunk (not the session).
+    """
     model = _get_whisper_model()
 
     with tempfile.NamedTemporaryFile(suffix=".opus", delete=False) as tmp:
@@ -102,13 +111,28 @@ def _transcribe_bytes(data: bytes, language: str | None = None) -> str:
         tmp_path = tmp.name
 
     try:
-        kwargs: dict[str, Any] = {"beam_size": 5}
+        kwargs: dict[str, Any] = {"beam_size": 5, "word_timestamps": True}
         if language:
             kwargs["language"] = language
 
         segments, _info = model.transcribe(tmp_path, **kwargs)
-        text = " ".join(seg.text.strip() for seg in segments).strip()
-        return text
+        segments_list = list(segments)
+        text = " ".join(seg.text.strip() for seg in segments_list).strip()
+
+        if not segments_list:
+            return text, None, None, None
+
+        seg_start = segments_list[0].start
+        seg_end = segments_list[-1].end
+
+        # Collect word-level timestamps from all segments
+        words: list[dict] = []
+        for seg in segments_list:
+            if seg.words:
+                for w in seg.words:
+                    words.append({"word": w.word, "start": round(w.start, 3), "end": round(w.end, 3)})
+
+        return text, round(seg_start, 3), round(seg_end, 3), words if words else None
     finally:
         try:
             os.unlink(tmp_path)
@@ -145,9 +169,9 @@ async def _handle_chunk_message(msg_value: dict) -> None:
         logger.error("MinIO fetch failed key=%s: %s", minio_key, exc)
         return
 
-    # 2. Transcribe
+    # 2. Transcribe — with word timestamps
     try:
-        text = _transcribe_bytes(audio_bytes)
+        text, seg_start, seg_end, word_ts = _transcribe_bytes(audio_bytes)
     except Exception as exc:
         logger.error(
             "Transcription failed session=%s chunk=%s: %s", session_id, chunk_id, exc
@@ -159,17 +183,22 @@ async def _handle_chunk_message(msg_value: dict) -> None:
         return
 
     logger.info(
-        "Transcribed chunk=%s seq=%d text_len=%d preview=%r",
+        "Transcribed chunk=%s seq=%d text_len=%d preview=%r words=%s",
         chunk_id, sequence, len(text), text[:80],
+        len(word_ts) if word_ts else 0,
     )
 
-    # 3. Persist partial transcript
+    # 3. Persist partial transcript with timing metadata
     import uuid as uuid_mod
     async with AsyncSessionLocal() as db:
         transcript = AudioTranscript(
             session_id=uuid_mod.UUID(session_id),
             text=text,
             is_final=False,
+            chunk_sequence=sequence,
+            start_time=seg_start,
+            end_time=seg_end,
+            word_timestamps=word_ts,
         )
         db.add(transcript)
         await db.commit()
@@ -188,6 +217,8 @@ async def _handle_chunk_message(msg_value: dict) -> None:
                 "sequence": sequence,
                 "text": text,
                 "user_id": user_id,
+                "start_time": seg_start,
+                "end_time": seg_end,
             },
             key=session_id,
         )

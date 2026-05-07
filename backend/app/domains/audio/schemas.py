@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -53,6 +53,59 @@ class AudioSessionEndOut(BaseModel):
     ended_at: Optional[datetime]
 
     model_config = {"from_attributes": True}
+
+
+# ---------------------------------------------------------------------------
+# Session list schemas (projects-asmk)
+# ---------------------------------------------------------------------------
+
+class AudioSessionListItem(BaseModel):
+    """Compact session row for the sessions list."""
+    id: uuid.UUID
+    user_id: uuid.UUID
+    status: AudioSessionStatus
+    title: Optional[str]
+    started_at: datetime
+    ended_at: Optional[datetime]
+    created_at: datetime
+    # Computed: true when at least one final transcript exists
+    has_transcript: bool
+
+    model_config = {"from_attributes": True}
+
+
+class AudioSessionListOut(BaseModel):
+    total: int
+    data: List[AudioSessionListItem]
+
+
+# ---------------------------------------------------------------------------
+# Transcript / playback schemas (projects-asmk)
+# ---------------------------------------------------------------------------
+
+class WordTimestamp(BaseModel):
+    word: str
+    start: float
+    end: float
+
+
+class TranscriptSegmentOut(BaseModel):
+    """One partial or final transcript row with timing."""
+    id: uuid.UUID
+    text: str
+    is_final: bool
+    chunk_sequence: Optional[int]
+    start_time: Optional[float]
+    end_time: Optional[float]
+    word_timestamps: Optional[List[Any]]  # list of {word, start, end}
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SessionTranscriptOut(BaseModel):
+    session_id: uuid.UUID
+    segments: List[TranscriptSegmentOut]
 
 
 # ---------------------------------------------------------------------------

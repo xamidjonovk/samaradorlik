@@ -36,8 +36,12 @@ from app.domains.audio.schemas import (
     AiTaskCandidateReject,
     AudioSessionCreate,
     AudioSessionEndOut,
+    AudioSessionListItem,
+    AudioSessionListOut,
     AudioSessionOut,
     ChunkACK,
+    SessionTranscriptOut,
+    TranscriptSegmentOut,
 )
 from app.domains.audio import storage as audio_storage
 from app.domains.auth.deps import get_current_user
@@ -276,6 +280,186 @@ async def end_session(
 
     logger.info("Audio session ended id=%s user=%s", session_id, current_user.id)
     return AudioSessionEndOut.model_validate(audio_session)
+
+
+# ---------------------------------------------------------------------------
+# Session list + playback endpoints (projects-asmk)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/sessions",
+    response_model=AudioSessionListOut,
+    summary="List past recording sessions for the current user",
+)
+async def list_sessions(
+    page: int = 1,
+    page_size: int = 20,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AudioSessionListOut:
+    """Return paginated list of sessions (ENDED / PROCESSING / DONE / ERROR).
+
+    The `has_transcript` flag is True when at least one final transcript row
+    exists for the session — used by the UI to show a transcript-available badge.
+    """
+    from sqlalchemy import func, exists, literal
+    from app.domains.audio.models import AudioTranscript
+
+    offset = (page - 1) * page_size
+
+    # Subquery: does this session have any is_final transcript?
+    has_transcript_sq = (
+        select(literal(True))
+        .where(
+            AudioTranscript.session_id == AudioSession.id,
+            AudioTranscript.is_final == True,  # noqa: E712
+        )
+        .correlate(AudioSession)
+        .exists()
+    )
+
+    count_result = await db.execute(
+        select(func.count())
+        .select_from(AudioSession)
+        .where(AudioSession.user_id == current_user.id)
+    )
+    total = count_result.scalar_one()
+
+    rows_result = await db.execute(
+        select(
+            AudioSession,
+            has_transcript_sq.label("has_transcript"),
+        )
+        .where(AudioSession.user_id == current_user.id)
+        .order_by(AudioSession.started_at.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
+    rows = rows_result.all()
+
+    items = []
+    for session, has_transcript in rows:
+        items.append(
+            AudioSessionListItem(
+                id=session.id,
+                user_id=session.user_id,
+                status=session.status,
+                title=session.title,
+                started_at=session.started_at,
+                ended_at=session.ended_at,
+                created_at=session.created_at,
+                has_transcript=bool(has_transcript),
+            )
+        )
+
+    return AudioSessionListOut(total=total, data=items)
+
+
+@router.get(
+    "/sessions/{session_id}/audio",
+    summary="Stream the merged audio for a session",
+    response_class=None,
+)
+async def stream_session_audio(
+    session_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream all audio chunks for a session concatenated as a raw audio stream.
+
+    Chunks are Opus/WebM blobs — the browser's <audio> element handles them
+    as a sequential byte stream.  Content-Type matches what the recorder emits.
+
+    Returns 404 when session not found / not owned by the caller.
+    Returns 204 when no chunks are stored yet.
+    """
+    from fastapi.responses import StreamingResponse
+    from app.domains.audio import storage as audio_storage
+
+    result = await db.execute(
+        select(AudioSession).where(
+            AudioSession.id == session_id,
+            AudioSession.user_id == current_user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    keys = audio_storage.list_session_chunk_keys(str(session_id))
+    if not keys:
+        raise HTTPException(status_code=status.HTTP_204_NO_CONTENT)
+
+    def _generate():
+        for chunk_bytes in audio_storage.stream_session_chunks(str(session_id)):
+            yield chunk_bytes
+
+    return StreamingResponse(
+        _generate(),
+        media_type="audio/webm; codecs=opus",
+        headers={
+            "Content-Disposition": f'inline; filename="session-{session_id}.webm"',
+            "X-Chunk-Count": str(len(keys)),
+        },
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/transcript",
+    response_model=SessionTranscriptOut,
+    summary="Fetch ordered transcript segments with timing for a session",
+)
+async def get_session_transcript(
+    session_id: uuid.UUID,
+    final_only: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SessionTranscriptOut:
+    """Return transcript segments for the session ordered by creation time.
+
+    Each segment carries start_time / end_time (seconds from session start,
+    relative to the chunk — see note below) and an optional word_timestamps
+    list for word-level sync.
+
+    When `final_only=true` only the merged final transcript row is returned
+    (one row per session when processing is complete).  Default returns all
+    partial segments, which is what the playback UI uses for word-level sync.
+
+    Note on timing: start_time / end_time are relative to the *chunk* audio
+    (i.e. 0–2 s for each 2-second chunk).  The frontend must add
+    chunk_sequence * CHUNK_DURATION_SECONDS to get the session-relative time.
+    CHUNK_DURATION_SECONDS = 2 (see AudioRecorder timeslice).
+    """
+    from app.domains.audio.models import AudioTranscript
+
+    # Verify session ownership
+    sess_result = await db.execute(
+        select(AudioSession).where(
+            AudioSession.id == session_id,
+            AudioSession.user_id == current_user.id,
+        )
+    )
+    session = sess_result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    conditions = [AudioTranscript.session_id == session_id]
+    if final_only:
+        conditions.append(AudioTranscript.is_final == True)  # noqa: E712
+    else:
+        conditions.append(AudioTranscript.is_final == False)  # noqa: E712
+
+    result = await db.execute(
+        select(AudioTranscript)
+        .where(*conditions)
+        .order_by(AudioTranscript.chunk_sequence.asc().nullslast(), AudioTranscript.created_at.asc())
+    )
+    segments = result.scalars().all()
+
+    return SessionTranscriptOut(
+        session_id=session_id,
+        segments=[TranscriptSegmentOut.model_validate(s) for s in segments],
+    )
 
 
 # ---------------------------------------------------------------------------
