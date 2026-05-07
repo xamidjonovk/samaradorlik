@@ -13,7 +13,7 @@
 
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTranscriptStream } from "@/hooks/use-transcript-stream";
@@ -43,16 +43,28 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  // SW uploader: writes chunk to IDB and signals SW. Hook is safe with empty
-  // string before a session exists — enqueueAndUpload won't be called yet.
+  // Mirror sessionId into a ref so the recorder's onChunk closure (captured
+  // when start() is called) can read the latest id even after re-renders.
+  const sessionIdRef = useRef<string | null>(null);
+
   const uploader = useAudioUploadSW(sessionId ?? "");
 
-  // Recorder feeds chunks to the SW uploader.
+  // Recorder feeds chunks to the SW uploader. We pass the live sessionId from
+  // the ref because the chunk callback survives across renders.
   const recorder = useAudioRecorder({
-    onChunk: (sequence, blob) => uploader.enqueueAndUpload(sequence, blob),
+    onChunk: (sequence, blob) => {
+      const sid = sessionIdRef.current;
+      if (!sid) {
+        // Should never happen — start() awaits createAudioSession before
+        // recording begins. Drop the chunk and warn so we notice.
+        console.warn("[AudioRecorder] chunk produced without an active session");
+        return Promise.reject(new Error("no active session"));
+      }
+      return uploader.enqueueAndUpload(sid, sequence, blob);
+    },
     onStop: () => {
-      // Note: end-of-session API is fired from the Stop button handler so we
-      // can guarantee it runs before the recorder ref is cleared.
+      // End-of-session API is fired from the Stop button handler so we can
+      // guarantee it runs before the recorder ref is cleared.
     },
   });
 
@@ -64,6 +76,7 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
     setCreating(true);
     try {
       const session = await createAudioSession();
+      sessionIdRef.current = session.id;
       setSessionId(session.id);
       await recorder.start();
     } catch (err) {

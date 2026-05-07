@@ -26,9 +26,14 @@ import { enqueue, type AudioChunkRecord } from "@/lib/audioChunkQueue";
 interface UseAudioUploadSWResult {
   /**
    * Enqueue a chunk into IndexedDB and immediately signal the SW to upload.
-   * Returns the stored record.
+   * `sessionId` is passed at call time so a freshly-issued server id reaches
+   * IDB without waiting for a React re-render of the parent component.
    */
-  enqueueAndUpload: (sequence: number, blob: Blob) => Promise<AudioChunkRecord>;
+  enqueueAndUpload: (
+    sessionId: string,
+    sequence: number,
+    blob: Blob
+  ) => Promise<AudioChunkRecord>;
   /** Most recent SW error message, or null. */
   lastError: string | null;
   /** Number of chunks ACKed by the server since mount. */
@@ -82,12 +87,19 @@ export function useAudioUploadSW(sessionId: string): UseAudioUploadSWResult {
   }, [sessionId]);
 
   const enqueueAndUpload = useCallback(
-    async (sequence: number, blob: Blob): Promise<AudioChunkRecord> => {
-      const record = await enqueue(sessionId, sequence, blob);
+    async (
+      sid: string,
+      sequence: number,
+      blob: Blob
+    ): Promise<AudioChunkRecord> => {
+      if (!sid) {
+        throw new Error("enqueueAndUpload: sessionId is required");
+      }
+      const record = await enqueue(sid, sequence, blob);
       triggerSWUpload();
       return record;
     },
-    [sessionId]
+    []
   );
 
   return { enqueueAndUpload, lastError, ackedCount };
