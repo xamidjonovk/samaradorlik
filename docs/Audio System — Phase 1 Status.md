@@ -5,12 +5,12 @@ tags:
   - status
   - phase-1
 date: 2026-05-07
-status: in-progress
+status: shipped
 ---
 
 # Phase 1 Status (2026-05-07)
 
-End-to-end pipeline shipped + wired. See [[Audio System — Plan]] for design and [[Audio System — Docker Services]] for runtime setup.
+End-to-end pipeline shipped + wired + hardened. Browser → IDB → SW → API → MinIO → Kafka → STT → AI → Task rows. Live waveform + transcript on `/meetings`. Mic-only by default; system-audio opt-in via getDisplayMedia. See [[Audio System — Plan]] for design and [[Audio System — Docker Services]] for runtime setup.
 
 ## What shipped
 
@@ -34,6 +34,8 @@ graph LR
     N -->|create Task rows| O[(postgres tasks table)]
     J --> P[WebSocket]
     P --> Q[LiveTranscriptPanel.tsx]
+    B -->|mergedStream FFT| R[AudioVisualizer.tsx]
+    R -->|silence detect| S[Auto-stop after holdoff]
 ```
 
 ## BD issue → code mapping
@@ -69,6 +71,16 @@ graph LR
 | SW never triggered | `components/AudioRecorder.tsx` | Used `useAudioChunkQueue` (IDB only). Switched to `useAudioUploadSW` which writes IDB **and** signals SW |
 | End session call | `components/AudioRecorder.tsx` | Stop now `PATCH /audio/sessions/:id/end` to fire AI analysis |
 
+## Hardening fixes (post-wiring, same day)
+
+| Fix | File | Why |
+|---|---|---|
+| Repair alembic chain | `backend/alembic/versions/...audio.py` | `down_revision` pointed to non-existent `f3d4e5a6b7c8` → two heads. Reparented to `c1d2e3f4a5b6`. Switched to `postgresql.ENUM(create_type=False)` + idempotent `DO $$ ... CREATE TYPE`. Plain `sa.Enum(create_type=False)` is silently ignored — alembic emits `CREATE TYPE` before `CREATE TABLE` and fails on second run. |
+| Enum value vs name mismatch | `backend/app/domains/audio/models.py` | SA defaults to sending Python enum **name** (`RECORDING`), Postgres expects enum **value** (`recording`). Added `values_callable=lambda e: [m.value for m in e]` to every enum column. |
+| Stale closure on sessionId | `frontend/src/hooks/use-audio-upload-sw.ts`, `components/AudioRecorder.tsx` | `setSessionId` then `recorder.start()` in same tick captured old uploader closure → chunks got null sessionId. Now mirror sessionId into a ref and read it at chunk-enqueue time, not at hook bind time. |
+| Mic-only mode + drain | `components/AudioRecorder.tsx`, `hooks/use-audio-recorder.ts` | `/meetings` defaults to `micOnly` (no system-audio prompt). On Stop, wait 1.5 s for in-flight chunks to drain before `PATCH /end` so AI analysis sees the tail. SW now drops 404/409/410 (late chunks after end). |
+| Live waveform + silence detect | `components/AudioVisualizer.tsx`, `hooks/use-audio-recorder.ts` | 32-bar canvas FFT off the merged stream. Silence threshold 6/255 with 1.2 s holdoff before flagging silence. Visual feedback that mic is hot; surfaces stuck/muted-track bugs at a glance. |
+
 ## API surface
 
 | Method | Path | Purpose | Auth |
@@ -88,12 +100,23 @@ graph LR
 > [!warning] First STT chunk is slow
 > `stt-worker` lazy-loads the whisper model on first message. With `WHISPER_MODEL_SIZE=base` on CPU/int8 expect ~30 s before partial transcripts begin to flow.
 
+> [!warning] Subagent file-tracking discipline
+> Subagents close bd issues but routinely leave files **untracked** — always `git status` after a multi-issue subagent run. Lost a docs/overview/ batch this session that had to be recovered from disk.
+
+> [!note] Alembic enum gotcha — re-runs
+> If you `downgrade base` and re-`upgrade head`, the second run will fail with `type ... already exists` unless the migration uses `postgresql.ENUM(create_type=False)` **and** wraps `CREATE TYPE` in a `DO $$ ... IF NOT EXISTS` block. Both are now applied.
+
 ## Untested
 
-- Alembic upgrade against a fresh DB (only run incrementally)
 - WS transcript channel routing for sessions belonging to other users (RBAC)
 - AI analysis worker behavior with empty transcript
 - SW retry back-off after extended offline periods (>30 min)
+- Concurrent recording from two tabs same user (session collision behavior)
+
+## Tested this session
+
+- Alembic upgrade against a fresh DB (idempotent on full down/up cycle)
+- End-to-end: record on `/meetings` → live transcript appears → Stop → Tasks created from speech
 
 ## Related
 
