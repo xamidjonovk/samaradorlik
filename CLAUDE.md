@@ -81,11 +81,29 @@ _Add your build and test commands here_
 - Dashboard & Analytics
 - Admin Panel
 
+## Knowledge Base (Obsidian Vault)
+
+Project knowledge base lives in `./docs/` as Obsidian Flavored Markdown.
+
+**When to read:** Before starting any feature — check `./docs/` for existing design notes, decisions, architecture docs relevant to the task.
+
+**When to write:** After planning a new feature, making an architecture decision, or completing a phase — create or update a note in `./docs/`.
+
+**Format rules:**
+- Use Obsidian frontmatter (`title`, `tags`, `date`, `status`)
+- Link related notes with wikilinks `[[Note Name]]`
+- Use callouts for warnings/decisions: `> [!warning]`, `> [!success]`, `> [!note]`
+- Use Mermaid for flow diagrams
+
+**Current notes:**
+- `Audio System — Plan.md` — audio pipeline architecture, stack decisions, zero data loss pattern
+- `Audio System — Tasks.md` — all 27 bd tasks across 4 phases with outcomes
+
 ## Conventions & Patterns
 
 - Backend logic in `backend/app/domains/<modules>`
 - Front End in `frontend` in nextjs framework
-- mobile version in `platform` with Kotlin
+- Mobile version in `platform` with Kotlin
 
 ## Quick Memo
 
