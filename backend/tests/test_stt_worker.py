@@ -98,11 +98,24 @@ def _inject_stubs():
         created_at = MagicMock()
         id = MagicMock()
 
-        def __init__(self, session_id=None, text=None, is_final=False):
+        def __init__(
+            self,
+            session_id=None,
+            text=None,
+            is_final=False,
+            chunk_sequence=None,
+            start_time=None,
+            end_time=None,
+            word_timestamps=None,
+        ):
             # Instance attributes override class ones
             object.__setattr__(self, "session_id", session_id)
             object.__setattr__(self, "text", text)
             object.__setattr__(self, "is_final", is_final)
+            object.__setattr__(self, "chunk_sequence", chunk_sequence)
+            object.__setattr__(self, "start_time", start_time)
+            object.__setattr__(self, "end_time", end_time)
+            object.__setattr__(self, "word_timestamps", word_timestamps)
             object.__setattr__(self, "id", None)
 
     class AudioChunk:
@@ -187,8 +200,9 @@ AUDIO_BYTES = b"\x00\xff" * 512
 TEXT = "Bu bir sinov matni."
 
 
-def _seg(text: str):
-    return SimpleNamespace(text=text)
+def _seg(text: str, start: float = 0.0, end: float = 1.0):
+    """Minimal faster-whisper segment stub with required timing attributes."""
+    return SimpleNamespace(text=text, start=start, end=end, words=None)
 
 
 # ---------------------------------------------------------------------------
@@ -198,13 +212,15 @@ def _seg(text: str):
 def test_transcribe_bytes_joins_segments(monkeypatch):
     mock_model = MagicMock()
     mock_model.transcribe.return_value = (
-        [_seg("Salom,"), _seg(" dunyo!")],
+        [_seg("Salom,", start=0.0, end=0.5), _seg(" dunyo!", start=0.5, end=1.0)],
         SimpleNamespace(language="uz"),
     )
     monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
 
-    result = _transcribe_bytes(AUDIO_BYTES)
-    assert result == "Salom, dunyo!"
+    text, seg_start, seg_end, words = _transcribe_bytes(AUDIO_BYTES)
+    assert text == "Salom, dunyo!"
+    assert seg_start == 0.0
+    assert seg_end == 1.0
 
 
 def test_transcribe_bytes_empty_segments(monkeypatch):
@@ -212,7 +228,11 @@ def test_transcribe_bytes_empty_segments(monkeypatch):
     mock_model.transcribe.return_value = ([], SimpleNamespace(language="uz"))
     monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
 
-    assert _transcribe_bytes(AUDIO_BYTES) == ""
+    text, seg_start, seg_end, words = _transcribe_bytes(AUDIO_BYTES)
+    assert text == ""
+    assert seg_start is None
+    assert seg_end is None
+    assert words is None
 
 
 def test_transcribe_bytes_passes_language(monkeypatch):
@@ -234,7 +254,7 @@ def test_transcribe_bytes_passes_language(monkeypatch):
 @pytest.mark.asyncio
 async def test_handle_chunk_message_happy_path(monkeypatch):
     monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
-    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: TEXT)
+    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: (TEXT, 0.0, 2.0, None))
 
     added = []
     mock_transcript = SimpleNamespace(id=uuid.UUID(TRANSCRIPT_ID))
@@ -280,7 +300,7 @@ async def test_handle_chunk_message_happy_path(monkeypatch):
 @pytest.mark.asyncio
 async def test_handle_chunk_message_empty_transcript_skips(monkeypatch):
     monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
-    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: "")
+    monkeypatch.setattr(_mod, "_transcribe_bytes", lambda data, **kw: ("", None, None, None))
 
     added = []
 

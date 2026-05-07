@@ -107,6 +107,12 @@ class Settings(BaseSettings):
     # How often the escalation_check celery beat task runs, in minutes.
     ESCALATION_SCAN_INTERVAL_MIN: int = 30
 
+    # STT / faster-whisper
+    # Language code passed to faster-whisper.  Set to "uz" for Uzbek so the
+    # model never attempts auto-detection (which defaults to Russian/Turkish for
+    # Uzbek speech).  Override to None / "" to re-enable auto-detect.
+    WHISPER_LANGUAGE: str = "uz"
+
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet

@@ -170,8 +170,12 @@ async def _handle_chunk_message(msg_value: dict) -> None:
         return
 
     # 2. Transcribe — with word timestamps
+    # Read language from env each call so it can be changed without restart.
+    # Default "uz" (Uzbek) — prevents whisper auto-detect defaulting to
+    # Russian or Turkish which it commonly does for Uzbek speech.
+    stt_language: str | None = os.environ.get("WHISPER_LANGUAGE") or None
     try:
-        text, seg_start, seg_end, word_ts = _transcribe_bytes(audio_bytes)
+        text, seg_start, seg_end, word_ts = _transcribe_bytes(audio_bytes, language=stt_language)
     except Exception as exc:
         logger.error(
             "Transcription failed session=%s chunk=%s: %s", session_id, chunk_id, exc
