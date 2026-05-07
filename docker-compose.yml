@@ -72,6 +72,17 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
 
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+      # Audio pipeline topics — pre-created so producers/consumers connect without errors.
+      # Format: <topic>:<partitions>:<replication-factor>
+      KAFKA_CREATE_TOPICS: >-
+        audio.raw.chunks:4:1,
+        audio.transcription.jobs:2:1,
+        audio.transcripts.partial:2:1,
+        audio.transcripts.final:2:1,
+        ai.analysis.requests:2:1,
+        ai.task.commands:2:1
 
     volumes:
       - kafka_data:/var/lib/kafka

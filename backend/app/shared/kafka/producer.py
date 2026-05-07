@@ -55,6 +55,14 @@ class Topics:
     REPORT_GENERATE = "report.generate"
     SCORE_UPDATE = "score.update"
 
+    # Audio pipeline topics
+    AUDIO_RAW_CHUNKS = "audio.raw.chunks"
+    AUDIO_TRANSCRIPTION_JOBS = "audio.transcription.jobs"
+    AUDIO_TRANSCRIPTS_PARTIAL = "audio.transcripts.partial"
+    AUDIO_TRANSCRIPTS_FINAL = "audio.transcripts.final"
+    AI_ANALYSIS_REQUESTS = "ai.analysis.requests"
+    AI_TASK_COMMANDS = "ai.task.commands"
+
 
 # Convenience helpers
 
