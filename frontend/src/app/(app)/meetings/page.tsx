@@ -24,11 +24,11 @@ export default function MeetingsPage() {
       <header className="mb-4">
         <h1 className="text-xl font-semibold">Yig'ilishlar</h1>
         <p className="text-sm text-muted-foreground">
-          Tizim audiosi va mikrofonni yozib oling. Transkript va vazifalar AI
+          Mikrofon orqali yig'ilishni yozib oling. Transkript va vazifalar AI
           yordamida avtomatik yaratiladi.
         </p>
       </header>
-      <AudioRecorder />
+      <AudioRecorder micOnly />
     </div>
   );
 }

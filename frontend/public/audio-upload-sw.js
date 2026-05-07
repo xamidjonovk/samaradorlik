@@ -154,8 +154,17 @@ async function uploadChunk(record) {
     return;
   }
 
-  if (response.status === 400) {
-    // Permanent client error (bad checksum etc.) — drop chunk to avoid infinite loop
+  if (
+    response.status === 400 ||
+    response.status === 404 ||
+    response.status === 409 ||
+    response.status === 410
+  ) {
+    // Permanent client errors — drop the chunk so we don't loop forever.
+    //   400  bad request / checksum mismatch
+    //   404  unknown session (e.g. server side reset)
+    //   409  session already finalised — late chunk arrived after Stop
+    //   410  session deleted
     const errorText = await response.text().catch(() => "Bad request");
     notifyError(record, `Permanent error ${response.status}: ${errorText}`);
     await deleteChunk(record.chunk_id);

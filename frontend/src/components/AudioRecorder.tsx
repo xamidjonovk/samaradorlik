@@ -35,9 +35,17 @@ function PulseDot({ active }: { active: boolean }) {
 
 interface AudioRecorderProps {
   className?: string;
+  /**
+   * If true, the recorder skips the screen-share picker and only captures
+   * the microphone. `/meetings` uses this — system audio is opt-in elsewhere.
+   */
+  micOnly?: boolean;
 }
 
-export function AudioRecorder({ className }: AudioRecorderProps) {
+export function AudioRecorder({
+  className,
+  micOnly = false,
+}: AudioRecorderProps) {
   // Server-issued session id; null until Start succeeds.
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -52,6 +60,7 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
   // Recorder feeds chunks to the SW uploader. We pass the live sessionId from
   // the ref because the chunk callback survives across renders.
   const recorder = useAudioRecorder({
+    micOnly,
     onChunk: (sequence, blob) => {
       const sid = sessionIdRef.current;
       if (!sid) {
@@ -90,6 +99,10 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
     recorder.stop();
     if (sessionId) {
       try {
+        // Give MediaRecorder.stop() time to flush its final ondataavailable
+        // and the SW one upload cycle, so trailing chunks reach the server
+        // before we mark the session DONE (which would 409 them otherwise).
+        await new Promise((r) => setTimeout(r, 1500));
         await endAudioSession(sessionId);
       } catch (err) {
         console.error("[AudioRecorder] endAudioSession failed:", err);

@@ -33,6 +33,12 @@ export interface UseAudioRecorderOptions {
   onChunk: (sequence: number, blob: Blob) => Promise<AudioChunkRecord>;
   /** Optional: called when recording stops (normally or on error). */
   onStop?: () => void;
+  /**
+   * If true, skip getDisplayMedia entirely and record only the microphone.
+   * Useful for `/meetings` where we don't need system audio and want to
+   * avoid the screen-picker prompt.
+   */
+  micOnly?: boolean;
 }
 
 export interface UseAudioRecorderResult {
@@ -62,7 +68,7 @@ function generateUUID(): string {
 export function useAudioRecorder(
   options: UseAudioRecorderOptions
 ): UseAudioRecorderResult {
-  const { onChunk, onStop } = options;
+  const { onChunk, onStop, micOnly = false } = options;
 
   const [state, setState] = useState<RecorderState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -135,7 +141,7 @@ export function useAudioRecorder(
     // (Firefox/Safari), we fall back to mic-only recording so phase-1 demo works
     // everywhere.
     let displayStream: MediaStream | null = null;
-    if (navigator.mediaDevices?.getDisplayMedia) {
+    if (!micOnly && navigator.mediaDevices?.getDisplayMedia) {
       try {
         displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
