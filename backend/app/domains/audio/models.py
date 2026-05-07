@@ -59,7 +59,11 @@ class AudioSession(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     status: Mapped[AudioSessionStatus] = mapped_column(
-        SAEnum(AudioSessionStatus, name="audiosessionstatus"),
+        SAEnum(
+            AudioSessionStatus,
+            name="audiosessionstatus",
+            values_callable=lambda e: [m.value for m in e],
+        ),
         nullable=False,
         default=AudioSessionStatus.RECORDING,
         server_default=AudioSessionStatus.RECORDING.value,
@@ -101,7 +105,11 @@ class AudioChunk(Base):
     minio_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[AudioChunkStatus] = mapped_column(
-        SAEnum(AudioChunkStatus, name="audiochunkstatus"),
+        SAEnum(
+            AudioChunkStatus,
+            name="audiochunkstatus",
+            values_callable=lambda e: [m.value for m in e],
+        ),
         nullable=False,
         default=AudioChunkStatus.PENDING,
         server_default=AudioChunkStatus.PENDING.value,
