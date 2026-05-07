@@ -87,8 +87,19 @@ function scheduleUpload(delayMs) {
 }
 
 /**
- * Process all pending chunks in sequence order, one at a time.
- * Each chunk is uploaded and only removed from IDB after server ACK.
+ * Process pending chunks one at a time, re-checking the queue between
+ * batches so that chunks enqueued WHILE the pass was already running do
+ * not have to wait for the next external trigger.
+ *
+ * Why the inner loop matters:
+ * `scheduleUpload()` is a no-op while `isUploading === true`, so every
+ * `TRIGGER_UPLOAD` arriving during an in-flight upload is silently
+ * dropped. Without the loop below, chunks produced during a slow upload
+ * would sit in IDB until the *next* MediaRecorder chunk's trigger fired
+ * a fresh pass, accumulating into a multi-chunk burst that overloaded
+ * nginx and timed out on the server side. Looping until the queue is
+ * empty (or until every remaining chunk is in back-off) keeps the
+ * upload rate matched to the chunk-production rate.
  */
 async function runUploadPass() {
   if (!authToken) return;
@@ -96,9 +107,23 @@ async function runUploadPass() {
 
   isUploading = true;
   try {
-    const pending = await getPendingChunks();
-    for (const chunk of pending) {
-      await uploadChunk(chunk);
+    while (true) {
+      const pending = await getPendingChunks();
+      // Filter out chunks that are currently in exponential-backoff —
+      // their setTimeout will re-trigger this pass when ready, so we
+      // must not spin uploading a chunk that is meant to be waiting.
+      const uploadable = pending.filter((chunk) => {
+        const state = backoff.get(chunk.chunk_id);
+        return !(state && state.waiting);
+      });
+      if (uploadable.length === 0) break;
+
+      for (const chunk of uploadable) {
+        await uploadChunk(chunk);
+      }
+      // Loop again — new chunks may have been enqueued during the
+      // batch, and any back-off retries that expired mid-batch should
+      // now be picked up.
     }
   } finally {
     isUploading = false;
