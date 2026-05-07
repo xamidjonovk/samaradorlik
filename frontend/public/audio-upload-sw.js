@@ -115,7 +115,7 @@ async function uploadChunk(record) {
   // Mark as uploading in IDB
   await setStatus(record.chunk_id, "uploading");
 
-  const url = `/api/audio/sessions/${record.session_id}/chunks`;
+  const url = `/api/v1/audio/sessions/${record.session_id}/chunks`;
 
   const formData = new FormData();
   formData.append("sequence", String(record.sequence));

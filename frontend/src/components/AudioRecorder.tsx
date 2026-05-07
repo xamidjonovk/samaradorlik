@@ -1,40 +1,27 @@
 /**
  * AudioRecorder — browser component for meeting audio capture.
  *
- * Captures system audio (via getDisplayMedia) + microphone (via getUserMedia),
- * merges them in an AudioContext, and encodes Opus/WebM chunks every 2 s into
- * the IndexedDB chunk queue.
+ * Flow:
+ *  1. User clicks Start → POST /api/v1/audio/sessions → server returns id
+ *  2. getDisplayMedia + getUserMedia → MediaRecorder produces 2s Opus chunks
+ *  3. Each chunk → IndexedDB queue → SW triggered → POST /chunks/{id}
+ *  4. Stop → PATCH /sessions/{id}/end → server fires AI analysis
  *
- * Controls: Start · Pause/Resume · Stop
- *
- * Projects-u0qb: integrates LiveTranscriptPanel which subscribes to
- * WebSocket audio.transcripts.partial / final / ai.task.commands events for
- * the active session, showing real-time captions and extracted tasks.
+ * Pending chunks survive tab close / network drop because the SW reads
+ * them from IDB on its next pass.
  */
 
 "use client";
 
 import { useCallback, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
-import { useAudioChunkQueue } from "@/hooks/use-audio-chunk-queue";
+import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTranscriptStream } from "@/hooks/use-transcript-stream";
 import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
+import { createAudioSession, endAudioSession } from "@/lib/audioApi";
 import { cn } from "@/lib/utils";
 
-// Each session gets its own queue slot; we seed one when the component mounts
-// and rotate it on Stop so the next Start is a fresh session.
-// `active` tracks whether the session was ever started so we know when to
-// show the transcript panel (not on the very first render before any recording).
-function useSessionId() {
-  const [id, setId] = useState<string>(() => crypto.randomUUID());
-  const [active, setActive] = useState<string | null>(null);
-  const rotate = useCallback(() => setId(crypto.randomUUID()), []);
-  const activate = useCallback((currentId: string) => setActive(currentId), []);
-  return [id, active, rotate, activate] as const;
-}
-
-// ─── pulse dot for "recording" indicator ──────────────────────────────────────
 function PulseDot({ active }: { active: boolean }) {
   return (
     <span
@@ -46,32 +33,59 @@ function PulseDot({ active }: { active: boolean }) {
   );
 }
 
-// ─── component ────────────────────────────────────────────────────────────────
 interface AudioRecorderProps {
-  /** Optional CSS class to apply to the outer card. */
   className?: string;
 }
 
 export function AudioRecorder({ className }: AudioRecorderProps) {
-  const [sessionId, activeSessionId, rotateSession, activateSession] =
-    useSessionId();
+  // Server-issued session id; null until Start succeeds.
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
-  const queue = useAudioChunkQueue(sessionId);
+  // SW uploader: writes chunk to IDB and signals SW. Hook is safe with empty
+  // string before a session exists — enqueueAndUpload won't be called yet.
+  const uploader = useAudioUploadSW(sessionId ?? "");
 
+  // Recorder feeds chunks to the SW uploader.
   const recorder = useAudioRecorder({
-    onChunk: queue.enqueueChunk,
+    onChunk: (sequence, blob) => uploader.enqueueAndUpload(sequence, blob),
     onStop: () => {
-      // After the session ends, rotate so the next recording is fresh.
-      // We keep `activeSessionId` pointing at the just-finished session so
-      // the transcript panel can still receive processing/done events.
-      rotateSession();
+      // Note: end-of-session API is fired from the Stop button handler so we
+      // can guarantee it runs before the recorder ref is cleared.
     },
   });
 
-  // Subscribe to WS transcript events for the session that is (or was) active.
-  const transcriptState = useTranscriptStream(activeSessionId);
+  // Live transcript subscribes to WS events for the active session.
+  const transcriptState = useTranscriptStream(sessionId);
 
-  const isIdle = recorder.state === "idle";
+  const handleStart = useCallback(async () => {
+    setCreateError(null);
+    setCreating(true);
+    try {
+      const session = await createAudioSession();
+      setSessionId(session.id);
+      await recorder.start();
+    } catch (err) {
+      setCreateError((err as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  }, [recorder]);
+
+  const handleStop = useCallback(async () => {
+    recorder.stop();
+    if (sessionId) {
+      try {
+        await endAudioSession(sessionId);
+      } catch (err) {
+        console.error("[AudioRecorder] endAudioSession failed:", err);
+      }
+    }
+    // Keep sessionId so transcript panel can still show final results.
+  }, [recorder, sessionId]);
+
+  const isIdle = recorder.state === "idle" && !sessionId;
   const isRecording = recorder.state === "recording";
   const isPaused = recorder.state === "paused";
   const isError = recorder.state === "error";
@@ -83,25 +97,29 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
         className
       )}
     >
-      {/* Header row */}
       <div className="flex items-center gap-2">
         <PulseDot active={isRecording} />
         <span className="text-sm font-medium text-card-foreground">
           {isIdle && "Audio Recorder"}
+          {creating && "Sessiya yaratilmoqda…"}
           {isRecording && "Recording…"}
           {isPaused && "Paused"}
           {isError && "Error"}
         </span>
       </div>
 
-      {/* Error message */}
-      {isError && recorder.errorMessage && (
+      {(createError || (isError && recorder.errorMessage)) && (
         <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {recorder.errorMessage}
+          {createError ?? recorder.errorMessage}
         </p>
       )}
 
-      {/* Stats row (visible while active) */}
+      {uploader.lastError && (
+        <p className="rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+          Upload retry: {uploader.lastError}
+        </p>
+      )}
+
       {(isRecording || isPaused) && (
         <div className="flex gap-6 text-xs text-muted-foreground">
           <span>
@@ -111,71 +129,59 @@ export function AudioRecorder({ className }: AudioRecorderProps) {
             </span>
           </span>
           <span>
-            Pending upload:{" "}
+            Server ACKed:{" "}
             <span className="font-mono font-semibold text-foreground">
-              {queue.pendingCount}
+              {uploader.ackedCount}
             </span>
           </span>
         </div>
       )}
 
-      {/* Controls */}
       <div className="flex flex-wrap gap-2">
-        {/* Start (idle or error) */}
         {(isIdle || isError) && (
           <Button
             variant="default"
-            onClick={() => {
-              activateSession(sessionId);
-              recorder.start();
-            }}
+            disabled={creating}
+            onClick={handleStart}
             className="gap-2"
           >
             <MicIcon />
-            Start Recording
+            {creating ? "Starting…" : "Start Recording"}
           </Button>
         )}
 
-        {/* Pause */}
         {isRecording && (
           <Button variant="outline" onClick={recorder.pause}>
             Pause
           </Button>
         )}
 
-        {/* Resume */}
         {isPaused && (
           <Button variant="outline" onClick={recorder.resume}>
             Resume
           </Button>
         )}
 
-        {/* Stop */}
         {(isRecording || isPaused) && (
-          <Button variant="destructive" onClick={recorder.stop}>
+          <Button variant="destructive" onClick={handleStop}>
             Stop
           </Button>
         )}
       </div>
 
-      {/* Hint */}
       {isIdle && (
         <p className="text-xs text-muted-foreground">
           Click <strong>Start Recording</strong> to capture system audio and
-          microphone. You will be asked to share your screen/audio and grant mic
-          access.
+          microphone. You will be asked to share your screen/audio and grant
+          mic access.
         </p>
       )}
 
-      {/* Live transcript panel — appears once the session starts */}
-      {activeSessionId && (
-        <LiveTranscriptPanel state={transcriptState} />
-      )}
+      {sessionId && <LiveTranscriptPanel state={transcriptState} />}
     </div>
   );
 }
 
-// ─── inline icon ──────────────────────────────────────────────────────────────
 function MicIcon() {
   return (
     <svg

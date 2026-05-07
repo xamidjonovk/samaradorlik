@@ -98,6 +98,9 @@ Project knowledge base lives in `./docs/` as Obsidian Flavored Markdown.
 **Current notes:**
 - `Audio System — Plan.md` — audio pipeline architecture, stack decisions, zero data loss pattern
 - `Audio System — Tasks.md` — all 27 bd tasks across 4 phases with outcomes
+- `Audio System — Phase 1 Status.md` — what shipped, BD↔code map, gotchas
+- `Audio System — Docker Services.md` — services, env vars, topics, buckets, volumes
+- `Audio System — Operations.md` — bring-up runbook, troubleshooting matrix, reset commands
 
 ## Conventions & Patterns
 
