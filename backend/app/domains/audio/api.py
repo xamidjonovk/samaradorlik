@@ -22,12 +22,18 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audio.models import (
+    AiTaskCandidate,
+    AiTaskCandidateStatus,
     AudioChunk,
     AudioChunkStatus,
     AudioSession,
     AudioSessionStatus,
 )
 from app.domains.audio.schemas import (
+    AiTaskCandidateApprove,
+    AiTaskCandidateListOut,
+    AiTaskCandidateOut,
+    AiTaskCandidateReject,
     AudioSessionCreate,
     AudioSessionEndOut,
     AudioSessionOut,
@@ -270,3 +276,206 @@ async def end_session(
 
     logger.info("Audio session ended id=%s user=%s", session_id, current_user.id)
     return AudioSessionEndOut.model_validate(audio_session)
+
+
+# ---------------------------------------------------------------------------
+# AI task candidate review endpoints (projects-bhvq)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/candidates",
+    response_model=AiTaskCandidateListOut,
+    summary="List AI task candidates pending review for the current user",
+)
+async def list_candidates(
+    session_id: uuid.UUID | None = None,
+    status: AiTaskCandidateStatus | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AiTaskCandidateListOut:
+    """Return all AI-extracted task candidates created by the current user.
+
+    Filter by session_id or status via query params.  Default: pending_review only.
+    """
+    from sqlalchemy import func, select
+
+    effective_status = status if status is not None else AiTaskCandidateStatus.PENDING_REVIEW
+
+    conditions = [
+        AiTaskCandidate.created_by == current_user.id,
+        AiTaskCandidate.status == effective_status,
+    ]
+    if session_id is not None:
+        conditions.append(AiTaskCandidate.session_id == session_id)
+
+    count_q = await db.execute(
+        select(func.count()).select_from(AiTaskCandidate).where(*conditions)
+    )
+    total = count_q.scalar_one()
+
+    rows_q = await db.execute(
+        select(AiTaskCandidate).where(*conditions).order_by(AiTaskCandidate.created_at.asc())
+    )
+    rows = rows_q.scalars().all()
+
+    return AiTaskCandidateListOut(
+        total=total,
+        data=[AiTaskCandidateOut.model_validate(r) for r in rows],
+    )
+
+
+@router.post(
+    "/candidates/{candidate_id}/approve",
+    response_model=AiTaskCandidateOut,
+    summary="Approve an AI task candidate — creates a real Task row",
+)
+async def approve_candidate(
+    candidate_id: uuid.UUID,
+    body: AiTaskCandidateApprove,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AiTaskCandidateOut:
+    """Approve a pending candidate.  Optional body fields override AI values before commit.
+
+    On success a real Task row is created via the same path as ai_task_agent_worker,
+    the candidate status flips to APPROVED, and task_id is populated.
+    """
+    from datetime import timedelta, timezone
+    from sqlalchemy import select
+    from app.celery.tasks.ai_task_agent_worker import _parse_deadline, _resolve_assignees
+    from app.domains.tasks.models import (
+        Task, TaskAssignee, TaskStatus, TaskType, TaskPriority,
+    )
+    from app.domains.audit.models import AuditLog
+    from app.shared.core.config import settings
+
+    candidate = (
+        await db.execute(
+            select(AiTaskCandidate).where(
+                AiTaskCandidate.id == candidate_id,
+                AiTaskCandidate.created_by == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+    if candidate.status != AiTaskCandidateStatus.PENDING_REVIEW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Candidate is already {candidate.status.value}",
+        )
+
+    # Apply reviewer overrides (keep AI value when not supplied)
+    title = (body.title or candidate.title).strip()
+    description = body.description if body.description is not None else candidate.description
+    assignee_role = body.assignee_role if body.assignee_role is not None else candidate.assignee_role
+    deadline_raw = body.deadline_raw if body.deadline_raw is not None else candidate.deadline_raw
+    priority_raw = (body.priority or candidate.priority or "medium").lower()
+
+    try:
+        priority = TaskPriority(priority_raw)
+    except ValueError:
+        priority = TaskPriority.MEDIUM
+
+    deadline = _parse_deadline(deadline_raw)
+    if deadline is None:
+        deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
+
+    assignee_ids = await _resolve_assignees(db, assignee_role, current_user.id)
+
+    task = Task(
+        title=title,
+        description=description,
+        type=TaskType.SIMPLE,
+        priority=priority,
+        creator_id=current_user.id,
+        deadline=deadline,
+        status=TaskStatus.CREATED,
+        tags=["ai_generated", "review_approved"],
+    )
+    db.add(task)
+    await db.flush()
+
+    for uid in assignee_ids:
+        db.add(TaskAssignee(
+            task_id=task.id,
+            user_id=uid,
+            is_responsible=True,
+            status=TaskStatus.ASSIGNED,
+        ))
+    task.status = TaskStatus.ASSIGNED
+
+    db.add(AuditLog(
+        entity_type="task",
+        entity_id=str(task.id),
+        action="ai_candidate_approved",
+        new_data={
+            "title": title,
+            "assignees": [str(i) for i in assignee_ids],
+            "candidate_id": str(candidate_id),
+            "session_id": str(candidate.session_id) if candidate.session_id else None,
+        },
+        user_id=current_user.id,
+        user_email=current_user.email,
+    ))
+
+    # Update candidate
+    candidate.status = AiTaskCandidateStatus.APPROVED
+    candidate.reviewed_by = current_user.id
+    candidate.reviewed_at = datetime.now(timezone.utc)
+    candidate.task_id = task.id
+
+    await db.commit()
+    await db.refresh(candidate)
+
+    logger.info(
+        "Candidate approved id=%s → task id=%s reviewer=%s",
+        candidate_id, task.id, current_user.id,
+    )
+    return AiTaskCandidateOut.model_validate(candidate)
+
+
+@router.post(
+    "/candidates/{candidate_id}/reject",
+    response_model=AiTaskCandidateOut,
+    summary="Reject an AI task candidate — discards it with a reason",
+)
+async def reject_candidate(
+    candidate_id: uuid.UUID,
+    body: AiTaskCandidateReject,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AiTaskCandidateOut:
+    """Reject a pending candidate.  The candidate is kept for audit; no Task is created."""
+    from datetime import timezone
+    from sqlalchemy import select
+
+    candidate = (
+        await db.execute(
+            select(AiTaskCandidate).where(
+                AiTaskCandidate.id == candidate_id,
+                AiTaskCandidate.created_by == current_user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if candidate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
+    if candidate.status != AiTaskCandidateStatus.PENDING_REVIEW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Candidate is already {candidate.status.value}",
+        )
+
+    candidate.status = AiTaskCandidateStatus.REJECTED
+    candidate.reviewed_by = current_user.id
+    candidate.reviewed_at = datetime.now(timezone.utc)
+    candidate.rejection_reason = body.reason
+
+    await db.commit()
+    await db.refresh(candidate)
+
+    logger.info(
+        "Candidate rejected id=%s reviewer=%s reason=%r",
+        candidate_id, current_user.id, body.reason[:80],
+    )
+    return AiTaskCandidateOut.model_validate(candidate)

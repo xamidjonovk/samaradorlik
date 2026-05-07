@@ -111,6 +111,12 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
 
+    # projects-bhvq: human review gate.
+    # When True the task-agent-worker writes AiTaskCandidate rows instead of
+    # live Task rows. Reviewer must approve via POST /audio/candidates/{id}/approve.
+    # Set AI_TASK_REVIEW_MODE=false to revert to auto-create (original behaviour).
+    AI_TASK_REVIEW_MODE: bool = True
+
     # CORS
     CORS_ORIGINS: List[str] = ["*"]
     # Matches any pinggy ephemeral subdomain (free + pro tiers):

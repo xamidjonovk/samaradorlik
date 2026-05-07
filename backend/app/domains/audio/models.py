@@ -151,6 +151,88 @@ class AudioTranscript(Base):
     )
 
 
+class AiTaskCandidateStatus(str, enum.Enum):
+    """Review lifecycle for AI-extracted task candidates.
+
+    PENDING_REVIEW → user has not yet acted on this candidate.
+    APPROVED        → user confirmed; real Task row created (task_id populated).
+    REJECTED        → user discarded the candidate.
+    """
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class AiTaskCandidate(Base):
+    """Staging row for an AI-extracted task suggestion.
+
+    Written by ai_task_agent_worker when AI_TASK_REVIEW_MODE=true.
+    The reviewer approves → a real Task is created and task_id is set.
+    The reviewer rejects → rejection_reason is recorded and status flips.
+
+    Fields mirror the ai.task.commands payload plus review metadata.
+    """
+    __tablename__ = "ai_task_candidates"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    # Source provenance
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("audio_sessions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    transcript_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("audio_transcripts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
+    )
+
+    # AI-extracted task fields (editable before approval)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assignee_role: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    deadline_raw: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    priority: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+
+    # Review state
+    status: Mapped[AiTaskCandidateStatus] = mapped_column(
+        SAEnum(
+            AiTaskCandidateStatus,
+            name="aitaskcandidatestatus",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=False,
+        default=AiTaskCandidateStatus.PENDING_REVIEW,
+        index=True,
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # After approval: points to the real Task row created
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class AiMeetingReport(Base):
     """AI-extracted report request from a meeting transcript.
 

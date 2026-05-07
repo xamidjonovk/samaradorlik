@@ -41,11 +41,17 @@ interface AudioRecorderProps {
    * the microphone. `/meetings` uses this — system audio is opt-in elsewhere.
    */
   micOnly?: boolean;
+  /**
+   * Called after the session end API succeeds.  Receives the server-issued
+   * session id so the parent can show the AI review panel.
+   */
+  onSessionEnd?: (sessionId: string) => void;
 }
 
 export function AudioRecorder({
   className,
   micOnly = false,
+  onSessionEnd,
 }: AudioRecorderProps) {
   // Server-issued session id; null until Start succeeds.
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -105,12 +111,13 @@ export function AudioRecorder({
         // before we mark the session DONE (which would 409 them otherwise).
         await new Promise((r) => setTimeout(r, 1500));
         await endAudioSession(sessionId);
+        onSessionEnd?.(sessionId);
       } catch (err) {
         console.error("[AudioRecorder] endAudioSession failed:", err);
       }
     }
     // Keep sessionId so transcript panel can still show final results.
-  }, [recorder, sessionId]);
+  }, [recorder, sessionId, onSessionEnd]);
 
   const isIdle = recorder.state === "idle" && !sessionId;
   const isRecording = recorder.state === "recording";

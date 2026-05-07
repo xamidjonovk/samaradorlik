@@ -204,7 +204,12 @@ async def _resolve_assignees(
 # ---------------------------------------------------------------------------
 
 async def _process_command(msg_value: dict[str, Any]) -> None:
-    """Process one ai.task.commands message: create tasks + store reports."""
+    """Process one ai.task.commands message: create tasks + store reports.
+
+    When settings.AI_TASK_REVIEW_MODE is True, tasks are written to
+    ai_task_candidates (pending_review) instead of the live tasks table.
+    Reports are always stored immediately — they are read-only audit rows.
+    """
     from sqlalchemy import select
     from app.shared.db.session import AsyncSessionLocal
     from app.shared.core.config import settings
@@ -215,7 +220,7 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
         TaskType,
         TaskPriority,
     )
-    from app.domains.audio.models import AiMeetingReport
+    from app.domains.audio.models import AiMeetingReport, AiTaskCandidate, AiTaskCandidateStatus
     from app.domains.users.models import User
     from app.domains.audit.models import AuditLog
 
@@ -257,6 +262,13 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
         created_task_ids: list[str] = []
 
         # ---- Tasks -----------------------------------------------------------
+        review_mode = settings.AI_TASK_REVIEW_MODE
+        if review_mode:
+            logger.info(
+                "AI_TASK_REVIEW_MODE=true — writing %d tasks as candidates session=%s",
+                len(tasks_data), session_id,
+            )
+
         for idx, task_data in enumerate(tasks_data):
             title = (task_data.get("title") or "").strip()
             if not title:
@@ -271,66 +283,85 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
             priority_raw = (task_data.get("priority") or "medium").lower()
             description = task_data.get("description")
 
-            # Resolve priority
-            try:
-                priority = TaskPriority(priority_raw)
-            except ValueError:
-                priority = TaskPriority.MEDIUM
+            if review_mode:
+                # --- Review gate: write candidate row, do NOT create live task ---
+                candidate = AiTaskCandidate(
+                    session_id=uuid.UUID(session_id) if session_id else None,
+                    transcript_id=uuid.UUID(transcript_id) if transcript_id else None,
+                    created_by=creator_id,
+                    title=title,
+                    description=description,
+                    assignee_role=assignee_role,
+                    deadline_raw=deadline_raw,
+                    priority=priority_raw if priority_raw in ("low", "medium", "high") else "medium",
+                    status=AiTaskCandidateStatus.PENDING_REVIEW,
+                )
+                db.add(candidate)
+                await db.flush()
+                created_task_ids.append(f"candidate:{candidate.id}")
+                logger.info(
+                    "AI task candidate created id=%s title=%r session=%s",
+                    candidate.id, title, session_id,
+                )
+            else:
+                # --- Auto-create: write live Task (original behaviour) ---
+                # Resolve priority
+                try:
+                    priority = TaskPriority(priority_raw)
+                except ValueError:
+                    priority = TaskPriority.MEDIUM
 
-            # Resolve deadline
-            deadline = _parse_deadline(deadline_raw)
-            if deadline is None:
-                # Use system default: now + DEFAULT_DEADLINE_DAYS
-                deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
+                # Resolve deadline
+                deadline = _parse_deadline(deadline_raw)
+                if deadline is None:
+                    deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
 
-            # Resolve assignees
-            assignee_ids = await _resolve_assignees(db, assignee_role, creator_id)
+                # Resolve assignees
+                assignee_ids = await _resolve_assignees(db, assignee_role, creator_id)
 
-            task = Task(
-                title=title,
-                description=description,
-                type=TaskType.SIMPLE,
-                priority=priority,
-                creator_id=creator_id,
-                deadline=deadline,
-                status=TaskStatus.CREATED,
-                tags=["ai_generated"],
-            )
-            db.add(task)
-            await db.flush()  # populate task.id
+                task = Task(
+                    title=title,
+                    description=description,
+                    type=TaskType.SIMPLE,
+                    priority=priority,
+                    creator_id=creator_id,
+                    deadline=deadline,
+                    status=TaskStatus.CREATED,
+                    tags=["ai_generated"],
+                )
+                db.add(task)
+                await db.flush()  # populate task.id
 
-            for uid in assignee_ids:
-                is_responsible = True  # single assignee per AI task
-                db.add(TaskAssignee(
-                    task_id=task.id,
-                    user_id=uid,
-                    is_responsible=is_responsible,
-                    status=TaskStatus.ASSIGNED,
+                for uid in assignee_ids:
+                    db.add(TaskAssignee(
+                        task_id=task.id,
+                        user_id=uid,
+                        is_responsible=True,
+                        status=TaskStatus.ASSIGNED,
+                    ))
+
+                task.status = TaskStatus.ASSIGNED
+
+                db.add(AuditLog(
+                    entity_type="task",
+                    entity_id=str(task.id),
+                    action="ai_created",
+                    new_data={
+                        "title": title,
+                        "assignees": [str(i) for i in assignee_ids],
+                        "session_id": session_id,
+                        "transcript_id": transcript_id,
+                        "assignee_role": assignee_role,
+                    },
+                    user_id=creator_id,
+                    user_email=creator.email,
                 ))
 
-            # Update task status to ASSIGNED now that assignees are added
-            task.status = TaskStatus.ASSIGNED
-
-            db.add(AuditLog(
-                entity_type="task",
-                entity_id=str(task.id),
-                action="ai_created",
-                new_data={
-                    "title": title,
-                    "assignees": [str(i) for i in assignee_ids],
-                    "session_id": session_id,
-                    "transcript_id": transcript_id,
-                    "assignee_role": assignee_role,
-                },
-                user_id=creator_id,
-                user_email=creator.email,
-            ))
-
-            created_task_ids.append(str(task.id))
-            logger.info(
-                "AI task created id=%s title=%r assignees=%s session=%s",
-                task.id, title, assignee_ids, session_id,
-            )
+                created_task_ids.append(str(task.id))
+                logger.info(
+                    "AI task created id=%s title=%r assignees=%s session=%s",
+                    task.id, title, assignee_ids, session_id,
+                )
 
         # ---- Reports ---------------------------------------------------------
         created_report_ids: list[str] = []
@@ -353,9 +384,10 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
 
         await db.commit()
 
+    action = "candidates staged" if settings.AI_TASK_REVIEW_MODE else "tasks created"
     logger.info(
-        "ai.task.commands processed session=%s: %d tasks created, %d reports stored",
-        session_id, len(created_task_ids), len(created_report_ids),
+        "ai.task.commands processed session=%s: %d %s, %d reports stored",
+        session_id, len(created_task_ids), action, len(created_report_ids),
     )
 
 
