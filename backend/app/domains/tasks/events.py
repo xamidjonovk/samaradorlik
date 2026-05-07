@@ -373,12 +373,23 @@ async def run_dashboard_consumer():
         Topics.TASK_COMMENT_UPDATED,
         Topics.TASK_COMMENT_DELETED,
         Topics.SCORE_UPDATE,
+        # Audio transcript fan-out (projects-u0qb)
+        Topics.AUDIO_TRANSCRIPTS_PARTIAL,
+        Topics.AUDIO_TRANSCRIPTS_FINAL,
+        Topics.AI_TASK_COMMANDS,
     ]
 
     comment_topics = {
         Topics.TASK_COMMENT_CREATED,
         Topics.TASK_COMMENT_UPDATED,
         Topics.TASK_COMMENT_DELETED,
+    }
+
+    # Audio transcript topics: route to the session owner (user_id in payload)
+    audio_topics = {
+        Topics.AUDIO_TRANSCRIPTS_PARTIAL,
+        Topics.AUDIO_TRANSCRIPTS_FINAL,
+        Topics.AI_TASK_COMMANDS,
     }
 
     consumer = AIOKafkaConsumer(
@@ -403,6 +414,13 @@ async def run_dashboard_consumer():
                 task_id = msg.value.get("task_id")
                 if task_id:
                     await broadcast_to_task(task_id, event)
+                continue
+
+            # Audio transcript events: route directly to session owner
+            if msg.topic in audio_topics:
+                user_id = msg.value.get("user_id")
+                if user_id:
+                    await broadcast_to_user(user_id, event)
                 continue
 
             dept_id = msg.value.get("dept_id")

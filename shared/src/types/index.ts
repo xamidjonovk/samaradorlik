@@ -401,6 +401,49 @@ export interface WsEvent {
   data: Record<string, unknown>;
 }
 
+// Audio pipeline WS events (projects-u0qb)
+export interface AudioTranscriptPartialData {
+  session_id: string;
+  chunk_id: string;
+  transcript_id: string;
+  sequence: number;
+  text: string;
+  user_id: string;
+}
+
+export interface AudioTranscriptFinalData {
+  session_id: string;
+  transcript_id: string;
+  text: string;
+  partial_count: number;
+  user_id: string;
+}
+
+export interface ExtractedTask {
+  title: string;
+  assignee_role: string | null;
+  deadline: string | null;
+  priority: "low" | "medium" | "high";
+  description: string | null;
+}
+
+export interface ExtractedReport {
+  type: string;
+  department: string | null;
+  summary: string;
+}
+
+export interface AiTaskCommandsData {
+  session_id: string;
+  transcript_id: string;
+  user_id: string;
+  tasks: ExtractedTask[];
+  reports: ExtractedReport[];
+  raw_json: string;
+}
+
+export type AudioSessionStatus = "recording" | "processing" | "done" | "error";
+
 export type KanbanSort = "deadline" | "priority" | "created_at";
 
 export interface KanbanViewConfig {
