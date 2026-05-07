@@ -127,23 +127,31 @@ export function useAudioRecorder(
 
     setErrorMessage(null);
 
-    // 1. Capture display audio (system audio)
-    let displayStream: MediaStream;
-    try {
-      displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: false,
-        audio: true,
-      } as DisplayMediaStreamOptions);
-    } catch (err) {
-      const msg =
-        err instanceof DOMException && err.name === "NotAllowedError"
-          ? "System audio permission denied. Please allow screen/audio sharing."
-          : `Could not capture system audio: ${(err as Error).message}`;
-      if (mountedRef.current) {
-        setState("error");
-        setErrorMessage(msg);
+    // 1. Capture display audio (system audio).
+    // Spec requires `video: true` for getDisplayMedia (audio-only is unsupported
+    // in Chromium and rejected with NotSupportedError). We request video to satisfy
+    // the API, then drop the video tracks immediately. If the user cancels the
+    // picker, denies permission, or the browser doesn't support display capture
+    // (Firefox/Safari), we fall back to mic-only recording so phase-1 demo works
+    // everywhere.
+    let displayStream: MediaStream | null = null;
+    if (navigator.mediaDevices?.getDisplayMedia) {
+      try {
+        displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+        });
+        // Drop video tracks — we only want audio.
+        displayStream.getVideoTracks().forEach((t) => t.stop());
+      } catch (err) {
+        // NotAllowedError (user cancelled) and NotSupportedError (no display
+        // audio on this browser) both degrade to mic-only — log only.
+        console.warn(
+          "[AudioRecorder] System audio unavailable, falling back to mic-only:",
+          (err as Error).message
+        );
+        displayStream = null;
       }
-      return;
     }
 
     // 2. Capture microphone
@@ -151,7 +159,7 @@ export function useAudioRecorder(
     try {
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
-      displayStream.getTracks().forEach((t) => t.stop());
+      displayStream?.getTracks().forEach((t) => t.stop());
       const msg =
         err instanceof DOMException && err.name === "NotAllowedError"
           ? "Microphone permission denied."
@@ -167,7 +175,7 @@ export function useAudioRecorder(
     const audioCtx = new AudioContext();
     const destination = audioCtx.createMediaStreamDestination();
 
-    const displayTracks = displayStream.getAudioTracks();
+    const displayTracks = displayStream?.getAudioTracks() ?? [];
     if (displayTracks.length > 0) {
       audioCtx
         .createMediaStreamSource(new MediaStream(displayTracks))
@@ -220,13 +228,15 @@ export function useAudioRecorder(
       onStop?.();
     };
 
-    // Handle stream ending (e.g. user stops screen share)
-    displayStream.getTracks().forEach((track) => {
-      track.onended = () => {
-        if (mountedRef.current && mediaRecorderRef.current) {
-          stop();
-        }
-      };
+    // Handle stream ending (e.g. user stops screen share or unplugs mic)
+    [displayStream, micStream].forEach((stream) => {
+      stream?.getTracks().forEach((track) => {
+        track.onended = () => {
+          if (mountedRef.current && mediaRecorderRef.current) {
+            stop();
+          }
+        };
+      });
     });
 
     // 5. Start recording
