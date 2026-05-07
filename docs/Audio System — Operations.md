@@ -113,6 +113,23 @@ docker exec hokimiyat_api alembic current
 > docker compose restart kafka  # topics auto-recreate from KAFKA_CREATE_TOPICS
 > ```
 
+## Migration gotchas (encountered + fixed)
+
+> [!warning] Audio migration shipped with broken `down_revision`
+> `a1b2c3d4e5f6` originally pointed to `f3d4e5a6b7c8` which never existed in this repo. Result: alembic showed two heads (`b1c2d3e4f5a6` and `c1d2e3f4a5b6`) and `alembic upgrade head` refused to run with "Multiple head revisions". **Fix:** re-parented to `c1d2e3f4a5b6` (commit included this session).
+
+> [!warning] `sa.Enum(create_type=False)` not honored by alembic
+> Generic `sa.Enum` always auto-emits `CREATE TYPE` before `CREATE TABLE` even with `create_type=False`. Combined with our explicit `op.execute("CREATE TYPE ...")` this triggered `DuplicateObjectError: type "audiosessionstatus" already exists` even though `\dT audio*` showed zero types. **Fix:** switched the enum columns in the migration to `postgresql.ENUM(..., create_type=False)` (the dialect-specific class actually honors the flag) and wrapped the explicit `CREATE TYPE` in `DO $$ ... EXCEPTION WHEN duplicate_object THEN null; END $$;` for idempotence.
+
+> [!note] Recovering after a half-applied audio migration
+> If you ever see `audiosessionstatus already exists` plus zero `audio_*` tables, drop the orphan enums first then re-run upgrade:
+>
+> ```bash
+> docker exec hokimiyat_postgres psql -U hokimiyat -d hokimiyat -c \
+>   "DROP TYPE IF EXISTS audiosessionstatus CASCADE; DROP TYPE IF EXISTS audiochunkstatus CASCADE;"
+> docker exec hokimiyat_api alembic upgrade head
+> ```
+
 ## Known issues / TODO
 
 - `audio-chunks` bucket not in `MINIO_DEFAULT_BUCKETS` — must be created manually on first boot

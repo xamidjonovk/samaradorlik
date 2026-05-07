@@ -1,7 +1,7 @@
 """add audio pipeline tables (AudioSession, AudioChunk, AudioTranscript)
 
 Revision ID: a1b2c3d4e5f6
-Revises: f3d4e5a6b7c8
+Revises: c1d2e3f4a5b6
 Create Date: 2026-05-07 10:00:00.000000
 
 """
@@ -9,23 +9,34 @@ from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 
 revision: str = "a1b2c3d4e5f6"
-down_revision: Union[str, None] = "f3d4e5a6b7c8"
+down_revision: Union[str, None] = "c1d2e3f4a5b6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # ---- enums ---------------------------------------------------------------
+    # ---- enums (idempotent — asyncpg statement cache re-fires CREATE TYPE
+    # on retry inside the same alembic run, which raises DuplicateObjectError
+    # even when the type does not exist in Postgres yet) -----------------------
     op.execute(
-        "CREATE TYPE audiosessionstatus AS ENUM "
-        "('recording', 'ended', 'processing', 'done', 'error')"
+        """
+        DO $$ BEGIN
+            CREATE TYPE audiosessionstatus AS ENUM
+                ('recording', 'ended', 'processing', 'done', 'error');
+        EXCEPTION WHEN duplicate_object THEN null; END $$;
+        """
     )
     op.execute(
-        "CREATE TYPE audiochunkstatus AS ENUM "
-        "('pending', 'stored', 'queued', 'error')"
+        """
+        DO $$ BEGIN
+            CREATE TYPE audiochunkstatus AS ENUM
+                ('pending', 'stored', 'queued', 'error');
+        EXCEPTION WHEN duplicate_object THEN null; END $$;
+        """
     )
 
     # ---- audio_sessions ------------------------------------------------------
@@ -35,7 +46,7 @@ def upgrade() -> None:
         sa.Column("user_id", sa.UUID(), nullable=False),
         sa.Column(
             "status",
-            sa.Enum(
+            postgresql.ENUM(
                 "recording", "ended", "processing", "done", "error",
                 name="audiosessionstatus",
                 create_type=False,
@@ -73,7 +84,7 @@ def upgrade() -> None:
         sa.Column("size_bytes", sa.Integer(), nullable=True),
         sa.Column(
             "status",
-            sa.Enum(
+            postgresql.ENUM(
                 "pending", "stored", "queued", "error",
                 name="audiochunkstatus",
                 create_type=False,
