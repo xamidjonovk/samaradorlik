@@ -8,6 +8,7 @@ from alembic import context
 from app.shared.core.config import settings
 from app.shared.db.session import Base
 # Import each domain's models so SQLAlchemy registers them with Base.metadata.
+import app.domains.audio.models  # noqa: F401
 import app.domains.audit.models  # noqa: F401
 import app.domains.blockers.models  # noqa: F401
 import app.domains.calendar.models  # noqa: F401
