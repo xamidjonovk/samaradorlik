@@ -1,0 +1,430 @@
+"""AI task agent worker — bridges ai.task.commands to the live task system.
+
+Consumption model
+-----------------
+One long-running consumer loop:
+
+  ai_task_agent_consumer()
+    Consumes ai.task.commands (output of ai_analysis_worker)
+    For each message:
+      1. For each extracted task:
+         - Resolve assignee_role → active users by role or department name
+         - Create task via DB (same as POST /tasks, no HTTP round-trip)
+         - Fall back to creator if no matching role users found
+      2. For each extracted report:
+         - Store as AiMeetingReport in the DB for audit / future display
+
+Input message schema (published by ai_analysis_worker)
+-------------------------------------------------------
+{
+  "session_id": str,
+  "transcript_id": str,
+  "user_id": str,         # the user who triggered the recording
+  "tasks": [
+    {
+      "title": str,
+      "assignee_role": str | null,   # role name or department name
+      "deadline": str | null,         # ISO date or relative like "3 days"
+      "priority": "low" | "medium" | "high",
+      "description": str | null
+    }
+  ],
+  "reports": [
+    {
+      "type": str,
+      "department": str | null,
+      "summary": str
+    }
+  ],
+  "raw_json": str
+}
+
+Design notes
+------------
+- All DB writes use a fresh AsyncSession per message to avoid transaction
+  pollution between messages.
+- assignee_role resolution: first tries exact Role enum match (e.g. "xodim"),
+  then falls back to case-insensitive department name match, then falls back
+  to the message creator (user_id).
+- deadline parsing: ISO 8601 date string → datetime at midnight UTC;
+  relative "N days" strings → now + N days. Unparseable → use system default.
+- AiMeetingReport is stored in the audio bounded context (same session FK)
+  because it belongs to the meeting pipeline, not the KPI reports domain.
+- Consumer runs as a standalone async script (scripts/run_ai_task_agent_worker.py).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from celery import shared_task
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Deadline parsing
+# ---------------------------------------------------------------------------
+
+_RELATIVE_RE = re.compile(r"^(\d+)\s*days?$", re.IGNORECASE)
+
+
+def _parse_deadline(raw: str | None) -> datetime | None:
+    """Parse ISO date or relative 'N days' string to a UTC-aware datetime.
+
+    Returns None on failure so the caller can fall back to system default.
+    """
+    if not raw:
+        return None
+    raw = raw.strip()
+    m = _RELATIVE_RE.match(raw)
+    if m:
+        n = int(m.group(1))
+        return datetime.now(timezone.utc) + timedelta(days=n)
+    # Try ISO 8601 date (YYYY-MM-DD) or full datetime
+    for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            dt = datetime.strptime(raw, fmt)
+            return dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    logger.warning("Cannot parse deadline %r — using system default", raw)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Role / assignee resolution
+# ---------------------------------------------------------------------------
+
+async def _resolve_assignees(
+    db: Any,
+    assignee_role: str | None,
+    creator_id: uuid.UUID,
+) -> list[uuid.UUID]:
+    """Return a list of active user UUIDs for the requested role/department.
+
+    Resolution order:
+    1. If assignee_role matches a Role enum value → first active user with
+       that role (lowest level = most senior) in any department.
+    2. If assignee_role matches a Department.name (case-insensitive) →
+       department head, or first active member.
+    3. Fall back to creator_id.
+    """
+    from sqlalchemy import func, select
+    from app.domains.users.models import User
+    from app.domains.departments.models import Department
+    from app.shared.core.rbac import Role
+
+    if not assignee_role:
+        return [creator_id]
+
+    # 1. Try Role enum match
+    normalized = assignee_role.strip().lower()
+    role_map = {r.value.lower(): r for r in Role}
+    # Also try partial match: "IT" → bolim_boshlighi won't match, but common
+    # role aliases used by Claude are mapped explicitly.
+    _ROLE_ALIASES: dict[str, str] = {
+        "hr": "bolim_boshlighi",
+        "it": "bolim_boshlighi",
+        "finance": "bolim_boshlighi",
+        "moliya": "bolim_boshlighi",
+        "rahbar": "rahbar",
+        "xodim": "xodim",
+        "executor": "xodim",
+        "employee": "xodim",
+        "head": "bolim_boshlighi",
+        "department head": "bolim_boshlighi",
+        "bo'lim boshlighi": "bolim_boshlighi",
+        "bolim_boshlighi": "bolim_boshlighi",
+    }
+    role_str = _ROLE_ALIASES.get(normalized) or role_map.get(normalized)
+    if role_str:
+        try:
+            role_enum = Role(role_str)
+        except ValueError:
+            role_enum = None
+        if role_enum:
+            row = (
+                await db.execute(
+                    select(User)
+                    .where(User.role == role_enum, User.is_active.is_(True), User.deleted_at.is_(None))
+                    .order_by(User.level.asc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if row:
+                return [row.id]
+
+    # 2. Try department name match → prefer head_id, else first active member
+    dept_row = (
+        await db.execute(
+            select(Department).where(
+                func.lower(Department.name) == assignee_role.strip().lower()
+            )
+        )
+    ).scalar_one_or_none()
+    if dept_row:
+        # Department head first
+        if dept_row.head_id:
+            head = (
+                await db.execute(
+                    select(User).where(User.id == dept_row.head_id, User.is_active.is_(True), User.deleted_at.is_(None))
+                )
+            ).scalar_one_or_none()
+            if head:
+                return [head.id]
+        # Else first active member
+        member = (
+            await db.execute(
+                select(User)
+                .where(User.department_id == dept_row.id, User.is_active.is_(True), User.deleted_at.is_(None))
+                .order_by(User.level.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if member:
+            return [member.id]
+
+    # 3. Fall back to creator
+    logger.warning(
+        "Could not resolve assignee_role=%r — falling back to creator %s",
+        assignee_role,
+        creator_id,
+    )
+    return [creator_id]
+
+
+# ---------------------------------------------------------------------------
+# Core processing
+# ---------------------------------------------------------------------------
+
+async def _process_command(msg_value: dict[str, Any]) -> None:
+    """Process one ai.task.commands message: create tasks + store reports."""
+    from sqlalchemy import select
+    from app.shared.db.session import AsyncSessionLocal
+    from app.shared.core.config import settings
+    from app.domains.tasks.models import (
+        Task,
+        TaskAssignee,
+        TaskStatus,
+        TaskType,
+        TaskPriority,
+    )
+    from app.domains.audio.models import AiMeetingReport
+    from app.domains.users.models import User
+    from app.domains.audit.models import AuditLog
+
+    session_id: str = msg_value.get("session_id", "")
+    transcript_id: str = msg_value.get("transcript_id", "")
+    user_id_str: str = msg_value.get("user_id", "")
+    tasks_data: list[dict] = msg_value.get("tasks", [])
+    reports_data: list[dict] = msg_value.get("reports", [])
+
+    if not user_id_str:
+        logger.error("ai.task.commands message missing user_id — skipping")
+        return
+
+    try:
+        creator_id = uuid.UUID(user_id_str)
+    except ValueError:
+        logger.error("ai.task.commands message has invalid user_id=%r — skipping", user_id_str)
+        return
+
+    if not tasks_data and not reports_data:
+        logger.info(
+            "ai.task.commands session=%s has no tasks or reports — nothing to do",
+            session_id,
+        )
+        return
+
+    async with AsyncSessionLocal() as db:
+        # Verify creator exists in DB
+        creator = (
+            await db.execute(select(User).where(User.id == creator_id))
+        ).scalar_one_or_none()
+        if creator is None:
+            logger.error(
+                "Creator user_id=%s not found in DB session=%s — skipping",
+                user_id_str, session_id,
+            )
+            return
+
+        created_task_ids: list[str] = []
+
+        # ---- Tasks -----------------------------------------------------------
+        for idx, task_data in enumerate(tasks_data):
+            title = (task_data.get("title") or "").strip()
+            if not title:
+                logger.warning(
+                    "Task at index %d in session=%s has empty title — skipping",
+                    idx, session_id,
+                )
+                continue
+
+            assignee_role = task_data.get("assignee_role")
+            deadline_raw = task_data.get("deadline")
+            priority_raw = (task_data.get("priority") or "medium").lower()
+            description = task_data.get("description")
+
+            # Resolve priority
+            try:
+                priority = TaskPriority(priority_raw)
+            except ValueError:
+                priority = TaskPriority.MEDIUM
+
+            # Resolve deadline
+            deadline = _parse_deadline(deadline_raw)
+            if deadline is None:
+                # Use system default: now + DEFAULT_DEADLINE_DAYS
+                deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
+
+            # Resolve assignees
+            assignee_ids = await _resolve_assignees(db, assignee_role, creator_id)
+
+            task = Task(
+                title=title,
+                description=description,
+                type=TaskType.SIMPLE,
+                priority=priority,
+                creator_id=creator_id,
+                deadline=deadline,
+                status=TaskStatus.CREATED,
+                tags=["ai_generated"],
+            )
+            db.add(task)
+            await db.flush()  # populate task.id
+
+            for uid in assignee_ids:
+                is_responsible = True  # single assignee per AI task
+                db.add(TaskAssignee(
+                    task_id=task.id,
+                    user_id=uid,
+                    is_responsible=is_responsible,
+                    status=TaskStatus.ASSIGNED,
+                ))
+
+            # Update task status to ASSIGNED now that assignees are added
+            task.status = TaskStatus.ASSIGNED
+
+            db.add(AuditLog(
+                entity_type="task",
+                entity_id=str(task.id),
+                action="ai_created",
+                new_data={
+                    "title": title,
+                    "assignees": [str(i) for i in assignee_ids],
+                    "session_id": session_id,
+                    "transcript_id": transcript_id,
+                    "assignee_role": assignee_role,
+                },
+                user_id=creator_id,
+                user_email=creator.email,
+            ))
+
+            created_task_ids.append(str(task.id))
+            logger.info(
+                "AI task created id=%s title=%r assignees=%s session=%s",
+                task.id, title, assignee_ids, session_id,
+            )
+
+        # ---- Reports ---------------------------------------------------------
+        created_report_ids: list[str] = []
+        for report_data in reports_data:
+            report = AiMeetingReport(
+                session_id=uuid.UUID(session_id) if session_id else None,
+                transcript_id=uuid.UUID(transcript_id) if transcript_id else None,
+                created_by=creator_id,
+                report_type=report_data.get("type", "general"),
+                department_name=report_data.get("department"),
+                summary=report_data.get("summary", ""),
+            )
+            db.add(report)
+            await db.flush()
+            created_report_ids.append(str(report.id))
+            logger.info(
+                "AI meeting report stored id=%s type=%r session=%s",
+                report.id, report.report_type, session_id,
+            )
+
+        await db.commit()
+
+    logger.info(
+        "ai.task.commands processed session=%s: %d tasks created, %d reports stored",
+        session_id, len(created_task_ids), len(created_report_ids),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Consumer loop
+# ---------------------------------------------------------------------------
+
+async def _consume_commands_loop() -> None:
+    """Blocking Kafka consumer loop for ai.task.commands."""
+    from aiokafka import AIOKafkaConsumer
+    from app.shared.core.config import settings
+
+    consumer = AIOKafkaConsumer(
+        "ai.task.commands",
+        bootstrap_servers=settings.KAFKA_BOOTSTRAP_SERVERS,
+        group_id="ai-task-agent-worker",
+        value_deserializer=lambda raw: json.loads(raw.decode("utf-8")),
+        auto_offset_reset="earliest",
+        enable_auto_commit=True,
+    )
+    await consumer.start()
+    logger.info("AI task agent consumer started — listening on ai.task.commands")
+    try:
+        async for msg in consumer:
+            try:
+                value = msg.value
+                session_id = value.get("session_id", "")
+                tasks_count = len(value.get("tasks", []))
+                reports_count = len(value.get("reports", []))
+
+                if not tasks_count and not reports_count:
+                    logger.debug(
+                        "ai.task.commands session=%s has 0 tasks and 0 reports — skipping",
+                        session_id,
+                    )
+                    continue
+
+                logger.info(
+                    "Received ai.task.commands session=%s tasks=%d reports=%d",
+                    session_id, tasks_count, reports_count,
+                )
+                await _process_command(value)
+            except Exception as exc:
+                logger.exception("Unhandled error in ai.task.commands handler: %s", exc)
+    finally:
+        await consumer.stop()
+        logger.info("AI task agent consumer stopped")
+
+
+def _run(coro):
+    """Run a coroutine in a fresh event loop (Celery task context)."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+# ---------------------------------------------------------------------------
+# Celery task entrypoint
+# ---------------------------------------------------------------------------
+
+@shared_task(
+    name="app.celery.tasks.ai_task_agent_worker.ai_task_agent_consumer",
+    bind=True,
+    max_retries=0,     # Long-running loop — never auto-retry
+    acks_late=False,
+)
+def ai_task_agent_consumer(self):
+    """Long-running Celery task: Kafka consumer for ai.task.commands → task system."""
+    logger.info("Starting AI task agent consumer task")
+    _run(_consume_commands_loop())
