@@ -49,13 +49,13 @@ All 27 beads issues across 4 phases. See [[Audio System — Plan]] for architect
 
 **Estimated duration:** ~3 weeks
 
-| BD ID | Task | Notes |
-|---|---|---|
-| `projects-bhvq` | Human review UI — approve AI tasks before save | Edit/reject before system entry |
-| `projects-plii` | Tauri desktop app — wrap Next.js for native audio | No frontend rewrite, Rust shell |
-| `projects-t8ve` | SQLite local queue inside Tauri | Survives OS restart |
-| `projects-8lo4` | Background recording — capture when window minimized | System tray indicator |
-| `projects-asmk` | Audio playback with transcript sync | Click transcript → jump to audio |
+| BD ID | Task | Status | Notes |
+|---|---|---|---|
+| `projects-bhvq` | Human review UI — approve AI tasks before save | ✓ shipped | Flag-gated via `AI_TASK_REVIEW_MODE`. See [[Audio System — Human Review Gate]] |
+| `projects-asmk` | Audio playback with transcript sync | ✓ shipped | `/meetings/[id]` page; word-level click-to-seek. See [[Audio System — Phase 2 Status]] |
+| `projects-8lo4` | Background recording — capture when window minimized | ○ open | SW keepalive + Page Visibility API |
+| `projects-plii` | Tauri desktop app — wrap Next.js for native audio | ○ open | No frontend rewrite, Rust shell. Architectural shift |
+| `projects-t8ve` | SQLite local queue inside Tauri | ● blocked by `plii` | Survives OS restart |
 
 ---
 

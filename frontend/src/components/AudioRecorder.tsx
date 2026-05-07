@@ -21,7 +21,41 @@ import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
 import { createAudioSession, endAudioSession } from "@/lib/audioApi";
+import { getBySession } from "@/lib/audioChunkQueue";
+import { triggerSWUpload } from "@/lib/audioUploadSW";
 import { cn } from "@/lib/utils";
+
+// Hard cap so a stuck back-off loop cannot hang the UI forever. After this
+// the session is finalised even if some chunks are still pending — they will
+// have been dropped by the SW (404/409/410) and will not corrupt the recording
+// since the server already has every successfully uploaded chunk.
+const DRAIN_TIMEOUT_MS = 30_000;
+// Poll cadence for the upload queue. 200ms keeps the wait responsive without
+// hammering IDB.
+const DRAIN_POLL_MS = 200;
+
+/**
+ * Wait until every chunk for this session has been ACKed by the server (i.e.
+ * deleted from the IDB queue). Re-triggers the SW each pass in case it is
+ * idle. Resolves on empty queue or when the timeout expires.
+ */
+async function drainUploadQueue(sessionId: string): Promise<{
+  drained: boolean;
+  remaining: number;
+}> {
+  const start = Date.now();
+  while (true) {
+    const pending = await getBySession(sessionId);
+    if (pending.length === 0) {
+      return { drained: true, remaining: 0 };
+    }
+    if (Date.now() - start > DRAIN_TIMEOUT_MS) {
+      return { drained: false, remaining: pending.length };
+    }
+    triggerSWUpload();
+    await new Promise((r) => setTimeout(r, DRAIN_POLL_MS));
+  }
+}
 
 function PulseDot({ active }: { active: boolean }) {
   return (
@@ -57,6 +91,10 @@ export function AudioRecorder({
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  // True while we are waiting for trailing chunks to upload + the end-session
+  // call to complete. Disables the Stop button so users cannot double-click.
+  const [finalizing, setFinalizing] = useState(false);
+  const [pendingRemaining, setPendingRemaining] = useState<number | null>(null);
 
   // Mirror sessionId into a ref so the recorder's onChunk closure (captured
   // when start() is called) can read the latest id even after re-renders.
@@ -103,21 +141,40 @@ export function AudioRecorder({
   }, [recorder]);
 
   const handleStop = useCallback(async () => {
-    recorder.stop();
-    if (sessionId) {
-      try {
-        // Give MediaRecorder.stop() time to flush its final ondataavailable
-        // and the SW one upload cycle, so trailing chunks reach the server
-        // before we mark the session DONE (which would 409 them otherwise).
-        await new Promise((r) => setTimeout(r, 1500));
-        await endAudioSession(sessionId);
-        onSessionEnd?.(sessionId);
-      } catch (err) {
-        console.error("[AudioRecorder] endAudioSession failed:", err);
+    if (finalizing) return;
+    setFinalizing(true);
+    setPendingRemaining(null);
+    try {
+      // 1. Stop MediaRecorder. The new graceful stop awaits the final
+      //    ondataavailable and the onChunk(...) promise it triggered, so by
+      //    the time this resolves every chunk is in IDB.
+      await recorder.stop();
+
+      if (!sessionId) return;
+
+      // 2. Drain the upload queue. Polls IDB until all chunks for this
+      //    session have been ACKed (deleted from the queue), nudging the SW
+      //    each pass. Replaces the old fixed 1.5s sleep that raced with
+      //    actual upload time and triggered 409s for trailing chunks.
+      const result = await drainUploadQueue(sessionId);
+      if (!result.drained) {
+        console.warn(
+          `[AudioRecorder] Drain timed out — ${result.remaining} chunk(s) still pending. Finalising session anyway.`
+        );
+        setPendingRemaining(result.remaining);
       }
+
+      // 3. Mark session DONE. Server now safely emits AI analysis with the
+      //    full transcript because every chunk landed before this call.
+      await endAudioSession(sessionId);
+      onSessionEnd?.(sessionId);
+    } catch (err) {
+      console.error("[AudioRecorder] handleStop failed:", err);
+    } finally {
+      setFinalizing(false);
     }
     // Keep sessionId so transcript panel can still show final results.
-  }, [recorder, sessionId, onSessionEnd]);
+  }, [recorder, sessionId, onSessionEnd, finalizing]);
 
   const isIdle = recorder.state === "idle" && !sessionId;
   const isRecording = recorder.state === "recording";
@@ -134,13 +191,21 @@ export function AudioRecorder({
       <div className="flex items-center gap-2">
         <PulseDot active={isRecording} />
         <span className="text-sm font-medium text-card-foreground">
-          {isIdle && "Audio Recorder"}
-          {creating && "Sessiya yaratilmoqda…"}
-          {isRecording && "Recording…"}
-          {isPaused && "Paused"}
-          {isError && "Error"}
+          {finalizing && "Finalizing — uploading remaining chunks…"}
+          {!finalizing && isIdle && "Audio Recorder"}
+          {!finalizing && creating && "Sessiya yaratilmoqda…"}
+          {!finalizing && isRecording && "Recording…"}
+          {!finalizing && isPaused && "Paused"}
+          {!finalizing && isError && "Error"}
         </span>
       </div>
+
+      {pendingRemaining !== null && pendingRemaining > 0 && (
+        <p className="rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+          {pendingRemaining} chunk(s) did not upload before timeout. The
+          recording is saved up to the last successful chunk.
+        </p>
+      )}
 
       {(createError || (isError && recorder.errorMessage)) && (
         <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -201,8 +266,12 @@ export function AudioRecorder({
         )}
 
         {(isRecording || isPaused) && (
-          <Button variant="destructive" onClick={handleStop}>
-            Stop
+          <Button
+            variant="destructive"
+            onClick={handleStop}
+            disabled={finalizing}
+          >
+            {finalizing ? "Finalizing…" : "Stop"}
           </Button>
         )}
       </div>

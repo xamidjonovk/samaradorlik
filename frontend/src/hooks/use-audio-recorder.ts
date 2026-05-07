@@ -56,7 +56,13 @@ export interface UseAudioRecorderResult {
    */
   stream: MediaStream | null;
   start: () => Promise<void>;
-  stop: () => void;
+  /**
+   * Graceful stop. Resolves AFTER the MediaRecorder fires its final
+   * ondataavailable, the onChunk(...) callback for that final chunk has
+   * settled, and audio resources have been torn down. Callers should await
+   * this before draining the upload queue and finalising the session.
+   */
+  stop: () => Promise<void>;
   pause: () => void;
   resume: () => void;
 }
@@ -90,6 +96,9 @@ export function useAudioRecorder(
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sequenceRef = useRef(0);
   const mountedRef = useRef(true);
+  // Tracks the most recent ondataavailable handler promise so a graceful stop
+  // can wait for the final chunk's onChunk(...) to enqueue before tearing down.
+  const inFlightChunkPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -98,8 +107,26 @@ export function useAudioRecorder(
     };
   }, []);
 
-  // ─── cleanup helper ────────────────────────────────────────────────────────
-  const cleanup = useCallback(() => {
+  // ─── teardown helper ───────────────────────────────────────────────────────
+  // Closes streams + audio context. Does NOT call mediaRecorder.stop() — the
+  // caller is responsible for that and for awaiting the final ondataavailable
+  // BEFORE the source tracks die (otherwise the trailing chunk is lost).
+  const teardown = useCallback(() => {
+    mediaRecorderRef.current = null;
+    [displayStreamRef, micStreamRef, mergedStreamRef].forEach((ref) => {
+      ref.current?.getTracks().forEach((t) => t.stop());
+      ref.current = null;
+    });
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  }, []);
+
+  // Forceful, synchronous teardown — used for unmount + onerror paths where
+  // we cannot wait. Trailing chunk may be lost; that's the trade-off for
+  // not blocking React unmount.
+  const forceCleanup = useCallback(() => {
     if (mediaRecorderRef.current) {
       try {
         if (mediaRecorderRef.current.state !== "inactive") {
@@ -108,23 +135,43 @@ export function useAudioRecorder(
       } catch (_) {
         // ignore
       }
-      mediaRecorderRef.current = null;
+    }
+    teardown();
+  }, [teardown]);
+
+  // ─── stop (public, graceful) ───────────────────────────────────────────────
+  // Resolves after: (1) MediaRecorder fires onstop, (2) the final
+  // ondataavailable's onChunk(...) settles, (3) tracks + AudioContext are
+  // torn down. The 1.5s sleep + tear-down race is replaced by an event-driven
+  // wait so no chunk is dropped on the floor.
+  const stop = useCallback(async (): Promise<void> => {
+    const recorder = mediaRecorderRef.current;
+
+    if (recorder && recorder.state !== "inactive") {
+      await new Promise<void>((resolve) => {
+        const handleStop = async () => {
+          // The final ondataavailable handler may still be awaiting
+          // onChunk → IDB put. Wait for that promise to settle.
+          if (inFlightChunkPromiseRef.current) {
+            try {
+              await inFlightChunkPromiseRef.current;
+            } catch {
+              // onChunk failure is logged elsewhere; do not block stop.
+            }
+          }
+          resolve();
+        };
+        recorder.addEventListener("stop", handleStop, { once: true });
+        try {
+          recorder.stop();
+        } catch {
+          // If stop throws (already inactive), resolve immediately.
+          resolve();
+        }
+      });
     }
 
-    [displayStreamRef, micStreamRef, mergedStreamRef].forEach((ref) => {
-      ref.current?.getTracks().forEach((t) => t.stop());
-      ref.current = null;
-    });
-
-    if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-  }, []);
-
-  // ─── stop (public) ─────────────────────────────────────────────────────────
-  const stop = useCallback(() => {
-    cleanup();
+    teardown();
     if (mountedRef.current) {
       setState("idle");
       setSessionId(null);
@@ -132,7 +179,7 @@ export function useAudioRecorder(
       sequenceRef.current = 0;
     }
     onStop?.();
-  }, [cleanup, onStop]);
+  }, [teardown, onStop]);
 
   // ─── start ─────────────────────────────────────────────────────────────────
   const start = useCallback(async () => {
@@ -220,17 +267,22 @@ export function useAudioRecorder(
     });
     mediaRecorderRef.current = recorder;
 
-    recorder.ondataavailable = async (event) => {
+    recorder.ondataavailable = (event) => {
       if (!event.data || event.data.size === 0) return;
       const seq = sequenceRef.current++;
-      try {
-        await onChunk(seq, event.data);
-        if (mountedRef.current) {
-          setChunkCount((c) => c + 1);
+      const blob = event.data;
+      // Track the latest in-flight chunk so stop() can await it.
+      const promise = (async () => {
+        try {
+          await onChunk(seq, blob);
+          if (mountedRef.current) {
+            setChunkCount((c) => c + 1);
+          }
+        } catch (err) {
+          console.error("[AudioRecorder] Failed to enqueue chunk:", err);
         }
-      } catch (err) {
-        console.error("[AudioRecorder] Failed to enqueue chunk:", err);
-      }
+      })();
+      inFlightChunkPromiseRef.current = promise;
     };
 
     recorder.onerror = () => {
@@ -238,7 +290,7 @@ export function useAudioRecorder(
         setState("error");
         setErrorMessage("MediaRecorder error — recording stopped.");
       }
-      cleanup();
+      forceCleanup();
       onStop?.();
     };
 
@@ -247,7 +299,9 @@ export function useAudioRecorder(
       stream?.getTracks().forEach((track) => {
         track.onended = () => {
           if (mountedRef.current && mediaRecorderRef.current) {
-            stop();
+            // Fire-and-forget — track-ended is a void callback. The graceful
+            // stop still runs to completion in the background.
+            void stop();
           }
         };
       });
@@ -262,7 +316,7 @@ export function useAudioRecorder(
       setChunkCount(0);
       setStream(mergedStream);
     }
-  }, [state, onChunk, cleanup, stop, onStop, micOnly]);
+  }, [state, onChunk, forceCleanup, stop, onStop, micOnly]);
 
   // ─── pause / resume ────────────────────────────────────────────────────────
   const pause = useCallback(() => {
@@ -287,10 +341,11 @@ export function useAudioRecorder(
     if (mountedRef.current) setState("recording");
   }, [state]);
 
-  // Cleanup on unmount
+  // Cleanup on unmount — uses forceCleanup so we don't block React unmount
+  // waiting on the recorder's onstop event.
   useEffect(() => {
     return () => {
-      cleanup();
+      forceCleanup();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
