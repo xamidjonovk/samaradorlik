@@ -115,6 +115,7 @@ graph TD
 | `WHISPER_MODEL_SIZE` | `base` | stt-worker | tiny / base / small / medium / large-v3 |
 | `WHISPER_DEVICE` | `cpu` | stt-worker | `cuda` if GPU |
 | `WHISPER_COMPUTE_TYPE` | `int8` | stt-worker | `float16` for GPU |
+| `WHISPER_LANGUAGE` | `uz` | stt-worker | ISO-639-1 code passed to faster-whisper. Skip whisper auto-detect (mislabels Uzbek as ru/tr). See [[Audio System — STT Language Fix]]. |
 | `ANTHROPIC_API_KEY` | empty | ai-analysis-worker | required for non-dev runs |
 | `AI_MODEL` | `claude-3-5-haiku-20241022` | ai-analysis-worker | model id |
 

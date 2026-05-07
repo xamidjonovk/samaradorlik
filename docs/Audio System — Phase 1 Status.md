@@ -81,6 +81,16 @@ graph LR
 | Mic-only mode + drain | `components/AudioRecorder.tsx`, `hooks/use-audio-recorder.ts` | `/meetings` defaults to `micOnly` (no system-audio prompt). On Stop, wait 1.5 s for in-flight chunks to drain before `PATCH /end` so AI analysis sees the tail. SW now drops 404/409/410 (late chunks after end). |
 | Live waveform + silence detect | `components/AudioVisualizer.tsx`, `hooks/use-audio-recorder.ts` | 32-bar canvas FFT off the merged stream. Silence threshold 6/255 with 1.2 s holdoff before flagging silence. Visual feedback that mic is hot; surfaces stuck/muted-track bugs at a glance. |
 
+## Reliability hardening (later same day)
+
+Three loss / overload vectors discovered during sustained recording; all fixed.
+
+| Fix | Files | Why |
+|---|---|---|
+| Graceful stop (drain before end) | `hooks/use-audio-recorder.ts`, `components/AudioRecorder.tsx` | Old code waited a fixed 1.5 s after Stop, then `PATCH /end`. The race was real — trailing chunks that hadn't yet uploaded got 409 (session already finalised) and were dropped. New: `recorder.stop()` is async, awaits `MediaRecorder.onstop` + the final `ondataavailable`'s `onChunk(...)` promise → trailing chunk guaranteed in IDB before tear-down. `handleStop()` then polls `getBySession(sessionId)` every 200 ms, nudging `triggerSWUpload()`, until the queue is empty (or a 30 s safety cap is hit). UI shows "Finalizing — uploading remaining chunks…" + an amber notice on timeout. |
+| SW upload pass — loop until empty | `public/audio-upload-sw.js` | `runUploadPass` snapshotted pending chunks once, iterated, exited. While `isUploading=true`, every `TRIGGER_UPLOAD` was no-op'd by the `scheduleUpload` debounce. Result: chunks produced during a slow upload had to wait for the *next* MediaRecorder tick to fire a fresh pass — accumulating into multi-chunk bursts that overloaded nginx. New: outer `while (true)` re-fetches pending after every batch + filters out chunks currently in exp-backoff. Loop exits only when the queue is empty (or every remaining chunk is in back-off, in which case the back-off timer re-triggers a pass). |
+| Idempotent chunk ingest — no double-store on retry | `backend/app/domains/audio/{models,api}.py`, alembic `e1f2a3b4c5d6` | A transient 503 (Kafka produce timeout) caused the SW to retry the same `(session_id, sequence)` pair. Server happily inserted a duplicate `audio_chunks` row with a fresh `chunk_id`, ran MinIO put twice, emitted Kafka twice → STT transcribed twice → AI saw double text → duplicate task candidates. New: `UniqueConstraint(session_id, sequence)` + API pre-check. QUEUED match → return prior 201 ACK with the original `chunk_id` and `minio_key`, skipping MinIO and Kafka entirely. PENDING/STORED/ERROR match (a prior attempt that crashed mid-way) → delete + recreate so the constraint doesn't reject. |
+
 ## API surface
 
 | Method | Path | Purpose | Auth |
@@ -91,6 +101,9 @@ graph LR
 | GET | `/api/v1/audio/sessions` | Paginated session list with `has_transcript` flag | Bearer |
 | GET | `/api/v1/audio/sessions/{id}/audio` | Stream merged Opus/WebM for playback | Bearer |
 | GET | `/api/v1/audio/sessions/{id}/transcript` | Ordered segments with start/end/word_timestamps | Bearer |
+
+> [!success] POST `/sessions/{id}/chunks` is now idempotent
+> Re-sending a chunk with the same `(session_id, sequence)` pair returns the original 201 ACK without re-executing MinIO put or Kafka produce. Required by the SW retry path; closes a duplicate-store loss vector that was producing double STT runs and double AI tasks.
 
 ## Gotchas
 
@@ -103,11 +116,32 @@ graph LR
 > [!warning] First STT chunk is slow
 > `stt-worker` lazy-loads the whisper model on first message. With `WHISPER_MODEL_SIZE=base` on CPU/int8 expect ~30 s before partial transcripts begin to flow.
 
+> [!warning] Whisper auto-detect mislabels Uzbek
+> Without `WHISPER_LANGUAGE`, faster-whisper tags short Uzbek chunks as Russian or Turkish. Default is now `uz` (env → `Settings` → call site, fixed 2026-05-07). See [[Audio System — STT Language Fix]].
+
 > [!warning] Subagent file-tracking discipline
 > Subagents close bd issues but routinely leave files **untracked** — always `git status` after a multi-issue subagent run. Lost a docs/overview/ batch this session that had to be recovered from disk.
 
 > [!note] Alembic enum gotcha — re-runs
 > If you `downgrade base` and re-`upgrade head`, the second run will fail with `type ... already exists` unless the migration uses `postgresql.ENUM(create_type=False)` **and** wraps `CREATE TYPE` in a `DO $$ ... IF NOT EXISTS` block. Both are now applied.
+
+## Loss vectors — audited
+
+After the reliability hardening fixes above, the loss surface is documented end-to-end.
+
+| Vector | Loss? | Why |
+|---|---|---|
+| Network drop mid-upload | No | fetch fails → SW exp-backoff retry. IDB persists the chunk. |
+| SW evicted by browser | No | IDB persists. Next page load / `TRIGGER_UPLOAD` wakes SW, resumes. |
+| Tab close mid-recording (user reopens) | No | IDB survives close. SW picks up pending chunks on next visit. |
+| MediaRecorder Stop button | No | Graceful stop awaits final `ondataavailable` + `onChunk(...)` → IDB has the trailing chunk before tear-down. |
+| Server crash between MinIO put + 201 | No (idempotent) | 503 → SW retries → server pre-check sees prior QUEUED row → returns original ACK without re-emitting. |
+| Auth 401/403 mid-session | No | Chunk stays pending; new token from cookie refresher triggers next pass. |
+| Drain timeout (30 s) on Stop | Possible (rare) | If a chunk is stuck in long back-off when Stop fires, the cap may finalise the session before that chunk lands. UI shows the remaining count. |
+| Permanent 4xx (400 corrupt / 410 deleted) | By design | SW drops to avoid infinite retry. |
+| User never reopens tab after closing mid-record | Yes | IDB orphaned, session never PATCH-ended. Phase-2 `8lo4` (background recording) reduces but does not eliminate this. |
+| `enqueue()` IDB write fails | Yes (rare) | Storage quota exceeded or site data cleared. Logged + chunk dropped. |
+| Browser clears site data | Yes | IDB wiped. Out of scope for app fixes. |
 
 ## Untested
 
@@ -115,6 +149,7 @@ graph LR
 - AI analysis worker behavior with empty transcript
 - SW retry back-off after extended offline periods (>30 min)
 - Concurrent recording from two tabs same user (session collision behavior)
+- Idempotent ingest under truly concurrent retries (UniqueConstraint will catch the second insert and the API will need to handle the IntegrityError gracefully — currently the pre-check is the primary path)
 
 ## Tested this session
 

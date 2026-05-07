@@ -72,6 +72,7 @@ ai.task.commands
 | 409 "Session is processing" | 409 | Trying to upload after session ended | Start a new session; old session is read-only |
 | 400 "Checksum mismatch" | 400 | Chunk corrupted in transit | SW retries; if persistent, inspect `audioChunkQueue.computeChecksum` |
 | Live transcript empty after Stop | n/a | `stt-worker` not consuming | `docker logs hokimiyat_stt_worker --tail 100`; verify whisper model loaded |
+| Transcript text in wrong language (ru/tr instead of uz) | n/a | `WHISPER_LANGUAGE` not set → faster-whisper auto-detect mislabels Uzbek | Set `WHISPER_LANGUAGE=uz` in stt-worker env, restart worker. Default since 2026-05-07. See [[Audio System — STT Language Fix]] |
 | AI tasks not created | n/a | `ai-analysis-worker` failing — likely missing `ANTHROPIC_API_KEY` | Set in `.env`; `docker compose restart ai-analysis-worker` |
 
 ## Quick diagnostic commands
