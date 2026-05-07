@@ -49,6 +49,12 @@ export interface UseAudioRecorderResult {
   sessionId: string | null;
   /** Total chunks produced this session. */
   chunkCount: number;
+  /**
+   * The merged MediaStream produced by the AudioContext destination while
+   * recording. `null` when idle or stopped. Consumers can use this to drive
+   * a live waveform / level meter (`AudioContext` + `AnalyserNode`).
+   */
+  stream: MediaStream | null;
   start: () => Promise<void>;
   stop: () => void;
   pause: () => void;
@@ -74,6 +80,7 @@ export function useAudioRecorder(
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [chunkCount, setChunkCount] = useState(0);
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
   // Mutable refs that must not trigger re-renders
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -121,6 +128,7 @@ export function useAudioRecorder(
     if (mountedRef.current) {
       setState("idle");
       setSessionId(null);
+      setStream(null);
       sequenceRef.current = 0;
     }
     onStop?.();
@@ -252,8 +260,9 @@ export function useAudioRecorder(
       setState("recording");
       setSessionId(newSessionId);
       setChunkCount(0);
+      setStream(mergedStream);
     }
-  }, [state, onChunk, cleanup, stop, onStop]);
+  }, [state, onChunk, cleanup, stop, onStop, micOnly]);
 
   // ─── pause / resume ────────────────────────────────────────────────────────
   const pause = useCallback(() => {
@@ -291,6 +300,7 @@ export function useAudioRecorder(
     errorMessage,
     sessionId,
     chunkCount,
+    stream,
     start,
     stop,
     pause,

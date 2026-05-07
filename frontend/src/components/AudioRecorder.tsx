@@ -17,6 +17,7 @@ import { useCallback, useRef, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTranscriptStream } from "@/hooks/use-transcript-stream";
+import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
 import { createAudioSession, endAudioSession } from "@/lib/audioApi";
@@ -144,6 +145,10 @@ export function AudioRecorder({
         <p className="rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
           Upload retry: {uploader.lastError}
         </p>
+      )}
+
+      {(isRecording || isPaused) && (
+        <AudioVisualizer stream={isRecording ? recorder.stream : null} />
       )}
 
       {(isRecording || isPaused) && (
