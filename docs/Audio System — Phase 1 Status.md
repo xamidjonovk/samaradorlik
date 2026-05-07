@@ -88,6 +88,9 @@ graph LR
 | POST | `/api/v1/audio/sessions` | Create session, returns `{id, status, ...}` | Bearer |
 | POST | `/api/v1/audio/sessions/{id}/chunks` | Upload one Opus/WebM chunk; ACK only after Kafka commit | Bearer |
 | PATCH | `/api/v1/audio/sessions/{id}/end` | Mark session PROCESSING + emit `ai.analysis.requests` | Bearer |
+| GET | `/api/v1/audio/sessions` | Paginated session list with `has_transcript` flag | Bearer |
+| GET | `/api/v1/audio/sessions/{id}/audio` | Stream merged Opus/WebM for playback | Bearer |
+| GET | `/api/v1/audio/sessions/{id}/transcript` | Ordered segments with start/end/word_timestamps | Bearer |
 
 ## Gotchas
 
