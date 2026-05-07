@@ -78,8 +78,9 @@ Existing phase-1 surface (`POST /audio/sessions`, `POST /audio/sessions/{id}/chu
 |---|---|
 | `c2d3e4f5a6b7_add_ai_task_candidates` | `ai_task_candidates` table + `aitaskcandidatestatus` enum (pending_review / approved / rejected) |
 | `d1a2b3c4e5f6_add_word_timestamps` | 4 nullable columns on `audio_transcripts`: `word_timestamps` jsonb, `start_time` float, `end_time` float, `chunk_sequence` int |
+| `e1f2a3b4c5d6_add_audio_chunk_idempotency` | Defensive de-dup of any existing `(session_id, sequence)` collisions, then `UniqueConstraint(session_id, sequence)` on `audio_chunks` named `uq_audio_chunks_session_sequence`. Backs the idempotent ingest fix in [[Audio System — Phase 1 Status]]. |
 
-Both follow phase-1 alembic rules: `postgresql.ENUM(create_type=False)`, idempotent `DO $$` blocks, single-head chain, `values_callable` on enum cols.
+All three follow phase-1 alembic rules: `postgresql.ENUM(create_type=False)`, idempotent `DO $$` blocks, single-head chain, `values_callable` on enum cols.
 
 ## Config flags
 
@@ -107,6 +108,14 @@ Both follow phase-1 alembic rules: `postgresql.ENUM(create_type=False)`, idempot
 - Playback with > ~500 transcript segments (DOM render cost on highlight tick)
 - Approve flow when AI suggested an assignee role that resolves to no users
 - Concurrent reviewers on the same candidate (no row-level locking — last write wins)
+
+## Reliability fixes shipped same day
+
+Three loss / overload vectors were closed after phase-2 went live. Full detail in the **Reliability hardening** section of [[Audio System — Phase 1 Status]] — short summary here:
+
+1. **Graceful stop with active queue drain** — `recorder.stop()` is async, awaits MediaRecorder `onstop` + the final `onChunk(...)` promise; `handleStop()` polls IDB until empty before `PATCH /end`. Replaces the fragile fixed 1.5 s sleep that produced 409 "session already finalised" drops on trailing chunks.
+2. **SW upload pass loops until empty** — old pass snapshotted pending once; `TRIGGER_UPLOAD` was no-op'd while `isUploading=true`, causing chunks to pile up and burst when the next external trigger arrived (nginx overload). New: `while (true)` re-fetches pending after every batch + filters back-off chunks.
+3. **Idempotent chunk ingest** — `(session_id, sequence)` UNIQUE + API pre-check. QUEUED hit returns prior 201 ACK; PENDING/STORED/ERROR hit gets replaced. Closes a duplicate-store + duplicate-Kafka + double-STT + double-AI-task path that surfaced on every 503 retry.
 
 ## Remaining phase 2 work
 
