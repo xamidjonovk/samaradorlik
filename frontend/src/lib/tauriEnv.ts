@@ -11,7 +11,9 @@
 
 declare global {
   interface Window {
-    __TAURI_INTERNALS__?: unknown;
+    __TAURI_INTERNALS__?: {
+      invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+    };
   }
 }
 
@@ -33,6 +35,21 @@ export function isTauri(): boolean {
  * This helper centralises that decision so the recorder hook does not need
  * to reach for window.__ directly.
  */
+/**
+ * Invoke a Tauri command from the main thread.
+ * Uses window.__TAURI_INTERNALS__.invoke directly — no @tauri-apps/api import
+ * required. Safe to call only when isTauri() is true.
+ */
+export function tauriInvoke<T>(
+  cmd: string,
+  args?: Record<string, unknown>
+): Promise<T> {
+  if (!window.__TAURI_INTERNALS__) {
+    return Promise.reject(new Error("tauriInvoke called outside of Tauri"));
+  }
+  return window.__TAURI_INTERNALS__.invoke<T>(cmd, args);
+}
+
 export function needsDisplayMediaForSystemAudio(): boolean {
   // Inside Tauri: native audio — no screen-share picker needed.
   if (isTauri()) return false;

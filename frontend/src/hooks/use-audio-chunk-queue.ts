@@ -21,7 +21,7 @@ import {
   clearSession,
   type AudioChunkRecord,
   type ChunkStatus,
-} from "@/lib/audioChunkQueue";
+} from "@/lib/audioChunkQueueAdapter";
 
 interface UseAudioChunkQueueResult {
   /** Number of chunks in "pending" state across all sessions. */

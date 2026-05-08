@@ -21,8 +21,9 @@ import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
 import { createAudioSession, endAudioSession } from "@/lib/audioApi";
-import { getBySession } from "@/lib/audioChunkQueue";
+import { getBySession } from "@/lib/audioChunkQueueAdapter";
 import { triggerSWUpload } from "@/lib/audioUploadSW";
+import { triggerTauriUpload } from "@/lib/audioUploadTauri";
 import { cn } from "@/lib/utils";
 import { isTauri } from "@/lib/tauriEnv";
 
@@ -53,7 +54,12 @@ async function drainUploadQueue(sessionId: string): Promise<{
     if (Date.now() - start > DRAIN_TIMEOUT_MS) {
       return { drained: false, remaining: pending.length };
     }
-    triggerSWUpload();
+    // Nudge the active uploader — SW in browser, main-thread loop in Tauri
+    if (isTauri()) {
+      triggerTauriUpload();
+    } else {
+      triggerSWUpload();
+    }
     await new Promise((r) => setTimeout(r, DRAIN_POLL_MS));
   }
 }

@@ -1,22 +1,18 @@
+mod queue;
+
+use queue::QueueDb;
 use tauri::Manager;
 
 /// Native audio permission check.
 /// Returns true if the app can access the microphone at the OS level.
-/// On Linux this is always true (PulseAudio/PipeWire handles permissions);
-/// on macOS the OS shows a one-time permission dialog; on Windows always true.
 #[tauri::command]
 fn check_audio_permission() -> bool {
-    // On Linux, audio access is controlled by PipeWire/PulseAudio group membership,
-    // not by a runtime permission dialog. We return true and let the browser-side
-    // getUserMedia handle the actual device enumeration.
     #[cfg(target_os = "linux")]
     {
         true
     }
     #[cfg(target_os = "macos")]
     {
-        // macOS: we rely on the entitlement declared in tauri.conf.json.
-        // The OS will have already prompted the user at first launch.
         true
     }
     #[cfg(target_os = "windows")]
@@ -37,10 +33,16 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            let handle = app.handle().clone();
+
+            // Initialise the SQLite queue DB synchronously inside setup().
+            // tauri::async_runtime::block_on is the idiomatic way to await
+            // during Tauri setup (which is not an async fn).
+            let pool = tauri::async_runtime::block_on(queue::init(&handle))
+                .expect("Failed to init audio chunk queue DB");
+            app.manage(QueueDb(pool));
+
             let window = app.get_webview_window("main").unwrap();
-            // On Linux, request microphone through WebView2 / WebKitGTK.
-            // getUserMedia in the embedded WebView will pop the browser-level
-            // permission dialog once — no screen-share picker required.
             #[cfg(debug_assertions)]
             window.open_devtools();
             let _ = window;
@@ -49,6 +51,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             check_audio_permission,
             app_version,
+            queue::enqueue_chunk,
+            queue::get_pending_chunks,
+            queue::ack_chunk,
+            queue::update_chunk_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
