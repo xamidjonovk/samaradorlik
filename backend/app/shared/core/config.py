@@ -107,11 +107,22 @@ class Settings(BaseSettings):
     # How often the escalation_check celery beat task runs, in minutes.
     ESCALATION_SCAN_INTERVAL_MIN: int = 30
 
-    # STT / faster-whisper
-    # Language code passed to faster-whisper.  Set to "uz" for Uzbek so the
-    # model never attempts auto-detection (which defaults to Russian/Turkish for
-    # Uzbek speech).  Override to None / "" to re-enable auto-detect.
-    WHISPER_LANGUAGE: str = "uz"
+    # STT provider — "gemini" (default) or "whisper" (fallback)
+    # Flip STT_PROVIDER=whisper to revert to faster-whisper without code change.
+    STT_PROVIDER: str = "gemini"
+
+    # Language code for STT (both Gemini and faster-whisper).  "uz" prevents
+    # Whisper auto-detect from defaulting to Russian/Turkish for Uzbek speech.
+    STT_LANGUAGE: str = "uz"
+
+    # Backwards-compat alias — old env var WHISPER_LANGUAGE is still honoured
+    # via the STT_LANGUAGE field (they share the same semantic meaning).
+    WHISPER_LANGUAGE: str = "uz"  # kept for workers that still read this directly
+
+    # Gemini STT / AI
+    GEMINI_API_KEY: str = ""
+    # gemini-2.0-flash is fast + cheap; override with gemini-2.5-pro for higher accuracy.
+    GEMINI_STT_MODEL: str = "gemini-2.0-flash"
 
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""

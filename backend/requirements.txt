@@ -34,7 +34,8 @@ python-multipart==0.0.20
 boto3==1.35.81
 minio==7.2.11
 
-# STT — faster-whisper (CPU-compatible; GPU supported via WHISPER_DEVICE=cuda)
+# STT — Gemini (primary, STT_PROVIDER=gemini) or faster-whisper (fallback, STT_PROVIDER=whisper)
+google-genai==1.16.0
 faster-whisper==1.1.1
 
 # AI analysis — Claude API

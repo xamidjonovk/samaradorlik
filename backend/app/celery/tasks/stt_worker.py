@@ -1,4 +1,10 @@
-"""STT Celery worker — faster-whisper transcription pipeline.
+"""STT Celery worker — Gemini (primary) / faster-whisper (fallback) pipeline.
+
+Provider selection
+------------------
+Set ``STT_PROVIDER=gemini`` (default) to use Google Gemini multimodal API for
+Uzbek transcription.  Set ``STT_PROVIDER=whisper`` to revert to the original
+faster-whisper path without any code change.
 
 Consumption model
 -----------------
@@ -8,10 +14,9 @@ Two Celery tasks, each acting as a Kafka consumer loop:
     Consumes audio.raw.chunks
     For each message:
       1. Fetch raw audio bytes from MinIO (minio_key)
-      2. Write to a temp file (faster-whisper needs a path or file-like object)
-      3. Run faster-whisper transcription
-      4. Persist AudioTranscript(is_final=False) to DB
-      5. Publish to audio.transcripts.partial
+      2. Transcribe via selected provider
+      3. Persist AudioTranscript(is_final=False) to DB
+      4. Publish to audio.transcripts.partial
 
   finalize_session_consumer()
     Consumes ai.analysis.requests (session end signal)
@@ -24,21 +29,23 @@ Two Celery tasks, each acting as a Kafka consumer loop:
 
 Design notes
 ------------
-- faster-whisper is CPU-friendly; no GPU required for the base/small model.
-- Both consumers run with celery -A app.celery.app worker --queues stt
-  so they do not compete with the main Celery workers for Redis connections.
+- Both consumers run with celery -A app.celery.app worker --queues stt.
 - Consumer loops are intentionally blocking (Kafka poll inside an async loop
   wrapped by asyncio.run) — Celery tasks that never return are fine because
   we run them in dedicated workers with concurrency=1.
+- Gemini: audio bytes are sent inline (base64) via the File-API-less path for
+  chunks under 20 MB.  Retry with exponential backoff on 429/5xx.
+- Token/cost is logged per chunk when Gemini returns usage metadata.
 """
 from __future__ import annotations
 
 import asyncio
-import io
+import base64
 import json
 import logging
 import os
 import tempfile
+import time
 from typing import Any
 
 from celery import shared_task
@@ -58,9 +65,96 @@ def _run(coro):
         loop.close()
 
 
+# ---------------------------------------------------------------------------
+# Provider: Gemini
+# ---------------------------------------------------------------------------
+
+def _get_gemini_client():
+    """Return a cached google-genai client. Loaded once per worker process."""
+    if not hasattr(_get_gemini_client, "_client"):
+        from google import genai  # type: ignore[import]
+
+        api_key = os.environ.get("GEMINI_API_KEY", "")
+        if not api_key:
+            raise RuntimeError(
+                "GEMINI_API_KEY is not set; cannot use STT_PROVIDER=gemini"
+            )
+        _get_gemini_client._client = genai.Client(api_key=api_key)
+        logger.info("Gemini client initialised")
+    return _get_gemini_client._client
+
+
+def _transcribe_bytes_gemini(
+    data: bytes,
+    language: str | None = "uz",
+    mime_type: str = "audio/ogg",
+) -> tuple[str, None, None, None]:
+    """Transcribe audio bytes via Gemini multimodal API.
+
+    Returns (text, None, None, None) — Gemini does not return word-level
+    timestamps in the basic transcription path.
+
+    Retries on 429 / 5xx up to 4 times with exponential backoff.
+    Logs token usage after each call.
+    """
+    from google import genai  # type: ignore[import]
+    from google.genai import types as gtypes  # type: ignore[import]
+
+    model_name = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
+    client = _get_gemini_client()
+
+    lang_hint = f" The audio is in {language} language." if language else ""
+    prompt = (
+        "Transcribe the following audio clip verbatim."
+        + lang_hint
+        + " Output only the transcript text, no commentary."
+    )
+
+    audio_part = gtypes.Part.from_bytes(data=data, mime_type=mime_type)
+
+    max_retries = 4
+    delay = 2.0
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=[audio_part, prompt],
+            )
+            text = (response.text or "").strip()
+
+            # Log token/cost metadata when available
+            if hasattr(response, "usage_metadata") and response.usage_metadata:
+                um = response.usage_metadata
+                logger.info(
+                    "Gemini STT usage: prompt_tokens=%s output_tokens=%s total=%s",
+                    getattr(um, "prompt_token_count", "?"),
+                    getattr(um, "candidates_token_count", "?"),
+                    getattr(um, "total_token_count", "?"),
+                )
+
+            return text, None, None, None
+
+        except Exception as exc:
+            exc_str = str(exc)
+            is_rate_limit = "429" in exc_str or "RESOURCE_EXHAUSTED" in exc_str
+            is_server_err = any(c in exc_str for c in ("500", "503", "502"))
+            if attempt < max_retries and (is_rate_limit or is_server_err):
+                logger.warning(
+                    "Gemini STT attempt %d/%d failed (%s), retrying in %.1fs",
+                    attempt + 1, max_retries, exc_str[:120], delay,
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, 30.0)
+                continue
+            raise
+
+
+# ---------------------------------------------------------------------------
+# Provider: faster-whisper (fallback)
+# ---------------------------------------------------------------------------
+
 def _get_whisper_model():
-    """Return a cached faster-whisper model.  Loaded once per worker process."""
-    import os
+    """Return a cached faster-whisper model. Loaded once per worker process."""
     if not hasattr(_get_whisper_model, "_model"):
         from faster_whisper import WhisperModel
 
@@ -81,28 +175,12 @@ def _get_whisper_model():
     return _get_whisper_model._model
 
 
-def _fetch_chunk_bytes(minio_key: str) -> bytes:
-    """Download audio chunk bytes from MinIO."""
-    from app.domains.audio.storage import _audio_client, AUDIO_BUCKET
-    client = _audio_client()
-    response = client.get_object(AUDIO_BUCKET, minio_key)
-    try:
-        return response.read()
-    finally:
-        response.close()
-        response.release_conn()
-
-
-def _transcribe_bytes(
+def _transcribe_bytes_whisper(
     data: bytes, language: str | None = None
 ) -> tuple[str, float | None, float | None, list[dict] | None]:
     """Run faster-whisper on raw audio bytes.
 
     Returns (text, start_time, end_time, word_timestamps).
-    word_timestamps is a list of {word, start, end} dicts when available,
-    or None if word_timestamps is disabled.
-    start_time / end_time are the segment boundaries in seconds from the
-    beginning of this chunk (not the session).
     """
     model = _get_whisper_model()
 
@@ -125,7 +203,6 @@ def _transcribe_bytes(
         seg_start = segments_list[0].start
         seg_end = segments_list[-1].end
 
-        # Collect word-level timestamps from all segments
         words: list[dict] = []
         for seg in segments_list:
             if seg.words:
@@ -138,6 +215,37 @@ def _transcribe_bytes(
             os.unlink(tmp_path)
         except OSError:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Provider-agnostic transcription entry point
+# ---------------------------------------------------------------------------
+
+def _transcribe_bytes(
+    data: bytes, language: str | None = None
+) -> tuple[str, float | None, float | None, list[dict] | None]:
+    """Dispatch to Gemini or whisper based on STT_PROVIDER env var."""
+    provider = os.environ.get("STT_PROVIDER", "gemini").lower()
+    if provider == "whisper":
+        return _transcribe_bytes_whisper(data, language=language)
+    # Default: gemini
+    return _transcribe_bytes_gemini(data, language=language)
+
+
+# ---------------------------------------------------------------------------
+# MinIO fetch
+# ---------------------------------------------------------------------------
+
+def _fetch_chunk_bytes(minio_key: str) -> bytes:
+    """Download audio chunk bytes from MinIO."""
+    from app.domains.audio.storage import _audio_client, AUDIO_BUCKET
+    client = _audio_client()
+    response = client.get_object(AUDIO_BUCKET, minio_key)
+    try:
+        return response.read()
+    finally:
+        response.close()
+        response.release_conn()
 
 
 # ---------------------------------------------------------------------------
@@ -157,9 +265,10 @@ async def _handle_chunk_message(msg_value: dict) -> None:
     minio_key: str = msg_value["minio_key"]
     user_id: str = msg_value.get("user_id", "")
 
+    provider = os.environ.get("STT_PROVIDER", "gemini")
     logger.info(
-        "STT chunk: session=%s chunk=%s seq=%d key=%s",
-        session_id, chunk_id, sequence, minio_key,
+        "STT chunk: session=%s chunk=%s seq=%d key=%s provider=%s",
+        session_id, chunk_id, sequence, minio_key, provider,
     )
 
     # 1. Fetch audio from MinIO
@@ -169,11 +278,8 @@ async def _handle_chunk_message(msg_value: dict) -> None:
         logger.error("MinIO fetch failed key=%s: %s", minio_key, exc)
         return
 
-    # 2. Transcribe — with word timestamps
-    # Read language from env each call so it can be changed without restart.
-    # Default "uz" (Uzbek) — prevents whisper auto-detect defaulting to
-    # Russian or Turkish which it commonly does for Uzbek speech.
-    stt_language: str | None = os.environ.get("WHISPER_LANGUAGE") or None
+    # 2. Transcribe
+    stt_language: str | None = os.environ.get("STT_LANGUAGE") or os.environ.get("WHISPER_LANGUAGE") or None
     try:
         text, seg_start, seg_end, word_ts = _transcribe_bytes(audio_bytes, language=stt_language)
     except Exception as exc:
@@ -192,7 +298,7 @@ async def _handle_chunk_message(msg_value: dict) -> None:
         len(word_ts) if word_ts else 0,
     )
 
-    # 3. Persist partial transcript with timing metadata
+    # 3. Persist partial transcript
     import uuid as uuid_mod
     async with AsyncSessionLocal() as db:
         transcript = AudioTranscript(
@@ -231,7 +337,6 @@ async def _handle_chunk_message(msg_value: dict) -> None:
             "Kafka partial publish failed session=%s chunk=%s: %s",
             session_id, chunk_id, exc,
         )
-        # Not fatal — partial transcript already in DB
 
 
 async def _consume_chunks_loop() -> None:
@@ -282,7 +387,6 @@ async def _handle_session_end(msg_value: dict) -> None:
     logger.info("STT finalise: session=%s", session_id)
 
     async with AsyncSessionLocal() as db:
-        # Load all partial transcripts ordered by creation time
         result = await db.execute(
             select(AudioTranscript)
             .where(
@@ -297,7 +401,6 @@ async def _handle_session_end(msg_value: dict) -> None:
             logger.warning(
                 "No partial transcripts found for session=%s", session_id
             )
-            # Still mark session DONE
             await db.execute(
                 select(AudioSession).where(
                     AudioSession.id == uuid_mod.UUID(session_id)
@@ -320,7 +423,6 @@ async def _handle_session_end(msg_value: dict) -> None:
             len(partials), session_id, len(merged_text),
         )
 
-        # Persist final transcript
         final_transcript = AudioTranscript(
             session_id=uuid_mod.UUID(session_id),
             text=merged_text,
@@ -328,7 +430,6 @@ async def _handle_session_end(msg_value: dict) -> None:
         )
         db.add(final_transcript)
 
-        # Mark session as DONE
         session_result = await db.execute(
             select(AudioSession).where(
                 AudioSession.id == uuid_mod.UUID(session_id)
@@ -342,7 +443,6 @@ async def _handle_session_end(msg_value: dict) -> None:
         await db.refresh(final_transcript)
         final_id = str(final_transcript.id)
 
-    # Publish final to Kafka
     try:
         producer = await get_producer()
         await producer.send_and_wait(
@@ -398,12 +498,13 @@ async def _consume_sessions_loop() -> None:
 @shared_task(
     name="app.celery.tasks.stt_worker.transcribe_chunk_consumer",
     bind=True,
-    max_retries=0,        # Long-running loop — never auto-retry
+    max_retries=0,
     acks_late=False,
 )
 def transcribe_chunk_consumer(self):
-    """Long-running Celery task: Kafka consumer for audio.raw.chunks → faster-whisper."""
-    logger.info("Starting STT chunk consumer task")
+    """Long-running Celery task: Kafka consumer for audio.raw.chunks → STT."""
+    logger.info("Starting STT chunk consumer task (provider=%s)",
+                os.environ.get("STT_PROVIDER", "gemini"))
     _run(_consume_chunks_loop())
 
 

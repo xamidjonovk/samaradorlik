@@ -1,12 +1,16 @@
-"""Unit tests for the STT Celery worker (projects-i33a).
+"""Unit tests for the STT Celery worker (projects-i33a / projects-jzm2).
 
-Tests run without real Kafka, MinIO, faster-whisper, or Celery installed
-locally — all external deps are stubbed at import time via sys.modules
-injection (same pattern as test_audio_api.py).
+Tests run without real Kafka, MinIO, faster-whisper, Gemini, or Celery
+installed locally — all external deps are stubbed at import time via
+sys.modules injection (same pattern as test_audio_api.py).
 
 Covers:
-- _transcribe_bytes: calls model, joins segment texts
-- _transcribe_bytes: empty segments → empty string
+- _transcribe_bytes_gemini: happy path with mocked Gemini client
+- _transcribe_bytes_gemini: retries on 429 then succeeds
+- _transcribe_bytes_gemini: raises after max retries exceeded
+- _transcribe_bytes (dispatch): routes to gemini/whisper via STT_PROVIDER env
+- _transcribe_bytes (whisper compat): calls model, joins segment texts
+- _transcribe_bytes (whisper compat): empty segments → empty string
 - _handle_chunk_message: happy path (fetch + transcribe + DB + partial Kafka)
 - _handle_chunk_message: empty transcript → skip DB and Kafka
 - _handle_chunk_message: MinIO fetch failure → graceful skip
@@ -44,6 +48,23 @@ def _inject_stubs():
     fw_mod = types.ModuleType("faster_whisper")
     fw_mod.WhisperModel = MagicMock
     sys.modules.setdefault("faster_whisper", fw_mod)
+
+    # google.genai stub — used by _transcribe_bytes_gemini
+    google_mod = types.ModuleType("google")
+    google_mod.__path__ = []
+    sys.modules.setdefault("google", google_mod)
+
+    genai_mod = types.ModuleType("google.genai")
+    genai_mod.Client = MagicMock
+    sys.modules.setdefault("google.genai", genai_mod)
+
+    gtypes_mod = types.ModuleType("google.genai.types")
+    # Part.from_bytes returns a simple stub
+    _part_stub = MagicMock()
+    _part_cls = MagicMock()
+    _part_cls.from_bytes = MagicMock(return_value=_part_stub)
+    gtypes_mod.Part = _part_cls
+    sys.modules.setdefault("google.genai.types", gtypes_mod)
 
     # minio stub
     minio_mod = types.ModuleType("minio")
@@ -206,7 +227,106 @@ def _seg(text: str, start: float = 0.0, end: float = 1.0):
 
 
 # ---------------------------------------------------------------------------
-# _transcribe_bytes
+# _transcribe_bytes_gemini — Gemini path unit tests
+# ---------------------------------------------------------------------------
+
+def test_gemini_transcribe_happy_path(monkeypatch):
+    """_transcribe_bytes_gemini: mocked client returns text."""
+    fake_response = SimpleNamespace(
+        text=" Salom dunyo ",
+        usage_metadata=None,
+    )
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = fake_response
+    monkeypatch.setattr(_mod, "_get_gemini_client", lambda: mock_client)
+    monkeypatch.setenv("STT_PROVIDER", "gemini")
+
+    text, seg_start, seg_end, words = _mod._transcribe_bytes_gemini(AUDIO_BYTES, language="uz")
+    assert text == "Salom dunyo"
+    assert seg_start is None
+    assert seg_end is None
+    assert words is None
+    mock_client.models.generate_content.assert_called_once()
+
+
+def test_gemini_transcribe_retries_on_429(monkeypatch):
+    """_transcribe_bytes_gemini: retries on 429, succeeds on second attempt."""
+    good_response = SimpleNamespace(text="Matn", usage_metadata=None)
+    call_count = {"n": 0}
+
+    def side_effect(*args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            raise RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
+        return good_response
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = side_effect
+    monkeypatch.setattr(_mod, "_get_gemini_client", lambda: mock_client)
+    monkeypatch.setattr(_mod.time, "sleep", lambda s: None)  # skip real sleep
+
+    text, _, _, _ = _mod._transcribe_bytes_gemini(AUDIO_BYTES, language="uz")
+    assert text == "Matn"
+    assert call_count["n"] == 2
+
+
+def test_gemini_transcribe_raises_after_max_retries(monkeypatch):
+    """_transcribe_bytes_gemini: raises after exhausting retries."""
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("503 unavailable")
+    monkeypatch.setattr(_mod, "_get_gemini_client", lambda: mock_client)
+    monkeypatch.setattr(_mod.time, "sleep", lambda s: None)
+
+    with pytest.raises(RuntimeError, match="503"):
+        _mod._transcribe_bytes_gemini(AUDIO_BYTES, language="uz")
+
+
+def test_transcribe_bytes_dispatches_to_gemini(monkeypatch):
+    """_transcribe_bytes dispatcher: STT_PROVIDER=gemini calls _transcribe_bytes_gemini."""
+    called = {"gemini": False, "whisper": False}
+
+    def fake_gemini(data, language=None, mime_type="audio/ogg"):
+        called["gemini"] = True
+        return ("gemini_text", None, None, None)
+
+    def fake_whisper(data, language=None):
+        called["whisper"] = True
+        return ("whisper_text", 0.0, 1.0, None)
+
+    monkeypatch.setattr(_mod, "_transcribe_bytes_gemini", fake_gemini)
+    monkeypatch.setattr(_mod, "_transcribe_bytes_whisper", fake_whisper)
+    monkeypatch.setenv("STT_PROVIDER", "gemini")
+
+    text, _, _, _ = _transcribe_bytes(AUDIO_BYTES)
+    assert text == "gemini_text"
+    assert called["gemini"] is True
+    assert called["whisper"] is False
+
+
+def test_transcribe_bytes_dispatches_to_whisper(monkeypatch):
+    """_transcribe_bytes dispatcher: STT_PROVIDER=whisper calls _transcribe_bytes_whisper."""
+    called = {"gemini": False, "whisper": False}
+
+    def fake_gemini(data, language=None, mime_type="audio/ogg"):
+        called["gemini"] = True
+        return ("gemini_text", None, None, None)
+
+    def fake_whisper(data, language=None):
+        called["whisper"] = True
+        return ("whisper_text", 0.0, 1.0, None)
+
+    monkeypatch.setattr(_mod, "_transcribe_bytes_gemini", fake_gemini)
+    monkeypatch.setattr(_mod, "_transcribe_bytes_whisper", fake_whisper)
+    monkeypatch.setenv("STT_PROVIDER", "whisper")
+
+    text, _, _, _ = _transcribe_bytes(AUDIO_BYTES)
+    assert text == "whisper_text"
+    assert called["whisper"] is True
+    assert called["gemini"] is False
+
+
+# ---------------------------------------------------------------------------
+# _transcribe_bytes_whisper — whisper compat tests
 # ---------------------------------------------------------------------------
 
 def test_transcribe_bytes_joins_segments(monkeypatch):
@@ -216,8 +336,9 @@ def test_transcribe_bytes_joins_segments(monkeypatch):
         SimpleNamespace(language="uz"),
     )
     monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+    monkeypatch.setenv("STT_PROVIDER", "whisper")
 
-    text, seg_start, seg_end, words = _transcribe_bytes(AUDIO_BYTES)
+    text, seg_start, seg_end, words = _mod._transcribe_bytes_whisper(AUDIO_BYTES)
     assert text == "Salom, dunyo!"
     assert seg_start == 0.0
     assert seg_end == 1.0
@@ -227,8 +348,9 @@ def test_transcribe_bytes_empty_segments(monkeypatch):
     mock_model = MagicMock()
     mock_model.transcribe.return_value = ([], SimpleNamespace(language="uz"))
     monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+    monkeypatch.setenv("STT_PROVIDER", "whisper")
 
-    text, seg_start, seg_end, words = _transcribe_bytes(AUDIO_BYTES)
+    text, seg_start, seg_end, words = _mod._transcribe_bytes_whisper(AUDIO_BYTES)
     assert text == ""
     assert seg_start is None
     assert seg_end is None
@@ -241,8 +363,9 @@ def test_transcribe_bytes_passes_language(monkeypatch):
         [_seg("text")], SimpleNamespace(language="uz")
     )
     monkeypatch.setattr(_mod, "_get_whisper_model", lambda: mock_model)
+    monkeypatch.setenv("STT_PROVIDER", "whisper")
 
-    _transcribe_bytes(AUDIO_BYTES, language="uz")
+    _mod._transcribe_bytes_whisper(AUDIO_BYTES, language="uz")
     _, kwargs = mock_model.transcribe.call_args
     assert kwargs.get("language") == "uz"
 
