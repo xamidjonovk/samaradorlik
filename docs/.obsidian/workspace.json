@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "Audio System — Plan.md",
+                "file": "Audio System — Tasks.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Audio System — Plan"
+              "title": "Audio System — Tasks"
             }
           }
         ]
@@ -185,14 +185,18 @@
   },
   "active": "38defe87ec1ba2cc",
   "lastOpenFiles": [
+    "Audio System — Tasks.md.tmp.11582.5ffe08b2fa9b",
+    "Audio System — Phase 2 Tauri.md.tmp.11582.8828a9e8846a",
+    "Audio System — Phase 2 Status.md",
+    "Audio System — STT Language Fix.md",
+    "Audio System — Phase 2 SQLite Queue.md",
+    "Audio System — Phase 2 SQLite Queue.md.tmp.11582.f27381d825aa",
     "Audio System — Phase 2 Tauri.md",
+    "Audio System — Plan.md",
     "Audio System — Phase 2 Tauri.md.tmp.11582.a65b665237eb",
     "Audio System — Tasks.md",
-    "Audio System — Plan.md",
-    "Audio System — Phase 2 Status.md",
     "Audio System — Phase 1 Status.md",
     "overview/README.md",
-    "Audio System — STT Language Fix.md",
     "Audio System — Human Review Gate.md",
     "Audio System — Phase 2 Status.md.tmp.367446.cb2615c8eff0",
     "Audio System — Phase 1 Status.md.tmp.508939.98753f5f8556",
@@ -201,8 +205,6 @@
     "Audio System — Operations.md.tmp.508939.4c7140a45e77",
     "Audio System — Docker Services.md.tmp.508939.445f0365e016",
     "Audio System — STT Language Fix.md.tmp.508939.0cfdbd27c27c",
-    "Audio System — Phase 1 Status.md.tmp.367446.53c6dd80a452",
-    "Audio System — Phase 1 Status.md.tmp.367446.10229027b86f",
     "Audio System — Docker Services.md",
     "overview/Platform.md",
     "overview/Infrastructure.md",
