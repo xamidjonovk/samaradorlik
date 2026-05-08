@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "pnpm -C frontend dev",
     "build": "pnpm -C frontend build",
-    "type-check": "pnpm -r --parallel type-check"
+    "type-check": "pnpm -r --parallel type-check",
+    "desktop:dev": "cargo tauri dev --config src-tauri/tauri.conf.json",
+    "desktop:build": "cargo tauri build --config src-tauri/tauri.conf.json"
   }
 }

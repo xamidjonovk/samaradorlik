@@ -66,13 +66,13 @@ All 27 beads issues across 4 phases. See [[Audio System — Plan]] for architect
 
 **Estimated duration:** ~3–4 weeks
 
-| BD ID | Task | Notes |
-|---|---|---|
-| `projects-jg04` | Speaker diarization — identify who is speaking | pyannote.audio or Deepgram |
-| `projects-c299` | Speaker → user mapping | Link speaker IDs to system users |
-| `projects-fweh` | Speaker-specific task assignment | "Ahmad must do X" → assigned to Ahmad |
-| `projects-q8ro` | Sentiment + urgency detection | Flag urgent/blocked/conflict moments |
-| `projects-dcea` | Meeting analytics dashboard | Talk-time, task rate, action density |
+| BD ID           | Task                                           | Notes                                 |
+| --------------- | ---------------------------------------------- | ------------------------------------- |
+| `projects-jg04` | Speaker diarization — identify who is speaking | pyannote.audio or Deepgram            |
+| `projects-c299` | Speaker → user mapping                         | Link speaker IDs to system users      |
+| `projects-fweh` | Speaker-specific task assignment               | "Ahmad must do X" → assigned to Ahmad |
+| `projects-q8ro` | Sentiment + urgency detection                  | Flag urgent/blocked/conflict moments  |
+| `projects-dcea` | Meeting analytics dashboard                    | Talk-time, task rate, action density  |
 
 ---
 

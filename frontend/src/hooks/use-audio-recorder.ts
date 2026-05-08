@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioChunkRecord } from "@/lib/audioChunkQueue";
+import { needsDisplayMediaForSystemAudio } from "@/lib/tauriEnv";
 
 // How often (ms) the MediaRecorder fires ondataavailable
 const CHUNK_INTERVAL_MS = 2_000;
@@ -195,8 +196,12 @@ export function useAudioRecorder(
     // picker, denies permission, or the browser doesn't support display capture
     // (Firefox/Safari), we fall back to mic-only recording so phase-1 demo works
     // everywhere.
+    //
+    // Inside Tauri: getDisplayMedia is skipped entirely. The OS-level audio
+    // loopback device (PipeWire monitor source on Linux, Core Audio on macOS)
+    // is accessible via getUserMedia without any screen-share picker.
     let displayStream: MediaStream | null = null;
-    if (!micOnly && navigator.mediaDevices?.getDisplayMedia) {
+    if (!micOnly && needsDisplayMediaForSystemAudio()) {
       try {
         displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,

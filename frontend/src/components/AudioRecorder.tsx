@@ -24,6 +24,7 @@ import { createAudioSession, endAudioSession } from "@/lib/audioApi";
 import { getBySession } from "@/lib/audioChunkQueue";
 import { triggerSWUpload } from "@/lib/audioUploadSW";
 import { cn } from "@/lib/utils";
+import { isTauri } from "@/lib/tauriEnv";
 
 // Hard cap so a stuck back-off loop cannot hang the UI forever. After this
 // the session is finalised even if some chunks are still pending — they will
@@ -278,9 +279,19 @@ export function AudioRecorder({
 
       {isIdle && (
         <p className="text-xs text-muted-foreground">
-          Click <strong>Start Recording</strong> to capture system audio and
-          microphone. You will be asked to share your screen/audio and grant
-          mic access.
+          {isTauri() ? (
+            <>
+              Click <strong>Start Recording</strong> to capture system audio
+              and microphone. No screen-share prompt — native OS audio access
+              is active.
+            </>
+          ) : (
+            <>
+              Click <strong>Start Recording</strong> to capture system audio
+              and microphone. You will be asked to share your screen/audio and
+              grant mic access.
+            </>
+          )}
         </p>
       )}
 
