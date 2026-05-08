@@ -78,11 +78,14 @@ function PulseDot({ active }: { active: boolean }) {
 
 interface AudioRecorderProps {
   className?: string;
+  /** Initial state for the microphone toggle. Default true. */
+  defaultCaptureMic?: boolean;
   /**
-   * If true, the recorder skips the screen-share picker and only captures
-   * the microphone. `/meetings` uses this — system audio is opt-in elsewhere.
+   * Initial state for the system / window audio toggle. Default false.
+   * In a browser this triggers the screen-share picker; in Tauri it uses
+   * the OS loopback source.
    */
-  micOnly?: boolean;
+  defaultCaptureSystem?: boolean;
   /**
    * Called after the session end API succeeds.  Receives the server-issued
    * session id so the parent can show the AI review panel.
@@ -92,9 +95,12 @@ interface AudioRecorderProps {
 
 export function AudioRecorder({
   className,
-  micOnly = false,
+  defaultCaptureMic = true,
+  defaultCaptureSystem = false,
   onSessionEnd,
 }: AudioRecorderProps) {
+  const [captureMic, setCaptureMic] = useState(defaultCaptureMic);
+  const [captureSystem, setCaptureSystem] = useState(defaultCaptureSystem);
   // Server-issued session id; null until Start succeeds.
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -113,7 +119,8 @@ export function AudioRecorder({
   // Recorder feeds chunks to the SW uploader. We pass the live sessionId from
   // the ref because the chunk callback survives across renders.
   const recorder = useAudioRecorder({
-    micOnly,
+    captureMic,
+    captureSystem,
     onChunk: (sequence, blob) => {
       const sid = sessionIdRef.current;
       if (!sid) {
@@ -257,11 +264,49 @@ export function AudioRecorder({
         </div>
       )}
 
+      {(isIdle || isError) && (
+        <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3">
+          <p className="text-xs font-medium text-muted-foreground">
+            Audio sources
+          </p>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={captureMic}
+              onChange={(e) => setCaptureMic(e.target.checked)}
+            />
+            <span>Microphone</span>
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-primary"
+              checked={captureSystem}
+              onChange={(e) => setCaptureSystem(e.target.checked)}
+            />
+            <span>
+              System / window audio
+              {!isTauri() && (
+                <span className="ml-1 text-xs text-muted-foreground">
+                  (browser will ask to share a window/tab)
+                </span>
+              )}
+            </span>
+          </label>
+          {!captureMic && !captureSystem && (
+            <p className="text-xs text-destructive">
+              Select at least one source.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         {(isIdle || isError) && (
           <Button
             variant="default"
-            disabled={creating}
+            disabled={creating || (!captureMic && !captureSystem)}
             onClick={handleStart}
             className="gap-2"
           >
@@ -295,19 +340,13 @@ export function AudioRecorder({
 
       {isIdle && (
         <p className="text-xs text-muted-foreground">
-          {isTauri() ? (
-            <>
-              Click <strong>Start Recording</strong> to capture system audio
-              and microphone. No screen-share prompt — native OS audio access
-              is active.
-            </>
-          ) : (
-            <>
-              Click <strong>Start Recording</strong> to capture system audio
-              and microphone. You will be asked to share your screen/audio and
-              grant mic access.
-            </>
-          )}
+          {isTauri()
+            ? "Native OS audio access — no screen-share prompt."
+            : captureSystem
+              ? "Browser will ask to share a window/tab for system audio, plus mic permission if enabled."
+              : captureMic
+                ? "Browser will ask for microphone permission."
+                : "Pick at least one source above."}
         </p>
       )}
 

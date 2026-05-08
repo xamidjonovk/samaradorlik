@@ -35,11 +35,16 @@ export interface UseAudioRecorderOptions {
   /** Optional: called when recording stops (normally or on error). */
   onStop?: () => void;
   /**
-   * If true, skip getDisplayMedia entirely and record only the microphone.
-   * Useful for `/meetings` where we don't need system audio and want to
-   * avoid the screen-picker prompt.
+   * Capture the microphone via getUserMedia. Default true.
    */
-  micOnly?: boolean;
+  captureMic?: boolean;
+  /**
+   * Capture system / window audio. In browser this triggers the
+   * getDisplayMedia screen-share picker (audio-only is unsupported, so we
+   * request video and drop the tracks). Inside Tauri the native OS loopback
+   * source is used and no picker appears. Default false.
+   */
+  captureSystem?: boolean;
 }
 
 export interface UseAudioRecorderResult {
@@ -81,7 +86,12 @@ function generateUUID(): string {
 export function useAudioRecorder(
   options: UseAudioRecorderOptions
 ): UseAudioRecorderResult {
-  const { onChunk, onStop, micOnly = false } = options;
+  const {
+    onChunk,
+    onStop,
+    captureMic = true,
+    captureSystem = false,
+  } = options;
 
   const [state, setState] = useState<RecorderState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -189,6 +199,16 @@ export function useAudioRecorder(
 
     setErrorMessage(null);
 
+    if (!captureMic && !captureSystem) {
+      if (mountedRef.current) {
+        setState("error");
+        setErrorMessage(
+          "At least one audio source must be enabled (microphone or system audio)."
+        );
+      }
+      return;
+    }
+
     // 1. Capture display audio (system audio).
     // Spec requires `video: true` for getDisplayMedia (audio-only is unsupported
     // in Chromium and rejected with NotSupportedError). We request video to satisfy
@@ -201,7 +221,7 @@ export function useAudioRecorder(
     // loopback device (PipeWire monitor source on Linux, Core Audio on macOS)
     // is accessible via getUserMedia without any screen-share picker.
     let displayStream: MediaStream | null = null;
-    if (!micOnly && needsDisplayMediaForSystemAudio()) {
+    if (captureSystem && needsDisplayMediaForSystemAudio()) {
       try {
         displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
@@ -220,19 +240,33 @@ export function useAudioRecorder(
       }
     }
 
-    // 2. Capture microphone
-    let micStream: MediaStream;
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (err) {
-      displayStream?.getTracks().forEach((t) => t.stop());
-      const msg =
-        err instanceof DOMException && err.name === "NotAllowedError"
-          ? "Microphone permission denied."
-          : `Could not access microphone: ${(err as Error).message}`;
+    // 2. Capture microphone (skipped if user disabled mic capture)
+    let micStream: MediaStream | null = null;
+    if (captureMic) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        displayStream?.getTracks().forEach((t) => t.stop());
+        const msg =
+          err instanceof DOMException && err.name === "NotAllowedError"
+            ? "Microphone permission denied."
+            : `Could not access microphone: ${(err as Error).message}`;
+        if (mountedRef.current) {
+          setState("error");
+          setErrorMessage(msg);
+        }
+        return;
+      }
+    }
+
+    // Guard: both sources unavailable (e.g. system-only request fell back to
+    // null because the user cancelled the picker). Surface as error.
+    if (!displayStream && !micStream) {
       if (mountedRef.current) {
         setState("error");
-        setErrorMessage(msg);
+        setErrorMessage(
+          "No audio source available — system audio was cancelled and microphone is disabled."
+        );
       }
       return;
     }
@@ -248,7 +282,7 @@ export function useAudioRecorder(
         .connect(destination);
     }
 
-    const micTracks = micStream.getAudioTracks();
+    const micTracks = micStream?.getAudioTracks() ?? [];
     if (micTracks.length > 0) {
       audioCtx
         .createMediaStreamSource(new MediaStream(micTracks))
@@ -321,7 +355,7 @@ export function useAudioRecorder(
       setChunkCount(0);
       setStream(mergedStream);
     }
-  }, [state, onChunk, forceCleanup, stop, onStop, micOnly]);
+  }, [state, onChunk, forceCleanup, stop, onStop, captureMic, captureSystem]);
 
   // ─── pause / resume ────────────────────────────────────────────────────────
   const pause = useCallback(() => {

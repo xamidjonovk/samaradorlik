@@ -196,7 +196,7 @@ export default function MeetingsPage() {
         </p>
       </header>
 
-      <AudioRecorder micOnly onSessionEnd={handleSessionEnd} />
+      <AudioRecorder onSessionEnd={handleSessionEnd} />
 
       {endedSessionId && (
         <section>
