@@ -295,5 +295,6 @@ pnpm desktop:dev
 |---|---|---|
 | `projects-t8ve` | SQLite local queue inside Tauri | ✓ shipped |
 | `projects-8lo4` | Background recording | ✓ shipped — tray + close-to-hide |
-| follow-up (no id) | Production bundle strategy | Decide: Node sidecar vs static export vs always-online. |
+| `projects-iyxa` | Tauri production bundle — Next.js sidecar or static export | open · blocks distributable demo |
+| `projects-a1vq` | Tauri CSP + API base URL — env-driven, not hard-coded localhost | open · blocks remote-backend demo |
 | follow-up (no id) | Add "Quit" tray menu item | Currently app only exits on OS signal. |
