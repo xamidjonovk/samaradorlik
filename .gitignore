@@ -1,4 +1,9 @@
 day_by_day
+
+# GGUF model files — large binaries, download via scripts/download_model.sh
+models/*.gguf
+models/*.bin
+
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db

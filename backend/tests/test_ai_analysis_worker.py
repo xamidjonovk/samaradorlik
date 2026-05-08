@@ -1,16 +1,21 @@
-"""Unit tests for the AI analysis Celery worker (projects-xfla).
+"""Unit tests for the AI analysis Celery worker.
 
-Tests run without real Kafka, Anthropic SDK, or Celery installed locally —
+Tests run without real Kafka, Anthropic SDK, httpx, or Celery installed locally —
 all external deps are stubbed at import time via sys.modules injection
 (same pattern as test_stt_worker.py).
 
 Covers:
 - _call_claude: returns parsed JSON on valid response
 - _call_claude: falls back to empty lists on non-JSON response
-- _analyze_transcript: happy path — publishes to ai.task.commands
+- _call_llama: happy path — parses OpenAI-compatible response
+- _call_llama: server unreachable (httpx.ConnectError) → empty result, no raise
+- _call_llama: HTTP error status → empty result, no raise
+- _call_llama: non-JSON content → empty result, no raise
+- _analyze_transcript: LLM_PROVIDER=claude happy path
+- _analyze_transcript: LLM_PROVIDER=local happy path (mocked httpx)
 - _analyze_transcript: empty ANTHROPIC_API_KEY → publishes empty tasks/reports
-- _analyze_transcript: Claude API error → publishes empty tasks/reports
-- _analyze_transcript: empty text in message → skips publish (via consumer guard)
+- _analyze_transcript: LLM API error → publishes empty tasks/reports
+- _analyze_transcript: unknown LLM_PROVIDER → publishes empty tasks/reports
 - Consumer loop skips messages with empty text
 """
 from __future__ import annotations
@@ -79,6 +84,41 @@ def _inject_stubs():
     anthropic_mod.Anthropic = _FakeAnthropic
     sys.modules.setdefault("anthropic", anthropic_mod)
 
+    # httpx stub — AsyncClient that can be monkey-patched per test
+    httpx_mod = types.ModuleType("httpx")
+
+    class _FakeResponse:
+        def __init__(self, data):
+            self._data = data
+            self.status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._data
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json=None):
+            return _FakeResponse({
+                "choices": [{"message": {"content": '{"tasks":[],"reports":[]}'}}],
+                "usage": {"completion_tokens": 50},
+            })
+
+    httpx_mod.AsyncClient = _FakeAsyncClient
+    httpx_mod.ConnectError = type("ConnectError", (Exception,), {})
+    httpx_mod.HTTPStatusError = type("HTTPStatusError", (Exception,), {"response": SimpleNamespace(status_code=500)})
+    sys.modules.setdefault("httpx", httpx_mod)
+
     # app.shared.kafka.producer stub
     _ensure_package("app")
     _ensure_package("app.shared")
@@ -101,6 +141,10 @@ def _inject_stubs():
         ANTHROPIC_API_KEY = "test-key"
         AI_MODEL = "claude-3-5-haiku-20241022"
         KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "claude"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 
     config_mod.settings = _Settings()
     sys.modules.setdefault("app.shared.core.config", config_mod)
@@ -123,6 +167,7 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
 _call_claude = _mod._call_claude
+_call_llama = _mod._call_llama
 _analyze_transcript = _mod._analyze_transcript
 
 
@@ -185,11 +230,117 @@ def test_call_claude_falls_back_on_bad_json(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _analyze_transcript — happy path
+# _call_llama
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_analyze_transcript_happy_path(monkeypatch):
+async def test_call_llama_happy_path(monkeypatch):
+    """_call_llama parses a well-formed OpenAI-compatible response."""
+    import json as json_module
+    import httpx as _httpx_mod
+
+    expected = {
+        "tasks": [{"title": "Llama task", "assignee_role": "HR", "deadline": None, "priority": "low", "description": None}],
+        "reports": [],
+    }
+
+    class _GoodClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json=None):
+            class _Resp:
+                status_code = 200
+
+                def raise_for_status(self_):
+                    pass
+
+                def json(self_):
+                    return {
+                        "choices": [{"message": {"content": json_module.dumps(expected)}}],
+                        "usage": {"completion_tokens": 30},
+                    }
+            return _Resp()
+
+    monkeypatch.setattr(_httpx_mod, "AsyncClient", _GoodClient)
+
+    result, raw = await _call_llama(TRANSCRIPT_TEXT, "http://localhost:8080")
+    assert result["tasks"][0]["title"] == "Llama task"
+    assert result["reports"] == []
+
+
+@pytest.mark.asyncio
+async def test_call_llama_connect_error_returns_empty(monkeypatch):
+    """_call_llama returns empty result when server is unreachable."""
+    import httpx as _httpx_mod
+
+    class _FailClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json=None):
+            raise _httpx_mod.ConnectError("refused")
+
+    monkeypatch.setattr(_httpx_mod, "AsyncClient", _FailClient)
+
+    result, raw = await _call_llama(TRANSCRIPT_TEXT, "http://localhost:8080")
+    assert result == {"tasks": [], "reports": []}
+    assert raw == ""
+
+
+@pytest.mark.asyncio
+async def test_call_llama_non_json_returns_empty(monkeypatch):
+    """_call_llama returns empty result when server returns non-JSON content."""
+    import httpx as _httpx_mod
+
+    class _BadContentClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def post(self, url, json=None):
+            class _Resp:
+                status_code = 200
+
+                def raise_for_status(self_):
+                    pass
+
+                def json(self_):
+                    return {
+                        "choices": [{"message": {"content": "Sure, here are the tasks: not JSON"}}],
+                        "usage": {"completion_tokens": 10},
+                    }
+            return _Resp()
+
+    monkeypatch.setattr(_httpx_mod, "AsyncClient", _BadContentClient)
+
+    result, raw = await _call_llama(TRANSCRIPT_TEXT, "http://localhost:8080")
+    assert result == {"tasks": [], "reports": []}
+
+
+# ---------------------------------------------------------------------------
+# _analyze_transcript — LLM_PROVIDER=claude happy path
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_analyze_transcript_claude_happy_path(monkeypatch):
     structured = {
         "tasks": [{"title": "Task 1", "assignee_role": "HR", "deadline": "2026-05-15", "priority": "medium", "description": None}],
         "reports": [{"type": "weekly", "department": "IT", "summary": "IT weekly report"}],
@@ -199,6 +350,19 @@ async def test_analyze_transcript_happy_path(monkeypatch):
         return structured, json.dumps(structured)
 
     monkeypatch.setattr(_mod, "_call_claude", fake_call_claude)
+
+    import app.shared.core.config as _config_mod
+
+    class _ClaudeSettings:
+        ANTHROPIC_API_KEY = "test-key"
+        AI_MODEL = "claude-3-5-haiku-20241022"
+        KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "claude"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/test.gguf"
+
+    monkeypatch.setattr(_config_mod, "settings", _ClaudeSettings())
 
     mock_producer = AsyncMock()
     mock_producer.send_and_wait = AsyncMock()
@@ -214,8 +378,50 @@ async def test_analyze_transcript_happy_path(monkeypatch):
     assert payload["transcript_id"] == TRANSCRIPT_ID
     assert payload["user_id"] == "user-1"
     assert len(payload["tasks"]) == 1
-    assert len(payload["reports"]) == 1
     assert payload["tasks"][0]["title"] == "Task 1"
+    assert len(payload["reports"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# _analyze_transcript — LLM_PROVIDER=local happy path
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_analyze_transcript_local_happy_path(monkeypatch):
+    """LLM_PROVIDER=local routes to _call_llama and publishes correctly."""
+    structured = {
+        "tasks": [{"title": "Local task", "assignee_role": "Finance", "deadline": "2026-05-20", "priority": "high", "description": None}],
+        "reports": [],
+    }
+
+    async def fake_call_llama(text, server_url):
+        return structured, json.dumps(structured)
+
+    monkeypatch.setattr(_mod, "_call_llama", fake_call_llama)
+
+    import app.shared.core.config as _config_mod
+
+    class _LocalSettings:
+        ANTHROPIC_API_KEY = ""
+        AI_MODEL = "claude-3-5-haiku-20241022"
+        KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "local"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+
+    monkeypatch.setattr(_config_mod, "settings", _LocalSettings())
+
+    mock_producer = AsyncMock()
+    mock_producer.send_and_wait = AsyncMock()
+
+    with patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _analyze_transcript(SESSION_ID, TRANSCRIPT_ID, TRANSCRIPT_TEXT, "user-local")
+
+    mock_producer.send_and_wait.assert_awaited_once()
+    payload = mock_producer.send_and_wait.call_args[1]["value"]
+    assert payload["user_id"] == "user-local"
+    assert payload["tasks"][0]["title"] == "Local task"
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +436,10 @@ async def test_analyze_transcript_no_api_key_publishes_empty(monkeypatch):
         ANTHROPIC_API_KEY = ""
         AI_MODEL = "claude-3-5-haiku-20241022"
         KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "claude"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/test.gguf"
 
     monkeypatch.setattr(_config_mod, "settings", _NoKeySettings())
 
@@ -246,11 +456,24 @@ async def test_analyze_transcript_no_api_key_publishes_empty(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# _analyze_transcript — Claude API error → empty analysis still published
+# _analyze_transcript — LLM API error → empty analysis still published
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_analyze_transcript_api_error_still_publishes(monkeypatch):
+    import app.shared.core.config as _config_mod
+
+    class _ClaudeSettings:
+        ANTHROPIC_API_KEY = "test-key"
+        AI_MODEL = "claude-3-5-haiku-20241022"
+        KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "claude"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/test.gguf"
+
+    monkeypatch.setattr(_config_mod, "settings", _ClaudeSettings())
+
     def boom(text, model, api_key):
         raise RuntimeError("connection refused")
 
@@ -269,11 +492,55 @@ async def test_analyze_transcript_api_error_still_publishes(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# _analyze_transcript — unknown LLM_PROVIDER → empty result published
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_analyze_transcript_unknown_provider_publishes_empty(monkeypatch):
+    import app.shared.core.config as _config_mod
+
+    class _UnknownSettings:
+        ANTHROPIC_API_KEY = "test-key"
+        AI_MODEL = "claude-3-5-haiku-20241022"
+        KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "openai"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/test.gguf"
+
+    monkeypatch.setattr(_config_mod, "settings", _UnknownSettings())
+
+    mock_producer = AsyncMock()
+    mock_producer.send_and_wait = AsyncMock()
+
+    with patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _analyze_transcript(SESSION_ID, TRANSCRIPT_ID, TRANSCRIPT_TEXT, "user-5")
+
+    mock_producer.send_and_wait.assert_awaited_once()
+    payload = mock_producer.send_and_wait.call_args[1]["value"]
+    assert payload["tasks"] == []
+    assert payload["reports"] == []
+
+
+# ---------------------------------------------------------------------------
 # _analyze_transcript — Kafka publish failure → no raise
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_analyze_transcript_kafka_failure_no_raise(monkeypatch):
+    import app.shared.core.config as _config_mod
+
+    class _ClaudeSettings:
+        ANTHROPIC_API_KEY = "test-key"
+        AI_MODEL = "claude-3-5-haiku-20241022"
+        KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+        LLM_PROVIDER = "claude"
+        LLAMA_SERVER_URL = "http://localhost:8080"
+        LLAMA_NGL = 28
+        LLAMA_MODEL_PATH = "/models/test.gguf"
+
+    monkeypatch.setattr(_config_mod, "settings", _ClaudeSettings())
+
     structured = {"tasks": [], "reports": []}
 
     def fake_call_claude(text, model, api_key):

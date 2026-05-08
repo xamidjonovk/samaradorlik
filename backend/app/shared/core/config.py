@@ -128,6 +128,21 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
 
+    # LLM provider — "local" (llama-server) or "claude" (Anthropic API).
+    # Mirrors the STT_PROVIDER pattern.  Flip LLM_PROVIDER=claude to revert
+    # to Claude without touching code.
+    LLM_PROVIDER: str = "claude"
+
+    # llama-server settings (used when LLM_PROVIDER=local)
+    # Path to the GGUF model file inside the container (or host if running bare).
+    # Default: Qwen2.5-7B-Instruct Q4_K_M — strong multilingual + Uzbek reasoning.
+    LLAMA_MODEL_PATH: str = "/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+    # Base URL of the llama-server OpenAI-compatible API.
+    LLAMA_SERVER_URL: str = "http://localhost:8080"
+    # GPU layers to offload. 28 fits ~5.5GB VRAM on RTX 3050 6GB for Q4_K_M 7B.
+    # Set to 0 to run fully on CPU.
+    LLAMA_NGL: int = 28
+
     # projects-bhvq: human review gate.
     # When True the task-agent-worker writes AiTaskCandidate rows instead of
     # live Task rows. Reviewer must approve via POST /audio/candidates/{id}/approve.

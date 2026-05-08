@@ -220,6 +220,45 @@ services:
     # Both consumer coroutines share a single event loop and one whisper model.
     command: python scripts/run_stt_worker.py
 
+  # llama-server: optional local LLM inference via llama.cpp.
+  # Activate with: docker compose --profile local-llm up llama-server
+  # Requires the GGUF model to be present at LLAMA_MODEL_PATH on the host.
+  # Run scripts/download_model.sh first to fetch the model into ./models/.
+  llama-server:
+    image: ghcr.io/ggerganov/llama.cpp:server-cuda
+    container_name: hokimiyat_llama_server
+    restart: unless-stopped
+    profiles:
+      - local-llm
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      # Number of layers offloaded to GPU. 28 fits ~5.5GB VRAM on RTX 3050 6GB
+      # for Qwen2.5-7B Q4_K_M. Increase if you have more VRAM, decrease for CPU-only.
+      LLAMA_NGL: ${LLAMA_NGL:-28}
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "8081:8080"
+    command: >
+      --host 0.0.0.0
+      --port 8080
+      --model /models/${LLAMA_MODEL_FILE:-Qwen2.5-7B-Instruct-Q4_K_M.gguf}
+      --n-gpu-layers ${LLAMA_NGL:-28}
+      --ctx-size 4096
+      --threads 4
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
   ai-analysis-worker:
     build:
       context: ./backend
@@ -235,9 +274,15 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/1
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      # Anthropic API key — set in .env or environment; leave blank for dev no-op
+      # LLM provider: "claude" (default, needs ANTHROPIC_API_KEY) or "local" (needs llama-server up)
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      # Anthropic API key — set in .env or environment; leave blank when LLM_PROVIDER=local
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-claude-3-5-haiku-20241022}
+      # llama-server endpoint (used when LLM_PROVIDER=local)
+      LLAMA_SERVER_URL: ${LLAMA_SERVER_URL:-http://llama-server:8080}
+      LLAMA_MODEL_PATH: ${LLAMA_MODEL_PATH:-/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf}
+      LLAMA_NGL: ${LLAMA_NGL:-28}
     volumes:
       - ./backend:/app
     # Standalone async runner — consumes audio.transcripts.final → ai.task.commands.
@@ -274,8 +319,8 @@ services:
     depends_on:
       - api
     environment:
-      NEXT_PUBLIC_API_URL: https://${EXPO_PUBLIC_API_URL:-xn--nv8h.uz}/api/v1
-      NEXT_PUBLIC_WS_URL: wss://${EXPO_PUBLIC_API_URL:-xn--nv8h.uz}/ws
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
     working_dir: /app/frontend
     volumes:
       - ./frontend:/app/frontend

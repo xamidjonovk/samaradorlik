@@ -8,9 +8,22 @@ One long-running consumer loop:
     Consumes audio.transcripts.final
     For each message:
       1. Extract full transcript text
-      2. Build structured prompt for Claude API
-      3. Call Anthropic API → extract JSON { tasks, reports }
+      2. Build structured prompt for the configured LLM provider
+      3. Call LLM → extract JSON { tasks, reports }
       4. Publish structured result to ai.task.commands topic
+
+LLM providers
+-------------
+Controlled by the LLM_PROVIDER env var (default "claude"):
+
+  LLM_PROVIDER=claude   → Anthropic API via anthropic SDK (original behaviour)
+  LLM_PROVIDER=local    → llama-server OpenAI-compatible /v1/chat/completions
+                          via httpx.  Model stays resident — no reload per task.
+
+For local inference, run llama-server (see docker-compose.yml llama-server
+service, or scripts/download_model.sh + docs/ note).  When the server is
+unreachable the worker logs an error and publishes an empty result — it never
+crashes the consumer loop.
 
 Output schema published to ai.task.commands
 -------------------------------------------
@@ -34,13 +47,14 @@ Output schema published to ai.task.commands
       "summary": str
     }
   ],
-  "raw_json": str   # full Claude response text for audit
+  "raw_json": str   # full LLM response text for audit
 }
 
 Design notes
 ------------
-- Uses anthropic SDK (sync inside asyncio.to_thread) to avoid blocking the loop.
-- Prompt instructs Claude to respond ONLY with valid JSON — no markdown fences.
+- _call_claude  — sync Anthropic SDK call (wrapped in asyncio.to_thread)
+- _call_llama   — async httpx POST to llama-server /v1/chat/completions
+- Both functions return (parsed_dict, raw_text).
 - Falls back to empty tasks/reports list if JSON parse fails; still publishes.
 - Consumer runs as a standalone async script (scripts/run_ai_analysis_worker.py),
   same pattern as the STT worker.
@@ -50,7 +64,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
+import time
 from typing import Any
 
 from celery import shared_task
@@ -91,11 +105,11 @@ _USER_TEMPLATE = "Meeting transcript:\n\n{transcript}"
 
 
 # ---------------------------------------------------------------------------
-# AI extraction
+# Provider: Claude (Anthropic SDK)
 # ---------------------------------------------------------------------------
 
-def _call_claude(transcript: str, model: str, api_key: str) -> dict[str, Any]:
-    """Call Claude API synchronously and return parsed JSON result."""
+def _call_claude(transcript: str, model: str, api_key: str) -> tuple[dict[str, Any], str]:
+    """Call Claude API synchronously and return (parsed_dict, raw_text)."""
     import anthropic
 
     client = anthropic.Anthropic(api_key=api_key)
@@ -122,6 +136,86 @@ def _call_claude(transcript: str, model: str, api_key: str) -> dict[str, Any]:
     return result, raw_text
 
 
+# ---------------------------------------------------------------------------
+# Provider: llama-server (OpenAI-compatible HTTP)
+# ---------------------------------------------------------------------------
+
+async def _call_llama(
+    transcript: str,
+    server_url: str,
+) -> tuple[dict[str, Any], str]:
+    """POST to llama-server /v1/chat/completions and return (parsed_dict, raw_text).
+
+    Uses response_format={"type": "json_object"} to request JSON-only output.
+    Falls back to {"tasks": [], "reports": []} on any error (server down, timeout,
+    JSON parse failure) so the consumer loop never crashes.
+    """
+    import httpx
+
+    endpoint = f"{server_url.rstrip('/')}/v1/chat/completions"
+    payload = {
+        "model": "local",  # llama-server ignores model name but requires the field
+        "messages": [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": _USER_TEMPLATE.format(transcript=transcript)},
+        ],
+        "max_tokens": 2048,
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+    }
+
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(endpoint, json=payload)
+            resp.raise_for_status()
+    except httpx.ConnectError as exc:
+        logger.error("llama-server unreachable at %s: %s", endpoint, exc)
+        return {"tasks": [], "reports": []}, ""
+    except httpx.HTTPStatusError as exc:
+        logger.error("llama-server HTTP error %s: %s", exc.response.status_code, exc)
+        return {"tasks": [], "reports": []}, ""
+    except Exception as exc:
+        logger.error("llama-server request failed: %s", exc)
+        return {"tasks": [], "reports": []}, ""
+
+    elapsed = time.monotonic() - t0
+    data = resp.json()
+
+    # Extract token usage for latency logging
+    usage = data.get("usage", {})
+    completion_tokens = usage.get("completion_tokens", 0)
+    tok_per_s = completion_tokens / elapsed if elapsed > 0 else 0
+    logger.info(
+        "llama-server response: %.2fs  completion_tokens=%d  tok/s=%.1f",
+        elapsed,
+        completion_tokens,
+        tok_per_s,
+    )
+
+    try:
+        raw_text = data["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError) as exc:
+        logger.error("Unexpected llama-server response shape: %s — %r", exc, data)
+        return {"tasks": [], "reports": []}, ""
+
+    logger.debug("llama-server raw response (first 400 chars): %r", raw_text[:400])
+
+    try:
+        result = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        logger.error(
+            "llama-server returned non-JSON content: %s — %r", exc, raw_text[:200]
+        )
+        result = {"tasks": [], "reports": []}
+
+    return result, raw_text
+
+
+# ---------------------------------------------------------------------------
+# Dispatcher
+# ---------------------------------------------------------------------------
+
 async def _analyze_transcript(
     session_id: str,
     transcript_id: str,
@@ -132,34 +226,67 @@ async def _analyze_transcript(
     from app.shared.kafka.producer import get_producer, Topics
     from app.shared.core.config import settings
 
-    if not settings.ANTHROPIC_API_KEY:
-        logger.warning(
-            "ANTHROPIC_API_KEY not set — publishing empty analysis for session=%s",
-            session_id,
-        )
-        structured = {"tasks": [], "reports": []}
-        raw_text = ""
-    else:
+    provider = (settings.LLM_PROVIDER or "claude").lower()
+
+    structured: dict[str, Any]
+    raw_text: str
+
+    if provider == "local":
         logger.info(
-            "Calling Claude API for session=%s transcript=%s text_len=%d",
-            session_id, transcript_id, len(text),
+            "Calling llama-server for session=%s transcript=%s text_len=%d server=%s",
+            session_id, transcript_id, len(text), settings.LLAMA_SERVER_URL,
         )
         try:
-            structured, raw_text = await asyncio.to_thread(
-                _call_claude, text, settings.AI_MODEL, settings.ANTHROPIC_API_KEY
-            )
+            structured, raw_text = await _call_llama(text, settings.LLAMA_SERVER_URL)
             logger.info(
-                "AI analysis done session=%s tasks=%d reports=%d",
+                "Local LLM analysis done session=%s tasks=%d reports=%d",
                 session_id,
                 len(structured.get("tasks", [])),
                 len(structured.get("reports", [])),
             )
         except Exception as exc:
             logger.error(
-                "Claude API call failed session=%s: %s", session_id, exc
+                "Local LLM call failed session=%s: %s", session_id, exc
             )
             structured = {"tasks": [], "reports": []}
             raw_text = ""
+
+    elif provider == "claude":
+        if not settings.ANTHROPIC_API_KEY:
+            logger.warning(
+                "ANTHROPIC_API_KEY not set — publishing empty analysis for session=%s",
+                session_id,
+            )
+            structured = {"tasks": [], "reports": []}
+            raw_text = ""
+        else:
+            logger.info(
+                "Calling Claude API for session=%s transcript=%s text_len=%d",
+                session_id, transcript_id, len(text),
+            )
+            try:
+                structured, raw_text = await asyncio.to_thread(
+                    _call_claude, text, settings.AI_MODEL, settings.ANTHROPIC_API_KEY
+                )
+                logger.info(
+                    "Claude analysis done session=%s tasks=%d reports=%d",
+                    session_id,
+                    len(structured.get("tasks", [])),
+                    len(structured.get("reports", [])),
+                )
+            except Exception as exc:
+                logger.error(
+                    "Claude API call failed session=%s: %s", session_id, exc
+                )
+                structured = {"tasks": [], "reports": []}
+                raw_text = ""
+    else:
+        logger.error(
+            "Unknown LLM_PROVIDER=%r for session=%s — publishing empty result",
+            provider, session_id,
+        )
+        structured = {"tasks": [], "reports": []}
+        raw_text = ""
 
     payload = {
         "session_id": session_id,
