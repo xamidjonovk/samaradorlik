@@ -11,6 +11,9 @@ status: shipped
 
 # STT Language Fix (2026-05-07)
 
+> [!info] Applies to whisper fallback only
+> Default STT provider is now Gemini (`STT_PROVIDER=gemini`, commit `b143bc8`). Gemini is prompt-driven and does not need the `WHISPER_LANGUAGE` plumbing below. This note remains relevant when running `STT_PROVIDER=whisper` for offline or cost-sensitive deployments.
+
 Uzbek transcripts came out wrong because whisper ran auto-detect on every chunk and misclassified Uzbek as Russian or Turkish. Language was fully unwired — env → config → call site.
 
 Pair with [[Audio System — Phase 1 Status]] (pipeline) and [[Audio System — Docker Services]] (env table).

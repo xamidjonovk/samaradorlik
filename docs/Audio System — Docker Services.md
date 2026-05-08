@@ -6,19 +6,19 @@ tags:
   - docker
   - kafka
   - minio
-date: 2026-05-07
+date: 2026-05-08
 status: live
 ---
 
 # Docker Services for Audio Pipeline
 
-Source of truth: `docker-compose.yml` at repo root. Three new long-running services were added for audio. Existing services (`postgres`, `redis`, `kafka`, `minio`, `api`, `nginx`, `celery-worker`, `celery-beat`, `next-app`, `zookeeper`) are reused as-is.
+Source of truth: `docker-compose.yml` at repo root. Three core long-running audio services plus one optional GPU service (`llama-server`) were added. Existing services (`postgres`, `redis`, `kafka`, `minio`, `api`, `nginx`, `celery-worker`, `celery-beat`, `next-app`, `zookeeper`) are reused as-is.
 
 ## New services
 
 ### `stt-worker` (`hokimiyat_stt_worker`)
 
-Speech-to-text via [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Standalone async runner — no Celery broker overhead — runs two consumer coroutines in one event loop so the whisper model is loaded once per process.
+Speech-to-text. **Provider switchable**: Gemini multimodal API (default) or [faster-whisper](https://github.com/SYSTRAN/faster-whisper) fallback. Standalone async runner — no Celery broker overhead — two consumer coroutines in one event loop so the model/client loads once per process.
 
 | Field | Value |
 |---|---|
@@ -28,13 +28,18 @@ Speech-to-text via [faster-whisper](https://github.com/SYSTRAN/faster-whisper). 
 | Produces | `audio.transcripts.partial`, `audio.transcripts.final` |
 | Reads from | MinIO bucket `audio-chunks` (presigned URL) |
 | Writes to | Postgres (`audio_transcripts`, `audio_sessions`) |
-| Volume | `stt_model_cache:/root/.cache/huggingface` |
-| Env (whisper) | `WHISPER_MODEL_SIZE=base`, `WHISPER_DEVICE=cpu`, `WHISPER_COMPUTE_TYPE=int8` |
-| GPU | Override `WHISPER_DEVICE=cuda` + `WHISPER_COMPUTE_TYPE=float16` in `.env` |
+| Volume | `stt_model_cache:/root/.cache/huggingface` (whisper only) |
+| Env (provider) | `STT_PROVIDER=gemini` (default) \| `whisper` |
+| Env (gemini) | `GEMINI_API_KEY`, `GEMINI_STT_MODEL=gemini-2.5-flash` |
+| Env (whisper) | `WHISPER_MODEL_SIZE=base`, `WHISPER_DEVICE=cpu`, `WHISPER_COMPUTE_TYPE=int8`, `WHISPER_LANGUAGE=uz` |
+| GPU (whisper) | Override `WHISPER_DEVICE=cuda` + `WHISPER_COMPUTE_TYPE=float16` in `.env` |
+
+> [!note] Provider switch
+> Flip `STT_PROVIDER=whisper` in `.env` to revert to faster-whisper without code change. See [[Audio System — STT Language Fix]] for whisper-only Uzbek language wiring.
 
 ### `ai-analysis-worker` (`hokimiyat_ai_analysis_worker`)
 
-Reads finalised transcripts, calls Anthropic API, emits structured task commands.
+Reads finalised transcripts, calls **either Anthropic Claude or local llama-server**, emits structured task commands.
 
 | Field | Value |
 |---|---|
@@ -42,7 +47,25 @@ Reads finalised transcripts, calls Anthropic API, emits structured task commands
 | Command | `python scripts/run_ai_analysis_worker.py` |
 | Consumes | `audio.transcripts.final` |
 | Produces | `ai.task.commands` |
-| Env | `ANTHROPIC_API_KEY` (blank in dev = no-op), `AI_MODEL=claude-3-5-haiku-20241022` |
+| Env (provider) | `LLM_PROVIDER=claude` (default) \| `local` |
+| Env (claude) | `ANTHROPIC_API_KEY`, `AI_MODEL=claude-3-5-haiku-20241022` |
+| Env (local) | `LLAMA_SERVER_URL=http://llama-server:8080`, `LLAMA_MODEL_PATH`, `LLAMA_NGL=28` |
+
+> [!note] Local LLM
+> Set `LLM_PROVIDER=local` and start the optional `llama-server` profile to keep all inference on-prem. Full design: [[AI Analysis — Local LLM]].
+
+### `llama-server` (`hokimiyat_llama_server`) — optional GPU profile
+
+Local LLM inference via llama.cpp. Activated with `docker compose --profile local-llm up llama-server`. Requires the GGUF model present at `LLAMA_MODEL_PATH` on the host (download via `scripts/download_model.sh`).
+
+| Field | Value |
+|---|---|
+| Image | `ghcr.io/ggml-org/llama.cpp:server-cuda` |
+| Profile | `local-llm` (off by default) |
+| Mounts | `./models:/models:ro` |
+| Args | `--model /models/${LLAMA_MODEL_FILE}`, `--n-gpu-layers ${LLAMA_NGL}`, `--ctx-size 4096`, `--host 0.0.0.0`, `--port 8080` |
+| Default model | `Qwen2.5-7B-Instruct-Q4_K_M.gguf` (~4.5 GB) |
+| GPU | NVIDIA — Docker `runtime: nvidia` (or `--gpus all`) required |
 
 ### `task-agent-worker` (script-only, no service yet)
 
@@ -112,12 +135,20 @@ graph TD
 | `MINIO_ACCESS_KEY` | `${MINIO_ROOT_USER}` | api, stt-worker | s3 creds |
 | `MINIO_SECRET_KEY` | `${MINIO_ROOT_PASSWORD}` | api, stt-worker | s3 creds |
 | `MINIO_AUDIO_BUCKET` | `audio-chunks` | api, stt-worker | bucket name (from `app/shared/core/config.py`) |
-| `WHISPER_MODEL_SIZE` | `base` | stt-worker | tiny / base / small / medium / large-v3 |
-| `WHISPER_DEVICE` | `cpu` | stt-worker | `cuda` if GPU |
-| `WHISPER_COMPUTE_TYPE` | `int8` | stt-worker | `float16` for GPU |
+| `STT_PROVIDER` | `gemini` | stt-worker | `gemini` \| `whisper` |
+| `GEMINI_API_KEY` | empty | stt-worker | required when `STT_PROVIDER=gemini` |
+| `GEMINI_STT_MODEL` | `gemini-2.5-flash` | stt-worker | Gemini multimodal model id |
+| `WHISPER_MODEL_SIZE` | `base` | stt-worker | tiny / base / small / medium / large-v3 (whisper only) |
+| `WHISPER_DEVICE` | `cpu` | stt-worker | `cuda` if GPU (whisper only) |
+| `WHISPER_COMPUTE_TYPE` | `int8` | stt-worker | `float16` for GPU (whisper only) |
 | `WHISPER_LANGUAGE` | `uz` | stt-worker | ISO-639-1 code passed to faster-whisper. Skip whisper auto-detect (mislabels Uzbek as ru/tr). See [[Audio System — STT Language Fix]]. |
-| `ANTHROPIC_API_KEY` | empty | ai-analysis-worker | required for non-dev runs |
-| `AI_MODEL` | `claude-3-5-haiku-20241022` | ai-analysis-worker | model id |
+| `LLM_PROVIDER` | `claude` | ai-analysis-worker | `claude` \| `local` |
+| `ANTHROPIC_API_KEY` | empty | ai-analysis-worker | required when `LLM_PROVIDER=claude` (non-dev) |
+| `AI_MODEL` | `claude-3-5-haiku-20241022` | ai-analysis-worker | Anthropic model id |
+| `LLAMA_SERVER_URL` | `http://llama-server:8080` | ai-analysis-worker | llama.cpp endpoint when `LLM_PROVIDER=local` |
+| `LLAMA_MODEL_PATH` | `/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf` | llama-server | GGUF path inside container |
+| `LLAMA_MODEL_FILE` | `Qwen2.5-7B-Instruct-Q4_K_M.gguf` | llama-server | filename only (compose arg) |
+| `LLAMA_NGL` | `28` | llama-server | GPU layers offloaded |
 
 ## Volumes
 
@@ -137,3 +168,5 @@ All audio services share the external `hokimiyat_network` bridge. Inside the net
 - [[Audio System — Operations]] — bring-up + troubleshooting
 - [[Audio System — Plan]] — design rationale
 - [[Audio System — Phase 1 Status]] — what's wired today
+- [[AI Analysis — Local LLM]] — llama-server tuning + model swap
+- [[Audio System — Recorder Hardening]] — front-end recorder lifecycle + auth
