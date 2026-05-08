@@ -13,7 +13,7 @@
 
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTranscriptStream } from "@/hooks/use-transcript-stream";
@@ -147,13 +147,24 @@ export function AudioRecorder({
       const session = await createAudioSession();
       sessionIdRef.current = session.id;
       setSessionId(session.id);
-      await recorder.start();
+      await recorder.start(session.id);
     } catch (err) {
       setCreateError((err as Error).message);
     } finally {
       setCreating(false);
     }
   }, [recorder]);
+
+  // Rehydrate from the recorder singleton if a recording is already active
+  // when this component mounts (e.g. user navigated away mid-recording and
+  // came back). Without this, the panel would show "idle" while the
+  // singleton is still capturing in the background.
+  useEffect(() => {
+    if (recorder.sessionId && !sessionId) {
+      sessionIdRef.current = recorder.sessionId;
+      setSessionId(recorder.sessionId);
+    }
+  }, [recorder.sessionId, sessionId]);
 
   const handleStop = useCallback(async () => {
     if (finalizing) return;
@@ -204,6 +215,17 @@ export function AudioRecorder({
   const isRecording = recorder.state === "recording";
   const isPaused = recorder.state === "paused";
   const isError = recorder.state === "error";
+  // Recorder finished but the parent kept sessionId so the transcript panel
+  // can still render. Show an explicit "ended" header + a button to clear
+  // the panel and go back to the fresh-idle layout.
+  const isEnded = recorder.state === "idle" && !!sessionId && !finalizing;
+
+  const resetForNewSession = useCallback(() => {
+    sessionIdRef.current = null;
+    setSessionId(null);
+    setPendingRemaining(null);
+    setCreateError(null);
+  }, []);
 
   return (
     <div
@@ -221,6 +243,7 @@ export function AudioRecorder({
           {!finalizing && isRecording && "Recording…"}
           {!finalizing && isPaused && "Paused"}
           {!finalizing && isError && "Error"}
+          {isEnded && "Sessiya yakunlandi"}
         </span>
       </div>
 
@@ -324,6 +347,17 @@ export function AudioRecorder({
         {isPaused && (
           <Button variant="outline" onClick={recorder.resume}>
             Resume
+          </Button>
+        )}
+
+        {isEnded && (
+          <Button
+            variant="default"
+            onClick={resetForNewSession}
+            className="gap-2"
+          >
+            <MicIcon />
+            Yangi sessiya
           </Button>
         )}
 

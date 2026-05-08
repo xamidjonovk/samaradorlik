@@ -7,6 +7,7 @@ import type { AxiosError } from "axios";
 import { Menu } from "lucide-react";
 import { usersApi } from "@hokimiyat/shared/api";
 import { clearTokens } from "@/lib/auth";
+import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
@@ -186,6 +187,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     setAuthStatus("checking");
     setErrorStatus(null);
     setRetryNonce((n) => n + 1);
+  }, []);
+
+  // Warn before unloading the tab while a recording is in flight. SPA
+  // navigation does not unmount AppLayout so the recorder keeps running;
+  // this only fires on hard reload, tab close, and external navigation —
+  // exactly the cases where audio cannot be recovered.
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (!audioRecorder.isActive()) return;
+      e.preventDefault();
+      e.returnValue = "";
+      return "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
   }, []);
 
   useEffect(() => {

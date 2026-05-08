@@ -1,7 +1,7 @@
 from typing import Optional
 
 import redis.asyncio as aioredis
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,43 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     token = credentials.credentials
+    decoded = verify_access_token(token)
+    if not decoded:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+    user_id, token_version = decoded
+    result = await db.execute(
+        select(User).where(
+            User.id == user_id,
+            User.is_active == True,
+            User.deleted_at.is_(None),
+        )
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if user.token_version != token_version:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+    return user
+
+
+async def get_current_user_media(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Same as get_current_user but also accepts the access_token cookie.
+    Use only on GET endpoints consumed by media tags (<audio>, <video>,
+    <img>) which cannot set the Authorization header. Header takes
+    precedence; cookie is the fallback."""
+    auth = request.headers.get("authorization") or ""
+    token: Optional[str] = None
+    if auth.lower().startswith("bearer "):
+        token = auth.split(None, 1)[1].strip() or None
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
     decoded = verify_access_token(token)
     if not decoded:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")

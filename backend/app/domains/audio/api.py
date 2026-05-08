@@ -44,7 +44,7 @@ from app.domains.audio.schemas import (
     TranscriptSegmentOut,
 )
 from app.domains.audio import storage as audio_storage
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, get_current_user_media
 from app.domains.users.models import User
 from app.shared.db.session import get_db
 from app.shared.kafka.producer import get_producer, Topics
@@ -399,7 +399,7 @@ async def list_sessions(
 )
 async def stream_session_audio(
     session_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_media),
     db: AsyncSession = Depends(get_db),
 ):
     """Stream all audio chunks for a session concatenated as a raw audio stream.
