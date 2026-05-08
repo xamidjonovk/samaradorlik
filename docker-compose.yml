@@ -207,11 +207,15 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
-      # faster-whisper tuning — override in .env for GPU hosts
+      # STT provider: "gemini" (default) or "whisper" (fallback)
+      STT_PROVIDER: ${STT_PROVIDER:-whisper}
+      STT_LANGUAGE: ${STT_LANGUAGE:-uz}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
+      # faster-whisper tuning — used when STT_PROVIDER=whisper
       WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
-      # Language hint: "uz" prevents auto-detect defaulting to Russian/Turkish
       WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-uz}
     volumes:
       - ./backend:/app
@@ -225,7 +229,7 @@ services:
   # Requires the GGUF model to be present at LLAMA_MODEL_PATH on the host.
   # Run scripts/download_model.sh first to fetch the model into ./models/.
   llama-server:
-    image: ghcr.io/ggerganov/llama.cpp:server-cuda
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
     container_name: hokimiyat_llama_server
     restart: unless-stopped
     profiles:

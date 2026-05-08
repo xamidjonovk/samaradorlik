@@ -22,7 +22,7 @@
 #
 set -euo pipefail
 
-MODEL_REPO="${1:-Qwen/Qwen2.5-7B-Instruct-GGUF}"
+MODEL_REPO="${1:-bartowski/Qwen2.5-7B-Instruct-GGUF}"
 MODEL_FILE="${2:-Qwen2.5-7B-Instruct-Q4_K_M.gguf}"
 MODELS_DIR="$(cd "$(dirname "$0")/.." && pwd)/models"
 
