@@ -227,11 +227,73 @@ const ok = await invoke<boolean>("check_audio_permission");
 
 ---
 
+## Background Recording + System Tray (`projects-8lo4`) — shipped
+
+> [!success] Tray architecture (2026-05-08)
+> System tray is provided by the built-in `tray-icon` feature of the `tauri` crate (v2.11.1). No separate plugin required — `libayatana-appindicator3-1` is the only Linux system lib needed and was already present.
+
+### Tray menu surface
+
+| Menu item | Event emitted to JS | Action |
+|---|---|---|
+| Open App | — | `w.show(); w.set_focus()` directly in Rust |
+| Pause Recording | `tray:pause` | JS calls `recorder.pause()` |
+| Stop Recording | `tray:stop` | JS calls `handleStop()` (graceful stop + drain + end session) |
+| Left-click icon | — | Same as Open App |
+
+### Close / hide behaviour
+
+Window close button (`CloseRequested`) calls `api.prevent_close()` and hides the window. The process stays alive. The Chromium renderer keeps running — `MediaRecorder.ondataavailable` keeps firing, `setTimeout` / `setInterval` are not throttled. The app only truly exits on OS SIGTERM / SIGKILL or when a future "Quit" menu item is added.
+
+> [!note] Minimized vs hidden
+> Chromium throttles **background tabs** (Page Visibility API), not minimized/hidden windows inside an app process. A minimized or tray-hidden Tauri window still runs JS at full speed. No Page Visibility API workaround is needed — the window is never made a background tab; it is a separate OS window.
+
+### Tray icon states
+
+| State | Icon |
+|---|---|
+| Idle / stopped | `icons/32x32.png` (default) |
+| Recording | `icons/icon_recording.png` (red-tinted, generated from base icon via `magick -colorize 60`) |
+
+State is updated by calling the `set_tray_recording_state` Tauri command from `useTrayEvents` whenever `recorder.state` changes.
+
+### Frontend wiring
+
+`frontend/src/hooks/use-tray-events.ts` — new hook. Subscribes to `tray:pause` / `tray:stop` via `window.__TAURI_INTERNALS__.listen`. Uses refs for stable handler closure (no stale-closure bug). Syncs tray icon via `tauriInvoke("set_tray_recording_state", { recording })`. No-op in browser.
+
+`Window.__TAURI_INTERNALS__` type extended in `tauriEnv.ts` to include `listen<T>()`.
+
+`AudioRecorder.tsx` calls `useTrayEvents({ state, pause, stop: handleStop })` after `handleStop` is defined.
+
+### Test procedure (Linux)
+
+```bash
+# 1. Start Tauri dev app
+pnpm desktop:dev
+
+# 2. Click "Start Recording" in the UI — red dot appears + tray icon turns red
+
+# 3. Click X on the window → window hides, tray icon stays
+
+# 4. Let it record for 30s (check backend logs: POST /api/audio/chunk continues)
+
+# 5. Right-click tray → "Open App" → window reappears, recording still active
+
+# 6. Right-click tray → "Stop Recording" → session finalises, tray icon resets
+
+# 7. Right-click tray → "Pause Recording" → recorder pauses (no new chunks)
+```
+
+> [!success] Expected result
+> Audio chunks continue to upload during the hidden-window period. `sqlite3 ~/.config/hokimiyat-desktop/audio_chunk_queue.db "SELECT COUNT(*) FROM chunks WHERE status='pending';"` should approach 0 while the app is hidden.
+
+---
+
 ## Next steps
 
 | BD ID | Task | Notes |
 |---|---|---|
-| `projects-t8ve` | SQLite local queue inside Tauri | Now unblocked. Replaces IndexedDB with `tauri-plugin-sql`. |
-| `projects-8lo4` | Background recording | SW keepalive + Page Visibility API. Works in both browser and Tauri. |
+| `projects-t8ve` | SQLite local queue inside Tauri | ✓ shipped |
+| `projects-8lo4` | Background recording | ✓ shipped — tray + close-to-hide |
 | follow-up (no id) | Production bundle strategy | Decide: Node sidecar vs static export vs always-online. |
-| follow-up (no id) | `@tauri-apps/api` in package.json | Add when first command invocation is needed. |
+| follow-up (no id) | Add "Quit" tray menu item | Currently app only exits on OS signal. |

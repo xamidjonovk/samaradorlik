@@ -17,6 +17,7 @@ import { useCallback, useRef, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTranscriptStream } from "@/hooks/use-transcript-stream";
+import { useTrayEvents } from "@/hooks/use-tray-events";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
@@ -182,6 +183,15 @@ export function AudioRecorder({
     }
     // Keep sessionId so transcript panel can still show final results.
   }, [recorder, sessionId, onSessionEnd, finalizing]);
+
+  // Wire tray-menu events (pause / stop) to the recorder when inside Tauri.
+  // Also keeps the tray icon colour in sync with recording state.
+  // Placed after handleStop so the ref in useTrayEvents captures the real fn.
+  useTrayEvents({
+    state: recorder.state,
+    pause: recorder.pause,
+    stop: handleStop,
+  });
 
   const isIdle = recorder.state === "idle" && !sessionId;
   const isRecording = recorder.state === "recording";

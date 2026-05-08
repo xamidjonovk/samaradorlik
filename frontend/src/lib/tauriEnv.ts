@@ -13,6 +13,14 @@ declare global {
   interface Window {
     __TAURI_INTERNALS__?: {
       invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+      /**
+       * Subscribe to a global Tauri event. Returns a promise that resolves
+       * to an unlisten function.
+       */
+      listen<T>(
+        event: string,
+        handler: (payload: { payload: T }) => void
+      ): Promise<() => void>;
     };
   }
 }
