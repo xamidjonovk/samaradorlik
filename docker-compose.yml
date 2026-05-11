@@ -208,10 +208,17 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
       # STT provider: "gemini" (default) or "whisper" (fallback)
-      STT_PROVIDER: ${STT_PROVIDER:-whisper}
+      STT_PROVIDER: ${STT_PROVIDER:-gemini}
       STT_LANGUAGE: ${STT_LANGUAGE:-uz}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
+      # Session-end full-file STT — merge every chunk via ffmpeg and submit
+      # one audio file to Gemini for the canonical Uzbek transcript. Per-chunk
+      # STT becomes preview only; flip STT_PARTIALS_ENABLED=false to halve
+      # Gemini cost when live preview is not required.
+      STT_FULL_FILE_AT_END: ${STT_FULL_FILE_AT_END:-true}
+      STT_PARTIALS_ENABLED: ${STT_PARTIALS_ENABLED:-true}
+      GEMINI_INLINE_AUDIO_MAX_BYTES: ${GEMINI_INLINE_AUDIO_MAX_BYTES:-19922944}
       # faster-whisper tuning — used when STT_PROVIDER=whisper
       WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}

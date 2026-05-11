@@ -63,6 +63,8 @@ import base64
 import json
 import logging
 import os
+import pathlib
+import subprocess
 import tempfile
 import time
 from typing import Any
@@ -281,6 +283,156 @@ def _transcribe_bytes(
 
 
 # ---------------------------------------------------------------------------
+# Full-session merge + transcribe (session-end path)
+# ---------------------------------------------------------------------------
+
+def _merge_chunks_with_ffmpeg(parts: list[pathlib.Path], out_path: pathlib.Path) -> None:
+    """Concatenate WebM/Opus chunk files into one WebM via ffmpeg concat demuxer.
+
+    Each MediaRecorder timeslice produces a self-contained WebM segment with
+    its own EBML header. Naive byte concatenation does NOT yield a valid file.
+    The concat demuxer stitches them with `-c copy` (no re-encode), preserving
+    Opus quality and finishing in milliseconds.
+    """
+    if not parts:
+        raise _PermanentSTTError("no chunks to merge")
+
+    listing = out_path.with_suffix(".concat.txt")
+    with open(listing, "w") as fh:
+        for p in parts:
+            # ffmpeg concat list format: `file '<path>'` — single quotes are
+            # literal; absolute paths avoid -safe 0 hassles.
+            fh.write(f"file '{p.as_posix()}'\n")
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-y",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", str(listing),
+        "-c", "copy",
+        str(out_path),
+    ]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+    except FileNotFoundError as exc:
+        raise _PermanentSTTError("ffmpeg not installed in worker image") from exc
+    except subprocess.CalledProcessError as exc:
+        stderr = exc.stderr.decode("utf-8", errors="ignore") if exc.stderr else ""
+        logger.warning("ffmpeg concat -c copy failed (%s) — retrying with re-encode", stderr[:200])
+        # Fallback: re-encode to libopus. Handles edge cases where chunks have
+        # slightly mismatched codec params after MediaRecorder hiccups.
+        cmd_reencode = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(listing),
+            "-c:a", "libopus",
+            "-b:a", "32k",
+            str(out_path),
+        ]
+        try:
+            subprocess.run(cmd_reencode, check=True, capture_output=True, timeout=300)
+        except subprocess.CalledProcessError as exc2:
+            stderr2 = exc2.stderr.decode("utf-8", errors="ignore") if exc2.stderr else ""
+            raise _PermanentSTTError(f"ffmpeg merge failed: {stderr2[:400]}") from exc2
+
+
+def _transcribe_file_gemini(
+    path: pathlib.Path,
+    language: str | None = "uz",
+    mime_type: str = "audio/webm",
+) -> str:
+    """Transcribe a full audio file via Gemini.
+
+    Uses the inline-bytes path when under GEMINI_INLINE_AUDIO_MAX_BYTES, falls
+    back to the Files API otherwise (long meetings produce files >20 MB).
+
+    Retries on 429/5xx with exponential backoff.
+    """
+    from google.genai import types as gtypes  # type: ignore[import]
+    from app.shared.core.config import settings
+
+    model_name = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
+    client = _get_gemini_client()
+
+    lang_hint = f" The audio is in {language} language." if language else ""
+    prompt = (
+        "Transcribe the following meeting audio verbatim."
+        + lang_hint
+        + " Preserve speaker turns as separate paragraphs when audible."
+        " Output only the transcript text, no commentary, no timestamps."
+    )
+
+    size = path.stat().st_size
+    use_files_api = size > settings.GEMINI_INLINE_AUDIO_MAX_BYTES
+    logger.info(
+        "Gemini full-file STT: path=%s size=%d use_files_api=%s mime=%s",
+        path, size, use_files_api, mime_type,
+    )
+
+    if use_files_api:
+        # Upload via Files API. The SDK polls until the file is ACTIVE.
+        uploaded = client.files.upload(
+            file=str(path),
+            config=gtypes.UploadFileConfig(mime_type=mime_type),
+        )
+        # Wait for processing if needed.
+        deadline = time.time() + 120
+        while getattr(uploaded, "state", None) and str(uploaded.state).endswith("PROCESSING"):
+            if time.time() > deadline:
+                raise _TransientSTTError("Gemini Files API upload still PROCESSING after 120s")
+            time.sleep(2)
+            uploaded = client.files.get(name=uploaded.name)
+        contents: list = [uploaded, prompt]
+    else:
+        data = path.read_bytes()
+        audio_part = gtypes.Part.from_bytes(data=data, mime_type=mime_type)
+        contents = [audio_part, prompt]
+
+    max_retries = 4
+    delay = 2.0
+    for attempt in range(max_retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+            )
+            text = (response.text or "").strip()
+
+            if hasattr(response, "usage_metadata") and response.usage_metadata:
+                um = response.usage_metadata
+                logger.info(
+                    "Gemini full-file STT usage: prompt=%s output=%s total=%s",
+                    getattr(um, "prompt_token_count", "?"),
+                    getattr(um, "candidates_token_count", "?"),
+                    getattr(um, "total_token_count", "?"),
+                )
+            return text
+        except Exception as exc:
+            exc_str = str(exc)
+            is_rate_limit = "429" in exc_str or "RESOURCE_EXHAUSTED" in exc_str
+            is_server_err = any(c in exc_str for c in ("500", "503", "502"))
+            is_retryable = is_rate_limit or is_server_err
+            if attempt < max_retries and is_retryable:
+                logger.warning(
+                    "Gemini full-file STT attempt %d/%d failed (%s), retrying in %.1fs",
+                    attempt + 1, max_retries, exc_str[:160], delay,
+                )
+                time.sleep(delay)
+                delay = min(delay * 2, 30.0)
+                continue
+            if is_retryable:
+                raise _TransientSTTError(str(exc)) from exc
+            raise _PermanentSTTError(str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
 # MinIO fetch
 # ---------------------------------------------------------------------------
 
@@ -340,8 +492,19 @@ async def _handle_chunk_message(msg_value: dict) -> str:
     """
     from app.shared.db.session import AsyncSessionLocal
     from app.shared.kafka.producer import get_producer, Topics
+    from app.shared.core.config import settings
     from app.domains.audio.models import AudioTranscript, AudioChunk, AudioChunkStatus
     from sqlalchemy import select
+
+    # Short-circuit when partials are disabled — chunks still get persisted by
+    # the API ingest path; we just skip the STT call. Session-end full-file
+    # STT will produce the canonical transcript.
+    if not settings.STT_PARTIALS_ENABLED:
+        logger.debug(
+            "STT_PARTIALS_ENABLED=false — skipping chunk session=%s seq=%s",
+            msg_value.get("session_id"), msg_value.get("sequence"),
+        )
+        return "ok"
 
     # --- Validate required fields (permanent failure on malformed payload) ---
     missing = [f for f in ("session_id", "chunk_id", "sequence", "minio_key") if f not in msg_value]
@@ -501,10 +664,58 @@ async def _consume_chunks_loop() -> None:
 # Async core — session finalisation
 # ---------------------------------------------------------------------------
 
+def _finalise_via_full_file(session_id: str) -> tuple[str, int, int]:
+    """Download every chunk, merge with ffmpeg, transcribe whole file via Gemini.
+
+    Returns (text, chunk_count, merged_bytes).
+
+    Raises:
+        _PermanentSTTError — no chunks in MinIO, ffmpeg failed, Gemini 4xx (non-429).
+        _TransientSTTError — Gemini 429/5xx/network.
+    """
+    from app.domains.audio import storage as audio_storage
+    from app.shared.core.config import settings
+
+    stt_language: str | None = (
+        os.environ.get("STT_LANGUAGE")
+        or os.environ.get("WHISPER_LANGUAGE")
+        or settings.STT_LANGUAGE
+        or None
+    )
+
+    with tempfile.TemporaryDirectory(prefix=f"sttmerge-{session_id}-") as workdir:
+        wd = pathlib.Path(workdir)
+        parts = audio_storage.download_session_chunks(session_id, wd / "parts")
+        if not parts:
+            raise _PermanentSTTError(f"no chunks in MinIO for session={session_id}")
+
+        merged = wd / "session.webm"
+        _merge_chunks_with_ffmpeg(parts, merged)
+        size = merged.stat().st_size
+        logger.info(
+            "Merged %d chunks → %s (%d bytes) for session=%s",
+            len(parts), merged, size, session_id,
+        )
+
+        text = _transcribe_file_gemini(
+            merged, language=stt_language, mime_type="audio/webm"
+        )
+        return text, len(parts), size
+
+
 async def _handle_session_end(msg_value: dict) -> None:
-    """Merge all partial transcripts for a session and publish final transcript."""
+    """Finalise a recording session.
+
+    Default path (STT_FULL_FILE_AT_END=true): merge every chunk into one
+    audio file via ffmpeg and submit it to Gemini in a single call. The
+    returned transcript is persisted as the final AudioTranscript.
+
+    Legacy path (STT_FULL_FILE_AT_END=false): concatenate the per-chunk
+    partial transcripts that the chunk consumer produced.
+    """
     from app.shared.db.session import AsyncSessionLocal
     from app.shared.kafka.producer import get_producer, Topics
+    from app.shared.core.config import settings
     from app.domains.audio.models import (
         AudioTranscript,
         AudioSession,
@@ -516,48 +727,77 @@ async def _handle_session_end(msg_value: dict) -> None:
     session_id: str = msg_value["session_id"]
     user_id: str = msg_value.get("user_id", "")
 
-    logger.info("STT finalise: session=%s", session_id)
+    full_file_mode = settings.STT_FULL_FILE_AT_END
+    logger.info(
+        "STT finalise: session=%s mode=%s",
+        session_id, "full_file" if full_file_mode else "merge_partials",
+    )
+
+    final_text: str = ""
+    partial_count: int = 0
+    merged_bytes: int = 0
+
+    if full_file_mode:
+        try:
+            final_text, partial_count, merged_bytes = await asyncio.to_thread(
+                _finalise_via_full_file, session_id
+            )
+        except _PermanentSTTError as exc:
+            logger.error(
+                "Full-file STT permanent failure session=%s: %s — marking session ERROR",
+                session_id, exc,
+            )
+            async with AsyncSessionLocal() as db:
+                session_result = await db.execute(
+                    select(AudioSession).where(
+                        AudioSession.id == uuid_mod.UUID(session_id)
+                    )
+                )
+                session = session_result.scalar_one_or_none()
+                if session:
+                    session.status = AudioSessionStatus.ERROR
+                    await db.commit()
+            return
+        # _TransientSTTError bubbles → consumer skips commit → Kafka redelivers.
+    else:
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(
+                select(AudioTranscript)
+                .where(
+                    AudioTranscript.session_id == uuid_mod.UUID(session_id),
+                    AudioTranscript.is_final == False,  # noqa: E712
+                )
+                .order_by(AudioTranscript.chunk_sequence.asc().nullslast(),
+                          AudioTranscript.created_at.asc())
+            )
+            partials = result.scalars().all()
+            partial_count = len(partials)
+            final_text = " ".join(p.text.strip() for p in partials if p.text).strip()
+
+            if not partials:
+                # Legacy parity: no partials → mark DONE only, no empty publish.
+                logger.warning("No partial transcripts for session=%s", session_id)
+                session_result = await db.execute(
+                    select(AudioSession).where(
+                        AudioSession.id == uuid_mod.UUID(session_id)
+                    )
+                )
+                session = session_result.scalar_one_or_none()
+                if session:
+                    session.status = AudioSessionStatus.DONE
+                    await db.commit()
+                return
+
+    if not final_text:
+        logger.warning(
+            "Empty final transcript for session=%s (partials=%d bytes=%d)",
+            session_id, partial_count, merged_bytes,
+        )
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(AudioTranscript)
-            .where(
-                AudioTranscript.session_id == uuid_mod.UUID(session_id),
-                AudioTranscript.is_final == False,  # noqa: E712
-            )
-            .order_by(AudioTranscript.created_at)
-        )
-        partials = result.scalars().all()
-
-        if not partials:
-            logger.warning(
-                "No partial transcripts found for session=%s", session_id
-            )
-            await db.execute(
-                select(AudioSession).where(
-                    AudioSession.id == uuid_mod.UUID(session_id)
-                )
-            )
-            session_result = await db.execute(
-                select(AudioSession).where(
-                    AudioSession.id == uuid_mod.UUID(session_id)
-                )
-            )
-            session = session_result.scalar_one_or_none()
-            if session:
-                session.status = AudioSessionStatus.DONE
-                await db.commit()
-            return
-
-        merged_text = " ".join(p.text.strip() for p in partials if p.text).strip()
-        logger.info(
-            "Merging %d partials into final transcript session=%s text_len=%d",
-            len(partials), session_id, len(merged_text),
-        )
-
         final_transcript = AudioTranscript(
             session_id=uuid_mod.UUID(session_id),
-            text=merged_text,
+            text=final_text,
             is_final=True,
         )
         db.add(final_transcript)
@@ -575,6 +815,11 @@ async def _handle_session_end(msg_value: dict) -> None:
         await db.refresh(final_transcript)
         final_id = str(final_transcript.id)
 
+    logger.info(
+        "Final transcript stored session=%s transcript=%s text_len=%d partials=%d merged_bytes=%d",
+        session_id, final_id, len(final_text), partial_count, merged_bytes,
+    )
+
     try:
         producer = await get_producer()
         await producer.send_and_wait(
@@ -582,8 +827,8 @@ async def _handle_session_end(msg_value: dict) -> None:
             value={
                 "session_id": session_id,
                 "transcript_id": final_id,
-                "text": merged_text,
-                "partial_count": len(partials),
+                "text": final_text,
+                "partial_count": partial_count,
                 "user_id": user_id,
             },
             key=session_id,

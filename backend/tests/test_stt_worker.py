@@ -94,6 +94,19 @@ def _inject_stubs():
     producer_mod.Topics = _Topics
     sys.modules.setdefault("app.shared.kafka.producer", producer_mod)
 
+    # app.shared.core.config stub — provides Settings flags used by stt_worker
+    _ensure_package("app.shared.core")
+    config_mod = types.ModuleType("app.shared.core.config")
+    class _Settings:
+        STT_PROVIDER = "gemini"
+        STT_LANGUAGE = "uz"
+        STT_FULL_FILE_AT_END = True
+        STT_PARTIALS_ENABLED = True
+        GEMINI_INLINE_AUDIO_MAX_BYTES = 19 * 1024 * 1024
+        KAFKA_BOOTSTRAP_SERVERS = "kafka:29092"
+    config_mod.settings = _Settings()
+    sys.modules.setdefault("app.shared.core.config", config_mod)
+
 
     # app.domains.audio.models stub — provides AudioTranscript, AudioSession, enums
     import enum as _enum
@@ -118,6 +131,8 @@ def _inject_stubs():
         session_id = MagicMock()
         is_final = MagicMock()
         created_at = MagicMock()
+        chunk_sequence = MagicMock()
+        text = MagicMock()
         id = MagicMock()
 
         def __init__(
@@ -531,7 +546,10 @@ async def test_handle_chunk_message_minio_404_routes_to_dlq(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_handle_session_end_merges_and_publishes(monkeypatch):
-    """Two partial transcripts → merged final transcript published."""
+    """Legacy mode: two partial transcripts → merged final transcript published."""
+    # Force legacy partials-merge path
+    _settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(_settings, "STT_FULL_FILE_AT_END", False)
     # Import real enums from a lightweight path
     from app.domains.audio.models import AudioSessionStatus
 
@@ -606,6 +624,9 @@ async def test_handle_session_end_merges_and_publishes(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_handle_session_end_no_partials_marks_done(monkeypatch):
+    # Force legacy partials-merge path so the no-partials branch is exercised
+    _settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(_settings, "STT_FULL_FILE_AT_END", False)
     from app.domains.audio.models import AudioSessionStatus
 
     mock_session = MagicMock()
@@ -726,4 +747,159 @@ async def test_handle_chunk_permanent_gemini_4xx_routes_dlq(monkeypatch):
     assert len(dlq_payloads) == 1
     assert "404 model not found" in dlq_payloads[0][1]
     # No partial transcript published
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# _handle_session_end — full-file mode (STT_FULL_FILE_AT_END=True)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_session_end_full_file_mode_publishes(monkeypatch):
+    """Full-file mode: _finalise_via_full_file runs, transcript persisted + published."""
+    from app.domains.audio.models import AudioSessionStatus
+
+    _settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(_settings, "STT_FULL_FILE_AT_END", True)
+
+    # Stub the synchronous helper so we exercise the orchestration only
+    def fake_finalise(session_id):
+        assert session_id == SESSION_ID
+        return ("Salom dunyo, bu yig'ilish matni.", 12, 1_400_000)
+
+    monkeypatch.setattr(_mod, "_finalise_via_full_file", fake_finalise)
+
+    mock_session = MagicMock()
+    mock_session.id = uuid.UUID(SESSION_ID)
+    mock_session.status = AudioSessionStatus.PROCESSING
+
+    added = []
+
+    class FakeResult:
+        def __init__(self, item):
+            self._item = item
+        def scalar_one_or_none(self):
+            return self._item
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            added.append(obj)
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            obj.id = uuid.UUID(TRANSCRIPT_ID)
+        async def execute(self, stmt):
+            return FakeResult(mock_session)
+
+    mock_producer = AsyncMock()
+    mock_producer.send_and_wait = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_session_end({
+            "session_id": SESSION_ID,
+            "user_id": "user-1",
+        })
+
+    assert len(added) == 1
+    assert added[0].is_final is True
+    assert added[0].text.startswith("Salom dunyo")
+    assert mock_session.status == AudioSessionStatus.DONE
+    mock_producer.send_and_wait.assert_awaited_once()
+    topic = mock_producer.send_and_wait.call_args[0][0]
+    assert topic == "audio.transcripts.final"
+    payload = mock_producer.send_and_wait.call_args[1]["value"]
+    assert payload["partial_count"] == 12
+    assert payload["text"].startswith("Salom dunyo")
+
+
+@pytest.mark.asyncio
+async def test_handle_session_end_full_file_mode_no_chunks_marks_error(monkeypatch):
+    """Full-file mode: _PermanentSTTError from finalise → session marked ERROR, no publish."""
+    from app.domains.audio.models import AudioSessionStatus
+
+    _settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(_settings, "STT_FULL_FILE_AT_END", True)
+
+    def fake_finalise(session_id):
+        raise _mod._PermanentSTTError(f"no chunks in MinIO for session={session_id}")
+
+    monkeypatch.setattr(_mod, "_finalise_via_full_file", fake_finalise)
+
+    mock_session = MagicMock()
+    mock_session.status = AudioSessionStatus.PROCESSING
+
+    class FakeResult:
+        def scalar_one_or_none(self):
+            return mock_session
+
+    class FakeDB:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+        def add(self, obj):
+            raise AssertionError("should not add a transcript on permanent failure")
+        async def commit(self):
+            pass
+        async def refresh(self, obj):
+            pass
+        async def execute(self, stmt):
+            return FakeResult()
+
+    mock_producer = AsyncMock()
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        await _handle_session_end({
+            "session_id": SESSION_ID,
+            "user_id": "user-1",
+        })
+
+    assert mock_session.status == AudioSessionStatus.ERROR
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_chunk_message_skipped_when_partials_disabled(monkeypatch):
+    """STT_PARTIALS_ENABLED=False → chunk handler returns 'ok' without touching MinIO/Gemini."""
+    _settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(_settings, "STT_PARTIALS_ENABLED", False)
+
+    called = {"fetch": False, "transcribe": False}
+
+    def fake_fetch(key):
+        called["fetch"] = True
+        return b""
+
+    def fake_transcribe(data, language=None):
+        called["transcribe"] = True
+        return ("x", None, None, None)
+
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", fake_fetch)
+    monkeypatch.setattr(_mod, "_transcribe_bytes", fake_transcribe)
+
+    mock_producer = AsyncMock()
+
+    class FakeDB:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        result = await _handle_chunk_message({
+            "session_id": SESSION_ID,
+            "chunk_id": CHUNK_ID,
+            "sequence": SEQUENCE,
+            "minio_key": MINIO_KEY,
+            "user_id": "user-1",
+        })
+
+    assert result == "ok"
+    assert called["fetch"] is False
+    assert called["transcribe"] is False
     mock_producer.send_and_wait.assert_not_awaited()

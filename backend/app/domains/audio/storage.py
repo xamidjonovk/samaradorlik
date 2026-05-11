@@ -132,3 +132,31 @@ def stream_session_chunks(session_id: str):
         finally:
             response.close()
             response.release_conn()
+
+
+def download_session_chunks(session_id: str, dst_dir):
+    """Download every chunk for a session into dst_dir in upload order.
+
+    Returns a list of local Path objects, sorted by the original sequence
+    (lex order on the zero-padded key matches sequence order).
+    """
+    import pathlib
+
+    dst = pathlib.Path(dst_dir)
+    dst.mkdir(parents=True, exist_ok=True)
+
+    client = _audio_client()
+    keys = list_session_chunk_keys(session_id)
+    paths: list[pathlib.Path] = []
+    for idx, key in enumerate(keys):
+        local = dst / f"part_{idx:06d}.webm"
+        response = client.get_object(AUDIO_BUCKET, key)
+        try:
+            with open(local, "wb") as fh:
+                for data in response.stream(amt=1024 * 1024):
+                    fh.write(data)
+        finally:
+            response.close()
+            response.release_conn()
+        paths.append(local)
+    return paths

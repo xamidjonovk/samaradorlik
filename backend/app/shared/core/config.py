@@ -124,6 +124,22 @@ class Settings(BaseSettings):
     # gemini-2.0-flash is fast + cheap; override with gemini-2.5-pro for higher accuracy.
     GEMINI_STT_MODEL: str = "gemini-2.0-flash"
 
+    # Session-end STT: when True, the final transcript is produced by a single
+    # Gemini call on the full merged session audio (ffmpeg-concatenated WebM).
+    # Per-chunk STT is then live-preview only (or fully disabled via
+    # STT_PARTIALS_ENABLED=false). When False the final transcript is the
+    # concatenation of partial-chunk transcripts (legacy behaviour).
+    STT_FULL_FILE_AT_END: bool = True
+
+    # When False the per-chunk STT consumer skips transcription entirely (no
+    # partial transcripts, no live preview). Use with STT_FULL_FILE_AT_END=True
+    # to cut Gemini cost roughly in half on long sessions.
+    STT_PARTIALS_ENABLED: bool = True
+
+    # Inline byte ceiling for Gemini's inline audio path. Above this we upload
+    # via the Files API. Gemini's documented cap is 20 MB; leave 1 MB headroom.
+    GEMINI_INLINE_AUDIO_MAX_BYTES: int = 19 * 1024 * 1024
+
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
