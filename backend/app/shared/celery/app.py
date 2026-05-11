@@ -21,6 +21,7 @@ celery_app = Celery(
         "app.celery.tasks.backup",
         "app.celery.tasks.audit_export",
         "app.celery.tasks.stt_worker",
+        "app.celery.tasks.audio_reaper",
     ],
 )
 
@@ -67,6 +68,11 @@ celery_app.conf.beat_schedule = {
     "generate-recurring-tasks": {
         "task": "app.celery.tasks.recurring.generate_recurring_tasks",
         "schedule": 60 * 60,
+    },
+    # Reap audio sessions stuck in status=recording (tab closed / network drop)
+    "reap-stuck-audio-sessions": {
+        "task": "app.celery.tasks.audio_reaper.reap_stuck_sessions",
+        "schedule": 60,  # every 60 seconds
     },
 }
 
