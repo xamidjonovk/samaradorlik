@@ -57,6 +57,7 @@ class Topics:
 
     # Audio pipeline topics
     AUDIO_RAW_CHUNKS = "audio.raw.chunks"
+    AUDIO_RAW_CHUNKS_DLQ = "audio.raw.chunks.dlq"
     AUDIO_TRANSCRIPTION_JOBS = "audio.transcription.jobs"
     AUDIO_TRANSCRIPTS_PARTIAL = "audio.transcripts.partial"
     AUDIO_TRANSCRIPTS_FINAL = "audio.transcripts.final"

@@ -89,6 +89,7 @@ def _inject_stubs():
         AUDIO_TRANSCRIPTS_PARTIAL = "audio.transcripts.partial"
         AUDIO_TRANSCRIPTS_FINAL = "audio.transcripts.final"
         AUDIO_RAW_CHUNKS = "audio.raw.chunks"
+        AUDIO_RAW_CHUNKS_DLQ = "audio.raw.chunks.dlq"
         AI_ANALYSIS_REQUESTS = "ai.analysis.requests"
     producer_mod.Topics = _Topics
     sys.modules.setdefault("app.shared.kafka.producer", producer_mod)
@@ -271,13 +272,13 @@ def test_gemini_transcribe_retries_on_429(monkeypatch):
 
 
 def test_gemini_transcribe_raises_after_max_retries(monkeypatch):
-    """_transcribe_bytes_gemini: raises after exhausting retries."""
+    """_transcribe_bytes_gemini: exhausted retries on 5xx → _TransientSTTError."""
     mock_client = MagicMock()
     mock_client.models.generate_content.side_effect = RuntimeError("503 unavailable")
     monkeypatch.setattr(_mod, "_get_gemini_client", lambda: mock_client)
     monkeypatch.setattr(_mod.time, "sleep", lambda s: None)
 
-    with pytest.raises(RuntimeError, match="503"):
+    with pytest.raises(_mod._TransientSTTError, match="503"):
         _mod._transcribe_bytes_gemini(AUDIO_BYTES, language="uz")
 
 
@@ -456,7 +457,8 @@ async def test_handle_chunk_message_empty_transcript_skips(monkeypatch):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_handle_chunk_message_minio_failure_skips(monkeypatch):
+async def test_handle_chunk_message_minio_transient_raises(monkeypatch):
+    """Transient MinIO error (no '404' in message) → _TransientSTTError raised, no commit."""
     def boom(key):
         raise ConnectionError("MinIO unavailable")
 
@@ -476,16 +478,50 @@ async def test_handle_chunk_message_minio_failure_skips(monkeypatch):
 
     with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
          patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
-        # Must not raise
-        await _handle_chunk_message({
-            "session_id": SESSION_ID,
-            "chunk_id": CHUNK_ID,
-            "sequence": SEQUENCE,
-            "minio_key": MINIO_KEY,
-            "user_id": "user-1",
-        })
+        with pytest.raises(_mod._TransientSTTError):
+            await _handle_chunk_message({
+                "session_id": SESSION_ID,
+                "chunk_id": CHUNK_ID,
+                "sequence": SEQUENCE,
+                "minio_key": MINIO_KEY,
+                "user_id": "user-1",
+            })
 
     assert added == []
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_chunk_message_minio_404_routes_to_dlq(monkeypatch):
+    """MinIO 404 (key not found) → permanent failure → DLQ published, returns 'dlq'."""
+    def boom(key):
+        raise Exception("NoSuchKey: the key does not exist")
+
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", boom)
+
+    dlq_payloads = []
+
+    async def fake_dlq(payload, error):
+        dlq_payloads.append((payload, error))
+
+    monkeypatch.setattr(_mod, "_publish_to_dlq", fake_dlq)
+
+    mock_producer = AsyncMock()
+    msg = {
+        "session_id": SESSION_ID,
+        "chunk_id": CHUNK_ID,
+        "sequence": SEQUENCE,
+        "minio_key": MINIO_KEY,
+        "user_id": "user-1",
+    }
+
+    with patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        result = await _handle_chunk_message(msg)
+
+    assert result == "dlq"
+    assert len(dlq_payloads) == 1
+    assert dlq_payloads[0][0]["chunk_id"] == CHUNK_ID
+    assert "NoSuchKey" in dlq_payloads[0][1]
     mock_producer.send_and_wait.assert_not_awaited()
 
 
@@ -615,4 +651,79 @@ async def test_handle_session_end_no_partials_marks_done(monkeypatch):
         })
 
     assert mock_session.status == AudioSessionStatus.DONE
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Offset commit policy — manual commit tests (projects-rfx3)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_handle_chunk_transient_transcribe_failure_no_commit(monkeypatch):
+    """_TransientSTTError from transcribe → raised by handler so consumer skips commit."""
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
+
+    def boom(data, **kw):
+        raise _mod._TransientSTTError("Gemini 429 exhausted")
+
+    monkeypatch.setattr(_mod, "_transcribe_bytes", boom)
+
+    mock_producer = AsyncMock()
+
+    class FakeDB:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        with pytest.raises(_mod._TransientSTTError):
+            await _handle_chunk_message({
+                "session_id": SESSION_ID,
+                "chunk_id": CHUNK_ID,
+                "sequence": SEQUENCE,
+                "minio_key": MINIO_KEY,
+                "user_id": "user-1",
+            })
+
+    # No Kafka publish of any kind (not partial, not DLQ)
+    mock_producer.send_and_wait.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_chunk_permanent_gemini_4xx_routes_dlq(monkeypatch):
+    """Gemini 4xx (non-429) after retries → _PermanentSTTError → DLQ published, returns 'dlq'."""
+    monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
+
+    def boom(data, **kw):
+        raise _mod._PermanentSTTError("Gemini 404 model not found")
+
+    monkeypatch.setattr(_mod, "_transcribe_bytes", boom)
+
+    dlq_payloads: list = []
+
+    async def fake_dlq(payload, error):
+        dlq_payloads.append((payload, error))
+
+    monkeypatch.setattr(_mod, "_publish_to_dlq", fake_dlq)
+
+    mock_producer = AsyncMock()
+
+    class FakeDB:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    with patch("app.shared.db.session.AsyncSessionLocal", return_value=FakeDB()), \
+         patch("app.shared.kafka.producer.get_producer", return_value=mock_producer):
+        result = await _handle_chunk_message({
+            "session_id": SESSION_ID,
+            "chunk_id": CHUNK_ID,
+            "sequence": SEQUENCE,
+            "minio_key": MINIO_KEY,
+            "user_id": "user-1",
+        })
+
+    assert result == "dlq"
+    assert len(dlq_payloads) == 1
+    assert "404 model not found" in dlq_payloads[0][1]
+    # No partial transcript published
     mock_producer.send_and_wait.assert_not_awaited()

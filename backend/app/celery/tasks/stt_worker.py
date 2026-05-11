@@ -36,6 +36,25 @@ Design notes
 - Gemini: audio bytes are sent inline (base64) via the File-API-less path for
   chunks under 20 MB.  Retry with exponential backoff on 429/5xx.
 - Token/cost is logged per chunk when Gemini returns usage metadata.
+
+Offset commit policy (manual commit — enable_auto_commit=False)
+---------------------------------------------------------------
+Offsets are committed ONLY after a message is fully handled (DB persisted +
+Kafka partial published, or routed to DLQ).  On any unhandled exception or
+transient failure (429, 5xx, network), the offset is NOT committed so Kafka
+redelivers the message.
+
+Failure classification for audio.raw.chunks:
+  Permanent (→ DLQ + commit):
+    - MinIO key not found (NoSuchKey / 404)
+    - Gemini 4xx response that is not 429
+    - Empty / malformed payload (missing required fields)
+  Transient (→ raise, no commit, let Kafka redeliver):
+    - Gemini 429 / 5xx / network error
+    - Any unexpected exception in the handler
+
+DLQ topic: audio.raw.chunks.dlq
+  Payload: original message value + {"__error": str, "__ts": epoch}
 """
 from __future__ import annotations
 
@@ -51,6 +70,25 @@ from typing import Any
 from celery import shared_task
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Failure classification sentinels
+# ---------------------------------------------------------------------------
+
+
+class _TransientSTTError(Exception):
+    """Transient failure — do NOT commit Kafka offset; let Kafka redeliver.
+
+    Examples: Gemini 429, 5xx, network timeout.
+    """
+
+
+class _PermanentSTTError(Exception):
+    """Permanent failure — route to DLQ and commit offset.
+
+    Examples: MinIO key not found, Gemini 4xx (non-429), malformed payload.
+    """
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -134,11 +172,15 @@ def _transcribe_bytes_gemini(
 
             return text, None, None, None
 
+        except (_TransientSTTError, _PermanentSTTError):
+            # Already classified by a nested call — re-raise as-is.
+            raise
         except Exception as exc:
             exc_str = str(exc)
             is_rate_limit = "429" in exc_str or "RESOURCE_EXHAUSTED" in exc_str
             is_server_err = any(c in exc_str for c in ("500", "503", "502"))
-            if attempt < max_retries and (is_rate_limit or is_server_err):
+            is_retryable = is_rate_limit or is_server_err
+            if attempt < max_retries and is_retryable:
                 logger.warning(
                     "Gemini STT attempt %d/%d failed (%s), retrying in %.1fs",
                     attempt + 1, max_retries, exc_str[:120], delay,
@@ -146,7 +188,13 @@ def _transcribe_bytes_gemini(
                 time.sleep(delay)
                 delay = min(delay * 2, 30.0)
                 continue
-            raise
+            # Retries exhausted or non-retryable — classify for the consumer.
+            if is_retryable:
+                # Exhausted retries on 429/5xx → still transient (Kafka redeliver)
+                raise _TransientSTTError(str(exc)) from exc
+            else:
+                # 4xx (not 429), model not found, etc. → permanent → DLQ
+                raise _PermanentSTTError(str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -252,12 +300,56 @@ def _fetch_chunk_bytes(minio_key: str) -> bytes:
 # Async core — chunk transcription
 # ---------------------------------------------------------------------------
 
-async def _handle_chunk_message(msg_value: dict) -> None:
-    """Process one audio.raw.chunks Kafka message."""
+async def _publish_to_dlq(original_payload: dict, error: str) -> None:
+    """Publish a failed chunk message to the dead-letter queue."""
+    from app.shared.kafka.producer import get_producer, Topics
+
+    dlq_payload = dict(original_payload)
+    dlq_payload["__error"] = error
+    dlq_payload["__ts"] = time.time()
+    session_id = original_payload.get("session_id", "")
+    chunk_id = original_payload.get("chunk_id", "unknown")
+    try:
+        producer = await get_producer()
+        await producer.send_and_wait(
+            Topics.AUDIO_RAW_CHUNKS_DLQ,
+            value=dlq_payload,
+            key=session_id,
+        )
+        logger.warning(
+            "Chunk routed to DLQ: session=%s chunk=%s error=%s",
+            session_id, chunk_id, error[:200],
+        )
+    except Exception as dlq_exc:
+        logger.error(
+            "DLQ publish failed session=%s chunk=%s: %s — original error: %s",
+            session_id, chunk_id, dlq_exc, error[:200],
+        )
+
+
+async def _handle_chunk_message(msg_value: dict) -> str:
+    """Process one audio.raw.chunks Kafka message.
+
+    Returns:
+        "ok"        — message handled successfully; caller should commit offset.
+        "dlq"       — permanent failure, routed to DLQ; caller should commit offset.
+
+    Raises:
+        _TransientSTTError  — transient failure; caller must NOT commit offset.
+        Any other exception — unexpected error; caller must NOT commit offset.
+    """
     from app.shared.db.session import AsyncSessionLocal
     from app.shared.kafka.producer import get_producer, Topics
     from app.domains.audio.models import AudioTranscript, AudioChunk, AudioChunkStatus
     from sqlalchemy import select
+
+    # --- Validate required fields (permanent failure on malformed payload) ---
+    missing = [f for f in ("session_id", "chunk_id", "sequence", "minio_key") if f not in msg_value]
+    if missing:
+        err = f"Malformed payload — missing fields: {missing}"
+        logger.error("STT chunk: %s payload=%r", err, msg_value)
+        await _publish_to_dlq(msg_value, err)
+        return "dlq"
 
     session_id: str = msg_value["session_id"]
     chunk_id: str = msg_value["chunk_id"]
@@ -275,22 +367,44 @@ async def _handle_chunk_message(msg_value: dict) -> None:
     try:
         audio_bytes = _fetch_chunk_bytes(minio_key)
     except Exception as exc:
-        logger.error("MinIO fetch failed key=%s: %s", minio_key, exc)
-        return
+        exc_str = str(exc)
+        # MinIO "NoSuchKey" or HTTP 404 on the object → permanent failure
+        is_not_found = any(
+            kw in exc_str for kw in ("NoSuchKey", "NoSuchObject", "404", "does not exist")
+        )
+        if is_not_found:
+            logger.error("MinIO key not found key=%s: %s → DLQ", minio_key, exc)
+            await _publish_to_dlq(msg_value, f"MinIO 404: {exc_str}")
+            return "dlq"
+        # Other MinIO errors (network, permissions) → transient
+        logger.error("MinIO fetch transient error key=%s: %s → no commit", minio_key, exc)
+        raise _TransientSTTError(f"MinIO transient: {exc_str}") from exc
 
     # 2. Transcribe
     stt_language: str | None = os.environ.get("STT_LANGUAGE") or os.environ.get("WHISPER_LANGUAGE") or None
     try:
         text, seg_start, seg_end, word_ts = _transcribe_bytes(audio_bytes, language=stt_language)
-    except Exception as exc:
+    except _PermanentSTTError as exc:
         logger.error(
-            "Transcription failed session=%s chunk=%s: %s", session_id, chunk_id, exc
+            "Transcription permanent failure session=%s chunk=%s: %s → DLQ",
+            session_id, chunk_id, exc,
         )
-        return
+        await _publish_to_dlq(msg_value, str(exc))
+        return "dlq"
+    except _TransientSTTError:
+        # Re-raise so consumer skips commit
+        raise
+    except Exception as exc:
+        # Unexpected error from whisper or unclassified → treat as transient
+        logger.error(
+            "Transcription unexpected error session=%s chunk=%s: %s → no commit",
+            session_id, chunk_id, exc,
+        )
+        raise _TransientSTTError(str(exc)) from exc
 
     if not text:
-        logger.debug("Empty transcript for chunk=%s — skipping", chunk_id)
-        return
+        logger.debug("Empty transcript for chunk=%s — skipping (commit ok)", chunk_id)
+        return "ok"
 
     logger.info(
         "Transcribed chunk=%s seq=%d text_len=%d preview=%r words=%s",
@@ -337,10 +451,20 @@ async def _handle_chunk_message(msg_value: dict) -> None:
             "Kafka partial publish failed session=%s chunk=%s: %s",
             session_id, chunk_id, exc,
         )
+        # Kafka publish failure is transient — don't commit so message redelivers
+        raise _TransientSTTError(f"Kafka partial publish: {exc}") from exc
+
+    return "ok"
 
 
 async def _consume_chunks_loop() -> None:
-    """Blocking Kafka consumer loop for audio.raw.chunks."""
+    """Blocking Kafka consumer loop for audio.raw.chunks.
+
+    Manual commit policy: offset is committed only after _handle_chunk_message
+    returns "ok" or "dlq" (both represent resolved outcomes).  On transient
+    failure (_TransientSTTError) or any unexpected exception, offset is NOT
+    committed — Kafka will redeliver the message on the next poll.
+    """
     from aiokafka import AIOKafkaConsumer
     from app.shared.core.config import settings
 
@@ -350,16 +474,24 @@ async def _consume_chunks_loop() -> None:
         group_id="stt-chunk-worker",
         value_deserializer=lambda raw: json.loads(raw.decode("utf-8")),
         auto_offset_reset="earliest",
-        enable_auto_commit=True,
+        enable_auto_commit=False,
     )
     await consumer.start()
-    logger.info("STT chunk consumer started — listening on audio.raw.chunks")
+    logger.info("STT chunk consumer started — listening on audio.raw.chunks (manual commit)")
     try:
         async for msg in consumer:
             try:
-                await _handle_chunk_message(msg.value)
+                result = await _handle_chunk_message(msg.value)
+                # "ok" or "dlq" → both are resolved outcomes, commit offset
+                await consumer.commit()
+            except _TransientSTTError as exc:
+                logger.warning(
+                    "Transient STT error — offset NOT committed, Kafka will redeliver: %s", exc
+                )
             except Exception as exc:
-                logger.exception("Unhandled error in chunk handler: %s", exc)
+                logger.exception(
+                    "Unhandled error in chunk handler — offset NOT committed: %s", exc
+                )
     finally:
         await consumer.stop()
         logger.info("STT chunk consumer stopped")
@@ -466,7 +598,12 @@ async def _handle_session_end(msg_value: dict) -> None:
 
 
 async def _consume_sessions_loop() -> None:
-    """Blocking Kafka consumer loop for ai.analysis.requests (session end signal)."""
+    """Blocking Kafka consumer loop for ai.analysis.requests (session end signal).
+
+    Manual commit policy for parity with _consume_chunks_loop: offset is
+    committed only after _handle_session_end completes without exception.
+    On any exception, offset is NOT committed — Kafka redelivers the message.
+    """
     from aiokafka import AIOKafkaConsumer
     from app.shared.core.config import settings
 
@@ -476,16 +613,19 @@ async def _consume_sessions_loop() -> None:
         group_id="stt-session-finalizer",
         value_deserializer=lambda raw: json.loads(raw.decode("utf-8")),
         auto_offset_reset="earliest",
-        enable_auto_commit=True,
+        enable_auto_commit=False,
     )
     await consumer.start()
-    logger.info("STT session consumer started — listening on ai.analysis.requests")
+    logger.info("STT session consumer started — listening on ai.analysis.requests (manual commit)")
     try:
         async for msg in consumer:
             try:
                 await _handle_session_end(msg.value)
+                await consumer.commit()
             except Exception as exc:
-                logger.exception("Unhandled error in session handler: %s", exc)
+                logger.exception(
+                    "Unhandled error in session handler — offset NOT committed: %s", exc
+                )
     finally:
         await consumer.stop()
         logger.info("STT session consumer stopped")
