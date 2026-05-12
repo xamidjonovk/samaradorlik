@@ -83,7 +83,7 @@ export function useMeetingHeartbeat(
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = process.env.NEXT_PUBLIC_WS_HOST || window.location.host;
-    const url = `${protocol}//${host}/api/v1/ws/meeting/${sid}?token=${encodeURIComponent(token)}`;
+    const url = `${protocol}//${host}/ws/meeting/${sid}?token=${encodeURIComponent(token)}`;
 
     const ws = new WebSocket(url);
     wsRef.current = ws;
