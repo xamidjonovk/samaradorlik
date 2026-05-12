@@ -48,22 +48,15 @@ export default function StartupDetailPage() {
     enabled: !!params.id,
   });
 
-  // Permissions — startups are global (no department scoping)
-  const canEdit =
+  // Permissions — startups are pure records, no creator-ownership check.
+  // write: super_admin / rahbar / bolim_boshlighi; read: any authenticated user.
+  const canWrite =
     user?.role === "super_admin" ||
     user?.role === "rahbar" ||
-    user?.role === "bolim_boshlighi" ||
-    startup?.created_by === user?.id;
-  const canDelete =
-    user?.role === "super_admin" ||
-    user?.role === "rahbar" ||
-    user?.role === "bolim_boshlighi" ||
-    startup?.created_by === user?.id;
-  const canManageMembers =
-    user?.role === "super_admin" ||
-    user?.role === "rahbar" ||
-    user?.role === "bolim_boshlighi" ||
-    startup?.created_by === user?.id;
+    user?.role === "bolim_boshlighi";
+  const canEdit = canWrite;
+  const canDelete = canWrite;
+  const canManageMembers = canWrite;
 
   if (isLoading) {
     return (

@@ -3,6 +3,9 @@
 Owns the Startup aggregate: Startup + links, files, members, status_changes.
 STATUS_TRANSITIONS guards every status mutation (forward-only by default;
 super_admin bypass handled in service layer).
+
+NOTE: No user FK columns — startups are pure records, decoupled from the
+users/departments tables. Members are identified by free-text name only.
 """
 import enum
 import uuid
@@ -11,11 +14,9 @@ from datetime import datetime
 from sqlalchemy import (
     DateTime,
     Enum as SAEnum,
-    ForeignKey,
     Integer,
     String,
     Text,
-    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -54,11 +55,6 @@ class Startup(Base):
         default=StartupStatus.IDEA,
         server_default="idea",
         index=True,
-    )
-    created_by: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -123,11 +119,6 @@ class StartupFile(Base):
         nullable=False,
         index=True,
     )
-    uploaded_by: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
-    )
     minio_key: Mapped[str] = mapped_column(Text, nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -151,11 +142,7 @@ class StartupMember(Base):
         nullable=False,
         index=True,
     )
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
     role_label: Mapped[str] = mapped_column(String(100), nullable=False)
     bio: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -163,10 +150,6 @@ class StartupMember(Base):
     )
 
     startup: Mapped["Startup"] = relationship("Startup", back_populates="members")
-
-    __table_args__ = (
-        UniqueConstraint("startup_id", "user_id", name="uq_startup_members_startup_user"),
-    )
 
 
 class StartupStatusChange(Base):
@@ -187,11 +170,6 @@ class StartupStatusChange(Base):
     )
     to_status: Mapped[StartupStatus] = mapped_column(
         SAEnum(StartupStatus, name="startupstatus", create_type=False, values_callable=lambda x: [e.value for e in x]),
-        nullable=False,
-    )
-    changed_by: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

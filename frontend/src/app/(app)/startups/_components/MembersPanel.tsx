@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { X, Plus, Pencil } from "lucide-react";
-import { startupsApi, usersApi } from "@hokimiyat/shared/api";
+import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupMember } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,19 +16,6 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-
-interface UserOption {
-  id: string;
-  full_name: string;
-  role: string;
-}
 
 interface MembersPanelProps {
   startupId: string;
@@ -58,9 +45,9 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
           key={m.id}
           className="flex items-start gap-3 p-3 rounded-lg border bg-card"
         >
-          <MemberAvatar name={m.user?.full_name || "?"} />
+          <MemberAvatar name={m.name} />
           <div className="flex-1 min-w-0">
-            <p className="font-medium text-sm">{m.user?.full_name || m.user_id}</p>
+            <p className="font-medium text-sm">{m.name}</p>
             <p className="text-xs text-primary">{m.role_label}</p>
             {m.bio && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{m.bio}</p>}
           </div>
@@ -106,7 +93,6 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
         open={showAdd}
         onOpenChange={setShowAdd}
         startupId={startupId}
-        existingUserIds={members.map((m) => m.user_id)}
         onSuccess={() => qc.invalidateQueries({ queryKey: ["startup", startupId] })}
       />
 
@@ -145,54 +131,46 @@ function AddMemberDialog({
   open,
   onOpenChange,
   startupId,
-  existingUserIds,
   onSuccess,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   startupId: string;
-  existingUserIds: string[];
   onSuccess: () => void;
 }) {
-  const [users, setUsers] = useState<UserOption[]>([]);
-  const [selectedUserId, setSelectedUserId] = useState("");
+  const [name, setName] = useState("");
   const [roleLabel, setRoleLabel] = useState("");
   const [bio, setBio] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    usersApi
-      .list({ is_active: true })
-      .then((r) => {
-        const all = (r.data as UserOption[]).filter(
-          (u) => !existingUserIds.includes(u.id),
-        );
-        setUsers(all);
-      })
-      .catch(() => {});
-    setSelectedUserId("");
+  const resetForm = () => {
+    setName("");
     setRoleLabel("");
     setBio("");
     setError(null);
-  }, [open, existingUserIds]);
+  };
+
+  const handleOpenChange = (o: boolean) => {
+    if (!o) resetForm();
+    onOpenChange(o);
+  };
 
   const handleSubmit = async () => {
-    if (!selectedUserId || !roleLabel.trim()) {
-      setError("Foydalanuvchi va lavozim majburiy");
+    if (!name.trim() || !roleLabel.trim()) {
+      setError("Ism va lavozim majburiy");
       return;
     }
     setSaving(true);
     setError(null);
     try {
       await startupsApi.addMember(startupId, {
-        user_id: selectedUserId,
+        name: name.trim(),
         role_label: roleLabel.trim(),
         bio: bio.trim() || null,
       });
       onSuccess();
-      onOpenChange(false);
+      handleOpenChange(false);
     } catch {
       setError("A'zo qo'shishda xatolik yuz berdi.");
     } finally {
@@ -201,26 +179,20 @@ function AddMemberDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>A&apos;zo qo&apos;shish</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="space-y-1">
-            <Label>Foydalanuvchi *</Label>
-            <Select value={selectedUserId} onValueChange={setSelectedUserId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Foydalanuvchini tanlang" />
-              </SelectTrigger>
-              <SelectContent>
-                {users.map((u) => (
-                  <SelectItem key={u.id} value={u.id}>
-                    {u.full_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="am-name">Ism va familiya *</Label>
+            <Input
+              id="am-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Jasur Toshmatov"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="am-role">Lavozim (masalan: CTO) *</Label>
@@ -244,7 +216,7 @@ function AddMemberDialog({
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
           <Button onClick={handleSubmit} disabled={saving}>
@@ -295,7 +267,7 @@ function EditMemberDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>A&apos;zoni tahrirlash</DialogTitle>
+          <DialogTitle>A&apos;zoni tahrirlash — {member.name}</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="space-y-1">

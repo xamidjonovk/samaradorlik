@@ -1,15 +1,18 @@
 """Startups domain — service layer.
 
-Handles permission checks, status-transition validation, AuditLog writes,
-and idempotent member upsert. Keep thin — complex queries live in api.py
-until complexity warrants moving them here.
+Startup module is decoupled from users table. No user FKs stored in startup rows.
+Auth (get_current_user) is still required on write endpoints for RBAC — but the
+actor's identity is NOT persisted into startup columns.
+
+Permission rules (mirrors frontend permissions.ts):
+  write: super_admin, rahbar, bolim_boshlighi
+  read:  any authenticated user
 """
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete as sa_delete
 
 from app.domains.audit.models import AuditLog
 from app.domains.startups.models import (
@@ -33,30 +36,14 @@ def can_read(user: User, startup: Startup) -> bool:  # noqa: ARG001
     return True
 
 
-def can_edit(user: User, startup: Startup) -> bool:
-    """
-    Startups are global (no department scoping).
-    - super_admin / rahbar: always
-    - bolim_boshlighi: can manage any startup
-    - creator (xodim): can edit their own startup
-    - everyone else: read-only
-    """
-    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR):
-        return True
-    if user.role == Role.BOLIM_BOSHLIGHI:
-        return True
-    if startup.created_by == user.id:
-        return True
-    return False
+def can_edit(user: User, startup: Startup) -> bool:  # noqa: ARG001
+    """super_admin / rahbar / bolim_boshlighi may write; everyone else is read-only."""
+    return user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI)
 
 
-def can_delete(user: User, startup: Startup) -> bool:
-    """super_admin / rahbar / bolim_boshlighi, or the creator."""
-    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
-        return True
-    if startup.created_by == user.id:
-        return True
-    return False
+def can_delete(user: User, startup: Startup) -> bool:  # noqa: ARG001
+    """Same as can_edit — no creator-ownership branch."""
+    return user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI)
 
 
 def can_manage_files(user: User, startup: Startup) -> bool:
@@ -65,13 +52,8 @@ def can_manage_files(user: User, startup: Startup) -> bool:
 
 
 def can_manage_members(user: User, startup: Startup) -> bool:
-    """super_admin / rahbar / bolim_boshlighi can manage members.
-    Creator can also manage members of their own startup."""
-    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
-        return True
-    if startup.created_by == user.id:
-        return True
-    return False
+    """Same as can_edit."""
+    return can_edit(user, startup)
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +89,6 @@ async def record_status_change(
         startup_id=startup.id,
         from_status=from_status,
         to_status=target,
-        changed_by=actor.id,
         note=note,
         created_at=datetime.now(timezone.utc),
     )
@@ -141,28 +122,24 @@ async def upsert_members(
     startup: Startup,
     member_specs: list[StartupMemberCreate],
 ) -> list[StartupMember]:
-    """Idempotent: add members that don't exist; skip duplicates.
+    """Add members from spec. No dedup check — duplicate names are allowed.
 
     Does NOT remove existing members not in the spec list — use the DELETE
     endpoint for explicit removal.
     """
-    existing_user_ids = {m.user_id for m in startup.members}
     added: list[StartupMember] = []
 
     for spec in member_specs:
-        if spec.user_id in existing_user_ids:
-            continue  # already a member, skip
         member = StartupMember(
             id=uuid.uuid4(),
             startup_id=startup.id,
-            user_id=spec.user_id,
+            name=spec.name,
             role_label=spec.role_label,
             bio=spec.bio,
             created_at=datetime.now(timezone.utc),
         )
         db.add(member)
         startup.members.append(member)
-        existing_user_ids.add(spec.user_id)
         added.append(member)
 
     return added

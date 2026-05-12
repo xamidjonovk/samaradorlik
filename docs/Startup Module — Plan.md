@@ -2,8 +2,11 @@
 title: Startup Module — Plan
 tags: [plan, backend, frontend, module/startups]
 date: 2026-05-12
-status: planned
+status: active
 ---
+
+> [!success] Decoupled from users table (2026-05-12, bd projects-gavx)
+> Startups are pure records. All user FK columns dropped (`created_by`, `uploaded_by`, `changed_by`). Members identified by free-text `name` — no `user_id` FK. Write permission: `super_admin`/`rahbar`/`bolim_boshlighi`. Read: any authenticated user.
 
 # Startup Module — Plan
 

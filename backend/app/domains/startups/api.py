@@ -2,7 +2,12 @@
 
 Prefix: /v1/startups  Tag: startups
 
-Startups are a flat global list — no department scoping.
+Startups are a flat global list — no department scoping, no user FK columns.
+Auth (get_current_user) is still required on write endpoints for RBAC.
+
+Permission rules:
+  write: super_admin / rahbar / bolim_boshlighi
+  read:  any authenticated user
 
 Endpoints:
   POST   /                  create
@@ -21,7 +26,7 @@ Endpoints:
   GET    /{id}/files/{fid}  presigned download URL
   DELETE /{id}/files/{fid}  delete file from MinIO + DB
 
-  POST   /{id}/members      add member
+  POST   /{id}/members      add member (free-text name)
   PATCH  /{id}/members/{mid} update member role/bio
   DELETE /{id}/members/{mid} remove member
 """
@@ -45,6 +50,7 @@ from app.domains.startups.models import (
     StartupStatusChange,
 )
 from app.domains.startups.schemas import (
+    MemberNamePreview,
     StartupCreate,
     StartupFileOut,
     StartupLinkCreate,
@@ -57,7 +63,6 @@ from app.domains.startups.schemas import (
     StartupStatusChangeOut,
     StartupStatusUpdate,
     StartupUpdate,
-    UserSummary,
 )
 from app.domains.startups import service
 from app.domains.users.models import User
@@ -112,7 +117,7 @@ async def _get_startup_or_404(
         .options(
             selectinload(Startup.links),
             selectinload(Startup.files),
-            selectinload(Startup.members).selectinload(StartupMember.startup),
+            selectinload(Startup.members),
             selectinload(Startup.status_changes),
         )
     )
@@ -131,19 +136,15 @@ def _to_out(startup: Startup) -> StartupOut:
 
 def _to_list_item(startup: Startup) -> StartupListItem:
     members = startup.members or []
-    member_previews = []
-    for m in members[:4]:
-        # Build UserSummary — we need the user object
-        # (selectinload on member.startup doesn't load user; we approximate)
-        member_previews.append(
-            UserSummary(id=m.user_id, full_name="", role="")
-        )
+    member_previews = [
+        MemberNamePreview(name=m.name, role_label=m.role_label)
+        for m in members[:4]
+    ]
     return StartupListItem(
         id=startup.id,
         title=startup.title,
         idea_preview=(startup.idea or "")[:200],
         status=startup.status,
-        created_by=startup.created_by,
         created_at=startup.created_at,
         updated_at=startup.updated_at,
         link_count=len(startup.links or []),
@@ -171,7 +172,6 @@ async def create_startup(
         id=uuid.uuid4(),
         title=body.title,
         idea=body.idea,
-        created_by=current_user.id,
         status=StartupStatus.IDEA,
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
@@ -202,7 +202,6 @@ async def create_startup(
         startup_id=startup.id,
         from_status=None,
         to_status=StartupStatus.IDEA,
-        changed_by=current_user.id,
         note="Startup created",
         created_at=datetime.now(timezone.utc),
     )
@@ -416,7 +415,6 @@ async def upload_file(
     startup_file = StartupFile(
         id=file_id,
         startup_id=startup_id,
-        uploaded_by=current_user.id,
         minio_key=minio_key,
         filename=file.filename or "file",
         size_bytes=len(data),
@@ -487,13 +485,10 @@ async def add_member(
     startup = await _get_startup_or_404(startup_id, db)
     if not service.can_manage_members(current_user, startup):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    existing = next((m for m in startup.members if m.user_id == body.user_id), None)
-    if existing:
-        raise HTTPException(status_code=409, detail="User is already a member of this startup")
     added = await service.upsert_members(db, startup, [body])
     await db.commit()
     if not added:
-        raise HTTPException(status_code=409, detail="Member already exists")
+        raise HTTPException(status_code=500, detail="Member could not be added")
     await db.refresh(added[0])
     return StartupMemberOut.model_validate(added[0])
 

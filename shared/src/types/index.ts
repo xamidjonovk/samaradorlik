@@ -461,27 +461,19 @@ export interface StartupLink {
 export interface StartupFile {
   id: string;
   startup_id: string;
-  uploaded_by: string;
   filename: string;
   size_bytes: number;
   content_type: string;
   created_at: string;
 }
 
-export interface StartupUserSummary {
-  id: string;
-  full_name: string;
-  role: string;
-}
-
 export interface StartupMember {
   id: string;
   startup_id: string;
-  user_id: string;
+  name: string;
   role_label: string;
   bio: string | null;
   created_at: string;
-  user: StartupUserSummary | null;
 }
 
 export interface StartupStatusChange {
@@ -489,7 +481,6 @@ export interface StartupStatusChange {
   startup_id: string;
   from_status: StartupStatus | null;
   to_status: StartupStatus;
-  changed_by: string;
   note: string | null;
   created_at: string;
 }
@@ -499,7 +490,6 @@ export interface Startup {
   title: string;
   idea: string;
   status: StartupStatus;
-  created_by: string;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -509,18 +499,22 @@ export interface Startup {
   status_changes: StartupStatusChange[];
 }
 
+export interface MemberNamePreview {
+  name: string;
+  role_label: string;
+}
+
 export interface StartupListItem {
   id: string;
   title: string;
   idea_preview: string;
   status: StartupStatus;
-  created_by: string;
   created_at: string;
   updated_at: string;
   link_count: number;
   file_count: number;
   member_count: number;
-  member_previews: StartupUserSummary[];
+  member_previews: MemberNamePreview[];
 }
 
 export interface StartupListParams {
@@ -534,7 +528,7 @@ export interface StartupCreateBody {
   title: string;
   idea: string;
   initial_links?: Array<{ url: string; label?: string | null }>;
-  initial_members?: Array<{ user_id: string; role_label: string; bio?: string | null }>;
+  initial_members?: Array<{ name: string; role_label: string; bio?: string | null }>;
 }
 
 export interface StartupUpdateBody {
@@ -548,7 +542,7 @@ export interface StartupStatusUpdateBody {
 }
 
 export interface StartupMemberCreateBody {
-  user_id: string;
+  name: string;
   role_label: string;
   bio?: string | null;
 }

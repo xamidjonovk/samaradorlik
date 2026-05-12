@@ -227,8 +227,8 @@ function StartupCard({
           {/* Avatar stack */}
           {startup.member_previews.length > 0 && (
             <div className="flex -space-x-2 shrink-0">
-              {startup.member_previews.slice(0, 4).map((m) => (
-                <Avatar key={m.id} name={m.full_name || "?"} />
+              {startup.member_previews.slice(0, 4).map((m, idx) => (
+                <Avatar key={idx} name={m.name || "?"} />
               ))}
               {startup.member_count > 4 && (
                 <span className="h-7 w-7 rounded-full bg-muted border-2 border-background flex items-center justify-center text-[10px] font-medium text-muted-foreground">

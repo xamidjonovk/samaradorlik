@@ -1,4 +1,8 @@
-"""Startups domain — Pydantic v2 schemas."""
+"""Startups domain — Pydantic v2 schemas.
+
+Startup module is decoupled from users/departments. Members are free-text names.
+No user FKs are stored; auth is still required on write endpoints.
+"""
 from datetime import datetime
 from typing import Optional
 from uuid import UUID
@@ -34,7 +38,6 @@ class StartupLinkOut(BaseModel):
 class StartupFileOut(BaseModel):
     id: UUID
     startup_id: UUID
-    uploaded_by: UUID
     filename: str
     size_bytes: int
     content_type: str
@@ -48,7 +51,7 @@ class StartupFileOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 class StartupMemberCreate(BaseModel):
-    user_id: UUID
+    name: str
     role_label: str
     bio: Optional[str] = None
 
@@ -58,23 +61,13 @@ class StartupMemberUpdate(BaseModel):
     bio: Optional[str] = None
 
 
-class UserSummary(BaseModel):
-    """Minimal user shape embedded in member/list responses."""
-    id: UUID
-    full_name: str
-    role: str
-
-    model_config = {"from_attributes": True}
-
-
 class StartupMemberOut(BaseModel):
     id: UUID
     startup_id: UUID
-    user_id: UUID
+    name: str
     role_label: str
     bio: Optional[str] = None
     created_at: datetime
-    user: Optional[UserSummary] = None
 
     model_config = {"from_attributes": True}
 
@@ -93,7 +86,6 @@ class StartupStatusChangeOut(BaseModel):
     startup_id: UUID
     from_status: Optional[StartupStatus] = None
     to_status: StartupStatus
-    changed_by: UUID
     note: Optional[str] = None
     created_at: datetime
 
@@ -117,21 +109,28 @@ class StartupUpdate(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# List-view shape (truncated idea, counts, member previews)
+# List-view shape (truncated idea, counts, member name previews)
 # ---------------------------------------------------------------------------
+
+class MemberNamePreview(BaseModel):
+    """Minimal member shape for list previews."""
+    name: str
+    role_label: str
+
+    model_config = {"from_attributes": True}
+
 
 class StartupListItem(BaseModel):
     id: UUID
     title: str
     idea_preview: str          # first 200 chars of idea
     status: StartupStatus
-    created_by: UUID
     created_at: datetime
     updated_at: datetime
     link_count: int
     file_count: int
     member_count: int
-    member_previews: list[UserSummary]   # first 4 members
+    member_previews: list[MemberNamePreview]   # first 4 members
 
     model_config = {"from_attributes": True}
 
@@ -145,7 +144,6 @@ class StartupOut(BaseModel):
     title: str
     idea: str
     status: StartupStatus
-    created_by: UUID
     created_at: datetime
     updated_at: datetime
     deleted_at: Optional[datetime] = None
