@@ -2,11 +2,14 @@
 title: Startup Module — Plan
 tags: [plan, backend, frontend, module/startups]
 date: 2026-05-12
-status: active
+status: shipped
 ---
 
-> [!success] Decoupled from users table (2026-05-12, bd projects-gavx)
-> Startups are pure records. All user FK columns dropped (`created_by`, `uploaded_by`, `changed_by`). Members identified by free-text `name` — no `user_id` FK. Write permission: `super_admin`/`rahbar`/`bolim_boshlighi`. Read: any authenticated user.
+> [!success] Module shipped (2026-05-12)
+> Full CRUD, district picker, status state machine, inline link/file/member management, and RBAC-gated UI are all live on master. See [[Startup Module — Status]] for the as-built vs. plan delta.
+
+> [!info] Superseded design notes
+> Sections 2 and 8 below reflect the **original plan**. For the actual shipped data model and permission keys, see [[Startup Module — Status]].
 
 # Startup Module — Plan
 
@@ -164,5 +167,7 @@ Hard dependencies are marked. Each issue is sized to fit one bd-runner session.
 - Filter by status and search by title both work and are reflected in the URL query string.
 
 ## Related notes
+- [[Startup Module — Status]] — as-built delta: what changed from this plan during implementation
+- [[RBAC — Dynamic Permissions Plan]] — permission system the module plugs into
 - [[Audio System — Plan]] — pattern reference for domain layout
 - [[Audio System — Docker Services]] — MinIO bucket already provisioned

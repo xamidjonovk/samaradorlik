@@ -13,7 +13,7 @@ Permissions are currently hardcoded in `backend/app/shared/core/rbac.py` (`Permi
 
 Also: hardcoded `current_user.role == Role.X` / `role in (...)` checks are scattered across ~10 backend files and ~9 frontend files. Those bypass the permission system and must be migrated to `has_permission`.
 
-Related: [[Audio System — Plan]] (existing domain pattern), [[Startup Module — Plan]] (admin module precedent).
+Related: [[Audio System — Plan]] (existing domain pattern), [[Startup Module — Plan]] (admin module precedent), [[Startup Module — Status]] (first consumer of dynamic startup:* permission keys).
 
 ## Goals
 
@@ -148,6 +148,9 @@ def require_permission(permission: str): ...  # FastAPI Depends factory
 ### Route
 
 `frontend/src/app/(app)/admin/permissions/page.tsx` with two tabs:
+
+> [!note]
+> The permission matrix table groups rows by category using `Array.from(grouped.entries()).map(([category, perms]) => ...)`. The outer map element must use `<Fragment key={category}>` — shorthand `<>` cannot carry a `key` prop, which causes React to silently read the key from the inner `<tr>` and emit unkeyed-child warnings. Fixed `1d79523`. Use `Fragment` (named import) for any future keyed wrapper in this file.
 
 - **Tab A — Roles**: table, rows = permissions grouped by category, columns = roles. Checkbox per cell. "Save" per row (one PUT per role touched) or bulk.
 - **Tab B — Users**: user picker → effective view: role defaults (read-only with role badge) + grant/deny chips per permission. Save = PUT overrides.

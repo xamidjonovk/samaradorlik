@@ -179,6 +179,10 @@ export const audioRecorder = {
       if (!event.data || event.data.size === 0) return;
       const seq = sequence++;
       const blob = event.data;
+      // Count produced synchronously — read+write here is atomic (single-threaded
+      // event loop), so two callbacks cannot interleave. Doing it after `await`
+      // raced and undercounted (each parallel handler read same stale snapshot).
+      set({ chunkCount: snapshot.chunkCount + 1 });
       const handler = onChunkHandler;
       if (!handler) {
         console.warn(
@@ -189,7 +193,6 @@ export const audioRecorder = {
       const promise = (async () => {
         try {
           await handler(seq, blob);
-          set({ chunkCount: snapshot.chunkCount + 1 });
         } catch (err) {
           console.error("[AudioRecorder] Failed to enqueue chunk:", err);
         }

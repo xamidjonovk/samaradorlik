@@ -24,6 +24,9 @@ graph TD
     REPORTS[reports] --> TASKS
     REPORTS --> AUDIT
     SAVED[saved_views] --> TASKS
+    DIST[districts] --> STARTUPS[startups]
+    STARTUPS --> AUDIT
+    PERMS[permissions] --> USERS
 ```
 
 ## Domain responsibilities
@@ -91,6 +94,24 @@ graph TD
 - KPI calculations: `kpi.py`
 - Audit log export: `audit_export.py`
 - Output formats: xlsx (openpyxl), PDF (reportlab)
+
+### `startups`
+- Registry of institution-wide startups (idea → mvp → dev → prod)
+- Sub-resources: links, files (MinIO), members (free-text roster), status timeline
+- RBAC: 7 `startup:*` permission keys wired into dynamic permission system
+- See [[Startup Module — Status]] for as-built data model and gotchas
+
+### `districts`
+- Read-only seeded table: 14 Toshkent viloyati tumanlar
+- Used as FK from `startups.district_id`
+- API: `GET /v1/districts` (any authenticated user)
+
+### `permissions`
+- Dynamic admin-managed permission system
+- Tables: `permissions` (catalog), `role_permissions`, `user_permission_overrides`
+- Resolution: role set ∪ user grants \ user denies; Redis 60s cache per user
+- Admin UI: `/admin/permissions` — Role matrix tab + User overrides tab
+- See [[RBAC — Dynamic Permissions Plan]] for schema and resolution flow
 
 ## Shared layer (`shared/`)
 
