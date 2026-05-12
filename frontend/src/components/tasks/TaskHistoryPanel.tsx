@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ShieldCheck } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi } from "@hokimiyat/shared/api";
 import type { TaskHistoryEntry } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -163,7 +163,7 @@ export function TaskHistoryPanel({ taskId }: { taskId: string }) {
             className="gap-1"
             onClick={() => setGrantsOpen(true)}
           >
-            <ShieldCheck className="h-4 w-4" /> Kirishni boshqarish
+            <MSIcon name="verified_user" className="h-4 w-4" /> Kirishni boshqarish
           </Button>
         </div>
       )}

@@ -10,7 +10,7 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from "recharts";
-import { Download, FileSpreadsheet, TrendingDown, TrendingUp } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { reportsApi, departmentsApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import type { Department, Role } from "@hokimiyat/shared/types";
@@ -94,7 +94,7 @@ function DeltaBadge({ value, invertGood = false }: { value: number; invertGood?:
   }
   const positive = value > 0;
   const isGood = invertGood ? !positive : positive;
-  const Icon = positive ? TrendingUp : TrendingDown;
+  const iconName = positive ? "trending_up" : "trending_down";
   return (
     <span
       className={cn(
@@ -102,7 +102,7 @@ function DeltaBadge({ value, invertGood = false }: { value: number; invertGood?:
         isGood ? "text-emerald-600" : "text-destructive"
       )}
     >
-      <Icon className="h-3 w-3" />
+      <MSIcon name={iconName} className="h-3 w-3" />
       {value > 0 ? "+" : ""}
       {value.toFixed(1)}
     </span>
@@ -254,12 +254,12 @@ export default function ReportsPage() {
         <Button onClick={onExport} disabled={exporting || !report || isFetching}>
           {exporting ? (
             <>
-              <FileSpreadsheet className="h-4 w-4 mr-2 animate-pulse" />
+              <MSIcon name="table_chart" className="h-4 w-4 mr-2 animate-pulse" />
               Yuklanmoqda…
             </>
           ) : (
             <>
-              <Download className="h-4 w-4 mr-2" />
+              <MSIcon name="download" className="h-4 w-4 mr-2" />
               Excel yuklab olish
             </>
           )}

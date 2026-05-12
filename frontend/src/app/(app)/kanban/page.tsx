@@ -12,7 +12,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Plus, AlertOctagon, Zap } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi } from "@hokimiyat/shared/api";
 import { useTaskStore } from "@/store/taskStore";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
@@ -108,7 +108,7 @@ function TaskCardContent({ task }: { task: Task }) {
             variant="secondary"
             className="text-xs font-semibold bg-destructive/15 text-destructive hover:bg-destructive/15 gap-0.5"
           >
-            <Zap className="h-3 w-3" />
+            <MSIcon name="bolt" className="h-3 w-3" />
             Tezkor
           </Badge>
         )}
@@ -159,7 +159,7 @@ function TaskCardContent({ task }: { task: Task }) {
 
       {task.active_blocker_count > 0 && (
         <div className="mt-1 text-xs text-destructive font-semibold flex items-center gap-1">
-          <AlertOctagon className="h-3 w-3" /> Bloker mavjud
+          <MSIcon name="report" className="h-3 w-3" /> Bloker mavjud
         </div>
       )}
     </>
@@ -386,7 +386,7 @@ export default function KanbanPage() {
       <div className="mb-4 sm:mb-6 flex items-center justify-between gap-2">
         <h1 className="text-xl sm:text-2xl font-bold">Kanban Board</h1>
         <Button onClick={() => setShowCreate(true)} className="min-h-11">
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           <span className="hidden sm:inline">Topshiriq qo&apos;shish</span>
           <span className="sm:hidden">Qo&apos;shish</span>
         </Button>

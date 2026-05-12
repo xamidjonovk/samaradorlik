@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-import { Plus, ArrowUp, ArrowDown, AlertOctagon, Search, X, SlidersHorizontal, MessageSquare } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
 import { TaskDrawer } from "@/components/tasks/TaskDrawer";
@@ -236,14 +236,14 @@ export default function TasksPage() {
           </p>
         </div>
         <Button onClick={() => setShowCreate(true)} className="min-h-11">
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Topshiriq qo'shish
         </Button>
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">
         <div className="relative flex-1 min-w-[180px] max-w-sm">
-          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <MSIcon name="search" className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={searchRaw}
             onChange={(e) => {
@@ -332,7 +332,7 @@ export default function TasksPage() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="gap-1 h-9">
-              <SlidersHorizontal className="h-4 w-4" />
+              <MSIcon name="tune" className="h-4 w-4" />
               Qo'shimcha
               {(tag.trim() || deadlineFrom || deadlineTo) && (
                 <Badge variant="secondary" className="ml-1 h-4 px-1 text-[10px]">
@@ -375,7 +375,7 @@ export default function TasksPage() {
 
         {activeFilters > 0 && (
           <Button variant="ghost" size="sm" onClick={resetFilters} className="h-9 px-2 gap-1">
-            <X className="h-4 w-4" />
+            <MSIcon name="close" className="h-4 w-4" />
             Tozalash
           </Button>
         )}
@@ -505,7 +505,7 @@ export default function TasksPage() {
                     <TableCell className="text-right">
                       {task.active_blocker_count > 0 ? (
                         <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
-                          <AlertOctagon className="h-3 w-3" />
+                          <MSIcon name="report" className="h-3 w-3" />
                           {task.active_blocker_count}
                         </span>
                       ) : (
@@ -564,7 +564,7 @@ export default function TasksPage() {
                   </Badge>
                   {task.active_blocker_count > 0 && (
                     <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
-                      <AlertOctagon className="h-3 w-3" />
+                      <MSIcon name="report" className="h-3 w-3" />
                       {task.active_blocker_count}
                     </span>
                   )}
@@ -657,7 +657,7 @@ function DirectionBadge({ direction }: { direction: TaskDirection }) {
         title="Men berdim"
         className="inline-flex items-center justify-center w-5 h-5 rounded bg-blue-100 text-blue-700 shrink-0 mt-0.5"
       >
-        <ArrowUp className="h-3 w-3" />
+        <MSIcon name="arrow_upward" className="h-3 w-3" />
       </span>
     );
   }
@@ -668,7 +668,7 @@ function DirectionBadge({ direction }: { direction: TaskDirection }) {
       title={direction === "self" ? "O'zimga" : "Menga"}
       className="inline-flex items-center justify-center w-5 h-5 rounded bg-emerald-100 text-emerald-700 shrink-0 mt-0.5"
     >
-      <ArrowDown className="h-3 w-3" />
+      <MSIcon name="arrow_downward" className="h-3 w-3" />
     </span>
   );
 }
@@ -681,7 +681,7 @@ function CommentBadge({ count, unread }: { count: number; unread: boolean }) {
   if (count <= 0) return <span className="text-muted-foreground text-xs">—</span>;
   return (
     <span className="relative inline-flex items-center gap-1 text-xs font-medium">
-      <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
+      <MSIcon name="chat" className="h-3.5 w-3.5 text-muted-foreground" />
       {count}
       {unread && (
         <span
@@ -716,7 +716,7 @@ function SortableHeader({
         className="inline-flex items-center gap-1 hover:text-foreground"
       >
         {label}
-        {isActive && (dir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
+        {isActive && (dir === "asc" ? <MSIcon name="arrow_upward" className="h-3 w-3" /> : <MSIcon name="arrow_downward" className="h-3 w-3" />)}
       </button>
     </TableHead>
   );

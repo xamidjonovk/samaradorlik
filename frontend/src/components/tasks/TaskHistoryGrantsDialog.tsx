@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Trash2, Plus } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi, usersApi } from "@hokimiyat/shared/api";
 import type { TaskHistoryGrant, User, Role, GranteeType } from "@hokimiyat/shared/types";
 import {
@@ -158,7 +158,7 @@ export function TaskHistoryGrantsDialog({
               onClick={() => addMutation.mutate()}
               className="gap-1"
             >
-              <Plus className="h-4 w-4" /> Qo'shish
+              <MSIcon name="add" className="h-4 w-4" /> Qo'shish
             </Button>
             {error && (
               <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-2 py-1">
@@ -191,7 +191,7 @@ export function TaskHistoryGrantsDialog({
                       disabled={removeMutation.isPending}
                       onClick={() => removeMutation.mutate(g.id)}
                     >
-                      <Trash2 className="h-4 w-4 text-destructive" />
+                      <MSIcon name="delete" className="h-4 w-4 text-destructive" />
                     </Button>
                   </li>
                 ))}

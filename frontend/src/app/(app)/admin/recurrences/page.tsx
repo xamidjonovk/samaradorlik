@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, Plus, Play, Trash2, Pencil } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { recurrencesApi, tasksApi } from "@hokimiyat/shared/api";
 import type { Task, TaskRecurrence } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
@@ -173,7 +173,7 @@ export default function RecurrencesPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -189,7 +189,7 @@ export default function RecurrencesPage() {
           }}
           className="min-h-11"
         >
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Yangi
         </Button>
       </div>
@@ -275,7 +275,7 @@ export default function RecurrencesPage() {
                           disabled={runMut.isPending}
                           onClick={() => runMut.mutate(r.id)}
                         >
-                          <Play className="h-4 w-4" />
+                          <MSIcon name="play_arrow" className="h-4 w-4" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -295,7 +295,7 @@ export default function RecurrencesPage() {
                             setError(null);
                           }}
                         >
-                          <Pencil className="h-4 w-4" />
+                          <MSIcon name="edit" className="h-4 w-4" />
                         </Button>
                         <Button
                           variant="ghost"
@@ -307,7 +307,7 @@ export default function RecurrencesPage() {
                             }
                           }}
                         >
-                          <Trash2 className="h-4 w-4 text-destructive" />
+                          <MSIcon name="delete" className="h-4 w-4 text-destructive" />
                         </Button>
                       </div>
                     </TableCell>

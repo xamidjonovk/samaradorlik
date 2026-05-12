@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, ShieldOff } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { adminUsersApi, usersApi } from "@hokimiyat/shared/api";
 import type { User } from "@hokimiyat/shared/types";
 import { useHasPermission } from "@/hooks/use-permissions";
@@ -66,7 +66,7 @@ export default function AssignmentLocksPage() {
     <div className="p-4 sm:p-6 space-y-4">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-          <Lock className="h-5 w-5" />
+          <MSIcon name="lock" className="h-5 w-5" />
           Topshiriq qulflari
         </h1>
         <p className="text-xs text-muted-foreground mt-1">
@@ -134,7 +134,7 @@ export default function AssignmentLocksPage() {
                         onClick={() => unlockMut.mutate(u.id)}
                         className="gap-1"
                       >
-                        <ShieldOff className="h-4 w-4" />
+                        <MSIcon name="gpp_bad" className="h-4 w-4" />
                         Qulfni yechish
                       </Button>
                     </TableCell>

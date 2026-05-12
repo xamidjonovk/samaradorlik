@@ -2,17 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Building2,
-  ChevronDown,
-  ChevronRight,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Trash2,
-  Users,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { departmentsApi } from "@hokimiyat/shared/api";
 import type {
   Department,
@@ -149,7 +139,7 @@ export default function AdminDepartmentsPage() {
       <div className="flex items-center gap-2 flex-wrap">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1 min-w-0">
@@ -165,7 +155,7 @@ export default function AdminDepartmentsPage() {
             setCreateOpen(true);
           }}
         >
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Yangi bo&apos;lim
         </Button>
       </div>
@@ -178,7 +168,7 @@ export default function AdminDepartmentsPage() {
         </div>
       ) : rows.length === 0 ? (
         <Card className="p-8 text-center">
-          <Building2 className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
+          <MSIcon name="business" className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
           <p className="text-sm text-muted-foreground mb-3">
             Hali bo&apos;lim yaratilmagan
           </p>
@@ -188,7 +178,7 @@ export default function AdminDepartmentsPage() {
               setCreateOpen(true);
             }}
           >
-            <Plus className="h-4 w-4 mr-1" />
+            <MSIcon name="add" className="h-4 w-4 mr-1" />
             Birinchi bo&apos;limni yaratish
           </Button>
         </Card>
@@ -210,15 +200,15 @@ export default function AdminDepartmentsPage() {
                     aria-label={expanded.has(node.id) ? "Yopish" : "Ochish"}
                   >
                     {expanded.has(node.id) ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <MSIcon name="expand_more" className="h-3.5 w-3.5" />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <MSIcon name="chevron_right" className="h-3.5 w-3.5" />
                     )}
                   </Button>
                 ) : (
                   <span className="inline-block w-6" />
                 )}
-                <Building2 className="h-4 w-4 text-muted-foreground shrink-0" />
+                <MSIcon name="business" className="h-4 w-4 text-muted-foreground shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="font-medium text-sm truncate">{node.name}</p>
@@ -234,7 +224,7 @@ export default function AdminDepartmentsPage() {
                     )}
                   </div>
                   <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                    <Users className="h-3 w-3" />
+                    <MSIcon name="group" className="h-3 w-3" />
                     {node.member_count ?? 0} a&apos;zo
                   </p>
                 </div>
@@ -290,16 +280,16 @@ function DepartmentRowMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon">
-          <MoreHorizontal className="h-4 w-4" />
+          <MSIcon name="more_horiz" className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuItem onClick={onAddChild}>
-          <Plus className="h-4 w-4 mr-2" />
+          <MSIcon name="add" className="h-4 w-4 mr-2" />
           Ichki bo&apos;lim qo&apos;shish
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onEdit}>
-          <Pencil className="h-4 w-4 mr-2" />
+          <MSIcon name="edit" className="h-4 w-4 mr-2" />
           Tahrirlash
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -307,7 +297,7 @@ function DepartmentRowMenu({
           onClick={onDelete}
           className="text-red-600 focus:text-red-600"
         >
-          <Trash2 className="h-4 w-4 mr-2" />
+          <MSIcon name="delete" className="h-4 w-4 mr-2" />
           O&apos;chirish
         </DropdownMenuItem>
       </DropdownMenuContent>

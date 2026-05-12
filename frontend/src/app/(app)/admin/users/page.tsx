@@ -2,21 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  KeyRound,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Search,
-  ShieldCheck,
-  Trash2,
-  UserCheck,
-  UserX,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { departmentsApi, usersApi } from "@hokimiyat/shared/api";
 import type { Department, Role, User } from "@hokimiyat/shared/types";
 
@@ -178,7 +164,7 @@ export default function AdminUsersPage() {
       <div className="flex items-center gap-2 flex-wrap">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1 min-w-0">
@@ -188,14 +174,14 @@ export default function AdminUsersPage() {
           </p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Yangi foydalanuvchi
         </Button>
       </div>
 
       <Card className="p-3 grid gap-2 sm:grid-cols-4">
         <div className="relative sm:col-span-2">
-          <Search className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <MSIcon name="search" className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -280,9 +266,9 @@ export default function AdminUsersPage() {
                     className="w-full flex items-center gap-2 px-3 py-2 bg-muted/20 hover:bg-muted/40 text-left"
                   >
                     {collapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <MSIcon name="chevron_right" className="h-3.5 w-3.5" />
                     ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <MSIcon name="expand_more" className="h-3.5 w-3.5" />
                     )}
                     <span className="font-semibold text-sm">{group.name}</span>
                     <Badge variant="outline" className="text-[10px]">
@@ -302,7 +288,7 @@ export default function AdminUsersPage() {
                               {u.full_name}
                             </p>
                             {u.totp_enabled && (
-                              <ShieldCheck
+                              <MSIcon name="verified_user"
                                 className="h-3.5 w-3.5 text-emerald-600"
                                 aria-label="2FA yoqilgan"
                               />
@@ -417,29 +403,29 @@ function UserRowMenu({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" disabled={disabled}>
-          <MoreHorizontal className="h-4 w-4" />
+          <MSIcon name="more_horiz" className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuItem onClick={onEdit}>
-          <Pencil className="h-4 w-4 mr-2" />
+          <MSIcon name="edit" className="h-4 w-4 mr-2" />
           Tahrirlash
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onToggleActive}>
           {user.is_active ? (
             <>
-              <UserX className="h-4 w-4 mr-2" />
+              <MSIcon name="person_off" className="h-4 w-4 mr-2" />
               Faolsizlantirish
             </>
           ) : (
             <>
-              <UserCheck className="h-4 w-4 mr-2" />
+              <MSIcon name="how_to_reg" className="h-4 w-4 mr-2" />
               Faollashtirish
             </>
           )}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onResetPassword}>
-          <KeyRound className="h-4 w-4 mr-2" />
+          <MSIcon name="key" className="h-4 w-4 mr-2" />
           Parolni tiklash
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -447,7 +433,7 @@ function UserRowMenu({
           onClick={onDelete}
           className="text-red-600 focus:text-red-600"
         >
-          <Trash2 className="h-4 w-4 mr-2" />
+          <MSIcon name="delete" className="h-4 w-4 mr-2" />
           O&apos;chirish
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -571,7 +557,7 @@ function ResetPasswordDialog({
                 onFocus={(e) => e.currentTarget.select()}
               />
               <Button variant="outline" size="icon" onClick={copy} aria-label="Nusxalash">
-                <Copy className="h-4 w-4" />
+                <MSIcon name="content_copy" className="h-4 w-4" />
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">

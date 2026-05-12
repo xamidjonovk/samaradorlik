@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Send, Check, Search } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import {
   departmentsApi,
   notificationsApi,
@@ -260,7 +260,7 @@ export default function MessagingPage() {
             )}
           </div>
           <div className="relative">
-            <Search className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <MSIcon name="search" className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={userQuery}
               onChange={(e) => setUserQuery(e.target.value)}
@@ -335,7 +335,7 @@ export default function MessagingPage() {
             "Yuborilmoqda..."
           ) : (
             <>
-              <Send className="h-4 w-4 mr-2" />
+              <MSIcon name="send" className="h-4 w-4 mr-2" />
               Yuborish
             </>
           )}
@@ -345,7 +345,7 @@ export default function MessagingPage() {
       {result && (
         <Card className="p-3 bg-emerald-50 border-emerald-200">
           <p className="text-sm text-emerald-800 flex items-center gap-2">
-            <Check className="h-4 w-4" />
+            <MSIcon name="check" className="h-4 w-4" />
             {result.recipient_count} foydalanuvchiga push navbatga
             qo&apos;yildi.
           </p>

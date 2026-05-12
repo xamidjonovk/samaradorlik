@@ -2,16 +2,7 @@
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import {
-  Activity,
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  Inbox,
-  Moon,
-  ShieldOff,
-  XCircle,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { notificationMonitoringApi } from "@hokimiyat/shared/api";
 import type {
   NotificationSendLogItem,
@@ -146,7 +137,7 @@ export default function AdminNotificationMonitoringPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -177,13 +168,13 @@ export default function AdminNotificationMonitoringPage() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Activity className="h-3.5 w-3.5" /> Jami yuborish
+            <MSIcon name="monitor_heart" className="h-3.5 w-3.5" /> Jami yuborish
           </div>
           <p className="text-xl font-bold">{metrics?.total_sends ?? "—"}</p>
         </Card>
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Yetkazildi
+            <MSIcon name="check_circle" className="h-3.5 w-3.5 text-emerald-600" /> Yetkazildi
           </div>
           <p className="text-xl font-bold text-emerald-600">
             {metrics?.delivered ?? "—"}
@@ -191,7 +182,7 @@ export default function AdminNotificationMonitoringPage() {
         </Card>
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <XCircle className="h-3.5 w-3.5 text-rose-600" /> Xatolik
+            <MSIcon name="cancel" className="h-3.5 w-3.5 text-rose-600" /> Xatolik
           </div>
           <p className="text-xl font-bold text-rose-600">
             {metrics?.failed ?? "—"}
@@ -202,7 +193,7 @@ export default function AdminNotificationMonitoringPage() {
         </Card>
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldOff className="h-3.5 w-3.5 text-amber-600" /> Bekor qilingan token
+            <MSIcon name="gpp_bad" className="h-3.5 w-3.5 text-amber-600" /> Bekor qilingan token
           </div>
           <p className="text-xl font-bold text-amber-600">
             {metrics?.revoked_tokens ?? "—"}
@@ -213,7 +204,7 @@ export default function AdminNotificationMonitoringPage() {
         </Card>
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Moon className="h-3.5 w-3.5 text-blue-600" /> Tinch soatlar
+            <MSIcon name="dark_mode" className="h-3.5 w-3.5 text-blue-600" /> Tinch soatlar
           </div>
           <p className="text-xl font-bold text-blue-600">
             {metrics?.quiet_hours_skips ?? "—"}
@@ -221,7 +212,7 @@ export default function AdminNotificationMonitoringPage() {
         </Card>
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Inbox className="h-3.5 w-3.5" /> Qurilma yo'q
+            <MSIcon name="inbox" className="h-3.5 w-3.5" /> Qurilma yo'q
           </div>
           <p className="text-xl font-bold">{metrics?.no_devices ?? "—"}</p>
         </Card>
@@ -230,7 +221,7 @@ export default function AdminNotificationMonitoringPage() {
       {metrics && metrics.top_failing_events.length > 0 && (
         <Card className="p-4 space-y-2">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-rose-600" />
+            <MSIcon name="warning" className="h-4 w-4 text-rose-600" />
             <h2 className="font-semibold text-sm">Eng ko'p xato bergan hodisalar</h2>
           </div>
           <div className="space-y-1.5">
@@ -257,7 +248,7 @@ export default function AdminNotificationMonitoringPage() {
       {metrics && metrics.recent_failures.length > 0 && (
         <Card className="p-4 space-y-2">
           <div className="flex items-center gap-2">
-            <XCircle className="h-4 w-4 text-rose-600" />
+            <MSIcon name="cancel" className="h-4 w-4 text-rose-600" />
             <h2 className="font-semibold text-sm">So'nggi xatolar</h2>
           </div>
           <div className="space-y-1.5">
@@ -348,7 +339,7 @@ export default function AdminNotificationMonitoringPage() {
         </div>
       ) : list && list.items.length === 0 ? (
         <Card className="p-6 text-center text-sm text-muted-foreground">
-          <Inbox className="mx-auto h-6 w-6 mb-2 opacity-50" />
+          <MSIcon name="inbox" className="mx-auto h-6 w-6 mb-2 opacity-50" />
           Filtr bo'yicha yuborish yozuvi topilmadi
         </Card>
       ) : (

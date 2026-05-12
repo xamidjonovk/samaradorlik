@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, ScrollText, ShieldAlert, KeyRound } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { auditApi } from "@hokimiyat/shared/api";
 import type { AuditLogList, AuditLogItem } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
@@ -69,12 +69,12 @@ function formatDateTime(iso?: string | null) {
 
 function actionIcon(action: string) {
   if (action === "password_reset" || action === "password_changed") {
-    return <KeyRound className="h-4 w-4 text-rose-600" />;
+    return <MSIcon name="key" className="h-4 w-4 text-rose-600" />;
   }
   if (action === "deleted" || action === "rejected") {
-    return <ShieldAlert className="h-4 w-4 text-rose-600" />;
+    return <MSIcon name="policy" className="h-4 w-4 text-rose-600" />;
   }
-  return <ScrollText className="h-4 w-4 text-muted-foreground" />;
+  return <MSIcon name="receipt_long" className="h-4 w-4 text-muted-foreground" />;
 }
 
 export default function AdminAuditPage() {
@@ -110,7 +110,7 @@ export default function AdminAuditPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -248,7 +248,7 @@ export default function AdminAuditPage() {
         </div>
       ) : data?.items.length === 0 ? (
         <Card className="p-6 text-center text-sm text-muted-foreground">
-          <ScrollText className="mx-auto h-6 w-6 mb-2 opacity-50" />
+          <MSIcon name="receipt_long" className="mx-auto h-6 w-6 mb-2 opacity-50" />
           Filtr bo&apos;yicha hech narsa topilmadi
         </Card>
       ) : (

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Check, ChevronDown, Columns3, Save, Search, Trash2, X } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { savedViewsApi } from "@hokimiyat/shared/api";
 import type { KanbanSort, KanbanViewConfig, SavedView, TaskPriority, TaskStatus, TaskType } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -184,19 +184,19 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="gap-1 min-h-9">
-              <Bookmark className="h-4 w-4" />
+              <MSIcon name="bookmark" className="h-4 w-4" />
               <span className="max-w-[160px] truncate">
                 {activeView ? activeView.name : "Ko'rinish"}
                 {isDirty ? " *" : ""}
               </span>
-              <ChevronDown className="h-3 w-3 opacity-60" />
+              <MSIcon name="expand_more" className="h-3 w-3 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
             <DropdownMenuLabel>Saqlangan ko'rinishlar</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => applyView(null)}>
               <span className="flex-1">Standart</span>
-              {activeView === null && <Check className="h-4 w-4" />}
+              {activeView === null && <MSIcon name="check" className="h-4 w-4" />}
             </DropdownMenuItem>
             {views.length > 0 && <DropdownMenuSeparator />}
             {views.map((v) => (
@@ -209,7 +209,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
                 className="flex items-center gap-1"
               >
                 <span className="flex-1 truncate">{v.name}</span>
-                {activeView?.id === v.id && <Check className="h-4 w-4" />}
+                {activeView?.id === v.id && <MSIcon name="check" className="h-4 w-4" />}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -219,7 +219,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
                   aria-label={`${v.name} o'chirish`}
                   className="p-1 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <MSIcon name="delete" className="h-3.5 w-3.5" />
                 </button>
               </DropdownMenuItem>
             ))}
@@ -232,7 +232,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
                 setSaveOpen(true);
               }}
             >
-              <Save className="h-4 w-4" />
+              <MSIcon name="save" className="h-4 w-4" />
               Joriy filtrlarni saqlash
             </DropdownMenuItem>
             {activeView && isDirty && (
@@ -242,7 +242,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
                   updateMutation.mutate();
                 }}
               >
-                <Check className="h-4 w-4" />
+                <MSIcon name="check" className="h-4 w-4" />
                 &quot;{activeView.name}&quot; yangilash
               </DropdownMenuItem>
             )}
@@ -322,7 +322,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="sm" className="gap-1 min-h-9">
-              <Columns3 className="h-4 w-4" />
+              <MSIcon name="view_column" className="h-4 w-4" />
               Ustunlar ({normConfig.visible_columns.length})
             </Button>
           </DropdownMenuTrigger>
@@ -343,7 +343,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
 
         {/* Search */}
         <div className="relative flex-1 min-w-[160px] max-w-xs">
-          <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <MSIcon name="search" className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={normConfig.filters.search ?? ""}
             onChange={(e) =>
@@ -366,7 +366,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
             onClick={resetFilters}
             className="h-9 px-2 gap-1"
           >
-            <X className="h-4 w-4" />
+            <MSIcon name="close" className="h-4 w-4" />
             Tozalash
           </Button>
         )}

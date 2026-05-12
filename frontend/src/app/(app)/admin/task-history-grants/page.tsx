@@ -6,15 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import Link from "next/link";
-import {
-  ArrowLeft,
-  Plus,
-  ShieldCheck,
-  Trash2,
-  User as UserIcon,
-  UsersRound,
-  X,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { adminTaskHistoryGrantsApi, usersApi } from "@hokimiyat/shared/api";
 import type { TaskHistoryGlobalGrant, User } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
@@ -122,7 +114,7 @@ export default function AdminTaskHistoryGrantsPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -136,7 +128,7 @@ export default function AdminTaskHistoryGrantsPage() {
         </div>
         {!showAdd && (
           <Button type="button" onClick={() => setShowAdd(true)}>
-            <Plus className="h-4 w-4 mr-1.5" />
+            <MSIcon name="add" className="h-4 w-4 mr-1.5" />
             Ruxsat berish
           </Button>
         )}
@@ -157,7 +149,7 @@ export default function AdminTaskHistoryGrantsPage() {
                 setError(null);
               }}
             >
-              <X className="h-4 w-4" />
+              <MSIcon name="close" className="h-4 w-4" />
             </Button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -250,9 +242,9 @@ export default function AdminTaskHistoryGrantsPage() {
               >
                 <div className="p-1.5 rounded-md bg-primary/10 text-primary mt-0.5">
                   {g.grantee_type === "user" ? (
-                    <UserIcon className="h-4 w-4" />
+                    <MSIcon name="person" className="h-4 w-4" />
                   ) : (
-                    <UsersRound className="h-4 w-4" />
+                    <MSIcon name="group" className="h-4 w-4" />
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -277,7 +269,7 @@ export default function AdminTaskHistoryGrantsPage() {
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
-                    <ShieldCheck className="h-3 w-3" />
+                    <MSIcon name="verified_user" className="h-3 w-3" />
                     {g.granter_name ?? g.granter_email ?? "—"} ·{" "}
                     {formatDateTime(g.granted_at)}
                   </p>
@@ -290,7 +282,7 @@ export default function AdminTaskHistoryGrantsPage() {
                   disabled={revoke.isPending}
                   onClick={() => revoke.mutate(g.id)}
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <MSIcon name="delete" className="h-4 w-4 text-destructive" />
                 </Button>
               </li>
             ))

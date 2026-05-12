@@ -1,18 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  AlertOctagon,
-  ArrowRight,
-  Ban,
-  Check,
-  Lock,
-  Paperclip,
-  ShieldAlert,
-  Trash2,
-  UserMinus,
-  X,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
   DescendantTaskResponse,
@@ -514,7 +503,7 @@ export function TaskDrawer({
                   variant="secondary"
                   className={STATUS_CLASS[task.status]}
                 >
-                  {isLocked && <Lock className="h-3 w-3 mr-1" />}
+                  {isLocked && <MSIcon name="lock" className="h-3 w-3 mr-1" />}
                   {STATUS_LABEL[task.status]}
                 </Badge>
                 {flags.map((f) => (
@@ -523,7 +512,7 @@ export function TaskDrawer({
                     variant="secondary"
                     className={cn("gap-1", FLAG_CLASS[f])}
                   >
-                    {f === "escalated" && <ShieldAlert className="h-3 w-3" />}
+                    {f === "escalated" && <MSIcon name="policy" className="h-3 w-3" />}
                     {FLAG_LABEL[f]}
                   </Badge>
                 ))}
@@ -597,7 +586,7 @@ export function TaskDrawer({
                 {isLocked && (
                   <section className="rounded-md border border-zinc-300 bg-zinc-50 px-3 py-2 text-xs">
                     <p className="font-semibold flex items-center gap-1 text-zinc-700">
-                      <Lock className="h-3.5 w-3.5" />
+                      <MSIcon name="lock" className="h-3.5 w-3.5" />
                       Bog'liq topshiriqlar tugamaguncha qulflangan
                     </p>
                     <p className="text-zinc-600 mt-1">
@@ -665,7 +654,7 @@ export function TaskDrawer({
                     <p className="text-sm">
                       {task.active_blocker_count > 0 ? (
                         <span className="text-destructive font-semibold flex items-center gap-1">
-                          <AlertOctagon className="h-4 w-4" />{" "}
+                          <MSIcon name="report" className="h-4 w-4" />{" "}
                           {task.active_blocker_count} faol
                         </span>
                       ) : (
@@ -719,7 +708,7 @@ export function TaskDrawer({
                             {STATUS_LABEL[anc.status]}
                           </Badge>
                           {idx < ancestors.length - 2 && (
-                            <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                            <MSIcon name="arrow_forward" className="h-3 w-3 text-muted-foreground" />
                           )}
                         </li>
                       ))}
@@ -971,7 +960,7 @@ export function TaskDrawer({
                                   key={f.id}
                                   className="flex items-center gap-2 text-[11px]"
                                 >
-                                  <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />
+                                  <MSIcon name="attach_file" className="h-3 w-3 text-muted-foreground shrink-0" />
                                   <button
                                     type="button"
                                     className="flex-1 truncate text-left text-primary hover:underline"
@@ -1116,7 +1105,7 @@ export function TaskDrawer({
                                                 key={f.id}
                                                 className="flex items-center gap-2 text-[11px]"
                                               >
-                                                <Paperclip className="h-3 w-3 text-muted-foreground shrink-0" />
+                                                <MSIcon name="attach_file" className="h-3 w-3 text-muted-foreground shrink-0" />
                                                 <button
                                                   type="button"
                                                   className="flex-1 truncate text-left text-primary hover:underline"
@@ -1191,7 +1180,7 @@ export function TaskDrawer({
                         disabled={responseUploading}
                         onClick={() => responseFileInput.current?.click()}
                       >
-                        <Paperclip className="h-3.5 w-3.5" />
+                        <MSIcon name="attach_file" className="h-3.5 w-3.5" />
                         Fayl qo'shish
                       </Button>
                       {responseUploading && (
@@ -1216,7 +1205,7 @@ export function TaskDrawer({
                             key={f.id}
                             className="flex items-center gap-2 text-xs border rounded px-2 py-1.5"
                           >
-                            <Paperclip className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <MSIcon name="attach_file" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                             <span
                               className="flex-1 truncate"
                               title={f.filename}
@@ -1232,7 +1221,7 @@ export function TaskDrawer({
                               onClick={() => removeStagedResponseFile(f.id)}
                               aria-label="O'chirish"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <MSIcon name="delete" className="h-3.5 w-3.5" />
                             </button>
                           </li>
                         ))}
@@ -1382,7 +1371,7 @@ export function TaskDrawer({
                               STATUS_CLASS[s],
                             )}
                           >
-                            <ArrowRight className="h-3 w-3" />
+                            <MSIcon name="arrow_forward" className="h-3 w-3" />
                             {STATUS_LABEL[s]}
                           </Button>
                         ))}
@@ -1397,7 +1386,7 @@ export function TaskDrawer({
                           disabled={approveMutation.isPending}
                           onClick={() => approveMutation.mutate(undefined)}
                         >
-                          <Check className="h-4 w-4" />
+                          <MSIcon name="check" className="h-4 w-4" />
                           Tasdiqlash
                         </Button>
                         <Button
@@ -1409,7 +1398,7 @@ export function TaskDrawer({
                             setReasonText("");
                           }}
                         >
-                          <X className="h-4 w-4" />
+                          <MSIcon name="close" className="h-4 w-4" />
                           Rad etish
                         </Button>
                       </div>
@@ -1426,7 +1415,7 @@ export function TaskDrawer({
                             setReasonText("");
                           }}
                         >
-                          <Ban className="h-4 w-4" />
+                          <MSIcon name="block" className="h-4 w-4" />
                           Bekor qilish
                         </Button>
                       )}
@@ -1440,7 +1429,7 @@ export function TaskDrawer({
                             setReasonText("");
                           }}
                         >
-                          <UserMinus className="h-4 w-4" />
+                          <MSIcon name="person_remove" className="h-4 w-4" />
                           Olib tashlashni so'rash
                         </Button>
                       )}

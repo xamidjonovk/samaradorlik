@@ -4,21 +4,21 @@
     "type": "split",
     "children": [
       {
-        "id": "6f089e8d329d19e2",
+        "id": "892676074512e56c",
         "type": "tabs",
         "children": [
           {
-            "id": "38defe87ec1ba2cc",
+            "id": "f45ed088d0bc2f83",
             "type": "leaf",
             "state": {
               "type": "markdown",
               "state": {
-                "file": "Startup Module — Status.md",
+                "file": "AI Analysis — Local LLM.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Startup Module — Status"
+              "title": "AI Analysis — Local LLM"
             }
           }
         ]
@@ -183,15 +183,17 @@
       "bases:Create new base": false
     }
   },
-  "active": "38defe87ec1ba2cc",
+  "active": "f45ed088d0bc2f83",
   "lastOpenFiles": [
+    "Audio System — Gemini Migration.md",
+    "Startup Module — Status.md",
+    "Audio System — Gemini Migration.md.tmp.821414.6841739c11f3",
     "Startup Module — Plan.md",
     "RBAC — Smoke Runbook.md",
     "RBAC — Dynamic Permissions Plan.md.tmp.613981.a10fbf3b672b",
     "RBAC — Dynamic Permissions Plan.md.tmp.613981.1038d02d13db",
     "overview/Domains.md.tmp.613981.aecc323c7ed7",
     "overview/Domains.md.tmp.613981.bc1b84478cb8",
-    "Startup Module — Status.md",
     "Startup Module — Status.md.tmp.613981.0c3b4c778077",
     "Startup Module — Plan.md.tmp.613981.6edc4ac4414d",
     "Startup Module — Plan.md.tmp.613981.6d9acc3344e7",
@@ -199,7 +201,6 @@
     "RBAC — Migration Inventory.md",
     "RBAC — Migration Inventory.md.tmp.24413.afd59d4bb3da",
     "RBAC — Dynamic Permissions Plan.md",
-    "RBAC — Dynamic Permissions Plan.md.tmp.24413.02679668f419",
     "Audio System — Tasks.md",
     "Audio System — Phase 1 Status.md",
     "Audio System — Operations.md",

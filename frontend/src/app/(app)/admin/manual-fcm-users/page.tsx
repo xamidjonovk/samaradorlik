@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Search } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { usersApi } from "@hokimiyat/shared/api";
 import type { User } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
@@ -65,7 +65,7 @@ export default function ManualFcmUsersPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div>
@@ -79,7 +79,7 @@ export default function ManualFcmUsersPage() {
       </div>
 
       <div className="relative">
-        <Search className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <MSIcon name="search" className="h-3.5 w-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}

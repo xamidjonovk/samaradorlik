@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Plus, Trash2, Settings } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { calendarApi, adminApi, tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import type { Holiday, Task, WorkConfig } from "@hokimiyat/shared/types";
@@ -180,7 +180,7 @@ export default function CalendarPage() {
           }
           aria-label="Oldingi oy"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <MSIcon name="chevron_left" className="h-4 w-4" />
         </Button>
         <Button
           variant="outline"
@@ -196,7 +196,7 @@ export default function CalendarPage() {
           }
           aria-label="Keyingi oy"
         >
-          <ChevronRight className="h-4 w-4" />
+          <MSIcon name="chevron_right" className="h-4 w-4" />
         </Button>
         {isAdmin && (
           <Button
@@ -205,7 +205,7 @@ export default function CalendarPage() {
             onClick={() => setSettingsOpen(true)}
             aria-label="Sozlamalar"
           >
-            <Settings className="h-4 w-4" />
+            <MSIcon name="settings" className="h-4 w-4" />
           </Button>
         )}
       </div>
@@ -379,7 +379,7 @@ export default function CalendarPage() {
                 onClick={() => deleteHolidayMut.mutate(holidayDialog.existing!.id)}
                 disabled={deleteHolidayMut.isPending}
               >
-                <Trash2 className="h-4 w-4 mr-1" />
+                <MSIcon name="delete" className="h-4 w-4 mr-1" />
                 O&apos;chirish
               </Button>
             ) : (
@@ -398,7 +398,7 @@ export default function CalendarPage() {
                   }}
                   disabled={!holidayDialog?.name.trim() || createHolidayMut.isPending}
                 >
-                  <Plus className="h-4 w-4 mr-1" />
+                  <MSIcon name="add" className="h-4 w-4 mr-1" />
                   Qo&apos;shish
                 </Button>
               </>

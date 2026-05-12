@@ -33,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Zap, AlertTriangle, CalendarClock } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 
 type FormValues = CreateTaskInput;
 
@@ -348,7 +348,7 @@ export function CreateTaskForm({
             )}
             {currentType === "urgent" && !errors.deadline && (
               <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
-                <Zap className="h-3 w-3" />
+                <MSIcon name="bolt" className="h-3 w-3" />
                 Tezkor: bo'sh qoldirsangiz, {URGENT_MAX_HOURS}h avtomatik o'rnatiladi
               </p>
             )}
@@ -394,7 +394,7 @@ export function CreateTaskForm({
         <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-amber-500" />
+              <MSIcon name="warning" className="h-5 w-5 text-amber-500" />
               Yuklanish va kalendar nazorati
             </DialogTitle>
           </DialogHeader>
@@ -420,7 +420,7 @@ export function CreateTaskForm({
             {calendarWarnings.length > 0 && (
               <div className="space-y-2">
                 <p className="text-muted-foreground flex items-center gap-1.5">
-                  <CalendarClock className="h-4 w-4" />
+                  <MSIcon name="event" className="h-4 w-4" />
                   Deadline oralig'ida mavjud topshiriqlar bilan to'qnashuv:
                 </p>
                 <ul className="space-y-2 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">

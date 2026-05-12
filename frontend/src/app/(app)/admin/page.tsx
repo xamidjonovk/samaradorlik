@@ -1,20 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
-import {
-  Repeat,
-  CalendarDays,
-  Bell,
-  Send,
-  Inbox,
-  Building2,
-  Users,
-  Activity,
-  Lock,
-  UserMinus,
-  ScrollText,
-  ShieldCheck,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 
 const SECTIONS = [
   {
@@ -22,92 +9,92 @@ const SECTIONS = [
     title: "Foydalanuvchilar",
     description:
       "Foydalanuvchilarni yaratish, faolsizlantirish va o'chirish (sessiyalar darhol bekor qilinadi)",
-    icon: Users,
+    icon: "group",
   },
   {
     href: "/admin/departments",
     title: "Bo'limlar",
     description:
       "Bo'lim va ichki bo'limlar (sub-departments) ierarxiyasini boshqarish — CRUD",
-    icon: Building2,
+    icon: "business",
   },
   {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",
     description: "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",
-    icon: Repeat,
+    icon: "repeat",
   },
   {
     href: "/calendar",
     title: "Kalendar va bayramlar",
     description: "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
-    icon: CalendarDays,
+    icon: "calendar_month",
   },
   {
     href: "/admin/calendar",
     title: "Bo'lim kalendari",
     description: "Har bir bo'lim uchun ish jadvali va bayram override — parent bo'limdan meros olinadi",
-    icon: Building2,
+    icon: "business",
   },
   {
     href: "/admin/notifications",
     title: "Push bildirishnoma siyosati",
     description: "Har bir hodisa uchun prioritet, TTL, iOS darajasi va kanal sozlamalari (TZ §6)",
-    icon: Bell,
+    icon: "notifications",
   },
   {
     href: "/admin/manual-fcm-users",
     title: "Manual FCM ruxsati",
     description: "Manual push paneliga kira oladigan foydalanuvchilarni belgilash",
-    icon: Send,
+    icon: "send",
   },
   {
     href: "/admin/notification-log",
     title: "Bildirishnomalar jurnali",
     description: "Tizim bo'yicha yuborilgan barcha bildirishnomalar + o'qilish holati",
-    icon: Inbox,
+    icon: "inbox",
   },
   {
     href: "/admin/notification-monitoring",
     title: "Push monitoringi",
     description:
       "FCM yuborish jurnali, xatoliklar, tinch soatlar va bekor qilingan tokenlar statistikasi",
-    icon: Activity,
+    icon: "monitor_heart",
   },
   {
     href: "/admin/assignment-locks",
     title: "Topshiriq qulflari",
     description:
       "Eskalatsiya tufayli yangi topshiriq qabul qila olmaydigan xodimlar (TASK_FLOW §10) — qulfni qo'lda yechish",
-    icon: Lock,
+    icon: "lock",
   },
   {
     href: "/admin/removal-requests",
     title: "Olib tashlash so'rovlari",
     description:
       "Ijrochilarning topshiriqdan olib tashlash so'rovlari — yaratuvchi tomonidan tasdiqlash/rad etish (TASK_FLOW §8)",
-    icon: UserMinus,
+    icon: "person_remove",
   },
   {
     href: "/admin/audit",
     title: "Audit jurnali",
     description:
       "Tizim hodisalari jurnali: parol almashtirish, status o'zgarishi, deadline yangilanishi va boshqalar",
-    icon: ScrollText,
+    icon: "receipt_long",
   },
   {
     href: "/admin/task-history-grants",
     title: "Topshiriq tarixiga ruxsat",
     description:
       "Topshiriq tarixini ko'rishga berilgan ruxsatlarni boshqarish — foydalanuvchi yoki rol bo'yicha bekor qilish",
-    icon: ShieldCheck,
+    icon: "verified_user",
   },
   {
     href: "/admin/permissions",
     title: "Ruxsatlarni boshqarish",
     description:
       "Rol matritsasi va foydalanuvchi ruxsatlarini dinamik boshqarish — DB orqali admin tomonidan o'zgartiriladi",
-    icon: ShieldCheck,
+    icon: "verified_user",
   },
 ];
 
@@ -120,13 +107,12 @@ export default function AdminIndexPage() {
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {SECTIONS.map((s) => {
-          const Icon = s.icon;
           return (
             <Link key={s.href} href={s.href} className="block">
               <Card className="p-4 hover:bg-muted/40 transition-colors h-full">
                 <div className="flex items-start gap-3">
                   <div className="p-2 rounded-md bg-primary/10 text-primary">
-                    <Icon className="h-5 w-5" />
+                    <MSIcon name={s.icon} className="h-5 w-5" />
                   </div>
                   <div>
                     <p className="font-semibold text-sm">{s.title}</p>

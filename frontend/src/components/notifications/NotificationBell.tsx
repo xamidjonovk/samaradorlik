@@ -1,6 +1,6 @@
 "use client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bell } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { formatDistanceToNow } from "date-fns";
 import { notificationsApi } from "@hokimiyat/shared/api";
 import type { Notification } from "@hokimiyat/shared/types";
@@ -33,7 +33,7 @@ export function NotificationBell() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
-          <Bell className="h-5 w-5" />
+          <MSIcon name="notifications" className="h-5 w-5" />
           {unread > 0 && (
             <span className="absolute top-1 right-1 w-4 h-4 bg-destructive text-destructive-foreground text-[10px] font-bold rounded-full flex items-center justify-center">
               {unread > 9 ? "9+" : unread}

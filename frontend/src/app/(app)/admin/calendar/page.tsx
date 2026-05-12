@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, Plus, Trash2, Save, RotateCcw } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { adminApi, calendarApi, departmentsApi } from "@hokimiyat/shared/api";
 import type {
   Department,
@@ -91,7 +91,7 @@ export default function AdminCalendarPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div>
@@ -553,7 +553,7 @@ function WorkConfigCard({
           onClick={() => saveMut.mutate()}
           disabled={!dirty || saveMut.isPending}
         >
-          <Save className="h-4 w-4 mr-1" />
+          <MSIcon name="save" className="h-4 w-4 mr-1" />
           Saqlash
         </Button>
         {(override?.work_start_hour !== null ||
@@ -566,7 +566,7 @@ function WorkConfigCard({
             disabled={clearAllMut.isPending}
             title="Barcha override qiymatlarni tozalash"
           >
-            <RotateCcw className="h-4 w-4 mr-1" />
+            <MSIcon name="history" className="h-4 w-4 mr-1" />
             Hammasini merosga qaytarish
           </Button>
         )}
@@ -646,7 +646,7 @@ function HolidaysCard({
           </p>
         </div>
         <Button size="sm" onClick={openDialog}>
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Qo&apos;shish
         </Button>
       </div>
@@ -689,7 +689,7 @@ function HolidaysCard({
                       disabled={deleteMut.isPending}
                       aria-label="O'chirish"
                     >
-                      <Trash2 className="h-4 w-4 text-destructive" />
+                      <MSIcon name="delete" className="h-4 w-4 text-destructive" />
                     </Button>
                   </td>
                 </tr>

@@ -1,7 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { Clock, AlertTriangle, ShieldAlert } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import type { Task, TaskFlagType } from "@hokimiyat/shared/types";
@@ -245,7 +245,7 @@ export default function DashboardPage() {
                       key={t.id}
                       className="flex items-center gap-3 p-2 rounded-lg bg-primary/5 border border-primary/20"
                     >
-                      <Clock className="h-4 w-4 text-primary animate-pulse shrink-0" />
+                      <MSIcon name="schedule" className="h-4 w-4 text-primary animate-pulse shrink-0" />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium truncate">{t.title}</p>
                         <p className="text-xs text-muted-foreground">{t.assignees[0]?.full_name}</p>
@@ -264,7 +264,7 @@ export default function DashboardPage() {
         <Card className="border-amber-300">
           <CardHeader>
             <CardTitle className="text-sm text-amber-700 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4" />
+              <MSIcon name="warning" className="h-4 w-4" />
               Kechikkan topshiriqlar (DELAYED flag)
             </CardTitle>
           </CardHeader>
@@ -318,7 +318,7 @@ export default function DashboardPage() {
         <Card className="border-orange-300">
           <CardHeader>
             <CardTitle className="text-sm text-orange-700 flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4" />
+              <MSIcon name="policy" className="h-4 w-4" />
               Eskalatsiya qilingan topshiriqlar
             </CardTitle>
           </CardHeader>

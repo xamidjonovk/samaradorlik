@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Circle, Mail } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { notificationsApi } from "@hokimiyat/shared/api";
 import type { AdminNotificationLog } from "@hokimiyat/shared/types";
 import { Card } from "@/components/ui/card";
@@ -117,7 +117,7 @@ export default function AdminNotificationLogPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -238,7 +238,7 @@ export default function AdminNotificationLogPage() {
         </div>
       ) : data?.items.length === 0 ? (
         <Card className="p-6 text-center text-sm text-muted-foreground">
-          <Mail className="mx-auto h-6 w-6 mb-2 opacity-50" />
+          <MSIcon name="mail" className="mx-auto h-6 w-6 mb-2 opacity-50" />
           Filtr bo&apos;yicha bildirishnoma topilmadi
         </Card>
       ) : (
@@ -253,9 +253,9 @@ export default function AdminNotificationLogPage() {
               <div className="flex items-start gap-3">
                 <div className="pt-0.5">
                   {n.is_read ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    <MSIcon name="check_circle" className="h-4 w-4 text-emerald-600" />
                   ) : (
-                    <Circle className="h-4 w-4 text-rose-500" />
+                    <MSIcon name="circle" className="h-4 w-4 text-rose-500" />
                   )}
                 </div>
                 <div className="flex-1 min-w-0">

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, UserMinus, X } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { removalRequestsApi, tasksApi, usersApi } from "@hokimiyat/shared/api";
 import type {
   ExecutorRemovalRequest,
@@ -143,7 +143,7 @@ export default function RemovalRequestsAdminPage() {
     <div className="p-4 sm:p-6 space-y-4">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-          <UserMinus className="h-5 w-5" />
+          <MSIcon name="person_remove" className="h-5 w-5" />
           Olib tashlash so'rovlari
         </h1>
         <p className="text-xs text-muted-foreground mt-1">
@@ -246,7 +246,7 @@ export default function RemovalRequestsAdminPage() {
                           setReason("");
                         }}
                       >
-                        <Check className="h-4 w-4" />
+                        <MSIcon name="check" className="h-4 w-4" />
                         Tasdiqlash
                       </Button>
                       <Button
@@ -258,7 +258,7 @@ export default function RemovalRequestsAdminPage() {
                           setReason("");
                         }}
                       >
-                        <X className="h-4 w-4" />
+                        <MSIcon name="close" className="h-4 w-4" />
                         Rad etish
                       </Button>
                     </div>

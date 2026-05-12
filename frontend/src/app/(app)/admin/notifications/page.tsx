@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, Save, Check } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { notificationPoliciesApi } from "@hokimiyat/shared/api";
 import type {
   IOSInterruptionLevel,
@@ -297,7 +297,7 @@ export default function NotificationPoliciesPage() {
       <div className="flex items-center gap-2">
         <Link href="/admin">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
-            <ArrowLeft className="h-4 w-4" />
+            <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
         <div className="flex-1">
@@ -416,12 +416,12 @@ export default function NotificationPoliciesPage() {
                     >
                       {recentlySaved ? (
                         <>
-                          <Check className="h-4 w-4 mr-1" />
+                          <MSIcon name="check" className="h-4 w-4 mr-1" />
                           Saqlandi
                         </>
                       ) : (
                         <>
-                          <Save className="h-4 w-4 mr-1" />
+                          <MSIcon name="save" className="h-4 w-4 mr-1" />
                           Saqlash
                         </>
                       )}
