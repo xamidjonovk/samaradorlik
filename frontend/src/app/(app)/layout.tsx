@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Cookies from "js-cookie";
 import type { AxiosError } from "axios";
-import { Menu } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { usersApi } from "@hokimiyat/shared/api";
 import { clearTokens } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
@@ -79,21 +79,21 @@ type NavItem = {
 };
 
 const NAV: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: "📊", roles: ["super_admin", "rahbar", "bolim_boshlighi"] },
-  { href: "/kanban", label: "Kanban", icon: "📌", roles: null },
-  { href: "/tasks", label: "Topshiriqlar", icon: "📋", roles: null },
-  { href: "/calendar", label: "Kalendar", icon: "📅", roles: null },
-  { href: "/meetings", label: "Yig'ilishlar", icon: "🎙️", roles: null },
-  { href: "/reports", label: "Hisobotlar", icon: "📈", roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"] },
+  { href: "/dashboard", label: "Dashboard", icon: "dashboard", roles: ["super_admin", "rahbar", "bolim_boshlighi"] },
+  { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
+  { href: "/tasks", label: "Topshiriqlar", icon: "task_alt", roles: null },
+  { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
+  { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
+  { href: "/reports", label: "Hisobotlar", icon: "monitoring", roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"] },
   {
     href: "/messaging",
     label: "Manual xabar",
-    icon: "✉️",
+    icon: "mail",
     roles: null,
     permission: (u) => u.role === "super_admin" || !!u.can_send_manual_fcm,
   },
-  { href: "/startups", label: "Startaplar", icon: "🚀", roles: null },
-  { href: "/admin", label: "Admin", icon: "⚙️", roles: ["super_admin"] },
+  { href: "/startups", label: "Startaplar", icon: "rocket_launch", roles: null },
+  { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 
 function SidebarBody({
@@ -136,7 +136,7 @@ function SidebarBody({
                   : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
               )}
             >
-              <span className="text-base">{item.icon}</span>
+              <MSIcon name={item.icon} className="h-5 w-5 shrink-0" />
               {item.label}
             </Link>
           );
@@ -304,7 +304,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             onClick={() => setMobileOpen(true)}
             aria-label="Menyu"
           >
-            <Menu className="h-5 w-5" />
+            <MSIcon name="menu" className="h-5 w-5" />
           </Button>
           <div className="flex items-center gap-3">
             <NotificationBell />
