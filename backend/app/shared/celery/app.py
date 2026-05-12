@@ -21,6 +21,7 @@ celery_app = Celery(
         "app.celery.tasks.backup",
         "app.celery.tasks.audit_export",
         "app.celery.tasks.stt_worker",
+        "app.celery.tasks.finalize_worker",
         "app.celery.tasks.audio_reaper",
     ],
 )
