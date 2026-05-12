@@ -1,6 +1,6 @@
 """gemini migration columns
 
-Revision ID: a1b2c3d4e5f6
+Revision ID: a2b3c4d5e6f7
 Revises: ff06aa07bb08
 Create Date: 2026-05-12 00:00:00.000000
 
@@ -35,7 +35,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision = "a1b2c3d4e5f6"
+revision = "a2b3c4d5e6f7"
 down_revision = "ff06aa07bb08"
 branch_labels = None
 depends_on = None
