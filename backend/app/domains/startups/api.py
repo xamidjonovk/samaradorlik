@@ -422,11 +422,10 @@ async def upload_file(
         )
     file_id = uuid.uuid4()
     minio_key = f"startups/{startup_id}/{file_id}/{file.filename}"
-    await put_object(
+    put_object(
         key=minio_key,
         data=data,
         content_type=file.content_type or "application/octet-stream",
-        bucket=settings.MINIO_BUCKET,
     )
     startup_file = StartupFile(
         id=file_id,
@@ -460,7 +459,7 @@ async def download_file(
     sf = result.scalar_one_or_none()
     if not sf:
         raise HTTPException(status_code=404, detail="File not found")
-    url = await presigned_get_url(key=sf.minio_key, bucket=settings.MINIO_BUCKET)
+    url = presigned_get_url(key=sf.minio_key)
     return {"url": url, "filename": sf.filename, "content_type": sf.content_type}
 
 
@@ -481,7 +480,7 @@ async def delete_file(
     sf = result.scalar_one_or_none()
     if not sf:
         raise HTTPException(status_code=404, detail="File not found")
-    await delete_object(key=sf.minio_key, bucket=settings.MINIO_BUCKET)
+    delete_object(key=sf.minio_key)
     await db.delete(sf)
     await db.commit()
 
