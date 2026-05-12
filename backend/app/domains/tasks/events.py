@@ -373,8 +373,7 @@ async def run_dashboard_consumer():
         Topics.TASK_COMMENT_UPDATED,
         Topics.TASK_COMMENT_DELETED,
         Topics.SCORE_UPDATE,
-        # Audio transcript fan-out (projects-u0qb)
-        Topics.AUDIO_TRANSCRIPTS_PARTIAL,
+        # Audio transcript fan-out (projects-u0qb; partial removed in projects-2t3l)
         Topics.AUDIO_TRANSCRIPTS_FINAL,
         Topics.AI_TASK_COMMANDS,
     ]
@@ -387,7 +386,6 @@ async def run_dashboard_consumer():
 
     # Audio transcript topics: route to the session owner (user_id in payload)
     audio_topics = {
-        Topics.AUDIO_TRANSCRIPTS_PARTIAL,
         Topics.AUDIO_TRANSCRIPTS_FINAL,
         Topics.AI_TASK_COMMANDS,
     }

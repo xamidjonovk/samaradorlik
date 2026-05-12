@@ -63,6 +63,8 @@ class Topics:
     AUDIO_TRANSCRIPTS_FINAL = "audio.transcripts.final"
     AI_ANALYSIS_REQUESTS = "ai.analysis.requests"
     AI_TASK_COMMANDS = "ai.task.commands"
+    # Gemini batch flow (projects-lvbo)
+    AUDIO_SESSION_FINALIZE = "audio.session.finalize"
 
 
 # Convenience helpers

@@ -149,3 +149,66 @@ class AiTaskCandidateApprove(BaseModel):
 
 class AiTaskCandidateReject(BaseModel):
     reason: str = Field(..., min_length=1, max_length=2000)
+
+
+# ---------------------------------------------------------------------------
+# Utterance / structured-transcript schemas (projects-cynn)
+# ---------------------------------------------------------------------------
+
+class UtteranceOut(BaseModel):
+    """One diarized utterance from the Gemini batch STT output."""
+    idx: int
+    speaker_id: str
+    speaker_name: Optional[str]
+    start_ms: int
+    end_ms: int
+    text: str
+    language: Optional[str]
+
+
+class SessionUtterancesOut(BaseModel):
+    """Structured transcript for the reviewer UI."""
+    session_id: uuid.UUID
+    model_name: Optional[str]
+    language_hint: Optional[str]
+    utterances: List[UtteranceOut]
+
+
+# ---------------------------------------------------------------------------
+# Extended approve schema (projects-thtc)
+# ---------------------------------------------------------------------------
+
+class AiTaskCandidateApproveV2(BaseModel):
+    """Approve body extended with assignee_user_id override and segment fields."""
+    title: Optional[str] = Field(None, min_length=1, max_length=500)
+    description: Optional[str] = None
+    assignee_role: Optional[str] = Field(None, max_length=255)
+    assignee_user_id: Optional[uuid.UUID] = Field(None, description="Override suggested_assignee_id")
+    deadline_raw: Optional[str] = Field(None, max_length=100)
+    priority: Optional[str] = Field(None, pattern="^(low|medium|high)$")
+
+
+class AiTaskCandidateOutV2(BaseModel):
+    """Extended candidate response with segment fields."""
+    id: uuid.UUID
+    session_id: Optional[uuid.UUID]
+    transcript_id: Optional[uuid.UUID]
+    created_by: uuid.UUID
+    title: str
+    description: Optional[str]
+    assignee_role: Optional[str]
+    deadline_raw: Optional[str]
+    priority: str
+    status: AiTaskCandidateStatus
+    reviewed_by: Optional[uuid.UUID]
+    reviewed_at: Optional[datetime]
+    rejection_reason: Optional[str]
+    task_id: Optional[uuid.UUID]
+    # New Gemini migration fields
+    segment_start_ms: Optional[int]
+    segment_end_ms: Optional[int]
+    assignee_name_hint: Optional[str]
+    suggested_assignee_id: Optional[uuid.UUID]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}

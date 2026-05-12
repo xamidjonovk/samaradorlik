@@ -8,6 +8,7 @@ class Role(str, Enum):
     SUPER_ADMIN = "super_admin"
     RAHBAR = "rahbar"           # Hokim / Deputy
     BOLIM_BOSHLIGHI = "bolim_boshlighi"  # Department Head
+    REVIEWER = "reviewer"       # AI candidate reviewer (post-meeting audit role)
     XODIM = "xodim"             # Employee / Executor
     KUZATUVCHI = "kuzatuvchi"   # Observer (read-only)
 
@@ -16,6 +17,7 @@ class Role(str, Enum):
 ROLE_HIERARCHY = [
     Role.KUZATUVCHI,
     Role.XODIM,
+    Role.REVIEWER,
     Role.BOLIM_BOSHLIGHI,
     Role.RAHBAR,
     Role.SUPER_ADMIN,
@@ -49,6 +51,12 @@ class Permission(str, Enum):
     STARTUP_MANAGE_FILES = "startup:manage_files"
     STARTUP_MANAGE_MEMBERS = "startup:manage_members"
 
+    # AI task candidate review
+    CANDIDATE_READ = "candidate:read"
+    CANDIDATE_APPROVE = "candidate:approve"
+    CANDIDATE_REJECT = "candidate:reject"
+    CANDIDATE_REASSIGN_AUDIO = "candidate:reassign_audio"
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"
@@ -63,6 +71,16 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
         Permission.STARTUP_READ,
+    },
+    Role.REVIEWER: {
+        # Core review permissions
+        Permission.CANDIDATE_READ,
+        Permission.CANDIDATE_APPROVE,
+        Permission.CANDIDATE_REJECT,
+        Permission.CANDIDATE_REASSIGN_AUDIO,
+        # Creating and reading tasks (approve mints a real Task row)
+        Permission.TASK_CREATE,
+        Permission.TASK_READ,
     },
     Role.XODIM: {
         Permission.TASK_READ,
@@ -117,6 +135,11 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_TRANSITION,
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
+        # Candidate review access
+        Permission.CANDIDATE_READ,
+        Permission.CANDIDATE_APPROVE,
+        Permission.CANDIDATE_REJECT,
+        Permission.CANDIDATE_REASSIGN_AUDIO,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }

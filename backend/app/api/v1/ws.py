@@ -129,3 +129,93 @@ async def websocket_endpoint(
         for tid in task_subs:
             unsubscribe_task(tid, websocket)
         unregister_ws(user_id, dept_id, websocket)
+
+
+# ---------------------------------------------------------------------------
+# WS /ws/meeting/{session_id} — meeting heartbeat channel (projects-xqyx)
+# ---------------------------------------------------------------------------
+
+@router.websocket("/ws/meeting/{session_id}")
+async def meeting_heartbeat_ws(
+    websocket: WebSocket,
+    session_id: str,
+    token: str = Query(...),
+):
+    """Session-scoped heartbeat channel for the Gemini batch flow.
+
+    Browser sends "ping" every 10s while recording.
+    - Server responds "pong" and updates audio_sessions.last_heartbeat_at.
+    - On disconnect: starts grace timer (default 120s).
+    - Reconnect with same session_id: cancels existing grace timer.
+    - Grace expiry: publishes audio.session.finalize with trigger=heartbeat_grace.
+    """
+    from datetime import datetime, timezone
+    from sqlalchemy import select, update
+    from app.domains.audio.models import AudioSession, AudioSessionStatus
+    from app.domains.audio.ws_heartbeat import start_grace_timer, cancel_grace_timer
+
+    # Auth: verify bearer token
+    token_user_id = verify_token(token, token_type="access")
+    if not token_user_id:
+        await websocket.close(code=4001)
+        return
+
+    # Validate session ownership and state
+    try:
+        session_uuid = uuid.UUID(session_id)
+    except (ValueError, AttributeError):
+        await websocket.close(code=4003)
+        return
+
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(AudioSession).where(AudioSession.id == session_uuid)
+        )
+        session = result.scalar_one_or_none()
+
+    if session is None:
+        await websocket.close(code=4004)
+        return
+    if str(session.user_id) != token_user_id:
+        await websocket.close(code=4003)
+        return
+    if session.status != AudioSessionStatus.RECORDING:
+        await websocket.close(code=4005)
+        return
+
+    # Cancel any existing grace timer (reconnect case)
+    cancel_grace_timer(session_id)
+
+    await websocket.accept()
+    grace = session.heartbeat_grace_seconds or 120
+    logger.info(
+        "Meeting heartbeat WS connected session=%s user=%s grace=%ds",
+        session_id, token_user_id, grace,
+    )
+
+    try:
+        while True:
+            data = await websocket.receive_text()
+            if data == "ping":
+                # Update last_heartbeat_at in DB
+                async with AsyncSessionLocal() as db:
+                    await db.execute(
+                        update(AudioSession)
+                        .where(AudioSession.id == session_uuid)
+                        .values(last_heartbeat_at=datetime.now(timezone.utc))
+                    )
+                    await db.commit()
+                await websocket.send_text("pong")
+
+    except WebSocketDisconnect:
+        logger.info(
+            "Meeting heartbeat WS disconnected session=%s — starting grace timer (%ds)",
+            session_id, grace,
+        )
+        start_grace_timer(session_id, grace)
+    except Exception as exc:
+        logger.error(
+            "Meeting heartbeat WS error session=%s: %s — starting grace timer",
+            session_id, exc,
+        )
+        start_grace_timer(session_id, grace)

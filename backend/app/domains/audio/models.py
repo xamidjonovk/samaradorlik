@@ -80,6 +80,13 @@ class AudioSession(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # WS heartbeat state (projects-xqyx)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    heartbeat_grace_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=120, server_default="120"
+    )
 
     chunks: Mapped[list[AudioChunk]] = relationship(
         "AudioChunk", back_populates="session", cascade="all, delete-orphan"
@@ -161,6 +168,10 @@ class AudioTranscript(Base):
     # NULL means STT ran without word_timestamps=True — UI falls back to
     # segment-level highlighting only.
     word_timestamps: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Gemini batch STT fields (projects-7zhw / projects-2per)
+    utterances: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    gemini_file_uri: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -219,6 +230,17 @@ class AiTaskCandidate(Base):
     assignee_role: Mapped[str | None] = mapped_column(String(255), nullable=True)
     deadline_raw: Mapped[str | None] = mapped_column(String(100), nullable=True)
     priority: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    # Audio-anchored segment timestamps (projects-7zhw / projects-f21u)
+    segment_start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    segment_end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Assignee hint from transcript (projects-7zhw / projects-f21u)
+    assignee_name_hint: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    suggested_assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Review state
     status: Mapped[AiTaskCandidateStatus] = mapped_column(

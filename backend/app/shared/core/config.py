@@ -124,6 +124,17 @@ class Settings(BaseSettings):
     # gemini-2.0-flash is fast + cheap; override with gemini-2.5-pro for higher accuracy.
     GEMINI_STT_MODEL: str = "gemini-2.0-flash"
 
+    # Gemini batch STT (projects-lvbo / projects-shcy)
+    # When True the PATCH /sessions/{id}/end endpoint publishes to
+    # audio.session.finalize (new finalize-worker path) instead of
+    # ai.analysis.requests (legacy stt-worker path).
+    GEMINI_BATCH_ENABLED: bool = True
+    # Model used by gemini_client.transcribe_meeting — override with
+    # gemini-2.0-flash for lower cost in dev/staging.
+    GEMINI_BATCH_MODEL: str = "gemini-2.5-pro"
+    # Grace period (seconds) before WS heartbeat drop auto-finalizes a session.
+    MEETING_GRACE_SECONDS: int = 120
+
     # Session-end STT: when True, the final transcript is produced by a single
     # Gemini call on the full merged session audio (ffmpeg-concatenated WebM).
     # Per-chunk STT is then live-preview only (or fully disabled via

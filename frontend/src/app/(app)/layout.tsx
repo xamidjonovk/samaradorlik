@@ -84,6 +84,7 @@ const NAV: NavItem[] = [
   { href: "/tasks", label: "Topshiriqlar", icon: "task_alt", roles: null },
   { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
   { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
+  { href: "/review", label: "Ko'rib chiqish", icon: "rate_review", roles: ["reviewer", "super_admin", "rahbar"] },
   { href: "/reports", label: "Hisobotlar", icon: "monitoring", roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"] },
   {
     href: "/messaging",

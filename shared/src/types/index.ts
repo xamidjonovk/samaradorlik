@@ -1,4 +1,4 @@
-export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "xodim" | "kuzatuvchi";
+export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "reviewer" | "xodim" | "kuzatuvchi";
 
 export type TaskType = "simple" | "linked" | "recurring" | "urgent" | "team";
 export type TaskPriority = "high" | "medium" | "low";

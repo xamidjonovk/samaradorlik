@@ -73,6 +73,10 @@ def _inject_stubs():
     class _Settings:
         KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
         DEFAULT_DEADLINE_DAYS = 3
+        # Added by projects-f21u: AI task review mode
+        AI_TASK_REVIEW_MODE = True
+        DEFAULT_TASK_DEADLINE_DAYS = 7
+        DEFAULT_TASK_PRIORITY = "medium"
 
     config_mod.settings = _Settings()
     sys.modules.setdefault("app.shared.core.config", config_mod)
@@ -140,7 +144,20 @@ def _inject_stubs():
             for k, v in kw.items():
                 setattr(self, k, v)
 
+    class _AiTaskCandidate:
+        def __init__(self, **kw):
+            self.id = uuid.uuid4()
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    class _AiTaskCandidateStatus:
+        PENDING_REVIEW = "pending_review"
+        APPROVED = "approved"
+        REJECTED = "rejected"
+
     audio_models_mod.AiMeetingReport = _AiMeetingReport
+    audio_models_mod.AiTaskCandidate = _AiTaskCandidate
+    audio_models_mod.AiTaskCandidateStatus = _AiTaskCandidateStatus
     sys.modules.setdefault("app.domains.audio.models", audio_models_mod)
 
     # app.domains.users.models stub
@@ -291,8 +308,12 @@ def test_parse_deadline_iso_datetime():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_process_command_happy_path():
+async def test_process_command_happy_path(monkeypatch):
     """Tasks and reports are both written to DB."""
+    # Use direct task creation mode (not review mode) to verify Task/TaskAssignee rows
+    import app.shared.core.config as _cfg_mod
+    monkeypatch.setattr(_cfg_mod.settings, "AI_TASK_REVIEW_MODE", False, raising=False)
+
     creator_uuid = uuid.UUID(USER_ID)
     added_objects = []
 

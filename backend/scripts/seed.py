@@ -72,6 +72,14 @@ USERS = [
         "role": Role.KUZATUVCHI,
         "dept_code": None,
     },
+    {
+        "username": "reviewer",
+        "email": "reviewer@demo",
+        "full_name": "Demo Reviewer",
+        "password": "Reviewer1234!",
+        "role": Role.REVIEWER,
+        "dept_code": None,
+    },
 ]
 
 

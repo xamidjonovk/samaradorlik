@@ -16,10 +16,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAudioRecorder } from "@/hooks/use-audio-recorder";
 import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
-import { useTranscriptStream } from "@/hooks/use-transcript-stream";
 import { useTrayEvents } from "@/hooks/use-tray-events";
+import { useMeetingHeartbeat } from "@/hooks/use-meeting-heartbeat";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
-import { LiveTranscriptPanel } from "@/components/LiveTranscriptPanel";
 import { Button } from "@/components/ui/button";
 import { createAudioSession, endAudioSession } from "@/lib/audioApi";
 import { getBySession } from "@/lib/audioChunkQueueAdapter";
@@ -137,8 +136,8 @@ export function AudioRecorder({
     },
   });
 
-  // Live transcript subscribes to WS events for the active session.
-  const transcriptState = useTranscriptStream(sessionId);
+  // Meeting heartbeat WS — keeps session alive; server starts grace timer on drop.
+  const { connectionLost } = useMeetingHeartbeat(sessionId);
 
   const handleStart = useCallback(async () => {
     setCreateError(null);
@@ -384,7 +383,11 @@ export function AudioRecorder({
         </p>
       )}
 
-      {sessionId && <LiveTranscriptPanel state={transcriptState} />}
+      {(isRecording || isPaused) && connectionLost && (
+        <p className="text-xs text-destructive">
+          Aloqa uzildi — yozish davom etmoqda, 2 daqiqadan so&apos;ng avtomatik yakunlanadi.
+        </p>
+      )}
     </div>
   );
 }

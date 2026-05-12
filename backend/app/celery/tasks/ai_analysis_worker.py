@@ -84,10 +84,14 @@ The JSON must conform to this schema:
   "tasks": [
     {
       "title": "<short imperative title>",
+      "assignee_name": "<speaker name or null>",
       "assignee_role": "<role or department, or null>",
       "deadline": "<ISO date YYYY-MM-DD or relative like '3 days', or null>",
       "priority": "<low|medium|high>",
-      "description": "<extra context, or null>"
+      "description": "<extra context, or null>",
+      "segment_start_ms": <integer ms or null>,
+      "segment_end_ms": <integer ms or null>,
+      "source_utterance_indices": [<int>, ...]
     }
   ],
   "reports": [
@@ -98,10 +102,22 @@ The JSON must conform to this schema:
     }
   ]
 }
+When utterances with timestamps are provided, use start_ms/end_ms of the
+FIRST and LAST utterance that mention each task.
 If there are no tasks, return an empty list. Same for reports.
 """
 
-_USER_TEMPLATE = "Meeting transcript:\n\n{transcript}"
+_USER_TEMPLATE_TEXT = "Meeting transcript:\n\n{transcript}"
+
+_USER_TEMPLATE_UTTERANCES = """\
+Meeting transcript (structured utterances with timestamps):
+
+{utterances_json}
+
+Extract tasks and report requests from the above. Use the start_ms/end_ms \
+from the relevant utterances to populate segment_start_ms and segment_end_ms. \
+Put the speaker name in assignee_name if the task is clearly assigned to someone.
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -109,20 +125,20 @@ _USER_TEMPLATE = "Meeting transcript:\n\n{transcript}"
 # ---------------------------------------------------------------------------
 
 def _call_claude(transcript: str, model: str, api_key: str) -> tuple[dict[str, Any], str]:
+    """Legacy: call Claude with plain text. Use _call_claude_msg for direct user_msg."""
+    return _call_claude_msg(_USER_TEMPLATE_TEXT.format(transcript=transcript), model, api_key)
+
+
+def _call_claude_msg(user_msg: str, model: str, api_key: str) -> tuple[dict[str, Any], str]:
     """Call Claude API synchronously and return (parsed_dict, raw_text)."""
     import anthropic
 
     client = anthropic.Anthropic(api_key=api_key)
     message = client.messages.create(
         model=model,
-        max_tokens=2048,
+        max_tokens=4096,
         system=_SYSTEM_PROMPT,
-        messages=[
-            {
-                "role": "user",
-                "content": _USER_TEMPLATE.format(transcript=transcript),
-            }
-        ],
+        messages=[{"role": "user", "content": user_msg}],
     )
     raw_text = message.content[0].text.strip()
     logger.debug("Claude raw response (first 400 chars): %r", raw_text[:400])
@@ -140,8 +156,13 @@ def _call_claude(transcript: str, model: str, api_key: str) -> tuple[dict[str, A
 # Provider: llama-server (OpenAI-compatible HTTP)
 # ---------------------------------------------------------------------------
 
-async def _call_llama(
-    transcript: str,
+async def _call_llama(transcript: str, server_url: str) -> tuple[dict[str, Any], str]:
+    """Legacy: call llama with plain text. Use _call_llama_msg for direct user_msg."""
+    return await _call_llama_msg(_USER_TEMPLATE_TEXT.format(transcript=transcript), server_url)
+
+
+async def _call_llama_msg(
+    user_msg: str,
     server_url: str,
 ) -> tuple[dict[str, Any], str]:
     """POST to llama-server /v1/chat/completions and return (parsed_dict, raw_text).
@@ -157,7 +178,7 @@ async def _call_llama(
         "model": "local",  # llama-server ignores model name but requires the field
         "messages": [
             {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": _USER_TEMPLATE.format(transcript=transcript)},
+            {"role": "user", "content": user_msg},
         ],
         "max_tokens": 2048,
         "temperature": 0.2,
@@ -221,12 +242,24 @@ async def _analyze_transcript(
     transcript_id: str,
     text: str,
     user_id: str,
+    utterances: list | None = None,
 ) -> None:
-    """Run AI analysis on a transcript and publish to ai.task.commands."""
+    """Run AI analysis on a transcript and publish to ai.task.commands.
+
+    When utterances (Gemini batch output) are provided, uses the structured
+    utterance prompt so the LLM can anchor tasks to segment_start/end_ms.
+    """
     from app.shared.kafka.producer import get_producer, Topics
     from app.shared.core.config import settings
 
     provider = (settings.LLM_PROVIDER or "claude").lower()
+
+    # Build user message — prefer utterances for richer task anchoring
+    if utterances:
+        utterances_json = json.dumps(utterances, ensure_ascii=False, indent=2)
+        user_msg = _USER_TEMPLATE_UTTERANCES.format(utterances_json=utterances_json)
+    else:
+        user_msg = _USER_TEMPLATE_TEXT.format(transcript=text)
 
     structured: dict[str, Any]
     raw_text: str
@@ -237,7 +270,7 @@ async def _analyze_transcript(
             session_id, transcript_id, len(text), settings.LLAMA_SERVER_URL,
         )
         try:
-            structured, raw_text = await _call_llama(text, settings.LLAMA_SERVER_URL)
+            structured, raw_text = await _call_llama_msg(user_msg, settings.LLAMA_SERVER_URL)
             logger.info(
                 "Local LLM analysis done session=%s tasks=%d reports=%d",
                 session_id,
@@ -266,7 +299,7 @@ async def _analyze_transcript(
             )
             try:
                 structured, raw_text = await asyncio.to_thread(
-                    _call_claude, text, settings.AI_MODEL, settings.ANTHROPIC_API_KEY
+                    _call_claude_msg, user_msg, settings.AI_MODEL, settings.ANTHROPIC_API_KEY
                 )
                 logger.info(
                     "Claude analysis done session=%s tasks=%d reports=%d",
@@ -344,8 +377,10 @@ async def _consume_transcripts_loop() -> None:
                 transcript_id: str = value.get("transcript_id", "")
                 text: str = value.get("text", "")
                 user_id: str = value.get("user_id", "")
+                # Gemini batch flow: utterances list in payload (projects-f21u)
+                utterances: list | None = value.get("utterances") or None
 
-                if not text:
+                if not text and not utterances:
                     logger.warning(
                         "Empty transcript in audio.transcripts.final session=%s — skipping",
                         session_id,
@@ -353,10 +388,12 @@ async def _consume_transcripts_loop() -> None:
                     continue
 
                 logger.info(
-                    "Received final transcript session=%s text_len=%d",
-                    session_id, len(text),
+                    "Received final transcript session=%s text_len=%d utterances=%s",
+                    session_id, len(text), len(utterances) if utterances else 0,
                 )
-                await _analyze_transcript(session_id, transcript_id, text, user_id)
+                await _analyze_transcript(
+                    session_id, transcript_id, text, user_id, utterances=utterances
+                )
             except Exception as exc:
                 logger.exception("Unhandled error in AI analysis handler: %s", exc)
     finally:

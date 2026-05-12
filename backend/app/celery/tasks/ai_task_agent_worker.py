@@ -285,6 +285,60 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
 
             if review_mode:
                 # --- Review gate: write candidate row, do NOT create live task ---
+                # Extract Gemini-batch segment anchors (projects-f21u)
+                segment_start_ms: int | None = task_data.get("segment_start_ms")
+                segment_end_ms: int | None = task_data.get("segment_end_ms")
+                assignee_name: str | None = task_data.get("assignee_name")
+
+                # Anchoring guard: if segment_ms missing, compute from source_utterance_indices
+                source_indices: list[int] = task_data.get("source_utterance_indices") or []
+                if (segment_start_ms is None or segment_end_ms is None) and source_indices:
+                    from app.domains.audio.models import AudioTranscript
+                    from sqlalchemy import select as _select
+                    if transcript_id:
+                        tr = (
+                            await db.execute(
+                                _select(AudioTranscript).where(
+                                    AudioTranscript.id == uuid.UUID(transcript_id)
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if tr and tr.utterances:
+                            valid = [
+                                tr.utterances[i]
+                                for i in source_indices
+                                if 0 <= i < len(tr.utterances)
+                            ]
+                            if valid:
+                                if segment_start_ms is None:
+                                    segment_start_ms = min(u.get("start_ms", 0) for u in valid)
+                                if segment_end_ms is None:
+                                    segment_end_ms = max(u.get("end_ms", 0) for u in valid)
+
+                # Fuzzy suggested_assignee_id: simple ILIKE on full_name
+                suggested_assignee_id: uuid.UUID | None = None
+                if assignee_name:
+                    from app.domains.users.models import User as _User
+                    from sqlalchemy import func as _func
+                    name_q = f"%{assignee_name.strip()}%"
+                    user_match = (
+                        await db.execute(
+                            select(_User).where(
+                                _User.full_name.ilike(name_q),
+                                _User.is_active.is_(True),
+                                _User.deleted_at.is_(None),
+                            ).limit(2)
+                        )
+                    ).scalars().all()
+                    if len(user_match) == 1:
+                        suggested_assignee_id = user_match[0].id
+                    elif len(user_match) > 1:
+                        # Ambiguous — leave None; reviewer will pick
+                        logger.info(
+                            "Ambiguous assignee_name=%r matched %d users — leaving null",
+                            assignee_name, len(user_match),
+                        )
+
                 candidate = AiTaskCandidate(
                     session_id=uuid.UUID(session_id) if session_id else None,
                     transcript_id=uuid.UUID(transcript_id) if transcript_id else None,
@@ -295,13 +349,18 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                     deadline_raw=deadline_raw,
                     priority=priority_raw if priority_raw in ("low", "medium", "high") else "medium",
                     status=AiTaskCandidateStatus.PENDING_REVIEW,
+                    segment_start_ms=segment_start_ms,
+                    segment_end_ms=segment_end_ms,
+                    assignee_name_hint=assignee_name,
+                    suggested_assignee_id=suggested_assignee_id,
                 )
                 db.add(candidate)
                 await db.flush()
                 created_task_ids.append(f"candidate:{candidate.id}")
                 logger.info(
-                    "AI task candidate created id=%s title=%r session=%s",
+                    "AI task candidate created id=%s title=%r session=%s seg=%s-%s assignee=%s",
                     candidate.id, title, session_id,
+                    segment_start_ms, segment_end_ms, assignee_name,
                 )
             else:
                 # --- Auto-create: write live Task (original behaviour) ---

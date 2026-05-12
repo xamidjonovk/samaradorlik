@@ -17,7 +17,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,8 +31,10 @@ from app.domains.audio.models import (
 )
 from app.domains.audio.schemas import (
     AiTaskCandidateApprove,
+    AiTaskCandidateApproveV2,
     AiTaskCandidateListOut,
     AiTaskCandidateOut,
+    AiTaskCandidateOutV2,
     AiTaskCandidateReject,
     AudioSessionCreate,
     AudioSessionEndOut,
@@ -41,7 +43,9 @@ from app.domains.audio.schemas import (
     AudioSessionOut,
     ChunkACK,
     SessionTranscriptOut,
+    SessionUtterancesOut,
     TranscriptSegmentOut,
+    UtteranceOut,
 )
 from app.domains.audio import storage as audio_storage
 from app.domains.auth.deps import get_current_user, get_current_user_media
@@ -297,20 +301,35 @@ async def end_session(
     audio_session.ended_at = ended_at
     await db.flush()
 
-    # Produce AI analysis request — non-fatal if Kafka is down (session still ends)
+    # Produce finalize signal — non-fatal if Kafka is down (session still ends)
+    from app.shared.core.config import settings as _settings
     try:
         producer = await get_producer()
-        await producer.send_and_wait(
-            Topics.AI_ANALYSIS_REQUESTS,
-            value={
-                "session_id": str(session_id),
-                "user_id": str(current_user.id),
-                "ended_at": ended_at.isoformat(),
-            },
-            key=str(session_id),
-        )
+        if _settings.GEMINI_BATCH_ENABLED:
+            # New path: dedicated finalize topic → finalize-worker (projects-lvbo)
+            await producer.send_and_wait(
+                Topics.AUDIO_SESSION_FINALIZE,
+                value={
+                    "session_id": str(session_id),
+                    "user_id": str(current_user.id),
+                    "trigger": "manual_stop",
+                    "ended_at": ended_at.isoformat(),
+                },
+                key=str(session_id),
+            )
+        else:
+            # Legacy path: ai.analysis.requests → stt-worker
+            await producer.send_and_wait(
+                Topics.AI_ANALYSIS_REQUESTS,
+                value={
+                    "session_id": str(session_id),
+                    "user_id": str(current_user.id),
+                    "ended_at": ended_at.isoformat(),
+                },
+                key=str(session_id),
+            )
     except Exception as exc:
-        logger.error("Kafka AI analysis publish failed session=%s: %s", session_id, exc)
+        logger.error("Kafka finalize publish failed session=%s: %s", session_id, exc)
         # Do not 503 here — session is ended; worker can be retriggered separately
 
     await db.commit()
@@ -442,6 +461,85 @@ async def stream_session_audio(
 
 
 @router.get(
+    "/sessions/{session_id}/audio-stream",
+    summary="Stream session audio with HTTP Range support (for seek)",
+    response_class=None,
+)
+async def stream_session_audio_ranged(
+    session_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user_media),
+    db: AsyncSession = Depends(get_db),
+):
+    """Range-aware audio stream for the review player seek. (projects-vvw4)
+
+    Collects all chunk bytes, then serves them with proper Content-Range headers
+    so the browser <audio> element's currentTime seeking works.
+
+    Access: session owner OR reviewer/rahbar/super_admin.
+    """
+    from fastapi.responses import Response, StreamingResponse
+    from app.domains.audio import storage as audio_storage
+    from app.shared.core.rbac import Role
+
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    sess_result = await db.execute(select(AudioSession).where(AudioSession.id == session_id))
+    session = sess_result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    is_owner = session.user_id == current_user.id
+    is_reviewer = current_user.role in REVIEWER_ROLES
+    if not is_owner and not is_reviewer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    keys = audio_storage.list_session_chunk_keys(str(session_id))
+    if not keys:
+        raise HTTPException(status_code=status.HTTP_204_NO_CONTENT)
+
+    # Materialize all bytes to support Range requests
+    all_bytes = b"".join(audio_storage.stream_session_chunks(str(session_id)))
+    total = len(all_bytes)
+
+    range_header = request.headers.get("range")
+    if range_header and range_header.startswith("bytes="):
+        try:
+            parts = range_header[6:].split("-")
+            start = int(parts[0]) if parts[0] else 0
+            end = int(parts[1]) if len(parts) > 1 and parts[1] else total - 1
+        except (ValueError, IndexError):
+            start, end = 0, total - 1
+
+        start = max(0, min(start, total - 1))
+        end = max(start, min(end, total - 1))
+        chunk_size = end - start + 1
+
+        return Response(
+            content=all_bytes[start : end + 1],
+            status_code=206,
+            media_type="audio/webm; codecs=opus",
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{total}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(chunk_size),
+                "Content-Disposition": f'inline; filename="session-{session_id}.webm"',
+            },
+        )
+
+    return Response(
+        content=all_bytes,
+        status_code=200,
+        media_type="audio/webm; codecs=opus",
+        headers={
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(total),
+            "Content-Disposition": f'inline; filename="session-{session_id}.webm"',
+        },
+    )
+
+
+@router.get(
     "/sessions/{session_id}/transcript",
     response_model=SessionTranscriptOut,
     summary="Fetch ordered transcript segments with timing for a session",
@@ -500,13 +598,98 @@ async def get_session_transcript(
 
 
 # ---------------------------------------------------------------------------
+# GET /audio/sessions/{id}/utterances — structured transcript (projects-cynn)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/sessions/{session_id}/utterances",
+    response_model=SessionUtterancesOut,
+    summary="Fetch diarized utterances for a completed session (reviewer)",
+)
+async def get_session_utterances(
+    session_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SessionUtterancesOut:
+    """Return the diarized utterance list from the Gemini batch transcript.
+
+    Access rules:
+    - Session owner always allowed.
+    - Users with role REVIEWER, RAHBAR, or SUPER_ADMIN may access any session.
+
+    Returns 404 when session not found.
+    Returns 425 (Too Early) when the session is still PROCESSING.
+    Returns 403 when the caller has no access.
+    """
+    from app.domains.audio.models import AudioTranscript, AudioSessionStatus
+    from app.shared.core.rbac import Role
+
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    sess_result = await db.execute(
+        select(AudioSession).where(AudioSession.id == session_id)
+    )
+    session = sess_result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    # Authz
+    is_owner = session.user_id == current_user.id
+    is_reviewer = current_user.role in REVIEWER_ROLES
+    if not is_owner and not is_reviewer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    # 425 when still in flight
+    if session.status in (AudioSessionStatus.RECORDING, AudioSessionStatus.PROCESSING):
+        raise HTTPException(
+            status_code=425,
+            detail=f"Transcript not yet available — session is {session.status.value}",
+        )
+
+    # Fetch final transcript
+    transcript_result = await db.execute(
+        select(AudioTranscript).where(
+            AudioTranscript.session_id == session_id,
+            AudioTranscript.is_final == True,  # noqa: E712
+        )
+    )
+    transcript = transcript_result.scalar_one_or_none()
+
+    if transcript is None or not transcript.utterances:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No utterances available for this session",
+        )
+
+    utterances = [
+        UtteranceOut(
+            idx=i,
+            speaker_id=u.get("speaker_id", "Speaker ?"),
+            speaker_name=u.get("speaker_name"),
+            start_ms=u.get("start_ms", 0),
+            end_ms=u.get("end_ms", 0),
+            text=u.get("text", ""),
+            language=u.get("language"),
+        )
+        for i, u in enumerate(transcript.utterances)
+    ]
+
+    return SessionUtterancesOut(
+        session_id=session_id,
+        model_name=transcript.model_name,
+        language_hint="uz,ru",
+        utterances=utterances,
+    )
+
+
+# ---------------------------------------------------------------------------
 # AI task candidate review endpoints (projects-bhvq)
 # ---------------------------------------------------------------------------
 
 @router.get(
     "/candidates",
     response_model=AiTaskCandidateListOut,
-    summary="List AI task candidates pending review for the current user",
+    summary="List AI task candidates pending review",
 )
 async def list_candidates(
     session_id: uuid.UUID | None = None,
@@ -514,18 +697,23 @@ async def list_candidates(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> AiTaskCandidateListOut:
-    """Return all AI-extracted task candidates created by the current user.
+    """Return AI-extracted task candidates.
+
+    Access:
+    - REVIEWER, RAHBAR, SUPER_ADMIN: see ALL candidates.
+    - Other roles: see only their own (created_by=me).
 
     Filter by session_id or status via query params.  Default: pending_review only.
     """
     from sqlalchemy import func, select
+    from app.shared.core.rbac import Role
 
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
     effective_status = status if status is not None else AiTaskCandidateStatus.PENDING_REVIEW
 
-    conditions = [
-        AiTaskCandidate.created_by == current_user.id,
-        AiTaskCandidate.status == effective_status,
-    ]
+    conditions = [AiTaskCandidate.status == effective_status]
+    if current_user.role not in REVIEWER_ROLES:
+        conditions.append(AiTaskCandidate.created_by == current_user.id)
     if session_id is not None:
         conditions.append(AiTaskCandidate.session_id == session_id)
 
@@ -547,15 +735,15 @@ async def list_candidates(
 
 @router.post(
     "/candidates/{candidate_id}/approve",
-    response_model=AiTaskCandidateOut,
+    response_model=AiTaskCandidateOutV2,
     summary="Approve an AI task candidate — creates a real Task row",
 )
 async def approve_candidate(
     candidate_id: uuid.UUID,
-    body: AiTaskCandidateApprove,
+    body: AiTaskCandidateApproveV2,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> AiTaskCandidateOut:
+) -> AiTaskCandidateOutV2:
     """Approve a pending candidate.  Optional body fields override AI values before commit.
 
     On success a real Task row is created via the same path as ai_task_agent_worker,
@@ -602,7 +790,14 @@ async def approve_candidate(
     if deadline is None:
         deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
 
-    assignee_ids = await _resolve_assignees(db, assignee_role, current_user.id)
+    # Assignee resolution — explicit assignee_user_id overrides role resolution
+    if body.assignee_user_id is not None:
+        assignee_ids = [body.assignee_user_id]
+    elif candidate.suggested_assignee_id is not None and assignee_role is None:
+        # Use the pre-computed suggested assignee when no role override provided
+        assignee_ids = [candidate.suggested_assignee_id]
+    else:
+        assignee_ids = await _resolve_assignees(db, assignee_role, current_user.id)
 
     task = Task(
         title=title,
@@ -653,12 +848,12 @@ async def approve_candidate(
         "Candidate approved id=%s → task id=%s reviewer=%s",
         candidate_id, task.id, current_user.id,
     )
-    return AiTaskCandidateOut.model_validate(candidate)
+    return AiTaskCandidateOutV2.model_validate(candidate)
 
 
 @router.post(
     "/candidates/{candidate_id}/reject",
-    response_model=AiTaskCandidateOut,
+    response_model=AiTaskCandidateOutV2,
     summary="Reject an AI task candidate — discards it with a reason",
 )
 async def reject_candidate(
@@ -666,7 +861,7 @@ async def reject_candidate(
     body: AiTaskCandidateReject,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> AiTaskCandidateOut:
+) -> AiTaskCandidateOutV2:
     """Reject a pending candidate.  The candidate is kept for audit; no Task is created."""
     from datetime import timezone
     from sqlalchemy import select
@@ -699,4 +894,4 @@ async def reject_candidate(
         "Candidate rejected id=%s reviewer=%s reason=%r",
         candidate_id, current_user.id, body.reason[:80],
     )
-    return AiTaskCandidateOut.model_validate(candidate)
+    return AiTaskCandidateOutV2.model_validate(candidate)

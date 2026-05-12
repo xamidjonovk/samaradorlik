@@ -42,6 +42,11 @@ async def lifespan(app: FastAPI):
     _score_task = asyncio.create_task(run_score_consumer())
     logger.info("Kafka consumers started")
 
+    # Recover stale recording sessions (projects-xqyx): publish finalize signals
+    # for any RECORDING sessions whose WS heartbeat has expired.
+    from app.domains.audio.ws_heartbeat import recover_stale_sessions
+    asyncio.create_task(recover_stale_sessions())
+
     yield
 
     if _consumer_task:

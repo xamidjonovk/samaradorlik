@@ -42,6 +42,44 @@ from app.shared.db.session import get_db
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+# ---------------------------------------------------------------------------
+# GET /users/search — autocomplete for assignee picker (projects-qn07)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/search",
+    response_model=list[UserOut],
+    summary="Fuzzy search users by full_name for assignee autocomplete",
+)
+async def search_users(
+    q: str = Query(..., min_length=1, max_length=100, description="Search query"),
+    limit: int = Query(10, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return active users whose full_name, email, or username contains q.
+
+    Intended for use by the reviewer's AssigneeAutocomplete dropdown.
+    Returns at most `limit` results (default 10) ordered by full_name.
+    """
+    needle = f"%{q.strip().lower()}%"
+    result = await db.execute(
+        select(User)
+        .where(
+            User.deleted_at.is_(None),
+            User.is_active.is_(True),
+            (
+                func.lower(User.full_name).like(needle)
+                | func.lower(User.email).like(needle)
+                | func.lower(User.username).like(needle)
+            ),
+        )
+        .order_by(User.full_name.asc())
+        .limit(limit)
+    )
+    return [UserOut.model_validate(u) for u in result.scalars().all()]
+
+
 @router.get("/me", response_model=UserProfileOut)
 async def get_me(
     current_user: User = Depends(get_current_user),

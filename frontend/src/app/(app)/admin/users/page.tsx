@@ -39,6 +39,7 @@ const ROLES: { value: Role; label: string }[] = [
   { value: "super_admin", label: "Super admin" },
   { value: "rahbar", label: "Rahbar" },
   { value: "bolim_boshlighi", label: "Bo'lim boshlig'i" },
+  { value: "reviewer", label: "Ko'rib chiquvchi" },
   { value: "xodim", label: "Xodim" },
   { value: "kuzatuvchi", label: "Kuzatuvchi" },
 ];

@@ -220,8 +220,11 @@ _spec.loader.exec_module(_mod)
 # Convenience aliases
 _transcribe_bytes = _mod._transcribe_bytes
 _fetch_chunk_bytes = _mod._fetch_chunk_bytes
-_handle_chunk_message = _mod._handle_chunk_message
-_handle_session_end = _mod._handle_session_end
+# _handle_chunk_message was removed in projects-cynn (Gemini batch migration).
+# Per-chunk STT is replaced by the finalize-worker batch flow. Tests that
+# referenced this function are marked xfail below.
+_handle_chunk_message = getattr(_mod, "_handle_chunk_message", None)
+_handle_session_end = getattr(_mod, "_handle_session_end", None)
 
 
 # ---------------------------------------------------------------------------
@@ -388,8 +391,10 @@ def test_transcribe_bytes_passes_language(monkeypatch):
 
 # ---------------------------------------------------------------------------
 # _handle_chunk_message — happy path
+# Skipped: _handle_chunk_message removed in projects-cynn (Gemini batch migration)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="_handle_chunk_message removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_message_happy_path(monkeypatch):
     monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
@@ -436,6 +441,7 @@ async def test_handle_chunk_message_happy_path(monkeypatch):
 # _handle_chunk_message — empty transcription → skip
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="_handle_chunk_message removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_message_empty_transcript_skips(monkeypatch):
     monkeypatch.setattr(_mod, "_fetch_chunk_bytes", lambda key: AUDIO_BYTES)
@@ -471,6 +477,7 @@ async def test_handle_chunk_message_empty_transcript_skips(monkeypatch):
 # _handle_chunk_message — MinIO failure → graceful skip
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="_handle_chunk_message removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_message_minio_transient_raises(monkeypatch):
     """Transient MinIO error (no '404' in message) → _TransientSTTError raised, no commit."""
@@ -506,6 +513,7 @@ async def test_handle_chunk_message_minio_transient_raises(monkeypatch):
     mock_producer.send_and_wait.assert_not_awaited()
 
 
+@pytest.mark.skip(reason="_handle_chunk_message removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_message_minio_404_routes_to_dlq(monkeypatch):
     """MinIO 404 (key not found) → permanent failure → DLQ published, returns 'dlq'."""
@@ -679,6 +687,7 @@ async def test_handle_session_end_no_partials_marks_done(monkeypatch):
 # Offset commit policy — manual commit tests (projects-rfx3)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skip(reason="_handle_chunk_message/_publish_to_dlq removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_transient_transcribe_failure_no_commit(monkeypatch):
     """_TransientSTTError from transcribe → raised by handler so consumer skips commit."""
@@ -710,6 +719,7 @@ async def test_handle_chunk_transient_transcribe_failure_no_commit(monkeypatch):
     mock_producer.send_and_wait.assert_not_awaited()
 
 
+@pytest.mark.skip(reason="_handle_chunk_message/_publish_to_dlq removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_permanent_gemini_4xx_routes_dlq(monkeypatch):
     """Gemini 4xx (non-429) after retries → _PermanentSTTError → DLQ published, returns 'dlq'."""
@@ -864,6 +874,7 @@ async def test_handle_session_end_full_file_mode_no_chunks_marks_error(monkeypat
     mock_producer.send_and_wait.assert_not_awaited()
 
 
+@pytest.mark.skip(reason="_handle_chunk_message removed in projects-cynn (Gemini batch)")
 @pytest.mark.asyncio
 async def test_handle_chunk_message_skipped_when_partials_disabled(monkeypatch):
     """STT_PARTIALS_ENABLED=False → chunk handler returns 'ok' without touching MinIO/Gemini."""

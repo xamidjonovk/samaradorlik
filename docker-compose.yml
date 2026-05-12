@@ -82,7 +82,8 @@ services:
         audio.transcripts.partial:2:1,
         audio.transcripts.final:2:1,
         ai.analysis.requests:2:1,
-        ai.task.commands:2:1
+        ai.task.commands:2:1,
+        audio.session.finalize:2:1
 
     volumes:
       - kafka_data:/var/lib/kafka
@@ -188,11 +189,14 @@ services:
       - ./backend:/app
     command: celery -A app.celery.app worker --loglevel=info --concurrency=4
 
-  stt-worker:
+  # finalize-worker: Gemini batch STT (projects-2per / projects-l34c)
+  # Renamed from stt-worker; consumes audio.session.finalize instead of
+  # audio.raw.chunks. Whisper deps removed from env.
+  finalize-worker:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: hokimiyat_stt_worker
+    container_name: hokimiyat_finalize_worker
     restart: unless-stopped
     depends_on:
       - api
@@ -207,29 +211,13 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
-      # STT provider: "gemini" (default) or "whisper" (fallback)
-      STT_PROVIDER: ${STT_PROVIDER:-gemini}
-      STT_LANGUAGE: ${STT_LANGUAGE:-uz}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
-      # Session-end full-file STT — merge every chunk via ffmpeg and submit
-      # one audio file to Gemini for the canonical Uzbek transcript. Per-chunk
-      # STT becomes preview only; flip STT_PARTIALS_ENABLED=false to halve
-      # Gemini cost when live preview is not required.
-      STT_FULL_FILE_AT_END: ${STT_FULL_FILE_AT_END:-true}
-      STT_PARTIALS_ENABLED: ${STT_PARTIALS_ENABLED:-true}
-      GEMINI_INLINE_AUDIO_MAX_BYTES: ${GEMINI_INLINE_AUDIO_MAX_BYTES:-19922944}
-      # faster-whisper tuning — used when STT_PROVIDER=whisper
-      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
-      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
-      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
-      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-uz}
+      GEMINI_BATCH_MODEL: ${GEMINI_BATCH_MODEL:-gemini-2.5-pro}
+      GEMINI_BATCH_ENABLED: ${GEMINI_BATCH_ENABLED:-true}
+      MEETING_GRACE_SECONDS: ${MEETING_GRACE_SECONDS:-120}
     volumes:
       - ./backend:/app
-      - stt_model_cache:/root/.cache/huggingface
-    # Standalone async runner — no Celery broker overhead for long-running loops.
-    # Both consumer coroutines share a single event loop and one whisper model.
-    command: python scripts/run_stt_worker.py
+    command: python scripts/run_finalize_worker.py
 
   # llama-server: optional local LLM inference via llama.cpp.
   # Activate with: docker compose --profile local-llm up llama-server

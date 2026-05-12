@@ -350,6 +350,8 @@ async def test_analyze_transcript_claude_happy_path(monkeypatch):
         return structured, json.dumps(structured)
 
     monkeypatch.setattr(_mod, "_call_claude", fake_call_claude)
+    # _analyze_transcript now uses _call_claude_msg internally (projects-f21u)
+    monkeypatch.setattr(_mod, "_call_claude_msg", fake_call_claude)
 
     import app.shared.core.config as _config_mod
 
@@ -398,6 +400,8 @@ async def test_analyze_transcript_local_happy_path(monkeypatch):
         return structured, json.dumps(structured)
 
     monkeypatch.setattr(_mod, "_call_llama", fake_call_llama)
+    # _analyze_transcript now uses _call_llama_msg internally (projects-f21u)
+    monkeypatch.setattr(_mod, "_call_llama_msg", fake_call_llama)
 
     import app.shared.core.config as _config_mod
 
@@ -478,6 +482,7 @@ async def test_analyze_transcript_api_error_still_publishes(monkeypatch):
         raise RuntimeError("connection refused")
 
     monkeypatch.setattr(_mod, "_call_claude", boom)
+    monkeypatch.setattr(_mod, "_call_claude_msg", boom)
 
     mock_producer = AsyncMock()
     mock_producer.send_and_wait = AsyncMock()
@@ -565,12 +570,12 @@ async def test_consumer_skips_empty_text_messages(monkeypatch):
     """_consume_transcripts_loop skips messages where text is blank."""
     called = []
 
-    async def fake_analyze(session_id, transcript_id, text, user_id):
+    async def fake_analyze(session_id, transcript_id, text, user_id, utterances=None):
         called.append(text)
 
     monkeypatch.setattr(_mod, "_analyze_transcript", fake_analyze)
 
-    # Build two fake messages: one empty, one valid
+    # Build two fake messages: one empty (no text, no utterances), one valid
     empty_msg = SimpleNamespace(value={"session_id": SESSION_ID, "transcript_id": TRANSCRIPT_ID, "text": "", "user_id": "u1"})
     valid_msg = SimpleNamespace(value={"session_id": SESSION_ID, "transcript_id": TRANSCRIPT_ID, "text": TRANSCRIPT_TEXT, "user_id": "u1"})
 
