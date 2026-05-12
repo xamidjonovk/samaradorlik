@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 
 type ManualSendResponse = {
   recipient_count: number;
@@ -24,6 +25,7 @@ type ManualSendResponse = {
 
 export default function MessagingPage() {
   const { user } = useAuthStore();
+  const canFcm = useHasPermission("admin:fcm");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [deptIds, setDeptIds] = useState<Set<string>>(new Set());
@@ -32,8 +34,8 @@ export default function MessagingPage() {
   const [result, setResult] = useState<ManualSendResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const allowed =
-    user && (user.role === "super_admin" || !!user.can_send_manual_fcm);
+  // Keep can_send_manual_fcm as user-level override; admin:fcm is the role permission
+  const allowed = canFcm || !!user?.can_send_manual_fcm;
 
   const { data: departments, isLoading: deptsLoading } = useQuery({
     queryKey: ["departments"],

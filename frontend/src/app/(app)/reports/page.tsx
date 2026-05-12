@@ -12,8 +12,8 @@ import {
 } from "recharts";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { reportsApi, departmentsApi } from "@hokimiyat/shared/api";
-import { useAuthStore } from "@/store/authStore";
-import type { Department, Role } from "@hokimiyat/shared/types";
+import { useHasPermission } from "@/hooks/use-permissions";
+import type { Department } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,8 +36,6 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
-const ALLOWED_ROLES: Role[] = ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"];
-const DEPT_SCOPED_ROLES: Role[] = ["super_admin", "rahbar"];
 const ALL_DEPTS = "__all__";
 
 interface KPIRow {
@@ -110,7 +108,6 @@ function DeltaBadge({ value, invertGood = false }: { value: number; invertGood?:
 }
 
 export default function ReportsPage() {
-  const user = useAuthStore((s) => s.user);
   const [filters, setFilters] = useState(defaultRange());
   const [departmentId, setDepartmentId] = useState<string>(ALL_DEPTS);
   const [applied, setApplied] = useState<{ from: string; to: string; departmentId: string }>({
@@ -120,8 +117,8 @@ export default function ReportsPage() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const canView = !!user && ALLOWED_ROLES.includes(user.role);
-  const canScopeDept = !!user && DEPT_SCOPED_ROLES.includes(user.role);
+  const canView = useHasPermission("report:view");
+  const canScopeDept = useHasPermission("admin:departments");
 
   const { data: departments } = useQuery({
     queryKey: ["departments"],
@@ -220,14 +217,6 @@ export default function ReportsPage() {
     } finally {
       setExporting(false);
     }
-  }
-
-  if (!user) {
-    return (
-      <div className="p-6">
-        <Skeleton className="h-8 w-48" />
-      </div>
-    );
   }
 
   if (!canView) {
