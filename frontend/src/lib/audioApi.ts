@@ -129,3 +129,35 @@ export async function getSessionUtterances(
   }
   return (await res.json()) as SessionUtterancesDTO;
 }
+
+// ---------------------------------------------------------------------------
+// Analytics (projects-dcea)
+// ---------------------------------------------------------------------------
+
+export interface SessionAnalyticsRow {
+  id: string;
+  title: string | null;
+  started_at: string | null;
+  duration_seconds: number | null;
+  candidates_extracted: number;
+  tasks_approved: number;
+  approval_rate: number;
+}
+
+export interface MeetingAnalyticsDTO {
+  sessions: SessionAnalyticsRow[];
+  aggregate: {
+    total_sessions: number;
+    total_candidates: number;
+    total_approved: number;
+    avg_approval_rate: number;
+  };
+}
+
+export async function getMeetingAnalytics(): Promise<MeetingAnalyticsDTO> {
+  const res = await fetch(`${BASE}/analytics`, { headers: authHeaders() });
+  if (!res.ok) {
+    throw new Error(`getMeetingAnalytics: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as MeetingAnalyticsDTO;
+}

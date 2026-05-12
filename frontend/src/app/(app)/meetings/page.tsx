@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import Cookies from "js-cookie";
 import { AudioRecorder } from "@/components/AudioRecorder";
 import { AiTaskReviewPanel } from "@/components/AiTaskReviewPanel";
@@ -189,10 +190,17 @@ export default function MeetingsPage() {
   return (
     <div className="mx-auto w-full max-w-3xl p-4 md:p-6 flex flex-col gap-6">
       <header className="mb-2">
-        <h1 className="text-xl font-semibold">Yig'ilishlar</h1>
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold">Yig&apos;ilishlar</h1>
+          <Link href="/meetings/analytics">
+            <Button variant="outline" size="sm" className="text-xs">
+              Analitika
+            </Button>
+          </Link>
+        </div>
         <p className="text-sm text-muted-foreground">
-          Mikrofon orqali yig'ilishni yozib oling. AI tahlil tugagach vazifa
-          takliflari ko'rib chiqish uchun quyida paydo bo'ladi.
+          Mikrofon orqali yig&apos;ilishni yozib oling. AI tahlil tugagach vazifa
+          takliflari ko&apos;rib chiqish uchun quyida paydo bo&apos;ladi.
         </p>
       </header>
 

@@ -977,3 +977,103 @@ async def retry_finalize(
 
     logger.info("Retry-finalize triggered session=%s by=%s", session_id, current_user.id)
     return AudioSessionOut.model_validate(session)
+
+
+# ---------------------------------------------------------------------------
+# Meeting analytics (projects-dcea)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/analytics",
+    summary="Per-session and aggregate meeting analytics",
+)
+async def get_meeting_analytics(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return analytics stats for the current user's sessions.
+
+    Per-session: duration, candidates extracted, approved tasks, approval rate.
+    Aggregate: total sessions, total candidates, total approved, average approval rate.
+    """
+    from sqlalchemy import func, case
+    from app.domains.audio.models import AudioTranscript, AiTaskCandidate, AiTaskCandidateStatus
+    from app.domains.tasks.models import Task, TaskStatus
+
+    # Fetch DONE sessions for this user
+    sessions_result = await db.execute(
+        select(AudioSession)
+        .where(
+            AudioSession.user_id == current_user.id,
+            AudioSession.status == AudioSessionStatus.DONE,
+        )
+        .order_by(AudioSession.started_at.desc())
+        .limit(50)
+    )
+    sessions = sessions_result.scalars().all()
+
+    if not sessions:
+        return {
+            "sessions": [],
+            "aggregate": {
+                "total_sessions": 0,
+                "total_candidates": 0,
+                "total_approved": 0,
+                "avg_approval_rate": 0.0,
+            },
+        }
+
+    session_ids = [s.id for s in sessions]
+
+    # Count candidates per session
+    candidates_q = await db.execute(
+        select(
+            AiTaskCandidate.session_id,
+            func.count().label("total"),
+            func.sum(
+                case(
+                    (AiTaskCandidate.status == AiTaskCandidateStatus.APPROVED, 1),
+                    else_=0,
+                )
+            ).label("approved"),
+        )
+        .where(AiTaskCandidate.session_id.in_(session_ids))
+        .group_by(AiTaskCandidate.session_id)
+    )
+    candidate_counts = {r.session_id: {"total": r.total, "approved": r.approved or 0}
+                        for r in candidates_q}
+
+    session_rows = []
+    for s in sessions:
+        dur_s = None
+        if s.started_at and s.ended_at:
+            dur_s = int((s.ended_at - s.started_at).total_seconds())
+
+        cands = candidate_counts.get(s.id, {"total": 0, "approved": 0})
+        total_c = cands["total"]
+        approved_c = cands["approved"]
+        rate = round(approved_c / total_c * 100, 1) if total_c > 0 else 0.0
+
+        session_rows.append({
+            "id": str(s.id),
+            "title": s.title,
+            "started_at": s.started_at.isoformat() if s.started_at else None,
+            "duration_seconds": dur_s,
+            "candidates_extracted": total_c,
+            "tasks_approved": approved_c,
+            "approval_rate": rate,
+        })
+
+    total_c_all = sum(r["candidates_extracted"] for r in session_rows)
+    total_a_all = sum(r["tasks_approved"] for r in session_rows)
+    avg_rate = round(total_a_all / total_c_all * 100, 1) if total_c_all > 0 else 0.0
+
+    return {
+        "sessions": session_rows,
+        "aggregate": {
+            "total_sessions": len(session_rows),
+            "total_candidates": total_c_all,
+            "total_approved": total_a_all,
+            "avg_approval_rate": avg_rate,
+        },
+    }
