@@ -315,29 +315,46 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                                 if segment_end_ms is None:
                                     segment_end_ms = max(u.get("end_ms", 0) for u in valid)
 
-                # Fuzzy suggested_assignee_id: simple ILIKE on full_name
+                # Fuzzy suggested_assignee_id: pg_trgm similarity() match (projects-rtzs)
+                # Replaces ILIKE — picks top match when score > 0.45.
+                # If two candidates share the top score within 0.05, leave NULL.
                 suggested_assignee_id: uuid.UUID | None = None
                 if assignee_name:
                     from app.domains.users.models import User as _User
-                    from sqlalchemy import func as _func
-                    name_q = f"%{assignee_name.strip()}%"
-                    user_match = (
+                    from sqlalchemy import func as _func, text as _text, literal_column
+                    _SIMILARITY_THRESHOLD = 0.45
+                    _AMBIGUITY_DELTA = 0.05
+
+                    # Use similarity() from pg_trgm; ORDER BY score DESC, LIMIT 2 for
+                    # ambiguity check.
+                    sim_expr = _func.similarity(_User.full_name, assignee_name.strip())
+                    rows = (
                         await db.execute(
-                            select(_User).where(
-                                _User.full_name.ilike(name_q),
+                            select(_User, sim_expr.label("score"))
+                            .where(
+                                sim_expr > _SIMILARITY_THRESHOLD,
                                 _User.is_active.is_(True),
                                 _User.deleted_at.is_(None),
-                            ).limit(2)
+                            )
+                            .order_by(sim_expr.desc())
+                            .limit(2)
                         )
-                    ).scalars().all()
-                    if len(user_match) == 1:
-                        suggested_assignee_id = user_match[0].id
-                    elif len(user_match) > 1:
-                        # Ambiguous — leave None; reviewer will pick
-                        logger.info(
-                            "Ambiguous assignee_name=%r matched %d users — leaving null",
-                            assignee_name, len(user_match),
-                        )
+                    ).all()
+
+                    if len(rows) == 1:
+                        suggested_assignee_id = rows[0][0].id
+                    elif len(rows) >= 2:
+                        top_score = float(rows[0][1])
+                        second_score = float(rows[1][1])
+                        if top_score - second_score > _AMBIGUITY_DELTA:
+                            # Clear winner — use it
+                            suggested_assignee_id = rows[0][0].id
+                        else:
+                            # Too close — reviewer disambiguates
+                            logger.info(
+                                "Ambiguous trgm assignee_name=%r scores=[%.3f, %.3f] — leaving null",
+                                assignee_name, top_score, second_score,
+                            )
 
                 candidate = AiTaskCandidate(
                     session_id=uuid.UUID(session_id) if session_id else None,
