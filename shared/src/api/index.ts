@@ -587,8 +587,9 @@ export const createStartupsApi = (api: AxiosInstance) => ({
           }
         : undefined,
     }),
-  getFileUrl: (id: string, fileId: string) =>
-    api.get(`/startups/${id}/files/${fileId}`),
+  // Streams file bytes through the API; callers consume `data` as a Blob.
+  downloadFile: (id: string, fileId: string) =>
+    api.get(`/startups/${id}/files/${fileId}`, { responseType: "blob" }),
   removeFile: (id: string, fileId: string) =>
     api.delete(`/startups/${id}/files/${fileId}`),
 

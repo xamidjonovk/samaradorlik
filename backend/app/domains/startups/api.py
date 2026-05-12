@@ -35,7 +35,10 @@ from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from redis import asyncio as aioredis
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,7 +77,7 @@ from app.shared.db.session import get_db
 from app.shared.storage import (
     MAX_UPLOAD_BYTES,
     delete_object,
-    presigned_get_url,
+    get_object_stream,
     put_object,
 )
 
@@ -457,10 +460,13 @@ async def upload_file(
 async def download_file(
     startup_id: UUID,
     file_id: UUID,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    """Returns a presigned MinIO URL valid for 1 hour."""
+):
+    """Stream the file through the API. Internal `minio:9000` is unreachable
+    from browsers/mobile, and routing via the API keeps the download behind
+    the Bearer-token auth.
+    """
     await _get_startup_or_404(startup_id, db)
     result = await db.execute(
         select(StartupFile).where(
@@ -470,8 +476,31 @@ async def download_file(
     sf = result.scalar_one_or_none()
     if not sf:
         raise HTTPException(status_code=404, detail="File not found")
-    url = presigned_get_url(key=sf.minio_key)
-    return {"url": url, "filename": sf.filename, "content_type": sf.content_type}
+
+    try:
+        upstream = get_object_stream(sf.minio_key)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="File missing in storage") from exc
+
+    def _iter_and_release():
+        try:
+            for chunk in upstream.stream(64 * 1024):
+                yield chunk
+        finally:
+            upstream.close()
+            upstream.release_conn()
+
+    quoted = quote(sf.filename, safe="")
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quoted}",
+    }
+    if sf.size_bytes:
+        headers["Content-Length"] = str(sf.size_bytes)
+    return StreamingResponse(
+        _iter_and_release(),
+        media_type=sf.content_type or "application/octet-stream",
+        headers=headers,
+    )
 
 
 @router.delete("/{startup_id}/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

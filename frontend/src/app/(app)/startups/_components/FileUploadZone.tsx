@@ -92,11 +92,18 @@ export function FileUploadZone({
     }
   };
 
-  const handleDownload = async (fileId: string) => {
+  const handleDownload = async (fileId: string, filename: string) => {
     try {
-      const res = await startupsApi.getFileUrl(startupId, fileId);
-      const { url } = res.data as { url: string };
-      window.open(url, "_blank");
+      const res = await startupsApi.downloadFile(startupId, fileId);
+      const blob = res.data as Blob;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
     } catch {
       setError("Faylni yuklab olishda xatolik yuz berdi.");
     }
@@ -120,7 +127,7 @@ export function FileUploadZone({
                 variant="ghost"
                 size="sm"
                 className="h-7 px-2"
-                onClick={() => handleDownload(f.id)}
+                onClick={() => handleDownload(f.id, f.filename)}
               >
                 ↓
               </Button>
