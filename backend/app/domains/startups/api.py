@@ -161,13 +161,9 @@ def _to_list_item(startup: Startup) -> StartupListItem:
 @router.post("/", response_model=StartupOut, status_code=status.HTTP_201_CREATED)
 async def create_startup(
     body: StartupCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth still required
     db: AsyncSession = Depends(get_db),
 ) -> StartupOut:
-    from app.shared.core.rbac import Role
-    if current_user.role not in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
-        raise HTTPException(status_code=403, detail="Insufficient permissions to create startup")
-
     startup = Startup(
         id=uuid.uuid4(),
         title=body.title,

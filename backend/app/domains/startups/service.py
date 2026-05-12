@@ -5,8 +5,9 @@ Auth (get_current_user) is still required on write endpoints for RBAC — but th
 actor's identity is NOT persisted into startup columns.
 
 Permission rules (mirrors frontend permissions.ts):
-  write: super_admin, rahbar, bolim_boshlighi
+  write: any authenticated user — startups are pure records
   read:  any authenticated user
+Status transitions: forward-only; super_admin may override (corrections).
 """
 import uuid
 from datetime import datetime, timezone
@@ -37,13 +38,13 @@ def can_read(user: User, startup: Startup) -> bool:  # noqa: ARG001
 
 
 def can_edit(user: User, startup: Startup) -> bool:  # noqa: ARG001
-    """super_admin / rahbar / bolim_boshlighi may write; everyone else is read-only."""
-    return user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI)
+    """Any authenticated user may write — startups are pure records, low sensitivity."""
+    return True
 
 
 def can_delete(user: User, startup: Startup) -> bool:  # noqa: ARG001
-    """Same as can_edit — no creator-ownership branch."""
-    return user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI)
+    """Same as can_edit."""
+    return True
 
 
 def can_manage_files(user: User, startup: Startup) -> bool:
