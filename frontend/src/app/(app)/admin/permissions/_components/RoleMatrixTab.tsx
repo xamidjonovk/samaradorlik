@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { Fragment, useState, useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { PERMISSIONS_QUERY_KEY } from "@/hooks/use-permissions";
@@ -167,9 +167,9 @@ export function RoleMatrixTab() {
           </thead>
           <tbody>
             {Array.from(grouped.entries()).map(([category, perms]) => (
-              <>
+              <Fragment key={category}>
                 {/* Category header */}
-                <tr key={`cat-${category}`} className="bg-muted/20">
+                <tr className="bg-muted/20">
                   <td
                     colSpan={ROLES.length + 1}
                     className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
@@ -213,7 +213,7 @@ export function RoleMatrixTab() {
                     })}
                   </tr>
                 ))}
-              </>
+              </Fragment>
             ))}
           </tbody>
         </table>

@@ -91,7 +91,7 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
         await _increment_attempts(redis_client, ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    mandatory_2fa = True # user.role in (Role.SUPER_ADMIN,Role.RAHBAR)
+    mandatory_2fa = False # user.role in (Role.SUPER_ADMIN,Role.RAHBAR)
 
     # First-login bootstrap path: rahbar/super_admin without 2FA enabled yet.
     # Issue a short-lived bootstrap token scoped to /auth/2fa/setup + /auth/2fa/verify.

@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "Audio System — Tasks.md",
+                "file": "Startup Module — Plan.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "Audio System — Tasks"
+              "title": "Startup Module — Plan"
             }
           }
         ]
@@ -185,6 +185,18 @@
   },
   "active": "38defe87ec1ba2cc",
   "lastOpenFiles": [
+    "RBAC — Smoke Runbook.md",
+    "RBAC — Smoke Runbook.md.tmp.24413.76570e4e4244",
+    "RBAC — Migration Inventory.md",
+    "RBAC — Migration Inventory.md.tmp.24413.afd59d4bb3da",
+    "RBAC — Dynamic Permissions Plan.md",
+    "RBAC — Dynamic Permissions Plan.md.tmp.24413.02679668f419",
+    "Startup Module — Plan.md.tmp.24413.4d6e317acba7",
+    "Audio System — Tasks.md",
+    "Startup Module — Plan.md",
+    "Startup Module — Plan.md.tmp.24413.0eaf6c8cec51",
+    "Audio System — Phase 1 Status.md",
+    "Audio System — Operations.md",
     "Audio System — Tasks.md.tmp.11582.5ffe08b2fa9b",
     "Audio System — Phase 2 Tauri.md.tmp.11582.8828a9e8846a",
     "Audio System — Phase 2 Status.md",
@@ -194,22 +206,13 @@
     "Audio System — Phase 2 Tauri.md",
     "Audio System — Plan.md",
     "Audio System — Phase 2 Tauri.md.tmp.11582.a65b665237eb",
-    "Audio System — Tasks.md",
-    "Audio System — Phase 1 Status.md",
     "overview/README.md",
     "Audio System — Human Review Gate.md",
     "Audio System — Phase 2 Status.md.tmp.367446.cb2615c8eff0",
-    "Audio System — Phase 1 Status.md.tmp.508939.98753f5f8556",
-    "Audio System — Phase 2 Status.md.tmp.367446.9c73630d0c2c",
-    "Audio System — Phase 1 Status.md.tmp.367446.e42ac5ebb204",
-    "Audio System — Operations.md.tmp.508939.4c7140a45e77",
-    "Audio System — Docker Services.md.tmp.508939.445f0365e016",
-    "Audio System — STT Language Fix.md.tmp.508939.0cfdbd27c27c",
     "Audio System — Docker Services.md",
     "overview/Platform.md",
     "overview/Infrastructure.md",
     "overview/Frontend.md",
-    "Audio System — Operations.md",
     "overview/Domains.md",
     "overview/Architecture.md",
     "overview/Backend.md",
