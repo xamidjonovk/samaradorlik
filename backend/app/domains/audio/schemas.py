@@ -83,21 +83,10 @@ class AudioSessionListOut(BaseModel):
 # Transcript / playback schemas (projects-asmk)
 # ---------------------------------------------------------------------------
 
-class WordTimestamp(BaseModel):
-    word: str
-    start: float
-    end: float
-
-
 class TranscriptSegmentOut(BaseModel):
-    """One partial or final transcript row with timing."""
+    """Minimal transcript row — text only, used by legacy /transcript endpoint."""
     id: uuid.UUID
     text: str
-    is_final: bool
-    chunk_sequence: Optional[int]
-    start_time: Optional[float]
-    end_time: Optional[float]
-    word_timestamps: Optional[List[Any]]  # list of {word, start, end}
     created_at: datetime
 
     model_config = {"from_attributes": True}

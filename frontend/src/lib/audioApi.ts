@@ -98,41 +98,34 @@ export function sessionAudioUrl(sessionId: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Transcript (projects-asmk)
+// Utterances — structured Gemini transcript (projects-cynn / projects-ma43)
 // ---------------------------------------------------------------------------
 
-export interface WordTimestampDTO {
-  word: string;
-  start: number;
-  end: number;
-}
-
-export interface TranscriptSegmentDTO {
-  id: string;
+export interface UtteranceDTO {
+  idx: number;
+  speaker_id: string;
+  speaker_name: string | null;
+  start_ms: number;
+  end_ms: number;
   text: string;
-  is_final: boolean;
-  chunk_sequence: number | null;
-  start_time: number | null;
-  end_time: number | null;
-  word_timestamps: WordTimestampDTO[] | null;
-  created_at: string;
+  language: string | null;
 }
 
-export interface SessionTranscriptDTO {
+export interface SessionUtterancesDTO {
   session_id: string;
-  segments: TranscriptSegmentDTO[];
+  model_name: string | null;
+  language_hint: string | null;
+  utterances: UtteranceDTO[];
 }
 
-export async function getSessionTranscript(
-  sessionId: string,
-  finalOnly = false
-): Promise<SessionTranscriptDTO> {
-  const res = await fetch(
-    `${BASE}/sessions/${sessionId}/transcript?final_only=${finalOnly}`,
-    { headers: authHeaders() }
-  );
+export async function getSessionUtterances(
+  sessionId: string
+): Promise<SessionUtterancesDTO> {
+  const res = await fetch(`${BASE}/sessions/${sessionId}/utterances`, {
+    headers: authHeaders(),
+  });
   if (!res.ok) {
-    throw new Error(`getSessionTranscript: ${res.status} ${await res.text()}`);
+    throw new Error(`getSessionUtterances: ${res.status} ${await res.text()}`);
   }
-  return (await res.json()) as SessionTranscriptDTO;
+  return (await res.json()) as SessionUtterancesDTO;
 }

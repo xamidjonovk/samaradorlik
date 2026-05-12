@@ -14,7 +14,6 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum as SAEnum,
-    Float,
     ForeignKey,
     Integer,
     String,
@@ -154,20 +153,13 @@ class AudioTranscript(Base):
         index=True,
     )
     text: Mapped[str] = mapped_column(Text, nullable=False)
+    # is_final: always True under the Gemini batch model (one row per session).
+    # Kept for query compatibility; dropped from app logic — see projects-ma43.
     is_final: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="false"
+        Boolean, nullable=False, default=True, server_default="true"
     )
     # Optional speaker label (set after diarization in Phase 3)
     speaker_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # Segment-level timing (seconds relative to session start)
-    start_time: Mapped[float | None] = mapped_column(Float, nullable=True)
-    end_time: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # Chunk sequence — which audio chunk this transcript came from
-    chunk_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Word-level timestamps: list of {word, start, end} dicts (nullable JSONB).
-    # NULL means STT ran without word_timestamps=True — UI falls back to
-    # segment-level highlighting only.
-    word_timestamps: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # Gemini batch STT fields (projects-7zhw / projects-2per)
     utterances: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     gemini_file_uri: Mapped[str | None] = mapped_column(String(512), nullable=True)

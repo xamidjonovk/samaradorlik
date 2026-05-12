@@ -26,6 +26,7 @@ const ROLE_LABEL: Record<Role, string> = {
   super_admin: "Super admin",
   rahbar: "Rahbar",
   bolim_boshlighi: "Bo'lim boshlig'i",
+  reviewer: "Reviewer",
   xodim: "Xodim",
   kuzatuvchi: "Kuzatuvchi",
 };

@@ -556,23 +556,22 @@ async def _handle_session_end(msg_value: dict) -> None:
             return
         # _TransientSTTError bubbles → consumer skips commit → Kafka redelivers.
     else:
+        # Legacy merge_partials path (STT_FULL_FILE_AT_END=false).
+        # chunk_sequence / is_final columns dropped (projects-ma43);
+        # query by creation order instead.
         async with AsyncSessionLocal() as db:
             result = await db.execute(
                 select(AudioTranscript)
-                .where(
-                    AudioTranscript.session_id == uuid_mod.UUID(session_id),
-                    AudioTranscript.is_final == False,  # noqa: E712
-                )
-                .order_by(AudioTranscript.chunk_sequence.asc().nullslast(),
-                          AudioTranscript.created_at.asc())
+                .where(AudioTranscript.session_id == uuid_mod.UUID(session_id))
+                .order_by(AudioTranscript.created_at.asc())
             )
             partials = result.scalars().all()
             partial_count = len(partials)
             final_text = " ".join(p.text.strip() for p in partials if p.text).strip()
 
             if not partials:
-                # Legacy parity: no partials → mark DONE only, no empty publish.
-                logger.warning("No partial transcripts for session=%s", session_id)
+                # Legacy parity: no rows → mark DONE only, no empty publish.
+                logger.warning("No transcript rows for session=%s", session_id)
                 session_result = await db.execute(
                     select(AudioSession).where(
                         AudioSession.id == uuid_mod.UUID(session_id)
@@ -594,7 +593,6 @@ async def _handle_session_end(msg_value: dict) -> None:
         final_transcript = AudioTranscript(
             session_id=uuid_mod.UUID(session_id),
             text=final_text,
-            is_final=True,
         )
         db.add(final_transcript)
 

@@ -542,28 +542,20 @@ async def stream_session_audio_ranged(
 @router.get(
     "/sessions/{session_id}/transcript",
     response_model=SessionTranscriptOut,
-    summary="Fetch ordered transcript segments with timing for a session",
+    summary="Fetch plain-text transcript rows for a session (legacy endpoint)",
+    deprecated=True,
 )
 async def get_session_transcript(
     session_id: uuid.UUID,
-    final_only: bool = False,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> SessionTranscriptOut:
-    """Return transcript segments for the session ordered by creation time.
+    """Return transcript rows for the session ordered by creation time.
 
-    Each segment carries start_time / end_time (seconds from session start,
-    relative to the chunk — see note below) and an optional word_timestamps
-    list for word-level sync.
-
-    When `final_only=true` only the merged final transcript row is returned
-    (one row per session when processing is complete).  Default returns all
-    partial segments, which is what the playback UI uses for word-level sync.
-
-    Note on timing: start_time / end_time are relative to the *chunk* audio
-    (i.e. 0–2 s for each 2-second chunk).  The frontend must add
-    chunk_sequence * CHUNK_DURATION_SECONDS to get the session-relative time.
-    CHUNK_DURATION_SECONDS = 2 (see AudioRecorder timeslice).
+    Deprecated: prefer GET /sessions/{id}/utterances which returns the
+    structured Gemini diarized output.  This endpoint now returns only
+    text + created_at (legacy columns word_timestamps, chunk_sequence,
+    start_time, end_time dropped in projects-ma43).
     """
     from app.domains.audio.models import AudioTranscript
 
@@ -578,16 +570,10 @@ async def get_session_transcript(
     if session is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    conditions = [AudioTranscript.session_id == session_id]
-    if final_only:
-        conditions.append(AudioTranscript.is_final == True)  # noqa: E712
-    else:
-        conditions.append(AudioTranscript.is_final == False)  # noqa: E712
-
     result = await db.execute(
         select(AudioTranscript)
-        .where(*conditions)
-        .order_by(AudioTranscript.chunk_sequence.asc().nullslast(), AudioTranscript.created_at.asc())
+        .where(AudioTranscript.session_id == session_id)
+        .order_by(AudioTranscript.created_at.asc())
     )
     segments = result.scalars().all()
 
