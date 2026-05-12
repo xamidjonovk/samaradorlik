@@ -10,6 +10,7 @@ users/departments tables. Members are identified by free-text name only.
 import enum
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     DateTime,
@@ -24,6 +25,9 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.db.session import Base
+
+if TYPE_CHECKING:
+    from app.domains.districts.models import District
 
 
 class StartupStatus(str, enum.Enum):
@@ -68,6 +72,16 @@ class Startup(Base):
     )
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
+    )
+
+    district_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("districts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    district: Mapped["District | None"] = relationship(
+        "District", foreign_keys=[district_id], lazy="joined"
     )
 
     links: Mapped[list["StartupLink"]] = relationship(

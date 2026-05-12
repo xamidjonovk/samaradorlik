@@ -545,6 +545,10 @@ const webAdapter: TokenAdapter = {
   },
 };
 
+export const createDistrictsApi = (api: AxiosInstance) => ({
+  list: () => api.get("/districts/"),
+});
+
 export const createStartupsApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/startups/", { params }),
@@ -626,4 +630,5 @@ export const notificationMonitoringApi = createNotificationMonitoringApi(api);
 export const adminApi = createAdminApi(api);
 export const adminUsersApi = createAdminUsersApi(api);
 export const auditApi = createAuditApi(api);
+export const districtsApi = createDistrictsApi(api);
 export const startupsApi = createStartupsApi(api);

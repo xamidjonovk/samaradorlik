@@ -10,6 +10,7 @@ import {
   Pencil,
   Trash2,
   ArrowRight,
+  MapPin,
 } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { Startup, StartupStatusChange } from "@hokimiyat/shared/types";
@@ -89,6 +90,12 @@ export default function StartupDetailPage() {
           <h1 className="text-2xl font-bold mb-2">{startup.title}</h1>
           <div className="flex items-center gap-2 flex-wrap">
             <StatusBadge status={startup.status} />
+            {startup.district_name && (
+              <span className="flex items-center gap-1 text-sm text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5" />
+                {startup.district_name}
+              </span>
+            )}
             {canTransition && startup.status !== "prod" && (
               <Button
                 variant="outline"

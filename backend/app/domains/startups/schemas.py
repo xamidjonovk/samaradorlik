@@ -99,6 +99,7 @@ class StartupStatusChangeOut(BaseModel):
 class StartupCreate(BaseModel):
     title: str
     idea: str
+    district_id: UUID  # REQUIRED on create; enforced here, DB column is nullable
     initial_links: list[StartupLinkCreate] = []
     initial_members: list[StartupMemberCreate] = []
 
@@ -106,6 +107,7 @@ class StartupCreate(BaseModel):
 class StartupUpdate(BaseModel):
     title: Optional[str] = None
     idea: Optional[str] = None
+    district_id: Optional[UUID] = None
 
 
 # ---------------------------------------------------------------------------
@@ -131,6 +133,8 @@ class StartupListItem(BaseModel):
     file_count: int
     member_count: int
     member_previews: list[MemberNamePreview]   # first 4 members
+    district_id: Optional[UUID] = None
+    district_name: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -147,6 +151,8 @@ class StartupOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     deleted_at: Optional[datetime] = None
+    district_id: Optional[UUID] = None
+    district_name: Optional[str] = None
     links: list[StartupLinkOut] = []
     files: list[StartupFileOut] = []
     members: list[StartupMemberOut] = []

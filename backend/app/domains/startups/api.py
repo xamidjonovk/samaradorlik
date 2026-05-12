@@ -145,8 +145,16 @@ async def _get_startup_or_404(
     return startup
 
 
+def _district_name(startup: Startup) -> str | None:
+    if startup.district is not None:
+        return startup.district.name_uz
+    return None
+
+
 def _to_out(startup: Startup) -> StartupOut:
-    return StartupOut.model_validate(startup)
+    out = StartupOut.model_validate(startup)
+    out.district_name = _district_name(startup)
+    return out
 
 
 def _to_list_item(startup: Startup) -> StartupListItem:
@@ -166,6 +174,8 @@ def _to_list_item(startup: Startup) -> StartupListItem:
         file_count=len(startup.files or []),
         member_count=len(members),
         member_previews=member_previews,
+        district_id=startup.district_id,
+        district_name=_district_name(startup),
     )
 
 
@@ -185,6 +195,7 @@ async def create_startup(
         title=body.title,
         idea=body.idea,
         status=StartupStatus.IDEA,
+        district_id=body.district_id,
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
     )
@@ -283,6 +294,8 @@ async def update_startup(
         startup.title = body.title
     if body.idea is not None:
         startup.idea = body.idea
+    if body.district_id is not None:
+        startup.district_id = body.district_id
     startup.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(startup)

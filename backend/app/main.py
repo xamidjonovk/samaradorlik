@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import admin
 from app.api.v1.ws import router as ws_router
 from app.domains.audio import api as audio
+from app.domains.districts import api as districts
 from app.domains.permissions import api as permissions
 from app.domains.audit import api as audit
 from app.domains.auth import api as auth
@@ -89,6 +90,7 @@ api_router.include_router(reports.router)
 api_router.include_router(audit.router)
 api_router.include_router(audio.router)
 api_router.include_router(startups.router)
+api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
 
 app.include_router(api_router)

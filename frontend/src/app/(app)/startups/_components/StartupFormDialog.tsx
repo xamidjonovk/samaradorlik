@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { startupsApi } from "@hokimiyat/shared/api";
-import type { Startup } from "@hokimiyat/shared/types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { startupsApi, districtsApi } from "@hokimiyat/shared/api";
+import type { Startup, District } from "@hokimiyat/shared/types";
 import {
   Dialog,
   DialogContent,
@@ -15,6 +15,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface StartupFormDialogProps {
   open: boolean;
@@ -34,17 +41,28 @@ export function StartupFormDialog({
 
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
+  const [districtId, setDistrictId] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Fetch districts
+  const { data: districtsData } = useQuery({
+    queryKey: ["districts"],
+    queryFn: () => districtsApi.list().then((r) => r.data as District[]),
+    staleTime: 5 * 60 * 1000, // 5 min — rarely changes
+  });
+  const districts = districtsData ?? [];
 
   // Pre-fill on edit
   useEffect(() => {
     if (startup) {
       setTitle(startup.title);
       setIdea(startup.idea);
+      setDistrictId(startup.district_id ?? "");
     } else {
       setTitle("");
       setIdea("");
+      setDistrictId("");
     }
     setError(null);
   }, [startup, open]);
@@ -54,19 +72,29 @@ export function StartupFormDialog({
       setError("Nomi va g'oya majburiy");
       return;
     }
+    if (!isEdit && !districtId) {
+      setError("Tuman majburiy");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const body = {
-        title: title.trim(),
-        idea: idea.trim(),
-      };
       let result: Startup;
       if (isEdit) {
+        const body: { title: string; idea: string; district_id?: string } = {
+          title: title.trim(),
+          idea: idea.trim(),
+        };
+        if (districtId) body.district_id = districtId;
         const r = await startupsApi.update(startup!.id, body);
         result = r.data as Startup;
         qc.invalidateQueries({ queryKey: ["startup", startup!.id] });
       } else {
+        const body = {
+          title: title.trim(),
+          idea: idea.trim(),
+          district_id: districtId,
+        };
         const r = await startupsApi.create(body);
         result = r.data as Startup;
       }
@@ -80,7 +108,7 @@ export function StartupFormDialog({
       if (status === 403) {
         setError("Sizda startup yaratish/tahrirlash huquqi yo'q.");
       } else if (detail) {
-        setError(detail);
+        setError(typeof detail === "string" ? detail : JSON.stringify(detail));
       } else {
         setError("Xatolik yuz berdi. Qayta urinib ko'ring.");
       }
@@ -88,6 +116,8 @@ export function StartupFormDialog({
       setSaving(false);
     }
   };
+
+  const submitDisabled = saving || (!isEdit && !districtId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -106,6 +136,21 @@ export function StartupFormDialog({
             />
           </div>
           <div className="space-y-1">
+            <Label htmlFor="su-district">Tuman *</Label>
+            <Select value={districtId} onValueChange={setDistrictId}>
+              <SelectTrigger id="su-district">
+                <SelectValue placeholder="Tumanni tanlang..." />
+              </SelectTrigger>
+              <SelectContent>
+                {districts.map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name_uz}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
             <Label htmlFor="su-idea">G&apos;oya *</Label>
             <Textarea
               id="su-idea"
@@ -121,7 +166,7 @@ export function StartupFormDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={saving}>
+          <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Saqlanmoqda..." : isEdit ? "Saqlash" : "Yaratish"}
           </Button>
         </DialogFooter>

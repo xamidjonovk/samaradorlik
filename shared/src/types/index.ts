@@ -445,6 +445,20 @@ export interface AiTaskCommandsData {
 export type AudioSessionStatus = "recording" | "processing" | "done" | "error";
 
 // ---------------------------------------------------------------------------
+// District types (Toshkent viloyati tumanlar)
+// ---------------------------------------------------------------------------
+
+export interface District {
+  id: string;
+  name_uz: string;
+  name_ru: string;
+  name_en: string;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+// ---------------------------------------------------------------------------
 // Startup module types
 // ---------------------------------------------------------------------------
 
@@ -493,6 +507,8 @@ export interface Startup {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  district_id: string | null;
+  district_name: string | null;
   links: StartupLink[];
   files: StartupFile[];
   members: StartupMember[];
@@ -515,6 +531,8 @@ export interface StartupListItem {
   file_count: number;
   member_count: number;
   member_previews: MemberNamePreview[];
+  district_id: string | null;
+  district_name: string | null;
 }
 
 export interface StartupListParams {
@@ -527,6 +545,7 @@ export interface StartupListParams {
 export interface StartupCreateBody {
   title: string;
   idea: string;
+  district_id: string;  // REQUIRED on create
   initial_links?: Array<{ url: string; label?: string | null }>;
   initial_members?: Array<{ name: string; role_label: string; bio?: string | null }>;
 }
@@ -534,6 +553,7 @@ export interface StartupCreateBody {
 export interface StartupUpdateBody {
   title?: string;
   idea?: string;
+  district_id?: string;
 }
 
 export interface StartupStatusUpdateBody {

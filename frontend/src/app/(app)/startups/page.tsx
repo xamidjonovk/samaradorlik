@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Search, Plus, Link as LinkIcon, FileText, Users } from "lucide-react";
+import { Search, Plus, Link as LinkIcon, FileText, Users, MapPin } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupListItem, StartupStatus } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
@@ -205,6 +205,13 @@ function StartupCard({
               {startup.idea_preview}
             </p>
             <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
+              {/* District */}
+              {startup.district_name && (
+                <span className="flex items-center gap-1">
+                  <MapPin className="h-3 w-3" />
+                  {startup.district_name}
+                </span>
+              )}
               {/* Links */}
               {startup.link_count > 0 && (
                 <span className="flex items-center gap-1">
