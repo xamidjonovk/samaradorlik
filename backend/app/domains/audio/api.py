@@ -903,7 +903,7 @@ async def retry_finalize(
     Access: session owner OR reviewer/rahbar/super_admin (candidate:approve).
     Only allowed when current status is ERROR.
     """
-    from app.shared.core.rbac import Role, Permission, has_permission
+    from app.shared.core.rbac import Role
     from app.shared.kafka.producer import get_producer, Topics
     from app.shared.core.config import settings as _settings
 

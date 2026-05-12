@@ -19,19 +19,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, require_permission
 from app.celery.tasks.audit_export import export_audit_log
 from app.domains.audit.models import AuditLog
-from app.shared.core.rbac import Permission, has_permission
+from app.shared.core.rbac import Permission
 from app.domains.users.models import User
 from app.shared.db.session import get_db
 
 router = APIRouter(prefix="/audit", tags=["audit"])
-
-
-def _require_audit(user: User) -> None:
-    if not has_permission(user.role, Permission.ADMIN_AUDIT):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied")
 
 
 class AuditLogOut(BaseModel):
@@ -66,9 +61,8 @@ async def export_audit(
     from_: Optional[datetime] = Query(None, alias="from"),
     to: Optional[datetime] = Query(None),
     db: AsyncSession = Depends(get_db),  # noqa: ARG001 — kept for future row-level checks
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.ADMIN_AUDIT)),
 ):
-    _require_audit(current_user)
     if from_ and to and to <= from_:
         raise HTTPException(status_code=400, detail="`to` must be after `from`")
 
@@ -105,9 +99,8 @@ async def list_audit(
     from_: Optional[datetime] = Query(None, alias="from"),
     to: Optional[datetime] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.ADMIN_AUDIT)),
 ):
-    _require_audit(current_user)
     if from_ and to and to <= from_:
         raise HTTPException(status_code=400, detail="`to` must be after `from`")
 

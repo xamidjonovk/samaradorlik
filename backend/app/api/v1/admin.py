@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.shared.db.session import get_db
-from app.domains.auth.deps import get_current_user
-from app.shared.core.rbac import Permission, Role, has_permission
+from app.domains.auth.deps import get_current_user, require_permission
+from app.shared.core.rbac import Permission, Role
 from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
 from app.domains.calendar.models import (
@@ -57,9 +57,9 @@ from app.domains.tasks.schemas import (
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-def _require_settings(user: User):
-    if not has_permission(user.role, Permission.ADMIN_SETTINGS):
-        raise HTTPException(status_code=403, detail="Permission denied")
+# Async FastAPI dependency — uses DB-backed permission resolver
+_require_settings = require_permission(Permission.ADMIN_SETTINGS)
+_require_admin_users_dep = require_permission(Permission.ADMIN_USERS)
 
 async def _get_or_create_config(db: AsyncSession) -> SystemConfig:
     result = await db.execute(select(SystemConfig).where(SystemConfig.id == SYSTEM_CONFIG_SINGLETON_ID))
@@ -73,9 +73,9 @@ async def _get_or_create_config(db: AsyncSession) -> SystemConfig:
 @router.get("/system-config", response_model=SystemConfigOut)
 async def get_system_config(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     cfg = await _get_or_create_config(db)
     await db.commit()
     return SystemConfigOut.model_validate(cfg)
@@ -84,9 +84,9 @@ async def get_system_config(
 async def update_system_config(
     body: SystemConfigUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     if body.work_end_hour <= body.work_start_hour:
         raise HTTPException(status_code=400, detail="work_end_hour must be > work_start_hour")
 
@@ -102,9 +102,9 @@ async def update_system_config(
 @router.get("/holidays", response_model=List[HolidayOut])
 async def list_holidays(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     result = await db.execute(select(Holiday).order_by(Holiday.holiday_date))
     return [HolidayOut.model_validate(h) for h in result.scalars().all()]
 
@@ -112,9 +112,9 @@ async def list_holidays(
 async def create_holiday(
     body: HolidayCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     existing = await db.execute(select(Holiday).where(Holiday.holiday_date == body.holiday_date))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Holiday for this date already exists")
@@ -128,9 +128,9 @@ async def create_holiday(
 async def delete_holiday(
     holiday_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     result = await db.execute(select(Holiday).where(Holiday.id == holiday_id))
     h = result.scalar_one_or_none()
     if not h:
@@ -154,9 +154,9 @@ async def _require_dept(db: AsyncSession, department_id: UUID) -> Department:
 async def get_department_work_config(
     department_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
     res = await db.execute(
         select(DepartmentWorkConfig).where(
@@ -183,9 +183,9 @@ async def upsert_department_work_config(
     department_id: UUID,
     body: DepartmentWorkConfigUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
 
     if (
@@ -223,9 +223,9 @@ async def upsert_department_work_config(
 async def clear_department_work_config(
     department_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
     res = await db.execute(
         select(DepartmentWorkConfig).where(
@@ -244,9 +244,9 @@ async def clear_department_work_config(
 async def list_department_holiday_overrides(
     department_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
     res = await db.execute(
         select(DepartmentHolidayOverride)
@@ -264,9 +264,9 @@ async def create_department_holiday_override(
     department_id: UUID,
     body: DepartmentHolidayOverrideCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
 
     dup = await db.execute(
@@ -304,9 +304,9 @@ async def delete_department_holiday_override(
     holiday_date: date_type,
     kind: DeptHolidayOverrideKind = Query(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     await _require_dept(db, department_id)
     res = await db.execute(
         select(DepartmentHolidayOverride).where(
@@ -360,9 +360,9 @@ def _policy_out(p: NotificationPolicy, last_email: str | None) -> NotificationPo
 @router.get("/notification-policies", response_model=List[NotificationPolicyOut])
 async def list_notification_policies(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     res = await db.execute(
         select(NotificationPolicy, _last_modifier_email_subq().label("last_email"))
         .order_by(NotificationPolicy.event_type)
@@ -376,9 +376,9 @@ async def list_notification_policies(
 async def get_notification_policy(
     event_type: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
     res = await db.execute(
         select(NotificationPolicy, _last_modifier_email_subq().label("last_email"))
         .where(NotificationPolicy.event_type == event_type)
@@ -397,9 +397,9 @@ async def upsert_notification_policy(
     event_type: str,
     body: NotificationPolicyUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_settings),
 ):
-    _require_settings(current_user)
+    
 
     res = await db.execute(
         select(NotificationPolicy).where(NotificationPolicy.event_type == event_type)
@@ -680,9 +680,6 @@ async def notification_send_metrics(
 # ---------------- Assignment lock unlock (TASK_FLOW.md §10) ----------------
 
 
-def _require_admin_users(user: User) -> None:
-    if not has_permission(user.role, Permission.ADMIN_USERS):
-        raise HTTPException(status_code=403, detail="Permission denied")
 
 
 @router.post(
@@ -692,7 +689,7 @@ def _require_admin_users(user: User) -> None:
 async def unlock_user_assignments(
     user_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(_require_admin_users_dep),
 ):
     """TASK_FLOW.md §10: clear repeat-offender assignment lock manually.
 
@@ -700,7 +697,6 @@ async def unlock_user_assignments(
     on the user's tasks; only an admin can release it. Returns 409 if the
     user is not currently locked so the UI can refresh stale state.
     """
-    _require_admin_users(current_user)
 
     res = await db.execute(select(User).where(User.id == user_id))
     user = res.scalar_one_or_none()

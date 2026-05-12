@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domains.audit.models import AuditLog
-from app.domains.auth.deps import get_current_user
+from app.domains.auth.deps import get_current_user, require_permission
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_comment_created,
@@ -83,7 +83,7 @@ from app.domains.tasks.schemas import (
 )
 from app.domains.users.models import User
 from app.shared.core.config import settings
-from app.shared.core.rbac import Permission, Role, has_permission
+from app.shared.core.rbac import Permission, Role
 from app.shared.db.session import get_db
 from app.shared.notifications import (
     NotificationEvent,
@@ -508,10 +508,12 @@ async def create_task(
     # created via the parent-assignee delegation rule below, so a XODIM
     # without TASK_CREATE can still spawn sub-tasks under a task they are
     # already executing.
-    if body.parent_task_id is None and not has_permission(
-        current_user.role, Permission.TASK_CREATE
-    ):
-        raise HTTPException(status_code=403, detail="Permission denied")
+    if body.parent_task_id is None:
+        from app.domains.permissions import service as perm_service
+        import aioredis
+        _redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        if not await perm_service.has_permission(current_user, Permission.TASK_CREATE, db=db, redis=_redis):
+            raise HTTPException(status_code=403, detail="Permission denied")
 
     # projects-rl1p: sub-task hierarchy. Creator must be an assignee on the
     # parent task; sub-task deadline must fall within the parent window.
@@ -754,15 +756,12 @@ async def update_task(
     task_id: UUID,
     body: TaskUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.TASK_UPDATE)),
 ):
     result = await db.execute(select(Task).where(Task.id == task_id))
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
-
-    if not has_permission(current_user.role, Permission.TASK_UPDATE):
-        raise HTTPException(status_code=403)
 
     updates = body.model_dump(exclude_none=True)
 
@@ -795,12 +794,9 @@ async def update_assignees(
     task_id: UUID,
     body: AssigneesUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.TASK_UPDATE)),
 ):
     """Replace assignee list for a task. TZ §5: soft workload warning on 200."""
-    if not has_permission(current_user.role, Permission.TASK_UPDATE):
-        raise HTTPException(status_code=403, detail="Permission denied")
-
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one_or_none()
     if not task:

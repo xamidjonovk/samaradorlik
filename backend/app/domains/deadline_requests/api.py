@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.auth.deps import get_current_user
-from app.shared.core.rbac import Role
+from app.domains.auth.deps import get_current_user, require_permission
+from app.shared.core.rbac import Permission, Role
 from app.domains.deadline_requests.models import (
     DeadlineChangeRequest,
     DeadlineRequestStatus,
@@ -144,7 +144,7 @@ async def approve_deadline_request(
     request_id: UUID,
     body: Optional[DeadlineRequestDecision] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.TASK_APPROVE_DEADLINE)),
 ):
     req = await decide(db, request_id, current_user, body or DeadlineRequestDecision(), approve=True)
     return DeadlineRequestOut.model_validate(req)
@@ -155,7 +155,7 @@ async def reject_deadline_request(
     request_id: UUID,
     body: Optional[DeadlineRequestDecision] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.TASK_APPROVE_DEADLINE)),
 ):
     req = await decide(db, request_id, current_user, body or DeadlineRequestDecision(), approve=False)
     return DeadlineRequestOut.model_validate(req)

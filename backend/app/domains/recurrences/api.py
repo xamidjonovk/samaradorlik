@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domains.auth.deps import get_current_user
-from app.shared.core.rbac import Permission, Role, has_permission
+from app.domains.auth.deps import get_current_user, require_permission
+from app.shared.core.rbac import Permission, Role
 from app.domains.recurrences.models import TaskRecurrence
 from app.domains.recurrences.schemas import (
     TaskRecurrenceCreate,
@@ -58,10 +58,8 @@ async def get_recurrence(
 async def create_recurrence(
     body: TaskRecurrenceCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
 ):
-    if not has_permission(current_user.role, Permission.TASK_CREATE):
-        raise HTTPException(status_code=403, detail="Permission denied")
 
     template = (
         await db.execute(select(Task).where(Task.id == body.template_task_id))

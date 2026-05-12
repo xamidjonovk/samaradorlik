@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.shared.core.rbac import Permission, Role, has_permission
+from app.shared.core.rbac import Permission, Role
 from app.domains.deadline_requests.models import (
     DeadlineChangeRequest,
     DeadlineRequestStatus,
@@ -155,9 +155,7 @@ async def decide(
     *,
     approve: bool,
 ) -> DeadlineChangeRequest:
-    if not has_permission(current_user.role, Permission.TASK_APPROVE_DEADLINE):
-        raise HTTPException(status_code=403, detail="Permission denied")
-
+    # Permission check moved to API layer (projects-eoyu).
     result = await db.execute(load_request_query().where(DeadlineChangeRequest.id == request_id))
     req = result.scalar_one_or_none()
     if not req:
