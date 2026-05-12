@@ -110,7 +110,6 @@ async def upsert_members(
             created_at=datetime.now(timezone.utc),
         )
         db.add(member)
-        startup.members.append(member)
         added.append(member)
 
     return added

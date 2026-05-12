@@ -211,12 +211,9 @@ async def create_startup(
             created_at=datetime.now(timezone.utc),
         )
         db.add(link)
-        startup.links = getattr(startup, "links", []) + [link]
 
     await db.flush()  # populate startup.id before member upsert
 
-    # Reload with relationships for upsert
-    startup.members = []  # type: ignore[assignment]
     await service.upsert_members(db, startup, body.initial_members)
 
     # Record initial status in timeline
