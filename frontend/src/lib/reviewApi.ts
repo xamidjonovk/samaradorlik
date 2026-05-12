@@ -131,3 +131,8 @@ export async function rejectCandidate(
 ): Promise<AiCandidate> {
   return apiPost<AiCandidate>(`${BASE}/candidates/${candidateId}/reject`, { reason });
 }
+
+/** Retry finalization for an ERROR session (projects-mtar). */
+export async function retryFinalize(sessionId: string): Promise<ReviewSession> {
+  return apiPost<ReviewSession>(`${BASE}/sessions/${sessionId}/retry-finalize`);
+}

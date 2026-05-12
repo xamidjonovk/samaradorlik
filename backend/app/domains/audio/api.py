@@ -881,3 +881,84 @@ async def reject_candidate(
         candidate_id, current_user.id, body.reason[:80],
     )
     return AiTaskCandidateOutV2.model_validate(candidate)
+
+
+# ---------------------------------------------------------------------------
+# Retry finalize (projects-mtar)
+# ---------------------------------------------------------------------------
+
+@router.post(
+    "/sessions/{session_id}/retry-finalize",
+    response_model=AudioSessionOut,
+    summary="Retry finalization for an ERROR session",
+)
+async def retry_finalize(
+    session_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AudioSessionOut:
+    """Reset a permanently failed session back to PROCESSING and re-publish
+    the finalize signal so the worker picks it up again.
+
+    Access: session owner OR reviewer/rahbar/super_admin (candidate:approve).
+    Only allowed when current status is ERROR.
+    """
+    from app.shared.core.rbac import Role, Permission, has_permission
+    from app.shared.kafka.producer import get_producer, Topics
+    from app.shared.core.config import settings as _settings
+
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    result = await db.execute(select(AudioSession).where(AudioSession.id == session_id))
+    session = result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    is_owner = session.user_id == current_user.id
+    is_reviewer = current_user.role in REVIEWER_ROLES
+    if not is_owner and not is_reviewer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    if session.status != AudioSessionStatus.ERROR:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Session is {session.status.value} — retry only allowed for ERROR sessions",
+        )
+
+    session.status = AudioSessionStatus.PROCESSING
+    await db.commit()
+    await db.refresh(session)
+
+    try:
+        producer = await get_producer()
+        if _settings.GEMINI_BATCH_ENABLED:
+            await producer.send_and_wait(
+                Topics.AUDIO_SESSION_FINALIZE,
+                value={
+                    "session_id": str(session_id),
+                    "user_id": str(session.user_id),
+                    "trigger": "retry",
+                },
+                key=str(session_id),
+            )
+        else:
+            await producer.send_and_wait(
+                Topics.AI_ANALYSIS_REQUESTS,
+                value={
+                    "session_id": str(session_id),
+                    "user_id": str(session.user_id),
+                },
+                key=str(session_id),
+            )
+    except Exception as exc:
+        logger.error("Kafka retry-finalize publish failed session=%s: %s", session_id, exc)
+        # Revert status so user knows to try again
+        session.status = AudioSessionStatus.ERROR
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Event bus unavailable — retry publish failed",
+        ) from exc
+
+    logger.info("Retry-finalize triggered session=%s by=%s", session_id, current_user.id)
+    return AudioSessionOut.model_validate(session)

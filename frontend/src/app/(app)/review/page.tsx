@@ -1,14 +1,15 @@
 /**
  * /review — reviewer landing page.
  * Lists ENDED/DONE sessions that have any pending_review candidates.
+ * Also shows a "Failed" tab for ERROR sessions with a retry button.
  *
- * Projects: projects-v3fx
+ * Projects: projects-v3fx, projects-mtar
  */
 "use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { listReviewSessions, listCandidates } from "@/lib/reviewApi";
+import { listReviewSessions, listCandidates, retryFinalize } from "@/lib/reviewApi";
 import type { ReviewSession } from "@/lib/reviewApi";
 
 interface SessionRow {
@@ -26,41 +27,66 @@ function formatAge(dateStr: string): string {
   return `${days} kun oldin`;
 }
 
+type Tab = "queue" | "failed";
+
 export default function ReviewLandingPage() {
   const [rows, setRows] = useState<SessionRow[]>([]);
+  const [failedSessions, setFailedSessions] = useState<ReviewSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>("queue");
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const sessionsResp = await listReviewSessions();
+
+      const ended = sessionsResp.data.filter(
+        (s) => s.status === "ended" || s.status === "done"
+      );
+      const failed = sessionsResp.data.filter((s) => s.status === "error");
+
+      // Fetch pending candidate counts in parallel
+      const withCounts = await Promise.all(
+        ended.map(async (s) => {
+          try {
+            const c = await listCandidates(s.id, "pending_review");
+            return { session: s, pendingCount: c.total };
+          } catch {
+            return { session: s, pendingCount: 0 };
+          }
+        })
+      );
+
+      // Only show sessions with pending candidates
+      setRows(withCounts.filter((r) => r.pendingCount > 0));
+      setFailedSessions(failed);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function load() {
-      try {
-        const sessionsResp = await listReviewSessions();
-        const ended = sessionsResp.data.filter(
-          (s) => s.status === "ended" || s.status === "done"
-        );
-
-        // Fetch pending candidate counts in parallel
-        const withCounts = await Promise.all(
-          ended.map(async (s) => {
-            try {
-              const c = await listCandidates(s.id, "pending_review");
-              return { session: s, pendingCount: c.total };
-            } catch {
-              return { session: s, pendingCount: 0 };
-            }
-          })
-        );
-
-        // Only show sessions with pending candidates
-        setRows(withCounts.filter((r) => r.pendingCount > 0));
-      } catch (err) {
-        setError((err as Error).message);
-      } finally {
-        setLoading(false);
-      }
-    }
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleRetry(sessionId: string) {
+    setRetrying(sessionId);
+    setRetryError(null);
+    try {
+      await retryFinalize(sessionId);
+      // Remove from failed list optimistically; session is now PROCESSING
+      setFailedSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    } catch (err) {
+      setRetryError((err as Error).message);
+    } finally {
+      setRetrying(null);
+    }
+  }
 
   if (loading) {
     return (
@@ -83,50 +109,145 @@ export default function ReviewLandingPage() {
         </p>
       </div>
 
-      {rows.length === 0 ? (
-        <div className="rounded-lg border p-8 text-center text-muted-foreground text-sm">
-          Hozircha ko&apos;rib chiqiladigan yig&apos;ilish yo&apos;q
-        </div>
-      ) : (
-        <div className="rounded-lg border overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
-              <tr>
-                <th className="text-left px-4 py-3 font-medium">Yig&apos;ilish</th>
-                <th className="text-left px-4 py-3 font-medium">Taklif</th>
-                <th className="text-left px-4 py-3 font-medium">Yoshi</th>
-                <th className="px-4 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {rows.map(({ session, pendingCount }) => (
-                <tr key={session.id} className="hover:bg-muted/30 transition-colors">
-                  <td className="px-4 py-3">
-                    <span className="font-medium">
-                      {session.title ?? `Yig'ilish ${session.started_at.slice(0, 10)}`}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
-                      {pendingCount} ta taklif
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {formatAge(session.started_at)}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Link
-                      href={`/review/${session.id}`}
-                      className="text-xs font-medium text-primary hover:underline"
-                    >
-                      Ko&apos;rib chiqish →
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {/* Tab bar */}
+      <div className="flex gap-1 border-b">
+        <button
+          onClick={() => setActiveTab("queue")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "queue"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Navbat
+          {rows.length > 0 && (
+            <span className="ml-2 rounded-full bg-primary/10 text-primary text-xs px-2 py-0.5">
+              {rows.length}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setActiveTab("failed")}
+          className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "failed"
+              ? "border-destructive text-destructive"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Xatolik
+          {failedSessions.length > 0 && (
+            <span className="ml-2 rounded-full bg-destructive/10 text-destructive text-xs px-2 py-0.5">
+              {failedSessions.length}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Queue tab */}
+      {activeTab === "queue" && (
+        <>
+          {rows.length === 0 ? (
+            <div className="rounded-lg border p-8 text-center text-muted-foreground text-sm">
+              Hozircha ko&apos;rib chiqiladigan yig&apos;ilish yo&apos;q
+            </div>
+          ) : (
+            <div className="rounded-lg border overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-medium">Yig&apos;ilish</th>
+                    <th className="text-left px-4 py-3 font-medium">Taklif</th>
+                    <th className="text-left px-4 py-3 font-medium">Yoshi</th>
+                    <th className="px-4 py-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {rows.map(({ session, pendingCount }) => (
+                    <tr key={session.id} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-4 py-3">
+                        <span className="font-medium">
+                          {session.title ?? `Yig'ilish ${session.started_at.slice(0, 10)}`}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 text-primary px-2.5 py-0.5 text-xs font-medium">
+                          {pendingCount} ta taklif
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {formatAge(session.started_at)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <Link
+                          href={`/review/${session.id}`}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Ko&apos;rib chiqish →
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Failed tab */}
+      {activeTab === "failed" && (
+        <>
+          {retryError && (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive">
+              Qayta urinish muvaffaqiyatsiz: {retryError}
+            </div>
+          )}
+          {failedSessions.length === 0 ? (
+            <div className="rounded-lg border p-8 text-center text-muted-foreground text-sm">
+              Xatolikli yig&apos;ilish yo&apos;q
+            </div>
+          ) : (
+            <div className="rounded-lg border overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-medium">Yig&apos;ilish</th>
+                    <th className="text-left px-4 py-3 font-medium">Yoshi</th>
+                    <th className="px-4 py-3" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {failedSessions.map((session) => (
+                    <tr key={session.id} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">
+                            {session.title ?? `Yig'ilish ${session.started_at.slice(0, 10)}`}
+                          </span>
+                          <span className="inline-flex items-center rounded-full bg-destructive/10 text-destructive px-2 py-0.5 text-xs font-medium">
+                            Xato
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {formatAge(session.started_at)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => handleRetry(session.id)}
+                          disabled={retrying === session.id}
+                          className="text-xs font-medium text-primary hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {retrying === session.id ? "Qayta urinilmoqda..." : "Qayta urinish"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
