@@ -45,6 +45,7 @@ class Permission(str, Enum):
     ADMIN_DEPARTMENTS = "admin:departments"
     ADMIN_SETTINGS = "admin:settings"
     ADMIN_AUDIT = "admin:audit"
+    ADMIN_PERMISSIONS = "admin:permissions"
 
 
 ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
@@ -87,7 +88,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.ADMIN_DEPARTMENTS,
         Permission.ADMIN_AUDIT,
     },
-    Role.SUPER_ADMIN: set(Permission),  # all permissions
+    Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }
 
 

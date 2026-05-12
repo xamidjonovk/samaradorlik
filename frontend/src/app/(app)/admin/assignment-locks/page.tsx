@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, ShieldOff } from "lucide-react";
 import { adminUsersApi, usersApi } from "@hokimiyat/shared/api";
 import type { User } from "@hokimiyat/shared/types";
-import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -21,12 +21,9 @@ import {
 // assignment locks. Auto-lock fires from the escalation engine; only
 // super_admin / rahbar can clear it.
 export default function AssignmentLocksPage() {
-  const me = useAuthStore((s) => s.user);
+  const canManage = useHasPermission("admin:users");
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
-
-  const canManage =
-    me?.role === "super_admin" || me?.role === "rahbar";
 
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "users", "for-locks"],

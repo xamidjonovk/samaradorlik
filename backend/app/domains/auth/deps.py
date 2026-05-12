@@ -14,6 +14,7 @@ from app.shared.core.security import (
     verify_bootstrap_token,
 )
 from app.shared.db.session import get_db
+from app.domains.permissions import service as perm_service
 
 _bearer = HTTPBearer()
 
@@ -165,9 +166,18 @@ def require_roles(*roles: Role):
 
 
 def require_permission(permission: Permission):
-    async def _check(current_user: User = Depends(get_current_user)) -> User:
-        if not has_permission(current_user.role, permission):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Missing permission: {permission}")
+    """FastAPI dependency factory — DB-backed async permission check with Redis cache."""
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        allowed = await perm_service.has_permission(current_user, permission, db=db, redis=redis)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing permission: {permission}",
+            )
         return current_user
     return _check
 

@@ -13,6 +13,7 @@ import type {
   WorkConfig,
 } from "@hokimiyat/shared/types";
 import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -70,8 +71,8 @@ function ancestryPath(
 }
 
 export default function AdminCalendarPage() {
-  const { user } = useAuthStore();
-  const isAdmin = user?.role === "super_admin";
+  const { user: _user } = useAuthStore();
+  const isAdmin = useHasPermission("admin:departments");
 
   const [deptId, setDeptId] = useState<string | null>(null);
 
@@ -79,7 +80,7 @@ export default function AdminCalendarPage() {
     return (
       <div className="p-6">
         <p className="text-sm text-muted-foreground">
-          Faqat super_admin uchun.
+          Ruxsat yo&apos;q.
         </p>
       </div>
     );

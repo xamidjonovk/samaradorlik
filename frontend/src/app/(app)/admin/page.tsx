@@ -102,6 +102,13 @@ const SECTIONS = [
       "Topshiriq tarixini ko'rishga berilgan ruxsatlarni boshqarish — foydalanuvchi yoki rol bo'yicha bekor qilish",
     icon: ShieldCheck,
   },
+  {
+    href: "/admin/permissions",
+    title: "Ruxsatlarni boshqarish",
+    description:
+      "Rol matritsasi va foydalanuvchi ruxsatlarini dinamik boshqarish — DB orqali admin tomonidan o'zgartiriladi",
+    icon: ShieldCheck,
+  },
 ];
 
 export default function AdminIndexPage() {

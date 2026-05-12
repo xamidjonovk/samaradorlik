@@ -19,7 +19,7 @@ import type {
   DepartmentTreeNode,
 } from "@hokimiyat/shared/types";
 
-import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -101,8 +101,7 @@ function flattenAll(
 }
 
 export default function AdminDepartmentsPage() {
-  const { user } = useAuthStore();
-  const isAdmin = user?.role === "super_admin";
+  const isAdmin = useHasPermission("admin:departments");
 
   const qc = useQueryClient();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());

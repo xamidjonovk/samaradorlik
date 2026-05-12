@@ -1,10 +1,40 @@
 "use client";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Cookies from "js-cookie";
 import { wsClient } from "@/lib/ws";
 import { useTaskStore } from "@/store/taskStore";
+import { useAuthStore } from "@/store/authStore";
+import { PERMISSIONS_QUERY_KEY } from "@/hooks/use-permissions";
 import type { WsEvent } from "@hokimiyat/shared/types";
+
+/**
+ * Sync the permissions query cache with auth state:
+ * - On login (user transitions null → value): invalidate so the query fetches fresh.
+ * - On logout (user transitions value → null): remove stale data.
+ */
+function PermissionsAuthSync() {
+  const user = useAuthStore((s) => s.user);
+  const qc = useQueryClient();
+  const prevUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const currentId = user?.id ?? null;
+    const prevId = prevUserIdRef.current;
+
+    if (prevId === null && currentId !== null) {
+      // Logged in
+      void qc.invalidateQueries({ queryKey: PERMISSIONS_QUERY_KEY });
+    } else if (prevId !== null && currentId === null) {
+      // Logged out
+      qc.removeQueries({ queryKey: PERMISSIONS_QUERY_KEY });
+    }
+
+    prevUserIdRef.current = currentId;
+  }, [user, qc]);
+
+  return null;
+}
 
 function WsProvider({ children }: { children: React.ReactNode }) {
   const updateTaskStatus = useTaskStore((s) => s.updateTaskStatus);
@@ -119,6 +149,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <PermissionsAuthSync />
       <WsProvider>{children}</WsProvider>
     </QueryClientProvider>
   );

@@ -9,7 +9,7 @@ import type {
   Task,
   User,
 } from "@hokimiyat/shared/types";
-import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,7 +52,7 @@ const STATUS_CLASS: Record<ExecutorRemovalRequestStatus, string> = {
 };
 
 export default function RemovalRequestsAdminPage() {
-  const me = useAuthStore((s) => s.user);
+  const canView = useHasPermission("admin:users");
   const qc = useQueryClient();
   const [statusFilter, setStatusFilter] =
     useState<ExecutorRemovalRequestStatus | "all">("pending");
@@ -62,11 +62,6 @@ export default function RemovalRequestsAdminPage() {
   } | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  const canView =
-    me?.role === "super_admin" ||
-    me?.role === "rahbar" ||
-    me?.role === "bolim_boshlighi";
 
   const { data: requests, isLoading } = useQuery({
     queryKey: ["admin", "removal-requests", statusFilter],
