@@ -2,11 +2,13 @@
 
 Prefix: /v1/startups  Tag: startups
 
+Startups are a flat global list — no department scoping.
+
 Endpoints:
   POST   /                  create
-  GET    /                  list (paginated, filterable)
+  GET    /                  list (paginated, filterable by status/q)
   GET    /{id}              detail
-  PATCH  /{id}              update title/idea/department
+  PATCH  /{id}              update title/idea
   DELETE /{id}              soft delete
 
   POST   /{id}/status       advance status (state machine)
@@ -29,7 +31,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -141,7 +143,6 @@ def _to_list_item(startup: Startup) -> StartupListItem:
         title=startup.title,
         idea_preview=(startup.idea or "")[:200],
         status=startup.status,
-        department_id=startup.department_id,
         created_by=startup.created_by,
         created_at=startup.created_at,
         updated_at=startup.updated_at,
@@ -170,7 +171,6 @@ async def create_startup(
         id=uuid.uuid4(),
         title=body.title,
         idea=body.idea,
-        department_id=body.department_id,
         created_by=current_user.id,
         status=StartupStatus.IDEA,
         created_at=datetime.now(timezone.utc),
@@ -217,7 +217,6 @@ async def create_startup(
 async def list_startups(
     status_filter: Optional[StartupStatus] = Query(None, alias="status"),
     q: Optional[str] = Query(None, description="ILIKE search on title and idea"),
-    department_id: Optional[UUID] = Query(None),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -237,8 +236,6 @@ async def list_startups(
     )
     if status_filter is not None:
         stmt = stmt.where(Startup.status == status_filter)
-    if department_id is not None:
-        stmt = stmt.where(Startup.department_id == department_id)
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(
@@ -276,8 +273,6 @@ async def update_startup(
         startup.title = body.title
     if body.idea is not None:
         startup.idea = body.idea
-    if body.department_id is not None:
-        startup.department_id = body.department_id
     startup.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(startup)

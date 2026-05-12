@@ -48,24 +48,22 @@ export default function StartupDetailPage() {
     enabled: !!params.id,
   });
 
-  // Simple permission: super_admin/rahbar can always edit; others we show buttons for members
+  // Permissions — startups are global (no department scoping)
   const canEdit =
     user?.role === "super_admin" ||
     user?.role === "rahbar" ||
-    (user?.role === "bolim_boshlighi" &&
-      startup?.department_id === user?.department_id) ||
-    (user?.role === "xodim" &&
-      startup?.members.some((m) => m.user_id === user?.id));
+    user?.role === "bolim_boshlighi" ||
+    startup?.created_by === user?.id;
   const canDelete =
     user?.role === "super_admin" ||
     user?.role === "rahbar" ||
-    (user?.role === "bolim_boshlighi" &&
-      startup?.department_id === user?.department_id);
+    user?.role === "bolim_boshlighi" ||
+    startup?.created_by === user?.id;
   const canManageMembers =
     user?.role === "super_admin" ||
     user?.role === "rahbar" ||
-    (user?.role === "bolim_boshlighi" &&
-      startup?.department_id === user?.department_id);
+    user?.role === "bolim_boshlighi" ||
+    startup?.created_by === user?.id;
 
   if (isLoading) {
     return (

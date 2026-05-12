@@ -107,7 +107,6 @@ class StartupStatusChangeOut(BaseModel):
 class StartupCreate(BaseModel):
     title: str
     idea: str
-    department_id: Optional[UUID] = None
     initial_links: list[StartupLinkCreate] = []
     initial_members: list[StartupMemberCreate] = []
 
@@ -115,7 +114,6 @@ class StartupCreate(BaseModel):
 class StartupUpdate(BaseModel):
     title: Optional[str] = None
     idea: Optional[str] = None
-    department_id: Optional[UUID] = None
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +125,6 @@ class StartupListItem(BaseModel):
     title: str
     idea_preview: str          # first 200 chars of idea
     status: StartupStatus
-    department_id: Optional[UUID] = None
     created_by: UUID
     created_at: datetime
     updated_at: datetime
@@ -148,7 +145,6 @@ class StartupOut(BaseModel):
     title: str
     idea: str
     status: StartupStatus
-    department_id: Optional[UUID] = None
     created_by: UUID
     created_at: datetime
     updated_at: datetime

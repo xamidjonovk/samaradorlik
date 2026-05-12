@@ -35,26 +35,27 @@ def can_read(user: User, startup: Startup) -> bool:  # noqa: ARG001
 
 def can_edit(user: User, startup: Startup) -> bool:
     """
+    Startups are global (no department scoping).
     - super_admin / rahbar: always
-    - bolim_boshlighi: same department
-    - xodim: if they are a registered team member
-    - kuzatuvchi: never
+    - bolim_boshlighi: can manage any startup
+    - creator (xodim): can edit their own startup
+    - everyone else: read-only
     """
     if user.role in (Role.SUPER_ADMIN, Role.RAHBAR):
         return True
     if user.role == Role.BOLIM_BOSHLIGHI:
-        return startup.department_id is not None and startup.department_id == user.department_id
-    if user.role == Role.XODIM:
-        return any(m.user_id == user.id for m in startup.members)
+        return True
+    if startup.created_by == user.id:
+        return True
     return False
 
 
 def can_delete(user: User, startup: Startup) -> bool:
-    """super_admin / rahbar, or bolim_boshlighi of the same department."""
-    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR):
+    """super_admin / rahbar / bolim_boshlighi, or the creator."""
+    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
         return True
-    if user.role == Role.BOLIM_BOSHLIGHI:
-        return startup.department_id is not None and startup.department_id == user.department_id
+    if startup.created_by == user.id:
+        return True
     return False
 
 
@@ -64,12 +65,12 @@ def can_manage_files(user: User, startup: Startup) -> bool:
 
 
 def can_manage_members(user: User, startup: Startup) -> bool:
-    """super_admin / rahbar / bolim_boshlighi same-dept can manage members.
-    xodim cannot add/remove others from the team."""
-    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR):
+    """super_admin / rahbar / bolim_boshlighi can manage members.
+    Creator can also manage members of their own startup."""
+    if user.role in (Role.SUPER_ADMIN, Role.RAHBAR, Role.BOLIM_BOSHLIGHI):
         return True
-    if user.role == Role.BOLIM_BOSHLIGHI:
-        return startup.department_id is not None and startup.department_id == user.department_id
+    if startup.created_by == user.id:
+        return True
     return False
 
 

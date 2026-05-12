@@ -499,7 +499,6 @@ export interface Startup {
   title: string;
   idea: string;
   status: StartupStatus;
-  department_id: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -515,7 +514,6 @@ export interface StartupListItem {
   title: string;
   idea_preview: string;
   status: StartupStatus;
-  department_id: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -528,7 +526,6 @@ export interface StartupListItem {
 export interface StartupListParams {
   status?: StartupStatus;
   q?: string;
-  department_id?: string;
   limit?: number;
   offset?: number;
 }
@@ -536,7 +533,6 @@ export interface StartupListParams {
 export interface StartupCreateBody {
   title: string;
   idea: string;
-  department_id?: string | null;
   initial_links?: Array<{ url: string; label?: string | null }>;
   initial_members?: Array<{ user_id: string; role_label: string; bio?: string | null }>;
 }
@@ -544,7 +540,6 @@ export interface StartupCreateBody {
 export interface StartupUpdateBody {
   title?: string;
   idea?: string;
-  department_id?: string | null;
 }
 
 export interface StartupStatusUpdateBody {
