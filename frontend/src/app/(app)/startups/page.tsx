@@ -30,7 +30,8 @@ const STATUS_FILTERS: { value: StartupStatus | "all"; label: string }[] = [
   { value: "prod", label: "Prod" },
 ];
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE_OPTIONS = [10, 15, 25, 50] as const;
+const DEFAULT_PAGE_SIZE = 15;
 
 export default function StartupsPage() {
   const router = useRouter();
@@ -41,6 +42,13 @@ export default function StartupsPage() {
     (searchParams.get("status") as StartupStatus | null) ?? "all",
   );
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(() => {
+    const raw = searchParams.get("size");
+    const n = raw ? Number(raw) : DEFAULT_PAGE_SIZE;
+    return PAGE_SIZE_OPTIONS.includes(n as (typeof PAGE_SIZE_OPTIONS)[number])
+      ? n
+      : DEFAULT_PAGE_SIZE;
+  });
   const [showCreate, setShowCreate] = useState(false);
   const canCreate = useHasPermission("startup:create");
 
@@ -52,9 +60,10 @@ export default function StartupsPage() {
     if (q) params.set("q", q);
     if (statusFilter !== "all") params.set("status", statusFilter);
     if (page > 0) params.set("page", String(page));
+    if (pageSize !== DEFAULT_PAGE_SIZE) params.set("size", String(pageSize));
     const qs = params.toString();
     router.replace(`/startups${qs ? `?${qs}` : ""}`, { scroll: false });
-  }, [q, statusFilter, page, router]);
+  }, [q, statusFilter, page, pageSize, router]);
 
   // Reset page on filter change
   const handleStatusFilter = useCallback((val: StartupStatus | "all") => {
@@ -68,8 +77,8 @@ export default function StartupsPage() {
   }, []);
 
   const queryParams: Record<string, unknown> = {
-    limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
+    limit: pageSize,
+    offset: page * pageSize,
   };
   if (q) queryParams.q = q;
   if (statusFilter !== "all") queryParams.status = statusFilter;
@@ -82,7 +91,7 @@ export default function StartupsPage() {
 
   const startups: StartupListItem[] = data?.items ?? [];
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className="flex flex-col h-full">
@@ -223,8 +232,13 @@ export default function StartupsPage() {
             page={page}
             totalPages={totalPages}
             total={total}
-            pageSize={PAGE_SIZE}
+            pageSize={pageSize}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
             onChange={setPage}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPage(0);
+            }}
           />
         )}
       </div>
@@ -259,13 +273,17 @@ function PaginationNav({
   totalPages,
   total,
   pageSize,
+  pageSizeOptions,
   onChange,
+  onPageSizeChange,
 }: {
   page: number;
   totalPages: number;
   total: number;
   pageSize: number;
+  pageSizeOptions: readonly number[];
   onChange: (p: number) => void;
+  onPageSizeChange: (s: number) => void;
 }) {
   const from = total === 0 ? 0 : page * pageSize + 1;
   const to = Math.min(total, (page + 1) * pageSize);
@@ -273,9 +291,25 @@ function PaginationNav({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 mt-6 pt-4 border-t">
-      <span className="text-sm text-muted-foreground">
-        {from}–{to} / {total}
-      </span>
+      <div className="flex items-center gap-3">
+        <span className="text-sm text-muted-foreground">
+          {from}–{to} / {total}
+        </span>
+        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <span>Sahifada:</span>
+          <select
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {pageSizeOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div className="flex items-center gap-1">
         <Button
           variant="outline"
