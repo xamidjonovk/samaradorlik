@@ -9,7 +9,14 @@ import type { StartupListItem, StartupStatus } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { StatusBadge } from "./_components/StatusBadge";
 import { StartupFormDialog } from "./_components/StartupFormDialog";
 import { useHasPermission } from "@/hooks/use-permissions";
@@ -134,14 +141,77 @@ export default function StartupsPage() {
             <p className="text-sm">Yangi startup qo&apos;shish uchun tugmani bosing</p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {startups.map((startup) => (
-              <StartupCard
-                key={startup.id}
-                startup={startup}
-                onClick={() => router.push(`/startups/${startup.id}`)}
-              />
-            ))}
+          <div className="rounded-lg border bg-card overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nomi</TableHead>
+                  <TableHead>Bosqich</TableHead>
+                  <TableHead>Tuman</TableHead>
+                  <TableHead className="hidden md:table-cell">G&apos;oya</TableHead>
+                  <TableHead className="text-center w-16">
+                    <LinkIcon className="h-3.5 w-3.5 inline" />
+                  </TableHead>
+                  <TableHead className="text-center w-16">
+                    <FileText className="h-3.5 w-3.5 inline" />
+                  </TableHead>
+                  <TableHead className="text-center w-24">
+                    <Users className="h-3.5 w-3.5 inline" />
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {startups.map((startup) => (
+                  <TableRow
+                    key={startup.id}
+                    className="cursor-pointer"
+                    onClick={() => router.push(`/startups/${startup.id}`)}
+                  >
+                    <TableCell className="font-medium max-w-[220px] truncate">
+                      {startup.title}
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge status={startup.status} />
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {startup.district_name ? (
+                        <span className="flex items-center gap-1">
+                          <MapPin className="h-3 w-3" />
+                          {startup.district_name}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground/60">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell text-sm text-muted-foreground max-w-[320px] truncate">
+                      {startup.idea_preview}
+                    </TableCell>
+                    <TableCell className="text-center text-sm">
+                      {startup.link_count || ""}
+                    </TableCell>
+                    <TableCell className="text-center text-sm">
+                      {startup.file_count || ""}
+                    </TableCell>
+                    <TableCell>
+                      {startup.member_previews.length > 0 ? (
+                        <div className="flex -space-x-2 justify-center">
+                          {startup.member_previews.slice(0, 3).map((m, idx) => (
+                            <Avatar key={idx} name={m.name || "?"} />
+                          ))}
+                          {startup.member_count > 3 && (
+                            <span className="h-6 w-6 rounded-full bg-muted border-2 border-background flex items-center justify-center text-[10px] font-medium text-muted-foreground">
+                              +{startup.member_count - 3}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground/60 text-sm">—</span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         )}
 
@@ -179,78 +249,6 @@ export default function StartupsPage() {
         onSuccess={(s) => router.push(`/startups/${s.id}`)}
       />
     </div>
-  );
-}
-
-function StartupCard({
-  startup,
-  onClick,
-}: {
-  startup: StartupListItem;
-  onClick: () => void;
-}) {
-  return (
-    <Card
-      className="cursor-pointer hover:shadow-md transition-shadow"
-      onClick={onClick}
-    >
-      <CardContent className="py-4 px-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="font-medium truncate">{startup.title}</span>
-              <StatusBadge status={startup.status} />
-            </div>
-            <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
-              {startup.idea_preview}
-            </p>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-              {/* District */}
-              {startup.district_name && (
-                <span className="flex items-center gap-1">
-                  <MapPin className="h-3 w-3" />
-                  {startup.district_name}
-                </span>
-              )}
-              {/* Links */}
-              {startup.link_count > 0 && (
-                <span className="flex items-center gap-1">
-                  <LinkIcon className="h-3 w-3" />
-                  {startup.link_count} ta havola
-                </span>
-              )}
-              {/* Files */}
-              {startup.file_count > 0 && (
-                <span className="flex items-center gap-1">
-                  <FileText className="h-3 w-3" />
-                  {startup.file_count} ta fayl
-                </span>
-              )}
-              {/* Members */}
-              {startup.member_count > 0 && (
-                <span className="flex items-center gap-1">
-                  <Users className="h-3 w-3" />
-                  {startup.member_count} a&apos;zo
-                </span>
-              )}
-            </div>
-          </div>
-          {/* Avatar stack */}
-          {startup.member_previews.length > 0 && (
-            <div className="flex -space-x-2 shrink-0">
-              {startup.member_previews.slice(0, 4).map((m, idx) => (
-                <Avatar key={idx} name={m.name || "?"} />
-              ))}
-              {startup.member_count > 4 && (
-                <span className="h-7 w-7 rounded-full bg-muted border-2 border-background flex items-center justify-center text-[10px] font-medium text-muted-foreground">
-                  +{startup.member_count - 4}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
