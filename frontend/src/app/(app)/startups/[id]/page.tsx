@@ -1,21 +1,27 @@
 "use client";
 
+import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ExternalLink,
-  FileText,
-  FileImage,
-  Presentation,
   Users,
-  Download,
+  Pencil,
+  Trash2,
+  ArrowRight,
 } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { Startup, StartupStatusChange } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "../_components/StatusBadge";
+import { StartupFormDialog } from "../_components/StartupFormDialog";
+import { DeleteConfirmDialog } from "../_components/DeleteConfirmDialog";
+import { StatusTransitionDialog } from "../_components/StatusTransitionDialog";
+import { FileUploadZone } from "../_components/FileUploadZone";
+import { MembersPanel } from "../_components/MembersPanel";
+import { useAuthStore } from "@/store/authStore";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("uz-UZ", {
@@ -27,37 +33,14 @@ function formatDate(iso: string) {
   });
 }
 
-function formatBytes(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function FileIcon({ contentType }: { contentType: string }) {
-  if (contentType.startsWith("image/")) return <FileImage className="h-4 w-4 text-blue-500" />;
-  if (contentType.includes("pdf")) return <FileText className="h-4 w-4 text-red-500" />;
-  if (contentType.includes("presentation") || contentType.includes("powerpoint"))
-    return <Presentation className="h-4 w-4 text-orange-500" />;
-  return <FileText className="h-4 w-4 text-muted-foreground" />;
-}
-
-function Avatar({ name }: { name: string }) {
-  const initials = (name || "?")
-    .split(" ")
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-  return (
-    <span className="h-9 w-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-semibold shrink-0">
-      {initials}
-    </span>
-  );
-}
 
 export default function StartupDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const user = useAuthStore((s) => s.user);
+  const [showEdit, setShowEdit] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
+  const [showStatus, setShowStatus] = useState(false);
 
   const { data: startup, isLoading, isError } = useQuery({
     queryKey: ["startup", params.id],
@@ -65,15 +48,24 @@ export default function StartupDetailPage() {
     enabled: !!params.id,
   });
 
-  const handleDownload = async (fileId: string) => {
-    try {
-      const res = await startupsApi.getFileUrl(params.id, fileId);
-      const { url } = res.data as { url: string; filename: string };
-      window.open(url, "_blank");
-    } catch {
-      // silently fail — presigned URL error is rare
-    }
-  };
+  // Simple permission: super_admin/rahbar can always edit; others we show buttons for members
+  const canEdit =
+    user?.role === "super_admin" ||
+    user?.role === "rahbar" ||
+    (user?.role === "bolim_boshlighi" &&
+      startup?.department_id === user?.department_id) ||
+    (user?.role === "xodim" &&
+      startup?.members.some((m) => m.user_id === user?.id));
+  const canDelete =
+    user?.role === "super_admin" ||
+    user?.role === "rahbar" ||
+    (user?.role === "bolim_boshlighi" &&
+      startup?.department_id === user?.department_id);
+  const canManageMembers =
+    user?.role === "super_admin" ||
+    user?.role === "rahbar" ||
+    (user?.role === "bolim_boshlighi" &&
+      startup?.department_id === user?.department_id);
 
   if (isLoading) {
     return (
@@ -109,7 +101,38 @@ export default function StartupDetailPage() {
       <div className="flex items-start gap-3">
         <div className="flex-1">
           <h1 className="text-2xl font-bold mb-2">{startup.title}</h1>
-          <StatusBadge status={startup.status} />
+          <div className="flex items-center gap-2 flex-wrap">
+            <StatusBadge status={startup.status} />
+            {canEdit && startup.status !== "prod" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowStatus(true)}
+              >
+                <ArrowRight className="h-3 w-3 mr-1" />
+                Keyingi bosqich
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="flex gap-2 shrink-0">
+          {canEdit && (
+            <Button variant="outline" size="sm" onClick={() => setShowEdit(true)}>
+              <Pencil className="h-4 w-4 mr-1" />
+              Tahrirlash
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              onClick={() => setShowDelete(true)}
+            >
+              <Trash2 className="h-4 w-4 mr-1" />
+              O&apos;chirish
+            </Button>
+          )}
         </div>
       </div>
 
@@ -144,63 +167,27 @@ export default function StartupDetailPage() {
       )}
 
       {/* Files */}
-      {startup.files.length > 0 && (
-        <section>
-          <h2 className="text-lg font-semibold mb-3">Fayllar</h2>
-          <ul className="space-y-2">
-            {startup.files.map((file) => (
-              <li
-                key={file.id}
-                className="flex items-center gap-3 p-3 rounded-lg border bg-muted/30 hover:bg-muted/60 transition-colors"
-              >
-                <FileIcon contentType={file.content_type} />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{file.filename}</p>
-                  <p className="text-xs text-muted-foreground">{formatBytes(file.size_bytes)}</p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleDownload(file.id)}
-                >
-                  <Download className="h-4 w-4" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <section>
+        <h2 className="text-lg font-semibold mb-3">Fayllar</h2>
+        <FileUploadZone
+          startupId={startup.id}
+          existingFiles={startup.files}
+          canEdit={!!canEdit}
+        />
+      </section>
 
       {/* Members */}
-      {startup.members.length > 0 && (
-        <section>
-          <h2 className="text-lg font-semibold mb-3">
-            <Users className="inline h-5 w-5 mr-1 align-text-bottom" />
-            Jamoa
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {startup.members.map((member) => (
-              <div
-                key={member.id}
-                className="flex items-start gap-3 p-3 rounded-lg border bg-card"
-              >
-                <Avatar name={member.user?.full_name || "?"} />
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-sm">
-                    {member.user?.full_name || member.user_id}
-                  </p>
-                  <p className="text-xs text-primary font-medium">{member.role_label}</p>
-                  {member.bio && (
-                    <p className="text-xs text-muted-foreground mt-1 line-clamp-2">
-                      {member.bio}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      <section>
+        <h2 className="text-lg font-semibold mb-3">
+          <Users className="inline h-5 w-5 mr-1 align-text-bottom" />
+          Jamoa
+        </h2>
+        <MembersPanel
+          startupId={startup.id}
+          members={startup.members}
+          canManage={!!canManageMembers}
+        />
+      </section>
 
       {/* Status Timeline */}
       {startup.status_changes.length > 0 && (
@@ -209,6 +196,25 @@ export default function StartupDetailPage() {
           <TimelineRail changes={startup.status_changes} />
         </section>
       )}
+
+      {/* Dialogs */}
+      <StartupFormDialog
+        open={showEdit}
+        onOpenChange={setShowEdit}
+        startup={startup}
+      />
+      <DeleteConfirmDialog
+        open={showDelete}
+        onOpenChange={setShowDelete}
+        startupId={startup.id}
+        startupTitle={startup.title}
+        redirectAfterDelete
+      />
+      <StatusTransitionDialog
+        open={showStatus}
+        onOpenChange={setShowStatus}
+        startup={startup}
+      />
     </div>
   );
 }

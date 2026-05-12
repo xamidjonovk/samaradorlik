@@ -49,7 +49,7 @@ class Startup(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     idea: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[StartupStatus] = mapped_column(
-        SAEnum(StartupStatus, name="startupstatus", create_type=False),
+        SAEnum(StartupStatus, name="startupstatus", create_type=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
         default=StartupStatus.IDEA,
         server_default="idea",
@@ -188,11 +188,11 @@ class StartupStatusChange(Base):
         index=True,
     )
     from_status: Mapped[StartupStatus | None] = mapped_column(
-        SAEnum(StartupStatus, name="startupstatus", create_type=False),
+        SAEnum(StartupStatus, name="startupstatus", create_type=False, values_callable=lambda x: [e.value for e in x]),
         nullable=True,
     )
     to_status: Mapped[StartupStatus] = mapped_column(
-        SAEnum(StartupStatus, name="startupstatus", create_type=False),
+        SAEnum(StartupStatus, name="startupstatus", create_type=False, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
     )
     changed_by: Mapped[uuid.UUID] = mapped_column(

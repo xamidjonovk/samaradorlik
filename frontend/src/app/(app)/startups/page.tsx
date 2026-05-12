@@ -8,10 +8,10 @@ import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupListItem, StartupStatus } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "./_components/StatusBadge";
+import { StartupFormDialog } from "./_components/StartupFormDialog";
 import { useDebounce } from "@/hooks/use-debounce";
 
 const STATUS_FILTERS: { value: StartupStatus | "all"; label: string }[] = [
@@ -33,6 +33,7 @@ export default function StartupsPage() {
     (searchParams.get("status") as StartupStatus | null) ?? "all",
   );
   const [page, setPage] = useState(0);
+  const [showCreate, setShowCreate] = useState(false);
 
   const q = useDebounce(searchRaw, 300);
 
@@ -77,7 +78,7 @@ export default function StartupsPage() {
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b bg-background sticky top-0 z-10">
         <h1 className="text-xl font-semibold">Startaplar</h1>
-        <Button size="sm" onClick={() => router.push("/startups/new")}>
+        <Button size="sm" onClick={() => setShowCreate(true)}>
           <Plus className="h-4 w-4 mr-1" />
           Yangi startup
         </Button>
@@ -165,6 +166,14 @@ export default function StartupsPage() {
           </div>
         )}
       </div>
+
+      {/* Create dialog */}
+      <StartupFormDialog
+        open={showCreate}
+        onOpenChange={setShowCreate}
+        startup={null}
+        onSuccess={(s) => router.push(`/startups/${s.id}`)}
+      />
     </div>
   );
 }
