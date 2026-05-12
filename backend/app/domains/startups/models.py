@@ -14,6 +14,7 @@ from datetime import datetime
 from sqlalchemy import (
     DateTime,
     Enum as SAEnum,
+    ForeignKey,
     Integer,
     String,
     Text,
