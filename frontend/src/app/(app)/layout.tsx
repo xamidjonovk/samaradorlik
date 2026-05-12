@@ -94,15 +94,6 @@ const NAV: NavItem[] = [
   },
   { href: "/startups", label: "Startaplar", icon: "🚀", roles: null },
   { href: "/admin", label: "Admin", icon: "⚙️", roles: ["super_admin"] },
-  // TODO(projects-x6qx): replace role check with useHasPermission("admin:permissions")
-  // when the layout can consume the hook (requires hook outside of sidebar render).
-  {
-    href: "/admin/permissions",
-    label: "Ruxsatlar",
-    icon: "🔑",
-    roles: null,
-    permission: (u) => u.role === "super_admin",
-  },
 ];
 
 function SidebarBody({
