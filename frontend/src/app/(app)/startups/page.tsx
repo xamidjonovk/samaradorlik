@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Plus, Link as LinkIcon, FileText, Users, MapPin } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
-import type { StartupListItem, StartupStatus } from "@hokimiyat/shared/types";
+import type { StartupListItem, StartupListResponse, StartupStatus } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,11 +76,13 @@ export default function StartupsPage() {
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["startups", queryParams],
-    queryFn: () => startupsApi.list(queryParams).then((r) => r.data as StartupListItem[]),
+    queryFn: () => startupsApi.list(queryParams).then((r) => r.data as StartupListResponse),
     placeholderData: (prev) => prev,
   });
 
-  const startups = data ?? [];
+  const startups: StartupListItem[] = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <div className="flex flex-col h-full">
@@ -216,28 +218,14 @@ export default function StartupsPage() {
         )}
 
         {/* Pagination */}
-        {!isLoading && startups.length > 0 && (
-          <div className="flex items-center justify-between mt-6 pt-4 border-t">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-            >
-              Oldingi
-            </Button>
-            <span className="text-sm text-muted-foreground">
-              Sahifa {page + 1}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={startups.length < PAGE_SIZE}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Keyingi
-            </Button>
-          </div>
+        {!isLoading && total > 0 && (
+          <PaginationNav
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            pageSize={PAGE_SIZE}
+            onChange={setPage}
+          />
         )}
       </div>
 
@@ -264,4 +252,77 @@ function Avatar({ name }: { name: string }) {
       {initials}
     </span>
   );
+}
+
+function PaginationNav({
+  page,
+  totalPages,
+  total,
+  pageSize,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  total: number;
+  pageSize: number;
+  onChange: (p: number) => void;
+}) {
+  const from = total === 0 ? 0 : page * pageSize + 1;
+  const to = Math.min(total, (page + 1) * pageSize);
+  const pages = buildPageList(page, totalPages);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 mt-6 pt-4 border-t">
+      <span className="text-sm text-muted-foreground">
+        {from}–{to} / {total}
+      </span>
+      <div className="flex items-center gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={page === 0}
+          onClick={() => onChange(Math.max(0, page - 1))}
+        >
+          ← Oldingi
+        </Button>
+        {pages.map((p, idx) =>
+          p === "..." ? (
+            <span key={`gap-${idx}`} className="px-2 text-muted-foreground">…</span>
+          ) : (
+            <Button
+              key={p}
+              variant={p === page ? "default" : "outline"}
+              size="sm"
+              className="min-w-8 px-2"
+              onClick={() => onChange(p)}
+            >
+              {p + 1}
+            </Button>
+          ),
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={page >= totalPages - 1}
+          onClick={() => onChange(Math.min(totalPages - 1, page + 1))}
+        >
+          Keyingi →
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function buildPageList(current: number, totalPages: number): Array<number | "..."> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i);
+  }
+  const out: Array<number | "..."> = [0];
+  const left = Math.max(1, current - 1);
+  const right = Math.min(totalPages - 2, current + 1);
+  if (left > 1) out.push("...");
+  for (let i = left; i <= right; i++) out.push(i);
+  if (right < totalPages - 2) out.push("...");
+  out.push(totalPages - 1);
+  return out;
 }

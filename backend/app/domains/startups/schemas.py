@@ -140,6 +140,13 @@ class StartupListItem(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class StartupListResponse(BaseModel):
+    items: list[StartupListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 # ---------------------------------------------------------------------------
 # Detail shape (full arrays)
 # ---------------------------------------------------------------------------

@@ -535,6 +535,13 @@ export interface StartupListItem {
   district_name: string | null;
 }
 
+export interface StartupListResponse {
+  items: StartupListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface StartupListParams {
   status?: StartupStatus;
   q?: string;

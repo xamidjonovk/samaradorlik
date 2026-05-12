@@ -37,7 +37,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from redis import asyncio as aioredis
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -58,6 +58,7 @@ from app.domains.startups.schemas import (
     StartupLinkCreate,
     StartupLinkOut,
     StartupListItem,
+    StartupListResponse,
     StartupMemberCreate,
     StartupMemberOut,
     StartupMemberUpdate,
@@ -232,7 +233,7 @@ async def create_startup(
     return _to_out(await _get_startup_or_404(startup.id, db))
 
 
-@router.get("/", response_model=list[StartupListItem])
+@router.get("/", response_model=StartupListResponse)
 async def list_startups(
     status_filter: Optional[StartupStatus] = Query(None, alias="status"),
     q: Optional[str] = Query(None, description="ILIKE search on title and idea"),
@@ -240,10 +241,25 @@ async def list_startups(
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> list[StartupListItem]:
+) -> StartupListResponse:
+    base_where = [Startup.deleted_at.is_(None)]
+    if status_filter is not None:
+        base_where.append(Startup.status == status_filter)
+    if q:
+        pattern = f"%{q}%"
+        base_where.append(
+            or_(
+                Startup.title.ilike(pattern),
+                Startup.idea.ilike(pattern),
+            )
+        )
+
+    count_stmt = select(func.count()).select_from(Startup).where(*base_where)
+    total = (await db.execute(count_stmt)).scalar_one()
+
     stmt = (
         select(Startup)
-        .where(Startup.deleted_at.is_(None))
+        .where(*base_where)
         .options(
             selectinload(Startup.links),
             selectinload(Startup.files),
@@ -253,19 +269,14 @@ async def list_startups(
         .limit(limit)
         .offset(offset)
     )
-    if status_filter is not None:
-        stmt = stmt.where(Startup.status == status_filter)
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(
-            or_(
-                Startup.title.ilike(pattern),
-                Startup.idea.ilike(pattern),
-            )
-        )
     result = await db.execute(stmt)
     startups = result.scalars().all()
-    return [_to_list_item(s) for s in startups]
+    return StartupListResponse(
+        items=[_to_list_item(s) for s in startups],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{startup_id}", response_model=StartupOut)
