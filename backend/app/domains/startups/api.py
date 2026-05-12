@@ -36,11 +36,13 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from redis import asyncio as aioredis
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domains.auth.deps import get_current_user
+from app.domains.permissions import service as perm_service
 from app.domains.startups.models import (
     Startup,
     StartupFile,
@@ -76,6 +78,19 @@ from app.shared.storage import (
 )
 
 router = APIRouter(prefix="/startups", tags=["startups"])
+
+
+def _get_redis() -> aioredis.Redis:
+    return aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+
+
+async def _require_perm(user: User, perm: str, db: AsyncSession) -> None:
+    redis = _get_redis()
+    try:
+        if not await perm_service.has_permission(user, perm, db=db, redis=redis):
+            raise HTTPException(status_code=403, detail=f"Permission denied: {perm}")
+    finally:
+        await redis.aclose()
 
 # MIME types allowed for startup file uploads
 ALLOWED_MIME_TYPES = {
@@ -161,9 +176,10 @@ def _to_list_item(startup: Startup) -> StartupListItem:
 @router.post("/", response_model=StartupOut, status_code=status.HTTP_201_CREATED)
 async def create_startup(
     body: StartupCreate,
-    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth still required
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StartupOut:
+    await _require_perm(current_user, "startup:create", db)
     startup = Startup(
         id=uuid.uuid4(),
         title=body.title,
@@ -262,8 +278,7 @@ async def update_startup(
     db: AsyncSession = Depends(get_db),
 ) -> StartupOut:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_edit(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:update", db)
     if body.title is not None:
         startup.title = body.title
     if body.idea is not None:
@@ -281,8 +296,7 @@ async def delete_startup(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_delete(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:delete", db)
     startup.deleted_at = datetime.now(timezone.utc)
     startup.updated_at = datetime.now(timezone.utc)
     await db.commit()
@@ -301,8 +315,7 @@ async def advance_status(
 ) -> StartupStatusChangeOut:
     from app.shared.core.rbac import Role
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_edit(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:transition", db)
     is_super_admin = current_user.role == Role.SUPER_ADMIN
     if not service.validate_transition(startup.status, body.to_status, is_super_admin):
         raise HTTPException(
@@ -342,8 +355,7 @@ async def add_link(
     db: AsyncSession = Depends(get_db),
 ) -> StartupLinkOut:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_edit(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:update", db)
     link = StartupLink(
         id=uuid.uuid4(),
         startup_id=startup_id,
@@ -365,8 +377,7 @@ async def remove_link(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_edit(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:update", db)
     result = await db.execute(
         select(StartupLink).where(
             StartupLink.id == link_id, StartupLink.startup_id == startup_id
@@ -391,8 +402,7 @@ async def upload_file(
     db: AsyncSession = Depends(get_db),
 ) -> StartupFileOut:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_manage_files(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:manage_files", db)
     _check_mime(file.content_type)
     data = await file.read()
     if len(data) > MAX_UPLOAD_BYTES:
@@ -452,8 +462,7 @@ async def delete_file(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_manage_files(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:manage_files", db)
     result = await db.execute(
         select(StartupFile).where(
             StartupFile.id == file_id, StartupFile.startup_id == startup_id
@@ -479,8 +488,7 @@ async def add_member(
     db: AsyncSession = Depends(get_db),
 ) -> StartupMemberOut:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_manage_members(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:manage_members", db)
     added = await service.upsert_members(db, startup, [body])
     await db.commit()
     if not added:
@@ -498,8 +506,7 @@ async def update_member(
     db: AsyncSession = Depends(get_db),
 ) -> StartupMemberOut:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_manage_members(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:manage_members", db)
     result = await db.execute(
         select(StartupMember).where(
             StartupMember.id == member_id, StartupMember.startup_id == startup_id
@@ -525,8 +532,7 @@ async def remove_member(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     startup = await _get_startup_or_404(startup_id, db)
-    if not service.can_manage_members(current_user, startup):
-        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    await _require_perm(current_user, "startup:manage_members", db)
     result = await db.execute(
         select(StartupMember).where(
             StartupMember.id == member_id, StartupMember.startup_id == startup_id

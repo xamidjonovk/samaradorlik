@@ -25,36 +25,6 @@ from app.domains.startups.models import (
 )
 from app.domains.startups.schemas import StartupMemberCreate
 from app.domains.users.models import User
-from app.shared.core.rbac import Role
-
-
-# ---------------------------------------------------------------------------
-# Permission helpers
-# ---------------------------------------------------------------------------
-
-def can_read(user: User, startup: Startup) -> bool:  # noqa: ARG001
-    """Everyone with an active session can read startups (universal read)."""
-    return True
-
-
-def can_edit(user: User, startup: Startup) -> bool:  # noqa: ARG001
-    """Any authenticated user may write — startups are pure records, low sensitivity."""
-    return True
-
-
-def can_delete(user: User, startup: Startup) -> bool:  # noqa: ARG001
-    """Same as can_edit."""
-    return True
-
-
-def can_manage_files(user: User, startup: Startup) -> bool:
-    """Same as can_edit."""
-    return can_edit(user, startup)
-
-
-def can_manage_members(user: User, startup: Startup) -> bool:
-    """Same as can_edit."""
-    return can_edit(user, startup)
 
 
 # ---------------------------------------------------------------------------

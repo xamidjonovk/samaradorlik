@@ -21,7 +21,7 @@ import { DeleteConfirmDialog } from "../_components/DeleteConfirmDialog";
 import { StatusTransitionDialog } from "../_components/StatusTransitionDialog";
 import { FileUploadZone } from "../_components/FileUploadZone";
 import { MembersPanel } from "../_components/MembersPanel";
-import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("uz-UZ", {
@@ -37,7 +37,6 @@ function formatDate(iso: string) {
 export default function StartupDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const user = useAuthStore((s) => s.user);
   const [showEdit, setShowEdit] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [showStatus, setShowStatus] = useState(false);
@@ -48,15 +47,11 @@ export default function StartupDetailPage() {
     enabled: !!params.id,
   });
 
-  // Permissions — startups are pure records, no creator-ownership check.
-  // write: super_admin / rahbar / bolim_boshlighi; read: any authenticated user.
-  const canWrite =
-    user?.role === "super_admin" ||
-    user?.role === "rahbar" ||
-    user?.role === "bolim_boshlighi";
-  const canEdit = canWrite;
-  const canDelete = canWrite;
-  const canManageMembers = canWrite;
+  const canEdit = useHasPermission("startup:update");
+  const canDelete = useHasPermission("startup:delete");
+  const canTransition = useHasPermission("startup:transition");
+  const canManageFiles = useHasPermission("startup:manage_files");
+  const canManageMembers = useHasPermission("startup:manage_members");
 
   if (isLoading) {
     return (
@@ -94,7 +89,7 @@ export default function StartupDetailPage() {
           <h1 className="text-2xl font-bold mb-2">{startup.title}</h1>
           <div className="flex items-center gap-2 flex-wrap">
             <StatusBadge status={startup.status} />
-            {canEdit && startup.status !== "prod" && (
+            {canTransition && startup.status !== "prod" && (
               <Button
                 variant="outline"
                 size="sm"
@@ -163,7 +158,7 @@ export default function StartupDetailPage() {
         <FileUploadZone
           startupId={startup.id}
           existingFiles={startup.files}
-          canEdit={!!canEdit}
+          canEdit={!!canManageFiles}
         />
       </section>
 

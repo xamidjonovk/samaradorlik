@@ -12,8 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "./_components/StatusBadge";
 import { StartupFormDialog } from "./_components/StartupFormDialog";
-import { canCreateStartup } from "./_components/permissions";
-import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { useDebounce } from "@/hooks/use-debounce";
 
 const STATUS_FILTERS: { value: StartupStatus | "all"; label: string }[] = [
@@ -36,8 +35,7 @@ export default function StartupsPage() {
   );
   const [page, setPage] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
-  const user = useAuthStore((s) => s.user);
-  const canCreate = canCreateStartup(user);
+  const canCreate = useHasPermission("startup:create");
 
   const q = useDebounce(searchRaw, 300);
 

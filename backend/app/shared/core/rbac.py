@@ -40,6 +40,15 @@ class Permission(str, Enum):
     REPORT_VIEW = "report:view"
     REPORT_EXPORT = "report:export"
 
+    # Startups
+    STARTUP_READ = "startup:read"
+    STARTUP_CREATE = "startup:create"
+    STARTUP_UPDATE = "startup:update"
+    STARTUP_DELETE = "startup:delete"
+    STARTUP_TRANSITION = "startup:transition"
+    STARTUP_MANAGE_FILES = "startup:manage_files"
+    STARTUP_MANAGE_MEMBERS = "startup:manage_members"
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"
@@ -53,12 +62,19 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.TASK_READ,
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
+        Permission.STARTUP_READ,
     },
     Role.XODIM: {
         Permission.TASK_READ,
         Permission.TASK_UPDATE,
         Permission.BLOCKER_CREATE,
         Permission.REPORT_VIEW,
+        Permission.STARTUP_READ,
+        Permission.STARTUP_CREATE,
+        Permission.STARTUP_UPDATE,
+        Permission.STARTUP_TRANSITION,
+        Permission.STARTUP_MANAGE_FILES,
+        Permission.STARTUP_MANAGE_MEMBERS,
     },
     Role.BOLIM_BOSHLIGHI: {
         Permission.TASK_CREATE,
@@ -71,6 +87,13 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.BLOCKER_RESOLVE,
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
+        Permission.STARTUP_READ,
+        Permission.STARTUP_CREATE,
+        Permission.STARTUP_UPDATE,
+        Permission.STARTUP_DELETE,
+        Permission.STARTUP_TRANSITION,
+        Permission.STARTUP_MANAGE_FILES,
+        Permission.STARTUP_MANAGE_MEMBERS,
     },
     Role.RAHBAR: {
         Permission.TASK_CREATE,
@@ -87,6 +110,13 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.ADMIN_USERS,
         Permission.ADMIN_DEPARTMENTS,
         Permission.ADMIN_AUDIT,
+        Permission.STARTUP_READ,
+        Permission.STARTUP_CREATE,
+        Permission.STARTUP_UPDATE,
+        Permission.STARTUP_DELETE,
+        Permission.STARTUP_TRANSITION,
+        Permission.STARTUP_MANAGE_FILES,
+        Permission.STARTUP_MANAGE_MEMBERS,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }
