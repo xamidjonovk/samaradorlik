@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Search, Plus, Link as LinkIcon, FileText, Users, MapPin } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupListItem, StartupListResponse, StartupStatus } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
@@ -100,7 +100,7 @@ export default function StartupsPage() {
         <h1 className="text-xl font-semibold">Startaplar</h1>
         {canCreate && (
           <Button size="sm" onClick={() => setShowCreate(true)}>
-            <Plus className="h-4 w-4 mr-1" />
+            <MSIcon name="add" className="h-4 w-4 mr-1" />
             Yangi startup
           </Button>
         )}
@@ -109,7 +109,7 @@ export default function StartupsPage() {
       {/* Filters */}
       <div className="px-6 py-3 flex flex-wrap items-center gap-3 border-b bg-background">
         <div className="relative w-full sm:w-80">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <MSIcon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={searchRaw}
             onChange={(e) => handleSearch(e.target.value)}
@@ -162,13 +162,13 @@ export default function StartupsPage() {
                   <TableHead>Tuman</TableHead>
                   <TableHead className="hidden md:table-cell">G&apos;oya</TableHead>
                   <TableHead className="text-center w-16">
-                    <LinkIcon className="h-3.5 w-3.5 inline" />
+                    <MSIcon name="link" className="h-3.5 w-3.5 inline" />
                   </TableHead>
                   <TableHead className="text-center w-16">
-                    <FileText className="h-3.5 w-3.5 inline" />
+                    <MSIcon name="description" className="h-3.5 w-3.5 inline" />
                   </TableHead>
                   <TableHead className="text-center w-24">
-                    <Users className="h-3.5 w-3.5 inline" />
+                    <MSIcon name="group" className="h-3.5 w-3.5 inline" />
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -191,7 +191,7 @@ export default function StartupsPage() {
                     <TableCell className="text-sm text-muted-foreground">
                       {startup.district_name ? (
                         <span className="flex items-center gap-1">
-                          <MapPin className="h-3 w-3" />
+                          <MSIcon name="location_on" className="h-3 w-3" />
                           {startup.district_name}
                         </span>
                       ) : (

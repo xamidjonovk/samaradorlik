@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { Button } from "@/components/ui/button";
 
 interface ConfirmDeleteButtonProps {
@@ -58,7 +58,7 @@ export function ConfirmDeleteButton({
         }}
         aria-label="O'chirish"
       >
-        <Trash2 className={iconSize} />
+        <MSIcon name="delete" className={iconSize} />
       </Button>
     );
   }

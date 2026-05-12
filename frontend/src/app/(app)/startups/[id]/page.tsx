@@ -3,14 +3,7 @@
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Users,
-  Pencil,
-  Trash2,
-  ArrowRight,
-  MapPin,
-} from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { Startup, StartupStatusChange } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -69,7 +62,7 @@ export default function StartupDetailPage() {
       <div className="p-6 text-center">
         <p className="text-destructive text-lg">Startup topilmadi yoki xatolik yuz berdi.</p>
         <Button variant="outline" className="mt-4" onClick={() => router.push("/startups")}>
-          <ArrowLeft className="h-4 w-4 mr-1" />
+          <MSIcon name="arrow_back" className="h-4 w-4 mr-1" />
           Orqaga
         </Button>
       </div>
@@ -80,7 +73,7 @@ export default function StartupDetailPage() {
     <div className="max-w-4xl mx-auto px-6 py-6 space-y-8">
       {/* Back button */}
       <Button variant="ghost" size="sm" onClick={() => router.push("/startups")}>
-        <ArrowLeft className="h-4 w-4 mr-1" />
+        <MSIcon name="arrow_back" className="h-4 w-4 mr-1" />
         Startaplar
       </Button>
 
@@ -92,7 +85,7 @@ export default function StartupDetailPage() {
             <StatusBadge status={startup.status} />
             {startup.district_name && (
               <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                <MapPin className="h-3.5 w-3.5" />
+                <MSIcon name="location_on" className="h-3.5 w-3.5" />
                 {startup.district_name}
               </span>
             )}
@@ -102,7 +95,7 @@ export default function StartupDetailPage() {
                 size="sm"
                 onClick={() => setShowStatus(true)}
               >
-                <ArrowRight className="h-3 w-3 mr-1" />
+                <MSIcon name="arrow_forward" className="h-3 w-3 mr-1" />
                 Keyingi bosqich
               </Button>
             )}
@@ -111,7 +104,7 @@ export default function StartupDetailPage() {
         <div className="flex gap-2 shrink-0">
           {canEdit && (
             <Button variant="outline" size="sm" onClick={() => setShowEdit(true)}>
-              <Pencil className="h-4 w-4 mr-1" />
+              <MSIcon name="edit" className="h-4 w-4 mr-1" />
               Tahrirlash
             </Button>
           )}
@@ -122,7 +115,7 @@ export default function StartupDetailPage() {
               className="text-destructive hover:text-destructive"
               onClick={() => setShowDelete(true)}
             >
-              <Trash2 className="h-4 w-4 mr-1" />
+              <MSIcon name="delete" className="h-4 w-4 mr-1" />
               O&apos;chirish
             </Button>
           )}
@@ -160,7 +153,7 @@ export default function StartupDetailPage() {
       {/* Members */}
       <section>
         <h2 className="text-lg font-semibold mb-3">
-          <Users className="inline h-5 w-5 mr-1 align-text-bottom" />
+          <MSIcon name="group" className="inline h-5 w-5 mr-1 align-text-bottom" />
           Jamoa
         </h2>
         <MembersPanel

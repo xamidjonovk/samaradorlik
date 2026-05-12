@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupMember } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -60,7 +60,7 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
                 className="h-7 w-7 p-0"
                 onClick={() => setEditTarget(m)}
               >
-                <Pencil className="h-3 w-3" />
+                <MSIcon name="edit" className="h-3 w-3" />
               </Button>
               <ConfirmDeleteButton
                 size="xs"
@@ -79,7 +79,7 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
           onClick={() => setShowAdd(true)}
           className="w-full"
         >
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           A&apos;zo qo&apos;shish
         </Button>
       )}

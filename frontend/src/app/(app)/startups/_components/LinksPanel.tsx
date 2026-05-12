@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Plus } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupLink } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,7 @@ export function LinksPanel({ startupId, links, canManage }: LinksPanelProps) {
           key={link.id}
           className="flex items-center gap-2 p-2 rounded-lg border bg-card"
         >
-          <ExternalLink className="h-4 w-4 text-primary shrink-0" />
+          <MSIcon name="open_in_new" className="h-4 w-4 text-primary shrink-0" />
           <a
             href={link.url}
             target="_blank"
@@ -74,7 +74,7 @@ export function LinksPanel({ startupId, links, canManage }: LinksPanelProps) {
           onClick={() => setShowAdd(true)}
           className="w-full"
         >
-          <Plus className="h-4 w-4 mr-1" />
+          <MSIcon name="add" className="h-4 w-4 mr-1" />
           Havola qo&apos;shish
         </Button>
       )}

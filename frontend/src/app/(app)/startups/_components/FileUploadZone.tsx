@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Upload, AlertCircle } from "lucide-react";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupFile } from "@hokimiyat/shared/types";
@@ -150,7 +150,7 @@ export function FileUploadZone({
                 : "border-border hover:border-primary/50 hover:bg-muted/30"
             } ${uploading ? "pointer-events-none opacity-60" : ""}`}
           >
-            <Upload className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
+            <MSIcon name="upload" className="h-6 w-6 mx-auto mb-2 text-muted-foreground" />
             {uploading ? (
               <div className="space-y-1">
                 <p className="text-sm">Yuklanmoqda... {progress}%</p>
@@ -182,7 +182,7 @@ export function FileUploadZone({
 
       {error && (
         <p className="flex items-center gap-1 text-sm text-destructive">
-          <AlertCircle className="h-4 w-4" />
+          <MSIcon name="error" className="h-4 w-4" />
           {error}
         </p>
       )}
