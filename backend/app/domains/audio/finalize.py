@@ -247,6 +247,21 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
         )
         db.add(transcript)
 
+        # Audit trail: record AI transcript creation (projects-f8gr)
+        from app.domains.audit.models import AuditLog as _AuditLog
+        db.add(_AuditLog(
+            entity_type="ai_transcript",
+            entity_id=session_id,
+            action="created",
+            new_data={
+                "model_name": data.get("model_name"),
+                "utterance_count": len(data.get("utterances") or []),
+                "chunk_count": data.get("chunk_count"),
+                "text_length": len(data.get("text") or ""),
+                "gemini_file_uri": data.get("gemini_file_uri"),
+            },
+        ))
+
         # Update session status
         sess_result = await db.execute(
             select(AudioSession).where(AudioSession.id == session_uuid)

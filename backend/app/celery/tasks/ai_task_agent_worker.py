@@ -379,6 +379,24 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                     candidate.id, title, session_id,
                     segment_start_ms, segment_end_ms, assignee_name,
                 )
+                # Audit trail: record AI task extraction (projects-f8gr)
+                from app.domains.audit.models import AuditLog as _AuditLog
+                db.add(_AuditLog(
+                    entity_type="ai_candidate",
+                    entity_id=str(candidate.id),
+                    action="extracted",
+                    new_data={
+                        "session_id": session_id,
+                        "transcript_id": transcript_id,
+                        "title": title,
+                        "assignee_name_hint": assignee_name,
+                        "suggested_assignee_id": str(suggested_assignee_id) if suggested_assignee_id else None,
+                        "segment_start_ms": segment_start_ms,
+                        "segment_end_ms": segment_end_ms,
+                        "priority": priority_raw,
+                        "deadline_raw": deadline_raw,
+                    },
+                ))
             else:
                 # --- Auto-create: write live Task (original behaviour) ---
                 # Resolve priority

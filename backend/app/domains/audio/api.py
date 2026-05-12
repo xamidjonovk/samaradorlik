@@ -868,10 +868,25 @@ async def reject_candidate(
             detail=f"Candidate is already {candidate.status.value}",
         )
 
+    from app.domains.audit.models import AuditLog as _AuditLog
+
     candidate.status = AiTaskCandidateStatus.REJECTED
     candidate.reviewed_by = current_user.id
     candidate.reviewed_at = datetime.now(timezone.utc)
     candidate.rejection_reason = body.reason
+
+    db.add(_AuditLog(
+        entity_type="ai_candidate",
+        entity_id=str(candidate_id),
+        action="rejected",
+        new_data={
+            "reason": body.reason,
+            "session_id": str(candidate.session_id) if candidate.session_id else None,
+            "title": candidate.title,
+        },
+        user_id=current_user.id,
+        user_email=current_user.email,
+    ))
 
     await db.commit()
     await db.refresh(candidate)
