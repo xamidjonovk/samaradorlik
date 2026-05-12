@@ -17,6 +17,7 @@ import app.domains.departments.models  # noqa: F401
 import app.domains.notifications.models  # noqa: F401
 import app.domains.recurrences.models  # noqa: F401
 import app.domains.saved_views.models  # noqa: F401
+import app.domains.startups.models  # noqa: F401
 import app.domains.tasks.models  # noqa: F401
 import app.domains.users.models  # noqa: F401
 
