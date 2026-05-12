@@ -25,11 +25,14 @@ logger = logging.getLogger("stt_runner")
 
 
 async def main() -> None:
-    from app.celery.tasks.stt_worker import _consume_chunks_loop, _consume_sessions_loop
+    # _consume_chunks_loop was removed in the Gemini batch migration (projects-2per).
+    # The per-chunk live-transcript path is now handled by finalize-worker.
+    # This worker retains only _consume_sessions_loop (ai.analysis.requests)
+    # for the legacy GEMINI_BATCH_ENABLED=false path.
+    from app.celery.tasks.stt_worker import _consume_sessions_loop
 
-    logger.info("STT worker starting — launching both consumer loops")
+    logger.info("STT worker starting — legacy session consumer only (Gemini batch path uses finalize-worker)")
     await asyncio.gather(
-        _consume_chunks_loop(),
         _consume_sessions_loop(),
     )
 
