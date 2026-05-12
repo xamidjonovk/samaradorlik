@@ -73,8 +73,17 @@ export function StartupFormDialog({
       qc.invalidateQueries({ queryKey: ["startups"] });
       onSuccess?.(result);
       onOpenChange(false);
-    } catch {
-      setError("Xatolik yuz berdi. Qayta urinib ko'ring.");
+    } catch (e: unknown) {
+      const err = e as { response?: { status?: number; data?: { detail?: string } } };
+      const status = err?.response?.status;
+      const detail = err?.response?.data?.detail;
+      if (status === 403) {
+        setError("Sizda startup yaratish/tahrirlash huquqi yo'q.");
+      } else if (detail) {
+        setError(detail);
+      } else {
+        setError("Xatolik yuz berdi. Qayta urinib ko'ring.");
+      }
     } finally {
       setSaving(false);
     }

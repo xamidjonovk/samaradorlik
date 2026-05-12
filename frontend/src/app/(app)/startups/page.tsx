@@ -12,6 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent } from "@/components/ui/card";
 import { StatusBadge } from "./_components/StatusBadge";
 import { StartupFormDialog } from "./_components/StartupFormDialog";
+import { canCreateStartup } from "./_components/permissions";
+import { useAuthStore } from "@/store/authStore";
 import { useDebounce } from "@/hooks/use-debounce";
 
 const STATUS_FILTERS: { value: StartupStatus | "all"; label: string }[] = [
@@ -34,6 +36,8 @@ export default function StartupsPage() {
   );
   const [page, setPage] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
+  const user = useAuthStore((s) => s.user);
+  const canCreate = canCreateStartup(user);
 
   const q = useDebounce(searchRaw, 300);
 
@@ -78,10 +82,12 @@ export default function StartupsPage() {
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b bg-background sticky top-0 z-10">
         <h1 className="text-xl font-semibold">Startaplar</h1>
-        <Button size="sm" onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4 mr-1" />
-          Yangi startup
-        </Button>
+        {canCreate && (
+          <Button size="sm" onClick={() => setShowCreate(true)}>
+            <Plus className="h-4 w-4 mr-1" />
+            Yangi startup
+          </Button>
+        )}
       </div>
 
       {/* Filters */}

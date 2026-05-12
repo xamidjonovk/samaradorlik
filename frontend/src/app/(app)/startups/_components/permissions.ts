@@ -10,6 +10,15 @@
 import type { Startup } from "@hokimiyat/shared/types";
 import type { User } from "@hokimiyat/shared/types";
 
+export function canCreateStartup(user: User | null): boolean {
+  if (!user) return false;
+  return (
+    user.role === "super_admin" ||
+    user.role === "rahbar" ||
+    user.role === "bolim_boshlighi"
+  );
+}
+
 export function canEditStartup(user: User | null, startup: Startup): boolean {
   void startup; // no creator-ownership check — startup has no created_by
   if (!user) return false;
