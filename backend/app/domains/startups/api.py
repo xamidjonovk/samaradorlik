@@ -194,7 +194,7 @@ async def create_startup(
         id=uuid.uuid4(),
         title=body.title,
         idea=body.idea,
-        status=StartupStatus.IDEA,
+        status=body.status,
         district_id=body.district_id,
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
@@ -221,7 +221,7 @@ async def create_startup(
         id=uuid.uuid4(),
         startup_id=startup.id,
         from_status=None,
-        to_status=StartupStatus.IDEA,
+        to_status=body.status,
         note="Startup created",
         created_at=datetime.now(timezone.utc),
     )

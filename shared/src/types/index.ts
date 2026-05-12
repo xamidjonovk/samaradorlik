@@ -546,6 +546,7 @@ export interface StartupCreateBody {
   title: string;
   idea: string;
   district_id: string;  // REQUIRED on create
+  status?: StartupStatus;  // defaults to "idea" server-side
   initial_links?: Array<{ url: string; label?: string | null }>;
   initial_members?: Array<{ name: string; role_label: string; bio?: string | null }>;
 }

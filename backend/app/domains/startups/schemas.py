@@ -100,6 +100,7 @@ class StartupCreate(BaseModel):
     title: str
     idea: str
     district_id: UUID  # REQUIRED on create; enforced here, DB column is nullable
+    status: StartupStatus = StartupStatus.IDEA
     initial_links: list[StartupLinkCreate] = []
     initial_members: list[StartupMemberCreate] = []
 

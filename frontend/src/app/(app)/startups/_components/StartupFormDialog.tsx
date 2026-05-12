@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startupsApi, districtsApi } from "@hokimiyat/shared/api";
-import type { Startup, District } from "@hokimiyat/shared/types";
+import type { Startup, District, StartupStatus } from "@hokimiyat/shared/types";
 import {
   Dialog,
   DialogContent,
@@ -42,8 +42,16 @@ export function StartupFormDialog({
   const [title, setTitle] = useState("");
   const [idea, setIdea] = useState("");
   const [districtId, setDistrictId] = useState<string>("");
+  const [statusValue, setStatusValue] = useState<StartupStatus>("idea");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const STATUS_OPTIONS: { value: StartupStatus; label: string }[] = [
+    { value: "idea", label: "G'oya" },
+    { value: "mvp", label: "MVP" },
+    { value: "dev", label: "Dev" },
+    { value: "prod", label: "Prod" },
+  ];
 
   // Fetch districts
   const { data: districtsData } = useQuery({
@@ -59,10 +67,12 @@ export function StartupFormDialog({
       setTitle(startup.title);
       setIdea(startup.idea);
       setDistrictId(startup.district_id ?? "");
+      setStatusValue(startup.status);
     } else {
       setTitle("");
       setIdea("");
       setDistrictId("");
+      setStatusValue("idea");
     }
     setError(null);
   }, [startup, open]);
@@ -94,6 +104,7 @@ export function StartupFormDialog({
           title: title.trim(),
           idea: idea.trim(),
           district_id: districtId,
+          status: statusValue,
         };
         const r = await startupsApi.create(body);
         result = r.data as Startup;
@@ -150,6 +161,23 @@ export function StartupFormDialog({
               </SelectContent>
             </Select>
           </div>
+          {!isEdit && (
+            <div className="space-y-1">
+              <Label htmlFor="su-status">Bosqich *</Label>
+              <Select value={statusValue} onValueChange={(v) => setStatusValue(v as StartupStatus)}>
+                <SelectTrigger id="su-status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS_OPTIONS.map((s) => (
+                    <SelectItem key={s.value} value={s.value}>
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="space-y-1">
             <Label htmlFor="su-idea">G&apos;oya *</Label>
             <Textarea
