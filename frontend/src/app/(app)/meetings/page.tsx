@@ -12,7 +12,9 @@ import {
 } from "@/lib/audioUploadSW";
 import {
   listAudioSessions,
+  listMeetingTemplates,
   type AudioSessionListItemDTO,
+  type MeetingTemplateDTO,
 } from "@/lib/audioApi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -159,6 +161,10 @@ export default function MeetingsPage() {
   const [sessions, setSessions] = useState<AudioSessionListItemDTO[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
 
+  // Recurring meeting templates (projects-asi3)
+  const [templates, setTemplates] = useState<MeetingTemplateDTO[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+
   const loadSessions = useCallback(() => {
     setSessionsLoading(true);
     listAudioSessions(1, 30)
@@ -173,6 +179,9 @@ export default function MeetingsPage() {
       void registerAudioUploadSW(token);
     }
     loadSessions();
+    listMeetingTemplates()
+      .then((res) => setTemplates(res.data))
+      .catch(() => {/* non-fatal */});
     return () => {
       void unregisterAudioUploadSW();
     };
@@ -204,7 +213,41 @@ export default function MeetingsPage() {
         </p>
       </header>
 
-      <AudioRecorder onSessionEnd={handleSessionEnd} />
+      {templates.length > 0 && (
+        <div className="flex items-center gap-2 text-sm">
+          <label className="text-muted-foreground shrink-0">Shablon:</label>
+          <select
+            className="flex-1 rounded-md border bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            value={selectedTemplateId ?? ""}
+            onChange={(e) => setSelectedTemplateId(e.target.value || null)}
+          >
+            <option value="">— Shablonsiz —</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <Link href="/meetings/templates">
+            <Button variant="ghost" size="sm" className="text-xs shrink-0">
+              Boshqarish
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      {templates.length === 0 && (
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>Takrorlanuvchi yig&apos;ilish shablonlari yo&apos;q.</span>
+          <Link href="/meetings/templates">
+            <Button variant="ghost" size="sm" className="text-xs">
+              Shablon yaratish
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      <AudioRecorder onSessionEnd={handleSessionEnd} templateId={selectedTemplateId} />
 
       {endedSessionId && (
         <section>

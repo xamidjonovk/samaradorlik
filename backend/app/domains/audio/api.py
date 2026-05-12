@@ -42,6 +42,10 @@ from app.domains.audio.schemas import (
     AudioSessionListOut,
     AudioSessionOut,
     ChunkACK,
+    MeetingTemplateCreate,
+    MeetingTemplateListOut,
+    MeetingTemplateOut,
+    SessionTagTemplateBody,
     SessionTranscriptOut,
     SessionUtterancesOut,
     TranscriptSegmentOut,
@@ -1077,3 +1081,143 @@ async def get_meeting_analytics(
             "avg_approval_rate": avg_rate,
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Meeting template CRUD (projects-asi3)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/templates",
+    response_model=MeetingTemplateListOut,
+    summary="List recurring meeting templates for the current user",
+)
+async def list_templates(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MeetingTemplateListOut:
+    """Return all meeting templates created by the current user."""
+    from app.domains.audio.models import MeetingTemplate
+
+    result = await db.execute(
+        select(MeetingTemplate)
+        .where(MeetingTemplate.user_id == current_user.id)
+        .order_by(MeetingTemplate.created_at.desc())
+    )
+    templates = result.scalars().all()
+    return MeetingTemplateListOut(
+        total=len(templates),
+        data=[MeetingTemplateOut.model_validate(t) for t in templates],
+    )
+
+
+@router.post(
+    "/templates",
+    response_model=MeetingTemplateOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a recurring meeting template",
+)
+async def create_template(
+    body: MeetingTemplateCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MeetingTemplateOut:
+    """Create a meeting template for context-aware AI extraction.
+
+    Templates store expected participants, agenda structure, and typical task
+    types so the AI analysis prompt can be enriched for recurring meetings.
+    """
+    from app.domains.audio.models import MeetingTemplate
+
+    template = MeetingTemplate(
+        user_id=current_user.id,
+        name=body.name,
+        meeting_type=body.meeting_type,
+        expected_participants=body.expected_participants,
+        agenda_structure=body.agenda_structure,
+        typical_task_types=body.typical_task_types,
+    )
+    db.add(template)
+    await db.commit()
+    await db.refresh(template)
+
+    logger.info("Meeting template created id=%s user=%s name=%r", template.id, current_user.id, template.name)
+    return MeetingTemplateOut.model_validate(template)
+
+
+@router.delete(
+    "/templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a meeting template",
+)
+async def delete_template(
+    template_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Delete a template. Sessions that referenced it will have template_id set to NULL."""
+    from app.domains.audio.models import MeetingTemplate
+
+    result = await db.execute(
+        select(MeetingTemplate).where(
+            MeetingTemplate.id == template_id,
+            MeetingTemplate.user_id == current_user.id,
+        )
+    )
+    template = result.scalar_one_or_none()
+    if template is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+
+    await db.delete(template)
+    await db.commit()
+    logger.info("Meeting template deleted id=%s user=%s", template_id, current_user.id)
+
+
+@router.patch(
+    "/sessions/{session_id}/template",
+    response_model=AudioSessionOut,
+    summary="Tag or untag a session with a recurring meeting template",
+)
+async def tag_session_template(
+    session_id: uuid.UUID,
+    body: SessionTagTemplateBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AudioSessionOut:
+    """Set or clear the template_id on an audio session.
+
+    Pass template_id=null to remove the template association.
+    Can only be applied while the session is RECORDING or after it ends (any state).
+    """
+    from app.domains.audio.models import MeetingTemplate
+
+    result = await db.execute(
+        select(AudioSession).where(
+            AudioSession.id == session_id,
+            AudioSession.user_id == current_user.id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    if body.template_id is not None:
+        # Verify template belongs to this user
+        tmpl_result = await db.execute(
+            select(MeetingTemplate).where(
+                MeetingTemplate.id == body.template_id,
+                MeetingTemplate.user_id == current_user.id,
+            )
+        )
+        if tmpl_result.scalar_one_or_none() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+
+    session.template_id = body.template_id
+    await db.commit()
+    await db.refresh(session)
+
+    logger.info(
+        "Session template tagged session=%s template=%s user=%s",
+        session_id, body.template_id, current_user.id,
+    )
+    return AudioSessionOut.model_validate(session)

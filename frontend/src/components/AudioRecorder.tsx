@@ -20,7 +20,7 @@ import { useTrayEvents } from "@/hooks/use-tray-events";
 import { useMeetingHeartbeat } from "@/hooks/use-meeting-heartbeat";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
 import { Button } from "@/components/ui/button";
-import { createAudioSession, endAudioSession } from "@/lib/audioApi";
+import { createAudioSession, endAudioSession, tagSessionTemplate } from "@/lib/audioApi";
 import { getBySession } from "@/lib/audioChunkQueueAdapter";
 import { triggerSWUpload } from "@/lib/audioUploadSW";
 import { triggerTauriUpload } from "@/lib/audioUploadTauri";
@@ -90,6 +90,12 @@ interface AudioRecorderProps {
    * session id so the parent can show the AI review panel.
    */
   onSessionEnd?: (sessionId: string) => void;
+  /**
+   * Optional recurring meeting template id to tag the session with immediately
+   * after creation.  Fed into the Gemini prompt for smarter extraction.
+   * projects-asi3
+   */
+  templateId?: string | null;
 }
 
 export function AudioRecorder({
@@ -97,6 +103,7 @@ export function AudioRecorder({
   defaultCaptureMic = true,
   defaultCaptureSystem = false,
   onSessionEnd,
+  templateId,
 }: AudioRecorderProps) {
   const [captureMic, setCaptureMic] = useState(defaultCaptureMic);
   const [captureSystem, setCaptureSystem] = useState(defaultCaptureSystem);
@@ -146,6 +153,15 @@ export function AudioRecorder({
       const session = await createAudioSession();
       sessionIdRef.current = session.id;
       setSessionId(session.id);
+      // Tag with recurring template if provided (projects-asi3)
+      if (templateId) {
+        try {
+          await tagSessionTemplate(session.id, templateId);
+        } catch (e) {
+          // Non-fatal: session proceeds without template context
+          console.warn("[AudioRecorder] template tag failed:", e);
+        }
+      }
       await recorder.start(session.id);
     } catch (err) {
       setCreateError((err as Error).message);

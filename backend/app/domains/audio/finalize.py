@@ -124,10 +124,14 @@ async def publish_finalize_signal(session_id: str, trigger: str = "heartbeat_gra
 # Core orchestration (sync — call via asyncio.to_thread from consumer)
 # ---------------------------------------------------------------------------
 
-def _run_finalize_sync(session_id: str) -> dict:
+def _run_finalize_sync(session_id: str, template_context: dict | None = None) -> dict:
     """Synchronous finalize: download → concat → re-encode → Gemini → return data.
 
     Returns dict with keys: utterances, model_name, gemini_file_uri, text, chunk_count.
+
+    template_context (optional): dict with keys name, meeting_type,
+    expected_participants, agenda_structure, typical_task_types — enriches
+    the Gemini transcription prompt for recurring meetings (projects-asi3).
 
     Raises _PermanentSTTError or _TransientSTTError.
     """
@@ -161,6 +165,7 @@ def _run_finalize_sync(session_id: str) -> dict:
             session_opus,
             languages=["uz", "ru"],
             mime_type="audio/ogg",
+            template_context=template_context,
         )
 
         # Build plain-text concatenation for full-text search / legacy compat
@@ -223,9 +228,33 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
         )
         return
 
+    # Load template context if session is tagged with a recurring template
+    template_context: dict | None = None
+    async with AsyncSessionLocal() as db:
+        from app.domains.audio.models import AudioSession as _AudioSession, MeetingTemplate as _MeetingTemplate
+        sess = (await db.execute(
+            select(_AudioSession).where(_AudioSession.id == session_uuid)
+        )).scalar_one_or_none()
+        if sess and sess.template_id:
+            tmpl = (await db.execute(
+                select(_MeetingTemplate).where(_MeetingTemplate.id == sess.template_id)
+            )).scalar_one_or_none()
+            if tmpl:
+                template_context = {
+                    "name": tmpl.name,
+                    "meeting_type": tmpl.meeting_type,
+                    "expected_participants": tmpl.expected_participants,
+                    "agenda_structure": tmpl.agenda_structure,
+                    "typical_task_types": tmpl.typical_task_types,
+                }
+                logger.info(
+                    "Finalize using template=%s (%r) for session=%s",
+                    tmpl.id, tmpl.name, session_id,
+                )
+
     # Run the heavy work in a thread (ffmpeg + Gemini are sync/blocking)
     try:
-        data = await asyncio.to_thread(_run_finalize_sync, session_id)
+        data = await asyncio.to_thread(_run_finalize_sync, session_id, template_context)
     except _PermanentSTTError as exc:
         logger.error(
             "Permanent finalize failure session=%s: %s — marking ERROR",

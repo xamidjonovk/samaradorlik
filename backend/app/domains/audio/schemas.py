@@ -167,6 +167,41 @@ class SessionUtterancesOut(BaseModel):
 # Extended approve schema (projects-thtc)
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Meeting template schemas (projects-asi3)
+# ---------------------------------------------------------------------------
+
+class MeetingTemplateCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    meeting_type: str = Field("custom", max_length=100)
+    expected_participants: Optional[List[Any]] = None
+    agenda_structure: Optional[str] = None
+    typical_task_types: Optional[List[Any]] = None
+
+
+class MeetingTemplateOut(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    name: str
+    meeting_type: str
+    expected_participants: Optional[List[Any]]
+    agenda_structure: Optional[str]
+    typical_task_types: Optional[List[Any]]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class MeetingTemplateListOut(BaseModel):
+    total: int
+    data: List[MeetingTemplateOut]
+
+
+class SessionTagTemplateBody(BaseModel):
+    """Body for tagging/untagging a session with a template."""
+    template_id: Optional[uuid.UUID] = Field(None, description="Set to null to remove template tag")
+
+
 class AiTaskCandidateApproveV2(BaseModel):
     """Approve body extended with assignee_user_id override and segment fields."""
     title: Optional[str] = Field(None, min_length=1, max_length=500)

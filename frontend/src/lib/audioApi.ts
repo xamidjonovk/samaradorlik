@@ -161,3 +161,70 @@ export async function getMeetingAnalytics(): Promise<MeetingAnalyticsDTO> {
   }
   return (await res.json()) as MeetingAnalyticsDTO;
 }
+
+// ---------------------------------------------------------------------------
+// Meeting templates (projects-asi3)
+// ---------------------------------------------------------------------------
+
+export interface MeetingTemplateDTO {
+  id: string;
+  user_id: string;
+  name: string;
+  meeting_type: string;
+  expected_participants: unknown[] | null;
+  agenda_structure: string | null;
+  typical_task_types: unknown[] | null;
+  created_at: string;
+}
+
+export interface MeetingTemplateListDTO {
+  total: number;
+  data: MeetingTemplateDTO[];
+}
+
+export async function listMeetingTemplates(): Promise<MeetingTemplateListDTO> {
+  const res = await fetch(`${BASE}/templates`, { headers: authHeaders() });
+  if (!res.ok) {
+    throw new Error(`listMeetingTemplates: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as MeetingTemplateListDTO;
+}
+
+export async function createMeetingTemplate(
+  body: Omit<MeetingTemplateDTO, "id" | "user_id" | "created_at">
+): Promise<MeetingTemplateDTO> {
+  const res = await fetch(`${BASE}/templates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`createMeetingTemplate: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as MeetingTemplateDTO;
+}
+
+export async function deleteMeetingTemplate(templateId: string): Promise<void> {
+  const res = await fetch(`${BASE}/templates/${templateId}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`deleteMeetingTemplate: ${res.status} ${await res.text()}`);
+  }
+}
+
+export async function tagSessionTemplate(
+  sessionId: string,
+  templateId: string | null
+): Promise<AudioSessionDTO> {
+  const res = await fetch(`${BASE}/sessions/${sessionId}/template`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ template_id: templateId }),
+  });
+  if (!res.ok) {
+    throw new Error(`tagSessionTemplate: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as AudioSessionDTO;
+}

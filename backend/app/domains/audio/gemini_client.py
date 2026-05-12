@@ -86,9 +86,18 @@ _SCHEMA_JSON = json.dumps({
 })
 
 
-def _build_prompt(languages: list[str]) -> str:
+def _build_prompt(
+    languages: list[str],
+    template_context: dict | None = None,
+) -> str:
+    """Build the Gemini transcription prompt.
+
+    When template_context is provided (projects-asi3) the prompt is enriched
+    with recurring meeting metadata so the AI can leverage expected participants,
+    agenda structure, and typical task types for smarter extraction.
+    """
     lang_str = " and ".join(languages) if languages else "Uzbek and Russian"
-    return (
+    base = (
         f"Transcribe the following meeting audio. "
         f"Languages may include {lang_str}, often mixed. "
         "Diarize speakers as Speaker 1, Speaker 2, etc. "
@@ -96,7 +105,43 @@ def _build_prompt(languages: list[str]) -> str:
         "in the speaker_name field; otherwise omit it. "
         "Provide per-utterance start_ms and end_ms timestamps in milliseconds "
         "relative to audio start. "
-        "Respond ONLY with a JSON object matching this schema (no markdown, no commentary):\n"
+    )
+
+    if template_context:
+        ctx_parts: list[str] = []
+        name = template_context.get("name")
+        meeting_type = template_context.get("meeting_type")
+        participants = template_context.get("expected_participants")
+        agenda = template_context.get("agenda_structure")
+        task_types = template_context.get("typical_task_types")
+
+        if name:
+            ctx_parts.append(f"Meeting name: {name}")
+        if meeting_type and meeting_type != "custom":
+            ctx_parts.append(f"Meeting type: {meeting_type}")
+        if participants:
+            names = ", ".join(
+                p.get("name", str(p)) if isinstance(p, dict) else str(p)
+                for p in participants
+            )
+            ctx_parts.append(f"Expected participants: {names}. Use these names when diarizing.")
+        if agenda:
+            ctx_parts.append(f"Agenda structure: {agenda}")
+        if task_types:
+            types_str = ", ".join(str(t) for t in task_types)
+            ctx_parts.append(f"Typical task types discussed: {types_str}")
+
+        if ctx_parts:
+            context_block = (
+                "This is a recurring meeting. Context:\n"
+                + "\n".join(f"- {p}" for p in ctx_parts)
+                + "\nUse this context to improve speaker identification and transcription accuracy.\n"
+            )
+            base = context_block + base
+
+    return (
+        base
+        + "Respond ONLY with a JSON object matching this schema (no markdown, no commentary):\n"
         + _SCHEMA_JSON
     )
 
@@ -129,6 +174,7 @@ def transcribe_meeting(
     path: pathlib.Path,
     languages: list[str] | None = None,
     mime_type: str = "audio/ogg",
+    template_context: dict | None = None,
 ) -> MeetingTranscription:
     """Transcribe a full meeting audio file via Gemini Files API.
 
@@ -207,7 +253,7 @@ def transcribe_meeting(
     # -----------------------------------------------------------------------
     # Generate structured transcript
     # -----------------------------------------------------------------------
-    prompt = _build_prompt(languages)
+    prompt = _build_prompt(languages, template_context=template_context)
     contents: list = [uploaded, prompt]
 
     max_retries = 4

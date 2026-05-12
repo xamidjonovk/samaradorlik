@@ -86,12 +86,22 @@ class AudioSession(Base):
     heartbeat_grace_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=120, server_default="120"
     )
+    # Recurring meeting template (projects-asi3) — optional
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("meeting_templates.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     chunks: Mapped[list[AudioChunk]] = relationship(
         "AudioChunk", back_populates="session", cascade="all, delete-orphan"
     )
     transcripts: Mapped[list[AudioTranscript]] = relationship(
         "AudioTranscript", back_populates="session", cascade="all, delete-orphan"
+    )
+    template: Mapped[MeetingTemplate | None] = relationship(
+        "MeetingTemplate", foreign_keys=[template_id], lazy="select"
     )
 
 
@@ -170,6 +180,36 @@ class AudioTranscript(Base):
 
     session: Mapped[AudioSession] = relationship(
         "AudioSession", back_populates="transcripts"
+    )
+
+
+class MeetingTemplate(Base):
+    """Recurring meeting type template for context-aware AI extraction.
+
+    Users tag a session with a template to give the AI prior knowledge about
+    expected participants, agenda structure, and typical task types.
+
+    Projects: projects-asi3
+    """
+    __tablename__ = "meeting_templates"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # E.g. "weekly_planning", "monthly_review", "daily_standup", "custom"
+    meeting_type: Mapped[str] = mapped_column(String(100), nullable=False, default="custom")
+    # JSON list of {name: str, role: str} dicts — expected attendees
+    expected_participants: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Free-text agenda structure description — fed into Gemini prompt
+    agenda_structure: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON list of strings — typical task types extracted from this meeting kind
+    typical_task_types: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 
