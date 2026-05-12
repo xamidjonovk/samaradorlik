@@ -5,7 +5,6 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  ExternalLink,
   Users,
   Pencil,
   Trash2,
@@ -21,6 +20,7 @@ import { StartupFormDialog } from "../_components/StartupFormDialog";
 import { DeleteConfirmDialog } from "../_components/DeleteConfirmDialog";
 import { StatusTransitionDialog } from "../_components/StatusTransitionDialog";
 import { FileUploadZone } from "../_components/FileUploadZone";
+import { LinksPanel } from "../_components/LinksPanel";
 import { MembersPanel } from "../_components/MembersPanel";
 import { useHasPermission } from "@/hooks/use-permissions";
 
@@ -138,26 +138,14 @@ export default function StartupDetailPage() {
       </section>
 
       {/* Links */}
-      {startup.links.length > 0 && (
-        <section>
-          <h2 className="text-lg font-semibold mb-3">Havolalar</h2>
-          <ul className="space-y-2">
-            {startup.links.map((link) => (
-              <li key={link.id}>
-                <a
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  {link.label || link.url}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <section>
+        <h2 className="text-lg font-semibold mb-3">Havolalar</h2>
+        <LinksPanel
+          startupId={startup.id}
+          links={startup.links}
+          canManage={!!canEdit}
+        />
+      </section>
 
       {/* Files */}
       <section>

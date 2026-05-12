@@ -109,17 +109,34 @@ export function StartupFormDialog({
         const r = await startupsApi.create(body);
         result = r.data as Startup;
       }
+      if (isEdit && statusValue !== startup!.status) {
+        try {
+          await startupsApi.setStatus(startup!.id, {
+            to_status: statusValue,
+          });
+        } catch (e: unknown) {
+          const err = e as { response?: { data?: { detail?: string } } };
+          const d = err?.response?.data?.detail;
+          throw new Error(
+            typeof d === "string"
+              ? d
+              : "Bosqichni o'zgartirib bo'lmadi (forward-only).",
+          );
+        }
+      }
       qc.invalidateQueries({ queryKey: ["startups"] });
       onSuccess?.(result);
       onOpenChange(false);
     } catch (e: unknown) {
-      const err = e as { response?: { status?: number; data?: { detail?: string } } };
+      const err = e as { response?: { status?: number; data?: { detail?: string } }; message?: string };
       const status = err?.response?.status;
       const detail = err?.response?.data?.detail;
       if (status === 403) {
         setError("Sizda startup yaratish/tahrirlash huquqi yo'q.");
       } else if (detail) {
         setError(typeof detail === "string" ? detail : JSON.stringify(detail));
+      } else if (err?.message) {
+        setError(err.message);
       } else {
         setError("Xatolik yuz berdi. Qayta urinib ko'ring.");
       }
@@ -161,23 +178,21 @@ export function StartupFormDialog({
               </SelectContent>
             </Select>
           </div>
-          {!isEdit && (
-            <div className="space-y-1">
-              <Label htmlFor="su-status">Bosqich *</Label>
-              <Select value={statusValue} onValueChange={(v) => setStatusValue(v as StartupStatus)}>
-                <SelectTrigger id="su-status">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STATUS_OPTIONS.map((s) => (
-                    <SelectItem key={s.value} value={s.value}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+          <div className="space-y-1">
+            <Label htmlFor="su-status">Bosqich *</Label>
+            <Select value={statusValue} onValueChange={(v) => setStatusValue(v as StartupStatus)}>
+              <SelectTrigger id="su-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STATUS_OPTIONS.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="space-y-1">
             <Label htmlFor="su-idea">G&apos;oya *</Label>
             <Textarea
