@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Plus, X } from "lucide-react";
+import { ExternalLink, Plus } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupLink } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 
 interface LinksPanelProps {
   startupId: string;
@@ -57,14 +58,11 @@ export function LinksPanel({ startupId, links, canManage }: LinksPanelProps) {
             {link.label || link.url}
           </a>
           {canManage && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 p-0 text-destructive hover:text-destructive shrink-0"
-              onClick={() => handleRemove(link.id)}
-            >
-              <X className="h-3 w-3" />
-            </Button>
+            <ConfirmDeleteButton
+              size="xs"
+              label="Havolani o'chirish?"
+              onConfirm={() => handleRemove(link.id)}
+            />
           )}
         </div>
       ))}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { X, Plus, Pencil } from "lucide-react";
+import { Plus, Pencil } from "lucide-react";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupMember } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 
 interface MembersPanelProps {
   startupId: string;
@@ -52,7 +53,7 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
             {m.bio && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{m.bio}</p>}
           </div>
           {canManage && (
-            <div className="flex gap-1 shrink-0">
+            <div className="flex gap-1 shrink-0 items-center">
               <Button
                 variant="ghost"
                 size="sm"
@@ -61,14 +62,11 @@ export function MembersPanel({ startupId, members, canManage }: MembersPanelProp
               >
                 <Pencil className="h-3 w-3" />
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                onClick={() => handleRemove(m.id)}
-              >
-                <X className="h-3 w-3" />
-              </Button>
+              <ConfirmDeleteButton
+                size="xs"
+                label={`${m.name}ni o'chirish?`}
+                onConfirm={() => handleRemove(m.id)}
+              />
             </div>
           )}
         </div>

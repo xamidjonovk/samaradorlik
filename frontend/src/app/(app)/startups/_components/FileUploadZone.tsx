@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Upload, X, AlertCircle } from "lucide-react";
+import { Upload, AlertCircle } from "lucide-react";
+import { ConfirmDeleteButton } from "./ConfirmDeleteButton";
 import { startupsApi } from "@hokimiyat/shared/api";
 import type { StartupFile } from "@hokimiyat/shared/types";
 import { Button } from "@/components/ui/button";
@@ -124,14 +125,11 @@ export function FileUploadZone({
                 ↓
               </Button>
               {canEdit && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-destructive hover:text-destructive"
-                  onClick={() => handleDeleteFile(f.id)}
-                >
-                  <X className="h-3 w-3" />
-                </Button>
+                <ConfirmDeleteButton
+                  size="xs"
+                  label={`${f.filename}ni o'chirish?`}
+                  onConfirm={() => handleDeleteFile(f.id)}
+                />
               )}
             </li>
           ))}
