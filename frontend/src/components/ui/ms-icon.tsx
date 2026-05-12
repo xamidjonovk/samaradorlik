@@ -14,5 +14,7 @@ interface MSIconProps extends Omit<IconifyProps, "icon"> {
 
 export function MSIcon({ name, variant = "outlined", className, ...rest }: MSIconProps) {
   const prefix = variant === "outlined" ? "material-symbols" : `material-symbols-${variant === "rounded" ? "rounded" : "sharp"}`;
-  return <Icon icon={`${prefix}:${name}`} className={className} {...rest} />;
+  // Iconify normalizes Material Symbols names to dashes; accept underscores too.
+  const normalized = name.replace(/_/g, "-");
+  return <Icon icon={`${prefix}:${normalized}`} className={className} {...rest} />;
 }
