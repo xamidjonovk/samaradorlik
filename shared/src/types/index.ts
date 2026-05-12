@@ -444,6 +444,125 @@ export interface AiTaskCommandsData {
 
 export type AudioSessionStatus = "recording" | "processing" | "done" | "error";
 
+// ---------------------------------------------------------------------------
+// Startup module types
+// ---------------------------------------------------------------------------
+
+export type StartupStatus = "idea" | "mvp" | "dev" | "prod";
+
+export interface StartupLink {
+  id: string;
+  startup_id: string;
+  url: string;
+  label: string | null;
+  created_at: string;
+}
+
+export interface StartupFile {
+  id: string;
+  startup_id: string;
+  uploaded_by: string;
+  filename: string;
+  size_bytes: number;
+  content_type: string;
+  created_at: string;
+}
+
+export interface StartupUserSummary {
+  id: string;
+  full_name: string;
+  role: string;
+}
+
+export interface StartupMember {
+  id: string;
+  startup_id: string;
+  user_id: string;
+  role_label: string;
+  bio: string | null;
+  created_at: string;
+  user: StartupUserSummary | null;
+}
+
+export interface StartupStatusChange {
+  id: string;
+  startup_id: string;
+  from_status: StartupStatus | null;
+  to_status: StartupStatus;
+  changed_by: string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface Startup {
+  id: string;
+  title: string;
+  idea: string;
+  status: StartupStatus;
+  department_id: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  links: StartupLink[];
+  files: StartupFile[];
+  members: StartupMember[];
+  status_changes: StartupStatusChange[];
+}
+
+export interface StartupListItem {
+  id: string;
+  title: string;
+  idea_preview: string;
+  status: StartupStatus;
+  department_id: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  link_count: number;
+  file_count: number;
+  member_count: number;
+  member_previews: StartupUserSummary[];
+}
+
+export interface StartupListParams {
+  status?: StartupStatus;
+  q?: string;
+  department_id?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface StartupCreateBody {
+  title: string;
+  idea: string;
+  department_id?: string | null;
+  initial_links?: Array<{ url: string; label?: string | null }>;
+  initial_members?: Array<{ user_id: string; role_label: string; bio?: string | null }>;
+}
+
+export interface StartupUpdateBody {
+  title?: string;
+  idea?: string;
+  department_id?: string | null;
+}
+
+export interface StartupStatusUpdateBody {
+  to_status: StartupStatus;
+  note?: string | null;
+}
+
+export interface StartupMemberCreateBody {
+  user_id: string;
+  role_label: string;
+  bio?: string | null;
+}
+
+export interface StartupMemberUpdateBody {
+  role_label?: string;
+  bio?: string | null;
+}
+
 export type KanbanSort = "deadline" | "priority" | "created_at";
 
 export interface KanbanViewConfig {

@@ -545,6 +545,58 @@ const webAdapter: TokenAdapter = {
   },
 };
 
+export const createStartupsApi = (api: AxiosInstance) => ({
+  list: (params?: Record<string, unknown>) =>
+    api.get("/startups/", { params }),
+  get: (id: string) =>
+    api.get(`/startups/${id}`),
+  create: (body: unknown) =>
+    api.post("/startups/", body),
+  update: (id: string, body: unknown) =>
+    api.patch(`/startups/${id}`, body),
+  remove: (id: string) =>
+    api.delete(`/startups/${id}`),
+
+  // Status
+  setStatus: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/status`, body),
+  getTimeline: (id: string) =>
+    api.get(`/startups/${id}/status`),
+
+  // Links
+  addLink: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/links`, body),
+  removeLink: (id: string, linkId: string) =>
+    api.delete(`/startups/${id}/links/${linkId}`),
+
+  // Files
+  uploadFile: (
+    id: string,
+    formData: FormData,
+    onProgress?: (pct: number) => void,
+  ) =>
+    api.post(`/startups/${id}/files`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+      onUploadProgress: onProgress
+        ? (e) => {
+            if (e.total) onProgress(Math.round((e.loaded * 100) / e.total));
+          }
+        : undefined,
+    }),
+  getFileUrl: (id: string, fileId: string) =>
+    api.get(`/startups/${id}/files/${fileId}`),
+  removeFile: (id: string, fileId: string) =>
+    api.delete(`/startups/${id}/files/${fileId}`),
+
+  // Members
+  addMember: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/members`, body),
+  updateMember: (id: string, memberId: string, body: unknown) =>
+    api.patch(`/startups/${id}/members/${memberId}`, body),
+  removeMember: (id: string, memberId: string) =>
+    api.delete(`/startups/${id}/members/${memberId}`),
+});
+
 export const api = createApiClient(webAdapter);
 export const authApi = createAuthApi(api);
 export const tasksApi = createTasksApi(api);
@@ -574,3 +626,4 @@ export const notificationMonitoringApi = createNotificationMonitoringApi(api);
 export const adminApi = createAdminApi(api);
 export const adminUsersApi = createAdminUsersApi(api);
 export const auditApi = createAuditApi(api);
+export const startupsApi = createStartupsApi(api);

@@ -92,6 +92,7 @@ const NAV: NavItem[] = [
     roles: null,
     permission: (u) => u.role === "super_admin" || !!u.can_send_manual_fcm,
   },
+  { href: "/startups", label: "Startaplar", icon: "🚀", roles: null },
   { href: "/admin", label: "Admin", icon: "⚙️", roles: ["super_admin"] },
 ];
 
