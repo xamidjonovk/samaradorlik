@@ -153,6 +153,53 @@ def _call_claude_msg(user_msg: str, model: str, api_key: str) -> tuple[dict[str,
 
 
 # ---------------------------------------------------------------------------
+# Provider: Gemini (google-genai SDK)
+# ---------------------------------------------------------------------------
+
+def _call_gemini_msg(user_msg: str, model: str, api_key: str) -> tuple[dict[str, Any], str]:
+    """Call Gemini API synchronously and return (parsed_dict, raw_text).
+
+    Uses the same google-genai client pattern as the STT worker.
+    Falls back to {"tasks": [], "reports": []} on any error.
+    """
+    from google import genai as google_genai  # type: ignore[import]
+    from google.genai import types as gtypes  # type: ignore[import]
+
+    client = google_genai.Client(api_key=api_key)
+
+    # Gemini requires the system prompt to be passed as system_instruction
+    response = client.models.generate_content(
+        model=model,
+        contents=user_msg,
+        config=gtypes.GenerateContentConfig(
+            system_instruction=_SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            max_output_tokens=4096,
+            temperature=0.2,
+        ),
+    )
+    raw_text = (response.text or "").strip()
+    logger.debug("Gemini AI raw response (first 400 chars): %r", raw_text[:400])
+
+    if hasattr(response, "usage_metadata") and response.usage_metadata:
+        um = response.usage_metadata
+        logger.info(
+            "Gemini AI analysis usage: prompt_tokens=%s output_tokens=%s total=%s",
+            getattr(um, "prompt_token_count", "?"),
+            getattr(um, "candidates_token_count", "?"),
+            getattr(um, "total_token_count", "?"),
+        )
+
+    try:
+        result = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        logger.error("Gemini returned non-JSON response: %s — %r", exc, raw_text[:200])
+        result = {"tasks": [], "reports": []}
+
+    return result, raw_text
+
+
+# ---------------------------------------------------------------------------
 # Provider: llama-server (OpenAI-compatible HTTP)
 # ---------------------------------------------------------------------------
 
@@ -310,6 +357,38 @@ async def _analyze_transcript(
             except Exception as exc:
                 logger.error(
                     "Claude API call failed session=%s: %s", session_id, exc
+                )
+                structured = {"tasks": [], "reports": []}
+                raw_text = ""
+
+    elif provider == "gemini":
+        gemini_api_key = settings.GEMINI_API_KEY
+        if not gemini_api_key:
+            logger.warning(
+                "GEMINI_API_KEY not set — publishing empty analysis for session=%s",
+                session_id,
+            )
+            structured = {"tasks": [], "reports": []}
+            raw_text = ""
+        else:
+            gemini_model = getattr(settings, "AI_GEMINI_MODEL", None) or "gemini-2.0-flash"
+            logger.info(
+                "Calling Gemini API for session=%s transcript=%s text_len=%d model=%s",
+                session_id, transcript_id, len(text), gemini_model,
+            )
+            try:
+                structured, raw_text = await asyncio.to_thread(
+                    _call_gemini_msg, user_msg, gemini_model, gemini_api_key
+                )
+                logger.info(
+                    "Gemini analysis done session=%s tasks=%d reports=%d",
+                    session_id,
+                    len(structured.get("tasks", [])),
+                    len(structured.get("reports", [])),
+                )
+            except Exception as exc:
+                logger.error(
+                    "Gemini API call failed session=%s: %s", session_id, exc
                 )
                 structured = {"tasks": [], "reports": []}
                 raw_text = ""
