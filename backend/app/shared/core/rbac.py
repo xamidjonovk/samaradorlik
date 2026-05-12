@@ -31,8 +31,10 @@ class Permission(str, Enum):
     TASK_UPDATE = "task:update"
     TASK_DELETE = "task:delete"
     TASK_ASSIGN = "task:assign"
-    TASK_REASSIGN = "task:reassign"     # only Rahbar / Bolim boshlighi
+    TASK_REASSIGN = "task:reassign"         # only Rahbar / Bolim boshlighi
     TASK_APPROVE_DEADLINE = "task:approve_deadline"
+    TASK_CANCEL = "task:cancel"             # cancel a task (Rahbar+)
+    TASK_ADMIN_ASSIGN = "task:admin_assign" # override assignee as admin
 
     # Blockers
     BLOCKER_CREATE = "blocker:create"
@@ -57,12 +59,17 @@ class Permission(str, Enum):
     CANDIDATE_REJECT = "candidate:reject"
     CANDIDATE_REASSIGN_AUDIO = "candidate:reassign_audio"
 
+    # Recurrences
+    RECURRENCE_ADMIN = "recurrence:admin"   # manage recurring task templates
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"
     ADMIN_SETTINGS = "admin:settings"
     ADMIN_AUDIT = "admin:audit"
     ADMIN_PERMISSIONS = "admin:permissions"
+    ADMIN_FCM = "admin:fcm"                 # manage FCM push subscriptions
+    ADMIN_TASKS = "admin:tasks"             # admin-level task management view
 
 
 ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
@@ -101,6 +108,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.TASK_ASSIGN,
         Permission.TASK_REASSIGN,
         Permission.TASK_APPROVE_DEADLINE,
+        Permission.TASK_CANCEL,
         Permission.BLOCKER_CREATE,
         Permission.BLOCKER_RESOLVE,
         Permission.REPORT_VIEW,
@@ -121,13 +129,17 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.TASK_ASSIGN,
         Permission.TASK_REASSIGN,
         Permission.TASK_APPROVE_DEADLINE,
+        Permission.TASK_CANCEL,
+        Permission.TASK_ADMIN_ASSIGN,
         Permission.BLOCKER_CREATE,
         Permission.BLOCKER_RESOLVE,
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
+        Permission.RECURRENCE_ADMIN,
         Permission.ADMIN_USERS,
         Permission.ADMIN_DEPARTMENTS,
         Permission.ADMIN_AUDIT,
+        Permission.ADMIN_TASKS,
         Permission.STARTUP_READ,
         Permission.STARTUP_CREATE,
         Permission.STARTUP_UPDATE,
