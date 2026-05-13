@@ -11,10 +11,22 @@
  *  - Survives tab background throttling (SW is not throttled)
  *
  * Communication with main thread (postMessage):
- *  - Receives: { type: "SET_AUTH_TOKEN", token: "<bearer>" }
- *  - Receives: { type: "TRIGGER_UPLOAD" }   (after new chunk is enqueued)
+ *  - Receives: { type: "SET_AUTH_TOKEN", token }         — legacy compat
+ *  - Receives: { type: "auth/token", token, expiresAt }  — new token bridge (projects-lvco)
+ *  - Receives: { type: "TRIGGER_UPLOAD" }                — after new chunk is enqueued
  *  - Sends:    { type: "UPLOAD_PROGRESS", chunkId, sessionId, sequence }
  *  - Sends:    { type: "UPLOAD_ERROR", chunkId, sessionId, error }
+ *  - Sends:    { type: "auth/refresh-needed" }           — when chunk POST returns 401/403
+ *
+ * Token refresh contract (projects-lvco):
+ *  On 401/403 response the SW:
+ *    1. Clears authToken (stops further uploads).
+ *    2. Marks the failing chunk as "pending_auth" in IndexedDB (NOT deleted).
+ *    3. Posts { type: "auth/refresh-needed" } to main thread.
+ *  When main thread sends a fresh { type: "auth/token" } message the SW:
+ *    1. Stores the new token.
+ *    2. Promotes all "pending_auth" chunks back to "pending".
+ *    3. Schedules an immediate upload pass.
  */
 
 "use strict";
@@ -28,6 +40,7 @@ const STORE = "chunks";
 // ─── Upload state ─────────────────────────────────────────────────────────────
 
 let authToken = null;
+let authExpiresAt = 0;   // epoch ms; 0 means unknown
 let isUploading = false;
 let uploadScheduled = false;
 
@@ -51,8 +64,18 @@ self.addEventListener("activate", (event) => {
 // ─── Message handling from main thread ───────────────────────────────────────
 
 self.addEventListener("message", (event) => {
-  const { type, token } = event.data || {};
+  const { type, token, expiresAt } = event.data || {};
 
+  // New token bridge message (projects-lvco)
+  if (type === "auth/token") {
+    authToken = token || null;
+    authExpiresAt = expiresAt || 0;
+    // Promote any chunks that were paused waiting for auth, then upload.
+    resumePendingAuth().then(() => scheduleUpload(0));
+    return;
+  }
+
+  // Legacy SET_AUTH_TOKEN kept for backward compat during rollout
   if (type === "SET_AUTH_TOKEN") {
     authToken = token || null;
     // Kick off an upload pass whenever a token arrives
@@ -198,10 +221,14 @@ async function uploadChunk(record) {
   }
 
   if (response.status === 401 || response.status === 403) {
-    // Auth failure — stop uploading, wait for new token from main thread
+    // Auth failure — pause this chunk in "pending_auth" (NOT deleted).
+    // Signal main thread to refresh; upload resumes on the next auth/token message.
     authToken = null;
-    await setStatus(record.chunk_id, "pending");
-    notifyError(record, `Auth error ${response.status}`);
+    authExpiresAt = 0;
+    await setStatus(record.chunk_id, "pending_auth");
+    notifyError(record, `Auth error ${response.status} — awaiting token refresh`);
+    // Ask main thread for a fresh token via the single-flight refresh gate.
+    broadcastToClients({ type: "auth/refresh-needed" });
     return;
   }
 
@@ -256,6 +283,36 @@ function notifyError(record, error) {
     sessionId: record.session_id,
     error,
   });
+}
+
+// ─── Auth token helpers ───────────────────────────────────────────────────────
+
+/**
+ * Promote all "pending_auth" chunks back to "pending" so the upload loop
+ * picks them up with the newly-arrived token.
+ */
+async function resumePendingAuth() {
+  const db = await openDB();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      const idx = store.index("by_status");
+      const req = idx.openCursor(IDBKeyRange.only("pending_auth"));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const record = cursor.value;
+        record.status = "pending";
+        cursor.update(record);
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 // ─── IndexedDB helpers ────────────────────────────────────────────────────────

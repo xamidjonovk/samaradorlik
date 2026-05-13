@@ -19,6 +19,36 @@ import Cookies from "js-cookie";
 const PING_INTERVAL_MS = 10_000;
 const RECONNECT_DELAY_MS = 2_000;
 
+// Backend WS auth-failure close code (backend/app/api/v1/ws.py).
+// The server closes with 4001 when the token is missing or invalid.
+const WS_AUTH_FAIL_CODE = 4001;
+
+/**
+ * Ensure the access token is fresh before opening a WS connection.
+ * Returns a valid token, or throws if the session is dead (no expiresAt)
+ * or if the single-flight refresh itself fails (apiClient handles redirect).
+ */
+async function ensureFreshToken(): Promise<string> {
+  const { useAuthStore } = await import("@/store/authStore");
+  const expiresAt = useAuthStore.getState().accessExpiresAt;
+
+  if (expiresAt === null) {
+    throw new Error("[heartbeat] No active session — stopping reconnect.");
+  }
+
+  const secondsLeft = (expiresAt - Date.now()) / 1000;
+  if (secondsLeft <= 60) {
+    const { refreshAccessToken } = await import("@/lib/apiClient");
+    return refreshAccessToken();
+  }
+
+  const token = Cookies.get("access_token");
+  if (!token) {
+    throw new Error("[heartbeat] No access token — stopping reconnect.");
+  }
+  return token;
+}
+
 interface HeartbeatState {
   /** True when WS is currently disconnected (reconnecting or not started). */
   connectionLost: boolean;
@@ -72,14 +102,8 @@ export function useMeetingHeartbeat(
     }
   }
 
-  function _connect(sid: string) {
+  function _openWS(sid: string, token: string) {
     if (!mountedRef.current) return;
-
-    const token = Cookies.get("access_token");
-    if (!token) {
-      // No auth token — skip WS (will reconnect after login)
-      return;
-    }
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = process.env.NEXT_PUBLIC_WS_HOST || window.location.host;
@@ -117,18 +141,39 @@ export function useMeetingHeartbeat(
         setConnectionLost(false);
         return;
       }
-      // Unexpected drop — show badge and reconnect
+      // Unexpected drop (including auth failure) — refresh token then reconnect.
       setConnectionLost(true);
+      const reconnectDelay = evt.code === WS_AUTH_FAIL_CODE ? 0 : RECONNECT_DELAY_MS;
       reconnectRef.current = setTimeout(() => {
-        if (mountedRef.current && sid === sessionId) {
-          _connect(sid);
-        }
-      }, RECONNECT_DELAY_MS);
+        if (!mountedRef.current || sid !== sessionId) return;
+        ensureFreshToken()
+          .then((freshToken) => {
+            if (mountedRef.current && sid === sessionId) {
+              _openWS(sid, freshToken);
+            }
+          })
+          .catch((err) => {
+            console.warn("[useMeetingHeartbeat] Token refresh failed, stopping:", err);
+            // apiClient already redirects to /login on refresh failure.
+          });
+      }, reconnectDelay);
     };
 
     ws.onerror = () => {
       setConnectionLost(true);
     };
+  }
+
+  function _connect(sid: string) {
+    if (!mountedRef.current) return;
+
+    const token = Cookies.get("access_token");
+    if (!token) {
+      // No auth token — skip WS (will reconnect after login)
+      return;
+    }
+
+    _openWS(sid, token);
   }
 
   return { connectionLost };

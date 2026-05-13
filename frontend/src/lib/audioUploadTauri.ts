@@ -23,6 +23,7 @@ import {
   markAcked,
   updateStatus,
 } from "@/lib/audioChunkQueueAdapter";
+import { refreshAccessToken } from "@/lib/apiClient";
 
 // Upload endpoint — matches the SW's POST target
 const UPLOAD_URL = "/api/audio/chunk";
@@ -128,7 +129,7 @@ async function runUploadPass(): Promise<void> {
     for (const chunk of pending) {
       if (!running) break; // stopTauriUploader() was called mid-loop
 
-      const token = Cookies.get("access_token");
+      let token = Cookies.get("access_token");
       if (!token) {
         // No auth — skip upload but don't error; will retry next poll
         break;
@@ -143,11 +144,36 @@ async function runUploadPass(): Promise<void> {
         form.append("checksum", chunk.checksum);
         form.append("file", chunk.blob, `chunk_${chunk.sequence}.webm`);
 
-        const res = await fetch(UPLOAD_URL, {
+        let res = await fetch(UPLOAD_URL, {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
           body: form,
         });
+
+        // 401 — attempt single-flight token refresh then retry once.
+        if (res.status === 401) {
+          let freshToken: string;
+          try {
+            freshToken = await refreshAccessToken();
+          } catch {
+            // Hard refresh failure — apiClient already redirects to /login.
+            await updateStatus(chunk.chunk_id, "pending", true).catch(() => {});
+            break;
+          }
+          // Re-read the form body (FormData is consumed, must rebuild)
+          const retryForm = new FormData();
+          retryForm.append("session_id", chunk.session_id);
+          retryForm.append("sequence", String(chunk.sequence));
+          retryForm.append("checksum", chunk.checksum);
+          retryForm.append("file", chunk.blob, `chunk_${chunk.sequence}.webm`);
+          res = await fetch(UPLOAD_URL, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${freshToken}` },
+            body: retryForm,
+          });
+          // Update token for remaining chunks in this pass
+          token = freshToken;
+        }
 
         if (!res.ok) {
           throw new Error(`HTTP ${res.status} ${res.statusText}`);

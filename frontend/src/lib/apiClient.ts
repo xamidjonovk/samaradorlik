@@ -63,6 +63,11 @@ async function doRefresh(): Promise<string> {
     });
   }
 
+  // Notify all subscribers (e.g. audio SW bridge) so they can push the
+  // fresh token without going through a second refresh path.
+  const newExpiresAt = Date.now() + data.expires_in * 1000;
+  notifyTokenRefreshed(data.access_token, newExpiresAt);
+
   return data.access_token;
 }
 
@@ -82,6 +87,30 @@ function ensureRefresh(): Promise<string> {
  */
 export function refreshAccessToken(): Promise<string> {
   return ensureRefresh();
+}
+
+// ---------------------------------------------------------------------------
+// Token-refresh subscriber (pub/sub for SW token bridge)
+// ---------------------------------------------------------------------------
+
+type TokenRefreshCallback = (token: string, expiresAt: number) => void;
+const tokenRefreshListeners = new Set<TokenRefreshCallback>();
+
+/**
+ * Register a callback that fires after every successful token refresh.
+ * Returns an unsubscribe function.
+ *
+ * Used by the audio SW bridge to push fresh tokens into the SW without
+ * introducing a second refresh code path.
+ */
+export function onTokenRefreshed(callback: TokenRefreshCallback): () => void {
+  tokenRefreshListeners.add(callback);
+  return () => tokenRefreshListeners.delete(callback);
+}
+
+/** Fire all registered listeners. Called by doRefresh() on success. */
+function notifyTokenRefreshed(token: string, expiresAt: number): void {
+  tokenRefreshListeners.forEach((cb) => cb(token, expiresAt));
 }
 
 // ---------------------------------------------------------------------------

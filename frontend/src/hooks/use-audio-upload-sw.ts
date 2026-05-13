@@ -85,21 +85,15 @@ export function useAudioUploadSW(sessionId: string): UseAudioUploadSWResult {
     const token = Cookies.get("access_token");
     if (!token) return;
 
-    registerAudioUploadSW(token).catch((err) => {
-      console.error("[useAudioUploadSW] SW registration error:", err);
+    // Pass expiresAt from authStore so the SW knows when the token expires.
+    // onTokenRefreshed() in audioUploadSW will keep it updated automatically
+    // after every subsequent refresh — no polling needed.
+    import("@/store/authStore").then(({ useAuthStore }) => {
+      const expiresAt = useAuthStore.getState().accessExpiresAt ?? undefined;
+      registerAudioUploadSW(token, expiresAt).catch((err) => {
+        console.error("[useAudioUploadSW] SW registration error:", err);
+      });
     });
-  }, []);
-
-  // Re-send token to SW when cookie changes (token refresh)
-  useEffect(() => {
-    if (isTauri()) return;
-    const interval = setInterval(() => {
-      const token = Cookies.get("access_token");
-      if (token) {
-        updateSWToken(token).catch(() => {});
-      }
-    }, 60_000);
-    return () => clearInterval(interval);
   }, []);
 
   // Subscribe to SW events (browser only)

@@ -16,7 +16,7 @@ Living status doc for the session-auth refactor. Architecture and rationale live
 | projects-77o8 | Backend: HTTPBearer auto_error=False, return 401 not 403 for missing token | P1 | shipped | — |
 | projects-ouio | Frontend: central apiClient with single-flight refresh interceptor | P1 | shipped | projects-77o8 |
 | projects-q7i3 | Frontend: proactive refresh timer + visibility-aware re-validation | P1 | **closed** | projects-ouio |
-| projects-lvco | Frontend: WS reconnect refresh-on-403, audio SW token postMessage bridge | P1 | open | projects-q7i3 |
+| projects-lvco | Frontend: WS reconnect refresh-on-403, audio SW token postMessage bridge | P1 | **closed** | projects-q7i3 |
 | projects-78n3 | Frontend: idle-too-long forced re-login policy | P3 | open | projects-q7i3 |
 
 ## What's shipped
@@ -24,6 +24,17 @@ Living status doc for the session-auth refactor. Architecture and rationale live
 ### 2026-05-13 — projects-77o8, projects-ouio
 
 Backend `HTTPBearer(auto_error=False)` patch and frontend central `apiClient` with single-flight 401 interceptor. All `*Api.ts` calls now funnel through `apiFetch`.
+
+### 2026-05-13 — projects-lvco
+
+WS reconnect token refresh + audio SW token postMessage bridge:
+
+- `ws.ts` — `ensureFreshToken()` awaited before every reconnect; backend close code `4001` triggers immediate refresh+reconnect; dead session (`accessExpiresAt === null`) stops the loop.
+- `use-meeting-heartbeat.ts` — same `ensureFreshToken()` pattern via `_openWS(sid, token)` extracted helper.
+- `apiClient.ts` — `onTokenRefreshed(cb)` pub/sub: fires inside `doRefresh()` success path; used by audio SW bridge to push tokens without a second refresh path.
+- `audioUploadSW.ts` (main thread) — subscribes to `onTokenRefreshed`; handles `auth/refresh-needed` from SW (triggers refresh, posts `auth/token` back); unsubscribes on `unregisterAudioUploadSW`.
+- `public/audio-upload-sw.js` (SW) — handles `auth/token` message (stores token, promotes `pending_auth` → `pending`, resumes upload); on 401/403 marks chunk `pending_auth`, posts `auth/refresh-needed`, clears `authToken`.
+- `audioUploadTauri.ts` — on 401 in the upload loop, calls `refreshAccessToken()`, retries once with fresh token.
 
 ### 2026-05-13 — projects-q7i3
 
@@ -54,12 +65,13 @@ The following user-visible failures exist in production today and will persist u
 
 Proactive timer + visibility hook landed. Token is refreshed 60 s before expiry and re-validated on tab focus.
 
-### projects-lvco not yet landed
+### ~~projects-lvco~~ — shipped 2026-05-13
 
-> [!warning] Data-loss risk during meetings longer than 60 minutes
-> Audio chunk uploads run inside a Service Worker (`src/lib/audioUploadSW.ts`). The SW holds no token refresh path. When the access token expires mid-recording, chunk POSTs return 403 and the SW retries them into IndexedDB. If the meeting continues past the 403 — or if the tab is backgrounded and the SW retries — the finalize step will see a gap in chunk sequence numbers and mark the session as failed. **All audio recorded after the first 403 is at risk of being lost.** This is fully resolved only when projects-lvco ships the `auth/token` postMessage bridge. See [[Audio System — Operations]] for the chunk-upload troubleshooting row.
+> [!success] Data-loss risk during long meetings is now closed.
+> The audio SW token bridge is live. When a chunk POST returns 401/403, the SW marks the chunk `pending_auth` (not deleted), posts `auth/refresh-needed` to the main thread, and pauses. The main thread calls `refreshAccessToken()` through the existing single-flight gate and posts a fresh `{ type: "auth/token" }` back to the SW, which promotes all `pending_auth` chunks to `pending` and resumes the upload loop. No chunks are dropped on auth failure.
 
-- WS live transcript feed: after socket drop post-expiry, reconnect loop fires with stale token → 403 → loop forever. Meeting feed goes dark with no user-facing indicator.
+> [!success] WS reconnect auth loop is now closed.
+> Both `ws.ts` and `use-meeting-heartbeat.ts` call `ensureFreshToken()` before every reconnect attempt. If `accessExpiresAt` is null (logged out), the reconnect loop stops. If the token is within 60 s of expiry, the shared single-flight `refreshAccessToken()` fires first. Backend auth-failure close code `4001` triggers an immediate refresh+reconnect rather than waiting for the backoff timer.
 
 ### projects-78n3 not yet landed
 
@@ -70,10 +82,10 @@ Proactive timer + visibility hook landed. Token is refreshed 60 s before expiry 
 Ship in strict dependency order. Each issue gates the next.
 
 ```
-1. projects-77o8  →  backend deploy (no frontend change needed)
-2. projects-ouio  →  frontend: apiClient, migrate all *Api.ts
-3. projects-q7i3  →  frontend: tokenManager proactive timer
-4. projects-lvco  →  frontend: ws.ts + audioUploadSW.ts token bridge
+1. projects-77o8  →  backend deploy (shipped)
+2. projects-ouio  →  frontend: apiClient, migrate all *Api.ts (shipped)
+3. projects-q7i3  →  frontend: tokenManager proactive timer (shipped)
+4. projects-lvco  →  frontend: ws.ts + audioUploadSW.ts token bridge (shipped 2026-05-13)
 5. projects-78n3  →  frontend: idle policy (can lag behind lvco)
 ```
 
