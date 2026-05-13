@@ -17,7 +17,7 @@ Living status doc for the session-auth refactor. Architecture and rationale live
 | projects-ouio | Frontend: central apiClient with single-flight refresh interceptor | P1 | shipped | projects-77o8 |
 | projects-q7i3 | Frontend: proactive refresh timer + visibility-aware re-validation | P1 | **closed** | projects-ouio |
 | projects-lvco | Frontend: WS reconnect refresh-on-403, audio SW token postMessage bridge | P1 | **closed** | projects-q7i3 |
-| projects-78n3 | Frontend: idle-too-long forced re-login policy | P3 | open | projects-q7i3 |
+| projects-78n3 | Frontend: idle-too-long forced re-login policy | P3 | **deferred** | projects-q7i3 |
 
 ## What's shipped
 
@@ -48,18 +48,17 @@ Proactive refresh timer + visibility-aware re-validation:
 
 > [!success] tsc --noEmit passes with no errors.
 
-## Known gaps until landed
+## Per-issue ship state
 
-The following user-visible failures exist in production today and will persist until the corresponding issue ships.
+All P1 issues shipped 2026-05-13. P3 deferred. Original 403-on-expiry bug closed; 2h-idle meeting now safe.
 
-### projects-77o8 not yet landed
+### ~~projects-77o8~~ — shipped 2026-05-13
 
-- Missing `Authorization` header returns **403** instead of 401. Any interceptor keying on 401 will miss silent-logout / cleared-cookie scenarios and leave the user stuck on a generic error page.
+Missing `Authorization` header now correctly returns 401 (was 403). Interceptor keys reliably on a single signal.
 
-### projects-ouio not yet landed
+### ~~projects-ouio~~ — shipped 2026-05-13
 
-- Every `src/lib/*Api.ts` makes raw `fetch` calls with no refresh or redirect logic. First request after token expiry fails with no recovery path.
-- All *Api.ts files accumulate as tech debt until migrated to the central apiClient.
+All `src/lib/*Api.ts` callers migrated to `apiFetch`. Token expiry now triggers silent single-flight refresh + retry; refresh failure redirects to `/login?reason=expired`.
 
 ### ~~projects-q7i3~~ — shipped 2026-05-13
 
@@ -73,9 +72,15 @@ Proactive timer + visibility hook landed. Token is refreshed 60 s before expiry 
 > [!success] WS reconnect auth loop is now closed.
 > Both `ws.ts` and `use-meeting-heartbeat.ts` call `ensureFreshToken()` before every reconnect attempt. If `accessExpiresAt` is null (logged out), the reconnect loop stops. If the token is within 60 s of expiry, the shared single-flight `refreshAccessToken()` fires first. Backend auth-failure close code `4001` triggers an immediate refresh+reconnect rather than waiting for the backoff timer.
 
-### projects-78n3 not yet landed
+### projects-78n3 — deferred 2026-05-13
 
-- No idle timeout enforcement. A user who leaves a tab open for hours can resume and trigger confusing partial-auth states when background requests partially succeed before the interceptor handles the 401.
+> [!note] Deferred pending compliance signal. Not blocking.
+> Auth works correctly without it; refresh tokens still expire after 30 d. Idle timeout is **gov-compliance hardening**, not a correctness fix. Revisit when any of these trigger:
+> - Compliance/legal request (CERT.UZ, ministry baseline, internal infosec audit).
+> - Devices shared between users.
+> - Stolen-device or session-persistence incident report from prod.
+>
+> Paired observation: `mandatory_2fa = False` at [backend/app/domains/auth/api.py:94](../backend/app/domains/auth/api.py) disables 2FA for `rahbar` / `super_admin` despite the scaffold being in place. Same gov-compliance bucket — revisit together. Not filed as a bd issue yet; mention to project owner.
 
 ## Rollout order
 
@@ -86,7 +91,7 @@ Ship in strict dependency order. Each issue gates the next.
 2. projects-ouio  →  frontend: apiClient, migrate all *Api.ts (shipped)
 3. projects-q7i3  →  frontend: tokenManager proactive timer (shipped)
 4. projects-lvco  →  frontend: ws.ts + audioUploadSW.ts token bridge (shipped 2026-05-13)
-5. projects-78n3  →  frontend: idle policy (can lag behind lvco)
+5. projects-78n3  →  frontend: idle policy (deferred 2026-05-13 — gov-compliance hardening, revisit on demand)
 ```
 
 > [!note] projects-77o8 can go out as a standalone backend patch with no coordination needed. It is non-breaking: callers that expected 403 will now receive 401 — still an error, just the correct one.
