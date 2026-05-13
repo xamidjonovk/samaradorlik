@@ -44,13 +44,18 @@ function AuthError({
   onLogout: () => void;
 }) {
   const isServer = status !== null && status >= 500;
-  const title = status === null ? "Tarmoq xatosi" : isServer ? "Server ishlamayapti" : "Xato";
+  const title =
+    status === null
+      ? "Tarmoq xatosi"
+      : isServer
+        ? "Server ishlamayapti"
+        : "Xato";
   const detail =
     status === null
       ? "Internet aloqasini tekshiring va qayta urinib ko‘ring."
       : isServer
-      ? `Server javob bermayapti (${status}). Biroz kutib qayta urinib ko‘ring.`
-      : `Kutilmagan xato (${status}).`;
+        ? `Server javob bermayapti (${status}). Biroz kutib qayta urinib ko‘ring.`
+        : `Kutilmagan xato (${status}).`;
   return (
     <div
       role="alert"
@@ -80,13 +85,28 @@ type NavItem = {
 };
 
 const NAV: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: "dashboard", roles: ["super_admin", "rahbar", "bolim_boshlighi"] },
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    icon: "dashboard",
+    roles: ["super_admin", "rahbar", "bolim_boshlighi"],
+  },
   { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
   { href: "/tasks", label: "Topshiriqlar", icon: "task_alt", roles: null },
   { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
   { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
-  { href: "/review", label: "Ko'rib chiqish", icon: "rate_review", roles: ["reviewer", "super_admin", "rahbar"] },
-  { href: "/reports", label: "Hisobotlar", icon: "monitoring", roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"] },
+  {
+    href: "/review",
+    label: "Ko'rib chiqish",
+    icon: "rate_review",
+    roles: ["reviewer", "super_admin", "rahbar"],
+  },
+  {
+    href: "/reports",
+    label: "Hisobotlar",
+    icon: "monitoring",
+    roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"],
+  },
   {
     href: "/messaging",
     label: "Manual xabar",
@@ -94,48 +114,58 @@ const NAV: NavItem[] = [
     roles: null,
     permission: (u) => u.role === "super_admin" || !!u.can_send_manual_fcm,
   },
-  { href: "/startups", label: "Startaplar", icon: "rocket_launch", roles: null },
+  {
+    href: "/startups",
+    label: "Startaplar",
+    icon: "rocket_launch",
+    roles: null,
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 
 function SidebarBody({
   visibleNav,
   pathname,
-  user,
   onNavigate,
-  onLogout,
 }: {
   visibleNav: NavItem[];
   pathname: string;
-  user: User | null;
   onNavigate?: () => void;
-  onLogout: () => void;
 }) {
   return (
-    <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="px-4 py-5 border-b border-sidebar-border">
-        <div className="flex items-center gap-2">
-          <span className="text-xl">🏛️</span>
-          <div>
-            <p className="text-xs font-bold leading-tight">Hokimiyat</p>
-            <p className="text-[10px] leading-tight opacity-70">Samaradorlik Tizimi</p>
-          </div>
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#154273] text-white">
+      <div className="px-4 py-5 border-b border-white/15 flex items-center gap-3">
+        <img
+          src="/Emblem_of_Uzbekistan.svg"
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="h-11 w-auto shrink-0 select-none"
+        />
+        <div className="min-w-0">
+          <p className="text-[10px] uppercase tracking-[0.18em] text-white/70">
+            O&apos;zbekiston Respublikasi
+          </p>
+          <p className="text-sm font-semibold tracking-wide">
+            Toshkent Viloyati Hokimligi
+          </p>
         </div>
       </div>
 
-      <nav className="flex-1 py-4 overflow-y-auto">
+      <nav className="flex-1 py-3 overflow-y-auto">
         {visibleNav.map((item) => {
-          const active = pathname === item.href || pathname.startsWith(item.href + "/");
+          const active =
+            pathname === item.href || pathname.startsWith(item.href + "/");
           return (
             <Link
               key={item.href}
               href={item.href}
               onClick={onNavigate}
               className={cn(
-                "flex items-center gap-3 px-4 min-h-11 py-2.5 text-sm transition-colors",
+                "flex items-center gap-3 px-4 min-h-11 py-2.5 text-sm transition-colors border-l-2",
                 active
-                  ? "bg-sidebar-primary text-sidebar-primary-foreground font-semibold"
-                  : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+                  ? "bg-[#0d2e51] text-white font-semibold border-[#94c11f]"
+                  : "text-white/75 hover:text-white hover:bg-white/10 border-transparent",
               )}
             >
               <MSIcon name={item.icon} className="h-5 w-5 shrink-0" />
@@ -145,32 +175,41 @@ function SidebarBody({
         })}
       </nav>
 
-      {user && (
-        <div className="px-4 py-3 border-t border-sidebar-border">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-7 h-7 rounded-full bg-sidebar-primary text-sidebar-primary-foreground flex items-center justify-center text-xs font-bold shrink-0">
-              {user.full_name[0]}
-            </div>
-            <div className="overflow-hidden">
-              <p className="text-xs font-medium truncate">{user.full_name}</p>
-              <p className="text-[10px] truncate opacity-60">{user.role}</p>
-            </div>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-xs opacity-70">
-              Ball: <span className="text-sidebar-primary font-bold">{user.score}</span>
-            </span>
-            <Button
-              variant="link"
-              size="sm"
-              onClick={onLogout}
-              className="h-auto p-0 text-sidebar-foreground/60 hover:text-destructive"
-            >
-              Chiqish
-            </Button>
-          </div>
+      <div className="border-t border-white/15 px-3 py-3 space-y-2.5">
+        <div className="flex items-center gap-2">
+          <img
+            src="/RaqamliVazirlik.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-8 w-8 object-contain shrink-0 select-none"
+          />
+          <p className="text-[10px] leading-tight text-white/85">
+            O‘zbekiston Respublikasi Raqamli texnologiyalar vazirligi
+          </p>
         </div>
-      )}
+        <div className="flex items-center gap-2">
+          <img
+            src="/RAQAMLI.webp"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-8 w-8 object-contain shrink-0 select-none"
+          />
+          <p className="text-[10px] leading-tight text-white/85">
+            Raqamli hukumat loyihalarini boshqarish markazi
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <img
+            src="/IT-PARK.svg"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="h-8 object-contain shrink-0 select-none"
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -184,7 +223,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useVisibilityRefresh();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<"checking" | "authed" | "error">(
-    "checking"
+    "checking",
   );
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -275,13 +314,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
-      <aside className="hidden md:flex w-56 border-r border-sidebar-border shrink-0">
-        <SidebarBody
-          visibleNav={visibleNav}
-          pathname={pathname}
-          user={user}
-          onLogout={logout}
-        />
+      <aside className="hidden md:flex w-[294px] shrink-0">
+        <SidebarBody visibleNav={visibleNav} pathname={pathname} />
       </aside>
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -290,18 +324,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <SidebarBody
             visibleNav={visibleNav}
             pathname={pathname}
-            user={user}
             onNavigate={() => setMobileOpen(false)}
-            onLogout={() => {
-              setMobileOpen(false);
-              logout();
-            }}
           />
         </SheetContent>
       </Sheet>
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        <header className="h-12 bg-background border-b flex items-center justify-between md:justify-end px-3 md:px-6 gap-2 md:gap-4 shrink-0">
+        <header className="h-14 bg-white border-b border-[#e6e6e6] flex items-center justify-between px-3 md:px-6 gap-2 md:gap-4 shrink-0">
           <Button
             variant="ghost"
             size="icon"
@@ -311,8 +340,36 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           >
             <MSIcon name="menu" className="h-5 w-5" />
           </Button>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 md:gap-4 ml-auto">
             <NotificationBell />
+            {user && (
+              <div className="flex items-center gap-2 md:gap-3 pl-2 md:pl-3 md:border-l border-[#e6e6e6]">
+                <div className="w-8 h-8 rounded-full bg-[#154273] text-white flex items-center justify-center text-xs font-bold shrink-0">
+                  {user.full_name[0]}
+                </div>
+                <div className="hidden sm:block leading-tight min-w-0">
+                  <p className="text-xs font-semibold text-[#0a0a0a] truncate max-w-[160px]">
+                    {user.full_name}
+                  </p>
+                  <p className="text-[10px] uppercase tracking-wider text-[#535353] truncate">
+                    {user.role}
+                  </p>
+                </div>
+                <span className="hidden md:inline-flex items-center gap-1 text-xs text-[#535353] border-l border-[#e6e6e6] pl-3">
+                  Ball:
+                  <span className="font-bold text-[#154273]">{user.score}</span>
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={logout}
+                  aria-label="Chiqish"
+                  className="h-9 w-9 text-[#535353] hover:text-[#a90061] hover:bg-[#fbe8f0]"
+                >
+                  <MSIcon name="logout" className="h-5 w-5" />
+                </Button>
+              </div>
+            )}
           </div>
         </header>
 
