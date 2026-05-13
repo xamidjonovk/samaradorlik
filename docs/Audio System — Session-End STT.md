@@ -5,7 +5,7 @@ tags:
   - stt
   - gemini
   - architecture
-date: 2026-05-11
+date: 2026-05-13
 status: shipped
 ---
 
@@ -64,15 +64,18 @@ graph LR
 
 ## ffmpeg concat strategy
 
-MediaRecorder emits one self-contained WebM segment per timeslice. Naive byte concatenation does **not** yield a valid WebM file — each segment carries its own EBML header.
+> [!warning] Superseded by byte-concat + re-encode (2026-05-13, commit `8b10dc8`)
+> The `-f concat` demuxer approach described below was found to silently truncate after chunk 0. See [[Audio System — Gemini Migration]] § "Finalize pipeline — byte-concat fix" for the corrected implementation. The section below is kept for historical context only.
 
-The merge uses the concat demuxer with stream copy:
+MediaRecorder emits the EBML/Matroska header **only in chunk 0**; subsequent chunks are raw continuation segments and are NOT standalone WebM files. The ffmpeg `-f concat` demuxer treats each chunk as an independent file and exits successfully after the first chunk's EOF at ~4 KB — producing a ~4 KB Opus stub from 1.1 MB of chunks.
+
+The old approach used:
 
 ```bash
 ffmpeg -f concat -safe 0 -i list.txt -c copy session.webm
 ```
 
-Stream copy keeps Opus quality and finishes in milliseconds. On the rare codec-mismatch edge (mid-session sample rate change after a MediaRecorder hiccup), the helper retries with `-c:a libopus -b:a 32k` to force a re-encode.
+This appeared to work (exit 0) but silently dropped chunks 1..N. The current implementation (`_merge_and_encode_opus` in `finalize.py`) byte-concatenates all chunk files into a single `.webm` blob first, then runs one ffmpeg re-encode pass to Opus 16kbps mono 16kHz.
 
 ## Gemini submission paths
 
@@ -95,7 +98,7 @@ Output only the transcript text, no commentary, no timestamps.
 |---|---|
 | `_PermanentSTTError` (no chunks, ffmpeg failed, Gemini 4xx non-429, Files API stuck >120 s) | Session marked `ERROR`, no transcript persisted, no Kafka publish. Operator must inspect. |
 | `_TransientSTTError` (Gemini 429/5xx after 4 retries) | Exception bubbles to `_consume_sessions_loop`, offset **not** committed, Kafka redelivers the `ai.analysis.requests` message on next poll. |
-| Empty Gemini text (silent meeting) | Final transcript persisted with empty text, session marked `DONE`, publish proceeds — downstream AI worker handles empty input gracefully. |
+| Empty Gemini text (silent meeting) | ~~Final transcript persisted with empty text, session marked `DONE`.~~ **Superseded (2026-05-13):** `gemini_empty_response` permanent failure raised instead. Session marked `ERROR`, `error_reason="gemini_empty_response"`. No transcript persisted. |
 
 ## Env reference
 

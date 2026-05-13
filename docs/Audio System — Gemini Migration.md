@@ -5,9 +5,11 @@ tags:
   - stt
   - gemini
   - migration
-  - planning
-date: 2026-05-12
-status: planned
+  - finalize
+  - webm
+  - structured-output
+date: 2026-05-13
+status: active
 ---
 
 # Audio System — Gemini Batch STT Migration
@@ -95,13 +97,98 @@ graph TD
 |---|---|---|
 | STT model | `gemini-2.5-pro` single batch | Higher latency (~30-60s per hour of audio) for better accuracy vs `2.0-flash` |
 | End trigger | WS heartbeat (sessionId-keyed) + 2-min grace timer | False finalize if user keeps tab open but network drops >2min (rare; rerun is idempotent) |
-| Finalize audio | ffmpeg re-encode to opus 16kbps mono | CPU on worker vs Gemini Files API size limit; 1-hour session ~7.2 MB inline, 2-hour ~14 MB inline, fits sub-20MB inline cap |
-| Output schema | JSON `{utterances:[{speaker_id, speaker_name?, start_ms, end_ms, text}]}` | One extra prompt token vs structured-output guarantee; pin schema in prompt |
+| Finalize audio | byte-concat chunks → single `.webm`, then ffmpeg re-encode opus 16kbps mono 16kHz | MediaRecorder chunks are not standalone WebM files; `-f concat` demuxer silently drops chunks 1..N. See § "Finalize pipeline — byte-concat fix". |
+| Output schema | `response_schema=_GeminiResponseSchema` (Pydantic) via `GenerateContentConfig` | Schema echoed back as ~1026 output tokens when appended to prompt text; native structured-output eliminates the echo and guarantees parseable JSON. |
 | Speaker name | "When a speaker introduces themselves or is addressed by name, use that name; otherwise `Speaker 1/2/...`" | Names will be best-effort; reviewer can correct |
 | Task extractor | Local `llama-server` (Qwen 2.5 7B) via OpenAI-compat HTTP | Stays on-prem; ~15-30s on 7B Q4 vs paid API. Already in stack. |
 | Reviewer role | New `REVIEWER` enum value in `Role` | Touches RBAC matrix everywhere; adds one row + permission keys |
 | Audio retention | Forever in MinIO | Storage growth; OK for compliance + replay |
 | Live transcript | Removed entirely | Demo loses "live caption" wow-factor; reviewer UI compensates |
+
+## Finalize pipeline — byte-concat fix
+
+> [!success] Shipped in commit `8b10dc8` (2026-05-13)
+> 34 chunks × ~32 KB (1.1 MB total) now produces a 138 KB Opus file. Before the fix the output was ~4 KB — effectively only chunk 0.
+
+### Why `-f concat` failed silently
+
+Browser `MediaRecorder` writes the full EBML/Matroska header into chunk 0 only. Chunks 1..N are raw continuation segments and are not valid standalone WebM files. When ffmpeg's `-f concat` demuxer reads a continuation segment as an independent file it hits EOF at the first cluster boundary (~32 KB into chunk 1) and exits with code 0 — no error, no warning, silently truncated output.
+
+### Fixed approach (`finalize.py:_merge_and_encode_opus`)
+
+1. Open all chunk files in sequence order and write their bytes into a single `session.concat.webm`. The first chunk's EBML header now applies to the entire byte stream.
+2. Run one ffmpeg pass to decode and re-encode:
+
+```bash
+ffmpeg -hide_banner -loglevel error -y \
+  -i session.concat.webm \
+  -c:a libopus -b:a 16k -ac 1 -ar 16000 \
+  session.opus
+```
+
+The stream is non-seekable but ffmpeg decode-only does not require seeking.
+
+`finalize.py:46–86` implements this. The 1 MB read buffer keeps memory flat on long sessions.
+
+> [!warning] File not found vs EBML parse error
+> If `ffmpeg` is not installed in the worker image the error is `_PermanentSTTError("ffmpeg not installed in worker image")`. If the chunk bytes are corrupt (e.g. truncated MinIO upload) ffmpeg exits non-zero and the stderr is captured in the error message.
+
+## Gemini structured-output config
+
+> [!success] Shipped in commit `8b10dc8` (2026-05-13)
+> Schema-as-prompt caused Gemini to echo the schema definition back as ~1026 output tokens. Native structured output eliminated the echo.
+
+### Before (broken)
+
+The schema JSON was appended to the prompt text. `generate_content` was called with no `config` argument. Gemini returned the schema definition as its response body instead of a real transcript.
+
+### After (`gemini_client.py:62–68`, `242–248`)
+
+A minimal Pydantic class captures only what Gemini must produce:
+
+```python
+class _GeminiResponseSchema(BaseModel):
+    utterances: List[Utterance]
+```
+
+The prompt contains only transcription instructions. The API call passes the schema via `GenerateContentConfig`:
+
+```python
+response = client.models.generate_content(
+    model=model_name,
+    contents=contents,
+    config=gtypes.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=_GeminiResponseSchema,
+    ),
+)
+```
+
+`model_name` and `gemini_file_uri` are filled in Python after the response returns and are intentionally absent from `_GeminiResponseSchema` — adding them would ask Gemini to invent its own model name.
+
+### Response parsing
+
+Even with structured output, `response.text` is stripped of markdown code fences before `json.loads`. A Pydantic `ValidationError` on the utterances list raises `_PermanentSTTError` (permanent — not worth retrying with same payload). See `gemini_client.py:268–286`.
+
+## Error reason codes
+
+`audio_sessions.error_reason` (migration `g1h2i3j4k5l6`, `down_revision=f0a1b2c3d4e5`) stores a short code on permanent finalize failure.
+
+| Code | Trigger | Details |
+|---|---|---|
+| `audio_too_short` | `opus_bytes < 10_000` (≈ < 5 s at 16kbps) | Gemini call is skipped. `finalize.py:153–158`. |
+| `gemini_empty_response` | Gemini returned 0 utterances and empty text | Valid JSON but silent audio. `finalize.py:170–176`. |
+| `ffmpeg merge+encode failed: <stderr>` | ffmpeg non-zero exit | Chunk corruption or missing binary. |
+| `audio_too_short: opus_bytes=...` | Same as first row | Full message includes byte count for diagnostics. |
+
+`GET /api/v1/audio/sessions/{id}/utterances` returns HTTP 422 with `detail="Transcription failed: {error_reason}"` when `session.status == ERROR`. Previously returned bare 404 with no reason.
+
+> [!note] Reason code extraction convention
+> `finalize.py:279` splits the `_PermanentSTTError` message on the first `:` and trims to 255 characters. Error messages must therefore begin with `<reason_code>: <detail>` to produce a clean code. `audio_too_short` and `gemini_empty_response` already follow this convention.
+
+## Verified end-to-end
+
+Sessions `571a79d9` (7 utterances) and `ef0486d5` (4 utterances) completed `status=done` after commit `8b10dc8` with the byte-concat and structured-output fixes applied.
 
 ## Data model deltas
 
