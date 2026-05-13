@@ -16,13 +16,15 @@ from app.shared.core.security import (
 from app.shared.db.session import get_db
 from app.domains.permissions import service as perm_service
 
-_bearer = HTTPBearer()
+_bearer = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User:
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     token = credentials.credentials
     decoded = verify_access_token(token)
     if not decoded:
@@ -82,11 +84,13 @@ async def get_current_user_media(
 
 
 async def get_bootstrap_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[User, str]:
     """Accepts a bootstrap-scoped token. Used by /auth/2fa/setup + /auth/2fa/verify only.
     Returns (user, jti) — caller is expected to consume the jti on verify."""
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     token = credentials.credentials
     result_tuple = verify_bootstrap_token(token)
     if not result_tuple:
@@ -112,11 +116,13 @@ async def get_bootstrap_user(
 
 
 async def get_setup_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[User, Optional[str]]:
     """Accepts either an access token (self-service 2FA setup) or a bootstrap token
     (first-login 2FA setup for rahbar/super_admin). Returns (user, bootstrap_jti | None)."""
+    if credentials is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
     token = credentials.credentials
 
     bootstrap = verify_bootstrap_token(token)

@@ -1,14 +1,9 @@
 /**
  * permissionsApi — thin REST client for /v1/me/permissions and admin permission endpoints.
  */
-import Cookies from "js-cookie";
+import { apiFetch } from "./apiClient";
 
 const BASE = "/api/v1";
-
-function authHeaders(): HeadersInit {
-  const token = Cookies.get("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 // ---------------------------------------------------------------------------
 // /me/permissions
@@ -19,9 +14,8 @@ export interface MePermissionsResponse {
 }
 
 export async function fetchMePermissions(): Promise<MePermissionsResponse> {
-  const res = await fetch(`${BASE}/me/permissions`, {
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+  const res = await apiFetch(`${BASE}/me/permissions`, {
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok) {
     throw new Error(`Failed to fetch permissions: ${res.status}`);
@@ -44,9 +38,8 @@ export interface PermissionEntry {
 }
 
 export async function fetchPermissionCatalog(): Promise<PermissionEntry[]> {
-  const res = await fetch(`${BASE}/admin/permissions`, {
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+  const res = await apiFetch(`${BASE}/admin/permissions`, {
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`${res.status}`);
   return res.json() as Promise<PermissionEntry[]>;
@@ -61,19 +54,17 @@ export interface RoleMatrixResponse {
 }
 
 export async function fetchRoleMatrix(): Promise<RoleMatrixResponse> {
-  const res = await fetch(`${BASE}/admin/permissions/roles`, {
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+  const res = await apiFetch(`${BASE}/admin/permissions/roles`, {
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`${res.status}`);
   return res.json() as Promise<RoleMatrixResponse>;
 }
 
 export async function updateRolePermissions(role: string, keys: string[]): Promise<void> {
-  const res = await fetch(`${BASE}/admin/permissions/roles/${role}`, {
+  const res = await apiFetch(`${BASE}/admin/permissions/roles/${role}`, {
     method: "PUT",
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ keys }),
   });
   if (!res.ok) {
@@ -99,19 +90,17 @@ export interface UserPermissionDetail {
 }
 
 export async function fetchUserPermissions(userId: string): Promise<UserPermissionDetail> {
-  const res = await fetch(`${BASE}/admin/permissions/users/${userId}`, {
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+  const res = await apiFetch(`${BASE}/admin/permissions/users/${userId}`, {
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`${res.status}`);
   return res.json() as Promise<UserPermissionDetail>;
 }
 
 export async function updateUserOverrides(userId: string, overrides: UserOverride[]): Promise<void> {
-  const res = await fetch(`${BASE}/admin/permissions/users/${userId}`, {
+  const res = await apiFetch(`${BASE}/admin/permissions/users/${userId}`, {
     method: "PUT",
-    headers: { ...authHeaders(), "Content-Type": "application/json" },
-    credentials: "include",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ overrides }),
   });
   if (!res.ok) {

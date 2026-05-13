@@ -1,12 +1,12 @@
 /**
  * audioApi — thin REST client for the audio domain.
  *
- * Uses raw fetch (not the shared axios client) because the SW also needs
- * to talk to these endpoints with the same URL shape, and keeping both
- * paths in one place avoids drift.
+ * Uses apiFetch (single-flight refresh interceptor) rather than raw fetch.
+ * The SW still has its own upload path in audioUploadSW.ts; this file covers
+ * the REST management surface only.
  */
 
-import Cookies from "js-cookie";
+import { apiFetch } from "./apiClient";
 
 const BASE = "/api/v1/audio";
 
@@ -26,17 +26,12 @@ export interface AudioSessionEndDTO {
   ended_at: string | null;
 }
 
-function authHeaders(): HeadersInit {
-  const token = Cookies.get("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
 export async function createAudioSession(
   title?: string
 ): Promise<AudioSessionDTO> {
-  const res = await fetch(`${BASE}/sessions`, {
+  const res = await apiFetch(`${BASE}/sessions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title: title ?? null }),
   });
   if (!res.ok) {
@@ -48,9 +43,8 @@ export async function createAudioSession(
 export async function endAudioSession(
   sessionId: string
 ): Promise<AudioSessionEndDTO> {
-  const res = await fetch(`${BASE}/sessions/${sessionId}/end`, {
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/end`, {
     method: "PATCH",
-    headers: authHeaders(),
   });
   if (!res.ok) {
     throw new Error(`endAudioSession: ${res.status} ${await res.text()}`);
@@ -82,9 +76,8 @@ export async function listAudioSessions(
   page = 1,
   pageSize = 20
 ): Promise<AudioSessionListDTO> {
-  const res = await fetch(
-    `${BASE}/sessions?page=${page}&page_size=${pageSize}`,
-    { headers: authHeaders() }
+  const res = await apiFetch(
+    `${BASE}/sessions?page=${page}&page_size=${pageSize}`
   );
   if (!res.ok) {
     throw new Error(`listAudioSessions: ${res.status} ${await res.text()}`);
@@ -121,9 +114,7 @@ export interface SessionUtterancesDTO {
 export async function getSessionUtterances(
   sessionId: string
 ): Promise<SessionUtterancesDTO> {
-  const res = await fetch(`${BASE}/sessions/${sessionId}/utterances`, {
-    headers: authHeaders(),
-  });
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/utterances`);
   if (!res.ok) {
     throw new Error(`getSessionUtterances: ${res.status} ${await res.text()}`);
   }
@@ -155,7 +146,7 @@ export interface MeetingAnalyticsDTO {
 }
 
 export async function getMeetingAnalytics(): Promise<MeetingAnalyticsDTO> {
-  const res = await fetch(`${BASE}/analytics`, { headers: authHeaders() });
+  const res = await apiFetch(`${BASE}/analytics`);
   if (!res.ok) {
     throw new Error(`getMeetingAnalytics: ${res.status} ${await res.text()}`);
   }
@@ -183,7 +174,7 @@ export interface MeetingTemplateListDTO {
 }
 
 export async function listMeetingTemplates(): Promise<MeetingTemplateListDTO> {
-  const res = await fetch(`${BASE}/templates`, { headers: authHeaders() });
+  const res = await apiFetch(`${BASE}/templates`);
   if (!res.ok) {
     throw new Error(`listMeetingTemplates: ${res.status} ${await res.text()}`);
   }
@@ -193,9 +184,9 @@ export async function listMeetingTemplates(): Promise<MeetingTemplateListDTO> {
 export async function createMeetingTemplate(
   body: Omit<MeetingTemplateDTO, "id" | "user_id" | "created_at">
 ): Promise<MeetingTemplateDTO> {
-  const res = await fetch(`${BASE}/templates`, {
+  const res = await apiFetch(`${BASE}/templates`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -205,9 +196,8 @@ export async function createMeetingTemplate(
 }
 
 export async function deleteMeetingTemplate(templateId: string): Promise<void> {
-  const res = await fetch(`${BASE}/templates/${templateId}`, {
+  const res = await apiFetch(`${BASE}/templates/${templateId}`, {
     method: "DELETE",
-    headers: authHeaders(),
   });
   if (!res.ok && res.status !== 204) {
     throw new Error(`deleteMeetingTemplate: ${res.status} ${await res.text()}`);
@@ -218,9 +208,9 @@ export async function tagSessionTemplate(
   sessionId: string,
   templateId: string | null
 ): Promise<AudioSessionDTO> {
-  const res = await fetch(`${BASE}/sessions/${sessionId}/template`, {
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/template`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ template_id: templateId }),
   });
   if (!res.ok) {

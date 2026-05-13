@@ -7,7 +7,7 @@
  *   POST /api/v1/audio/candidates/:id/reject
  */
 
-import Cookies from "js-cookie";
+import { apiFetch } from "./apiClient";
 
 const BASE = "/api/v1/audio/candidates";
 
@@ -48,11 +48,6 @@ export interface RejectPayload {
   reason: string;
 }
 
-function authHeaders(): HeadersInit {
-  const token = Cookies.get("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
 export async function listCandidates(
   sessionId?: string,
   status: CandidateStatus = "pending_review"
@@ -60,9 +55,7 @@ export async function listCandidates(
   const params = new URLSearchParams({ status });
   if (sessionId) params.set("session_id", sessionId);
 
-  const res = await fetch(`${BASE}?${params}`, {
-    headers: authHeaders(),
-  });
+  const res = await apiFetch(`${BASE}?${params}`);
   if (!res.ok) {
     throw new Error(`listCandidates: ${res.status} ${await res.text()}`);
   }
@@ -73,9 +66,9 @@ export async function approveCandidate(
   candidateId: string,
   payload: ApprovePayload = {}
 ): Promise<AiTaskCandidateDTO> {
-  const res = await fetch(`${BASE}/${candidateId}/approve`, {
+  const res = await apiFetch(`${BASE}/${candidateId}/approve`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -88,9 +81,9 @@ export async function rejectCandidate(
   candidateId: string,
   reason: string
 ): Promise<AiTaskCandidateDTO> {
-  const res = await fetch(`${BASE}/${candidateId}/reject`, {
+  const res = await apiFetch(`${BASE}/${candidateId}/reject`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...authHeaders() },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason } satisfies RejectPayload),
   });
   if (!res.ok) {
