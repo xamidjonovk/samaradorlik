@@ -9,6 +9,7 @@ import { usersApi } from "@hokimiyat/shared/api";
 import { clearTokens } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
+import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -178,6 +179,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout, hydrate, setUser } = useAuthStore();
+
+  // Proactively refresh the access token when returning to a backgrounded tab.
+  useVisibilityRefresh();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<"checking" | "authed" | "error">(
     "checking"

@@ -82,6 +82,7 @@ export default function LoginPage() {
       const tokens = payload as TokenResponse;
       setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
       setUser(tokens.user);
+      useAuthStore.getState().scheduleRefresh(tokens.expires_in);
       router.push("/dashboard");
     } catch (err: unknown) {
       const status = (

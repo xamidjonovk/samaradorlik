@@ -9,6 +9,8 @@
  * - If refresh fails (token revoked/expired): calls clearTokens(), redirects to
  *   /login?reason=expired, and throws so callers can bail cleanly.
  * - 403 and all non-401 errors are passed through without retry.
+ * - refreshAccessToken() is exported so proactive timer / visibility hook can
+ *   share the same single-flight gate (no second refresh path).
  */
 
 import Cookies from "js-cookie";
@@ -50,6 +52,17 @@ async function doRefresh(): Promise<string> {
 
   const data = (await res.json()) as TokenResponse;
   setTokens(data.access_token, data.refresh_token, data.user);
+
+  // Re-arm the proactive timer after a successful refresh.
+  // Import is deferred (dynamic require-style) to avoid a circular dep at
+  // module initialisation time: authStore → apiClient → authStore.
+  if (typeof window !== "undefined" && data.expires_in) {
+    // Use dynamic import to avoid circular dependency at init time.
+    import("@/store/authStore").then(({ useAuthStore }) => {
+      useAuthStore.getState().scheduleRefresh(data.expires_in);
+    });
+  }
+
   return data.access_token;
 }
 
@@ -60,6 +73,15 @@ function ensureRefresh(): Promise<string> {
     });
   }
   return refreshPromise;
+}
+
+/**
+ * Public single-flight refresh entry point.
+ * Used by the proactive timer and the visibility hook so both paths share
+ * the same queue as the reactive 401 interceptor.
+ */
+export function refreshAccessToken(): Promise<string> {
+  return ensureRefresh();
 }
 
 // ---------------------------------------------------------------------------

@@ -13,15 +13,29 @@ Living status doc for the session-auth refactor. Architecture and rationale live
 
 | Issue | Title | Priority | Status | Depends on |
 |---|---|---|---|---|
-| projects-77o8 | Backend: HTTPBearer auto_error=False, return 401 not 403 for missing token | P1 | open | — |
-| projects-ouio | Frontend: central apiClient with single-flight refresh interceptor | P1 | open | projects-77o8 |
-| projects-q7i3 | Frontend: proactive refresh timer + visibility-aware re-validation | P1 | open | projects-ouio |
+| projects-77o8 | Backend: HTTPBearer auto_error=False, return 401 not 403 for missing token | P1 | shipped | — |
+| projects-ouio | Frontend: central apiClient with single-flight refresh interceptor | P1 | shipped | projects-77o8 |
+| projects-q7i3 | Frontend: proactive refresh timer + visibility-aware re-validation | P1 | **closed** | projects-ouio |
 | projects-lvco | Frontend: WS reconnect refresh-on-403, audio SW token postMessage bridge | P1 | open | projects-q7i3 |
 | projects-78n3 | Frontend: idle-too-long forced re-login policy | P3 | open | projects-q7i3 |
 
 ## What's shipped
 
-Nothing yet — planning complete on 2026-05-13. All five issues are open.
+### 2026-05-13 — projects-77o8, projects-ouio
+
+Backend `HTTPBearer(auto_error=False)` patch and frontend central `apiClient` with single-flight 401 interceptor. All `*Api.ts` calls now funnel through `apiFetch`.
+
+### 2026-05-13 — projects-q7i3
+
+Proactive refresh timer + visibility-aware re-validation:
+
+- `authStore.scheduleRefresh(expiresInSec)` — arms a module-scoped `setTimeout` 60 s before expiry (5 s floor). Stores `accessExpiresAt` in state. Timer cleared on logout.
+- `apiClient.refreshAccessToken()` — exported public entry-point sharing the same `refreshPromise` single-flight gate; called by both the proactive timer and the new visibility hook.
+- Login / change-password / setup-2fa pages call `scheduleRefresh(expires_in)` after `setTokens()`.
+- `src/hooks/use-visibility-refresh.ts` — re-validates on `visibilitychange` if `accessExpiresAt - now < 2 min`.
+- Hook mounted once in `(app)/layout.tsx`.
+
+> [!success] tsc --noEmit passes with no errors.
 
 ## Known gaps until landed
 
@@ -36,10 +50,9 @@ The following user-visible failures exist in production today and will persist u
 - Every `src/lib/*Api.ts` makes raw `fetch` calls with no refresh or redirect logic. First request after token expiry fails with no recovery path.
 - All *Api.ts files accumulate as tech debt until migrated to the central apiClient.
 
-### projects-q7i3 not yet landed
+### ~~projects-q7i3~~ — shipped 2026-05-13
 
-- No proactive refresh — token expires silently at exactly the 60-minute mark.
-- Background tab throttling means any setTimeout-based workaround in the current code would also miss the window.
+Proactive timer + visibility hook landed. Token is refreshed 60 s before expiry and re-validated on tab focus.
 
 ### projects-lvco not yet landed
 

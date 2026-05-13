@@ -59,6 +59,7 @@ export default function Setup2FAPage() {
 
       setTokens(payload.access_token, payload.refresh_token, payload.user);
       setUser(payload.user);
+      useAuthStore.getState().scheduleRefresh(payload.expires_in);
       router.push("/dashboard");
     } catch (err: unknown) {
       const status = (err as { response?: { status: number } })?.response?.status;
