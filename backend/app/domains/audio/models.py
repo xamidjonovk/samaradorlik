@@ -86,6 +86,9 @@ class AudioSession(Base):
     heartbeat_grace_seconds: Mapped[int] = mapped_column(
         Integer, nullable=False, default=120, server_default="120"
     )
+    # Populated when status=ERROR — human-readable reason code
+    # (e.g. 'audio_too_short', 'gemini_empty_response')
+    error_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Recurring meeting template (projects-asi3) — optional
     template_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

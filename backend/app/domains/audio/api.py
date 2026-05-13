@@ -637,6 +637,14 @@ async def get_session_utterances(
             detail=f"Transcript not yet available — session is {session.status.value}",
         )
 
+    # 422 when transcription failed permanently
+    if session.status == AudioSessionStatus.ERROR:
+        reason = session.error_reason or "unknown"
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Transcription failed: {reason}",
+        )
+
     # Fetch final transcript
     transcript_result = await db.execute(
         select(AudioTranscript).where(

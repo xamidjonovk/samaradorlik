@@ -59,31 +59,12 @@ class MeetingTranscription(BaseModel):
     gemini_file_uri: Optional[str] = Field(None, description="Gemini Files API URI (for re-runs)")
 
 
-# ---------------------------------------------------------------------------
-# Prompt template
-# ---------------------------------------------------------------------------
+class _GeminiResponseSchema(BaseModel):
+    """Schema passed to Gemini's structured output. Only the fields the model
+    must produce — ``model_name`` and ``gemini_file_uri`` are filled in
+    Python after the API returns and must NOT be requested from Gemini."""
 
-_SCHEMA_JSON = json.dumps({
-    "type": "object",
-    "required": ["utterances"],
-    "properties": {
-        "utterances": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["speaker_id", "start_ms", "end_ms", "text"],
-                "properties": {
-                    "speaker_id": {"type": "string"},
-                    "speaker_name": {"type": "string"},
-                    "start_ms": {"type": "integer", "minimum": 0},
-                    "end_ms": {"type": "integer", "minimum": 0},
-                    "text": {"type": "string"},
-                    "language": {"type": "string"},
-                },
-            },
-        }
-    },
-})
+    utterances: List[Utterance]
 
 
 def _build_prompt(
@@ -139,11 +120,7 @@ def _build_prompt(
             )
             base = context_block + base
 
-    return (
-        base
-        + "Respond ONLY with a JSON object matching this schema (no markdown, no commentary):\n"
-        + _SCHEMA_JSON
-    )
+    return base
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +242,10 @@ def transcribe_meeting(
             response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
+                config=gtypes.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_GeminiResponseSchema,
+                ),
             )
 
             # Log token usage

@@ -43,56 +43,47 @@ from app.domains.audio.gemini_client import (  # noqa: E402
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _merge_chunks_ffmpeg(parts: list[pathlib.Path], out_path: pathlib.Path) -> None:
-    """Concatenate WebM chunk files via ffmpeg concat demuxer (-c copy)."""
+def _merge_and_encode_opus(parts: list[pathlib.Path], out_path: pathlib.Path) -> None:
+    """Byte-concat MediaRecorder WebM chunks, then re-encode to Opus.
+
+    Browser ``MediaRecorder`` emits the EBML/Matroska header in chunk 0 only;
+    subsequent chunks are raw continuation segments and are NOT standalone
+    WebM files. The ffmpeg ``-f concat`` demuxer fails silently on them, and
+    the ``concat`` audio filter (multi-input) fails loudly with
+    ``EBML header parsing failed`` on chunk 1+.
+
+    The correct flow is: append the chunk bytes in order into a single
+    ``.webm`` blob (the first chunk's header now applies to the whole
+    stream), then let ffmpeg decode + re-encode to Opus 16kbps mono 16kHz
+    in one pass. The stream is non-seekable but decode-only does not need
+    seeking.
+    """
     if not parts:
         raise _PermanentSTTError("no chunks to merge")
 
-    listing = out_path.with_suffix(".concat.txt")
-    with open(listing, "w") as fh:
+    concat_webm = out_path.with_suffix(".concat.webm")
+    with open(concat_webm, "wb") as out_fh:
         for p in parts:
-            fh.write(f"file '{p.as_posix()}'\n")
+            with open(p, "rb") as in_fh:
+                while True:
+                    buf = in_fh.read(1 << 20)
+                    if not buf:
+                        break
+                    out_fh.write(buf)
 
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-y", "-f", "concat", "-safe", "0",
-        "-i", str(listing), "-c", "copy", str(out_path),
-    ]
-    try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
-    except FileNotFoundError as exc:
-        raise _PermanentSTTError("ffmpeg not installed in worker image") from exc
-    except subprocess.CalledProcessError as exc:
-        stderr = (exc.stderr or b"").decode("utf-8", errors="ignore")
-        logger.warning("ffmpeg concat -c copy failed (%s), retrying with re-encode", stderr[:200])
-        # Fallback: re-encode to handle edge cases
-        cmd2 = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-y", "-f", "concat", "-safe", "0",
-            "-i", str(listing), "-c:a", "libopus", "-b:a", "32k", str(out_path),
-        ]
-        try:
-            subprocess.run(cmd2, check=True, capture_output=True, timeout=300)
-        except subprocess.CalledProcessError as exc2:
-            stderr2 = (exc2.stderr or b"").decode("utf-8", errors="ignore")
-            raise _PermanentSTTError(f"ffmpeg merge failed: {stderr2[:400]}") from exc2
-
-
-def _reencode_opus(src: pathlib.Path, dst: pathlib.Path) -> None:
-    """Re-encode to Opus 16kbps mono 16kHz — smaller Gemini payload."""
-    cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-y", "-i", str(src),
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(concat_webm),
         "-c:a", "libopus", "-b:a", "16k", "-ac", "1", "-ar", "16000",
-        str(dst),
+        str(out_path),
     ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+        subprocess.run(cmd, check=True, capture_output=True, timeout=900)
     except FileNotFoundError as exc:
         raise _PermanentSTTError("ffmpeg not installed in worker image") from exc
     except subprocess.CalledProcessError as exc:
         stderr = (exc.stderr or b"").decode("utf-8", errors="ignore")
-        raise _PermanentSTTError(f"ffmpeg re-encode failed: {stderr[:400]}") from exc
+        raise _PermanentSTTError(f"ffmpeg merge+encode failed: {stderr[:400]}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -145,19 +136,26 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
         if not parts:
             raise _PermanentSTTError(f"no chunks in MinIO for session={session_id}")
 
-        # 2. Concat
-        merged_webm = wd / "session.webm"
-        _merge_chunks_ffmpeg(parts, merged_webm)
-
-        # 3. Re-encode to opus 16kbps mono
+        # 2. Concat + re-encode in one pass (concat audio filter handles
+        #    non-seekable MediaRecorder WebM chunks correctly).
         session_opus = wd / "session.opus"
-        _reencode_opus(merged_webm, session_opus)
+        _merge_and_encode_opus(parts, session_opus)
 
         size = session_opus.stat().st_size
         logger.info(
             "Finalize merged+re-encoded session=%s chunks=%d opus_bytes=%d",
             session_id, len(parts), size,
         )
+
+        # Min-size guard: < 10 000 bytes ≈ < 5 s at 16kbps.
+        # Gemini returns empty utterances for such clips — skip the API call,
+        # mark the session as failed immediately to save cost.
+        _MIN_OPUS_BYTES = 10_000
+        if size < _MIN_OPUS_BYTES:
+            raise _PermanentSTTError(
+                f"audio_too_short: opus_bytes={size} < {_MIN_OPUS_BYTES} "
+                f"(session={session_id})"
+            )
 
         # 4. Gemini batch transcription
         from app.domains.audio.gemini_client import transcribe_meeting
@@ -168,8 +166,14 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
             template_context=template_context,
         )
 
-        # Build plain-text concatenation for full-text search / legacy compat
+        # Empty-utterances guard: Gemini returned valid JSON but no speech.
+        # Do NOT persist as status=done — treat as a failed transcription.
         plain_text = " ".join(u.text.strip() for u in transcription.utterances).strip()
+        if not transcription.utterances and not plain_text:
+            raise _PermanentSTTError(
+                f"gemini_empty_response: Gemini returned 0 utterances and empty "
+                f"text for session={session_id} model={transcription.model_name}"
+            )
 
         return {
             "utterances": [u.model_dump() for u in transcription.utterances],
@@ -214,18 +218,31 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
         existing = existing_result.scalar_one_or_none()
 
     if existing is not None:
-        logger.info(
-            "Finalize idempotent skip session=%s transcript=%s — re-publishing",
-            session_id, existing.id,
-        )
-        # Re-publish so downstream consumers (task-extractor) don't miss it
-        await _publish_final(
-            session_id=session_id,
-            transcript_id=str(existing.id),
-            user_id=user_id,
-            utterances=existing.utterances or [],
-            text=existing.text or "",
-        )
+        # If the existing transcript has no utterances and empty text, it is a
+        # corrupted result from a prior empty-Gemini-response bug.  Do NOT treat
+        # it as a successful idempotent hit — fall through so the caller
+        # (normally a Kafka re-delivery or manual replay) can try again.
+        # The _PermanentSTTError path in the caller already committed the offset
+        # for the original failure, so this branch is only reached on replay.
+        if not existing.utterances and not (existing.text or "").strip():
+            logger.warning(
+                "Finalize idempotent skip session=%s transcript=%s — "
+                "existing transcript is empty (prior Gemini bug), NOT re-publishing",
+                session_id, existing.id,
+            )
+        else:
+            logger.info(
+                "Finalize idempotent skip session=%s transcript=%s — re-publishing",
+                session_id, existing.id,
+            )
+            # Re-publish so downstream consumers (task-extractor) don't miss it
+            await _publish_final(
+                session_id=session_id,
+                transcript_id=str(existing.id),
+                user_id=user_id,
+                utterances=existing.utterances or [],
+                text=existing.text or "",
+            )
         return
 
     # Load template context if session is tagged with a recurring template
@@ -256,11 +273,15 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
     try:
         data = await asyncio.to_thread(_run_finalize_sync, session_id, template_context)
     except _PermanentSTTError as exc:
+        # Extract a short reason code from the start of the error message
+        # (convention: messages begin with "<reason_code>: ...")
+        raw = str(exc)
+        reason_code = raw.split(":")[0].strip()[:255]
         logger.error(
-            "Permanent finalize failure session=%s: %s — marking ERROR",
-            session_id, exc,
+            "Permanent finalize failure session=%s reason=%s: %s — marking ERROR",
+            session_id, reason_code, raw,
         )
-        await _mark_session_status(session_id, AudioSessionStatus.ERROR)
+        await _mark_session_status(session_id, AudioSessionStatus.ERROR, error_reason=reason_code)
         raise
     # _TransientSTTError bubbles to consumer → no commit → Kafka redelivers.
 
@@ -319,7 +340,9 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
     )
 
 
-async def _mark_session_status(session_id: str, status) -> None:
+async def _mark_session_status(
+    session_id: str, status, *, error_reason: str | None = None
+) -> None:
     from app.shared.db.session import AsyncSessionLocal
     from app.domains.audio.models import AudioSession
     from sqlalchemy import select
@@ -331,6 +354,8 @@ async def _mark_session_status(session_id: str, status) -> None:
         session = result.scalar_one_or_none()
         if session:
             session.status = status
+            if error_reason is not None:
+                session.error_reason = error_reason
             await db.commit()
 
 
