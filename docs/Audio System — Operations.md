@@ -163,3 +163,5 @@ docker exec hokimiyat_api alembic current
 - [[Audio System — Plan]]
 - [[Audio System — Docker Services]]
 - [[Audio System — Phase 1 Status]]
+- [[Session Auth — Plan]] — SW chunk-upload 403 data-loss risk during meetings > 60 min
+- [[Session Auth — Status]] — tracks projects-lvco (SW token bridge fix)
