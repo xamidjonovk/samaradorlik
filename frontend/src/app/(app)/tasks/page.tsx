@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useCommentSeen } from "@/hooks/use-comment-seen";
 import { FLAG_CLASS, FLAG_LABEL, STATUS_CLASS, STATUS_LABEL } from "@/lib/taskStatus";
@@ -241,7 +242,7 @@ export default function TasksPage() {
         </Button>
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
+      <MobileFilterBar activeCount={activeFilters}>
         <div className="relative flex-1 min-w-[180px] max-w-sm">
           <MSIcon name="search" className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
@@ -379,7 +380,7 @@ export default function TasksPage() {
             Tozalash
           </Button>
         )}
-      </div>
+      </MobileFilterBar>
 
       <Card className="hidden md:block overflow-hidden">
         <Table>

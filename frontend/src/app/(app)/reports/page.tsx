@@ -35,6 +35,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 
 const ALL_DEPTS = "__all__";
 
@@ -256,7 +257,11 @@ export default function ReportsPage() {
       </div>
 
       <Card>
-        <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+        <CardContent className="p-4">
+          <MobileFilterBar
+            activeCount={departmentId !== ALL_DEPTS ? 1 : 0}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+          >
           <div>
             <Label htmlFor="from" className="text-xs">
               Boshlanishi
@@ -316,6 +321,7 @@ export default function ReportsPage() {
               ↻
             </Button>
           </div>
+          </MobileFilterBar>
         </CardContent>
       </Card>
 

@@ -30,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 
 // TASK_FLOW.md §2.1 — main columns. Cancelled/locked/archived live in side
 // views; "blocked" is a sub-state flag rendered as a chip.
@@ -177,9 +178,14 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
 
   const resetFilters = () => onConfigChange(DEFAULT_VIEW_CONFIG);
 
+  const activeFilterCount =
+    (normConfig.filters.priority ? 1 : 0) +
+    (normConfig.filters.type ? 1 : 0) +
+    (normConfig.filters.search?.trim() ? 1 : 0);
+
   return (
     <div className="mb-3 flex flex-col gap-2">
-      <div className="flex items-center gap-2 flex-wrap">
+      <MobileFilterBar activeCount={activeFilterCount}>
         {/* Saved view picker */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -370,7 +376,7 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
             Tozalash
           </Button>
         )}
-      </div>
+      </MobileFilterBar>
 
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
         <DialogContent className="max-w-sm">

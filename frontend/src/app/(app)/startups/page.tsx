@@ -21,6 +21,7 @@ import { StatusBadge } from "./_components/StatusBadge";
 import { StartupFormDialog } from "./_components/StartupFormDialog";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useDebounce } from "@/hooks/use-debounce";
+import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 
 const STATUS_FILTERS: { value: StartupStatus | "all"; label: string }[] = [
   { value: "all", label: "Hammasi" },
@@ -107,31 +108,38 @@ export default function StartupsPage() {
       </div>
 
       {/* Filters */}
-      <div className="px-6 py-3 flex flex-wrap items-center gap-3 border-b bg-background">
-        <div className="relative w-full sm:w-80">
-          <MSIcon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            value={searchRaw}
-            onChange={(e) => handleSearch(e.target.value)}
-            placeholder="Startap nomi yoki g'oyasi bo'yicha qidirish..."
-            className="pl-9"
-          />
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          {STATUS_FILTERS.map((f) => (
-            <button
-              key={f.value}
-              onClick={() => handleStatusFilter(f.value)}
-              className={`px-3 py-1 rounded-full text-sm font-medium transition-colors border ${
-                statusFilter === f.value
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-background border-border hover:bg-muted"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+      <div className="px-6 py-3 border-b bg-background">
+        <MobileFilterBar
+          activeCount={
+            (searchRaw.trim() ? 1 : 0) + (statusFilter !== "all" ? 1 : 0)
+          }
+          className="flex flex-wrap items-center gap-3"
+        >
+          <div className="relative w-full sm:w-80">
+            <MSIcon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              value={searchRaw}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder="Startap nomi yoki g'oyasi bo'yicha qidirish..."
+              className="pl-9"
+            />
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                onClick={() => handleStatusFilter(f.value)}
+                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors border ${
+                  statusFilter === f.value
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background border-border hover:bg-muted"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </MobileFilterBar>
       </div>
 
       {/* Content */}
