@@ -1214,6 +1214,112 @@ async def get_meeting_analytics(
 
 
 # ---------------------------------------------------------------------------
+# Admin org-wide active recording monitor (projects-qw31)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/sessions/admin/active",
+    summary="Admin: list all active recording sessions org-wide",
+)
+async def admin_active_sessions(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return all sessions currently in RECORDING status across the organisation.
+
+    Role-gated: RAHBAR and SUPER_ADMIN only.
+
+    Per row: session info, owner (user + department), live duration,
+    pending candidate count, and the text of the latest utterance
+    (partial transcript feed).
+    """
+    from datetime import timezone as _tz
+    from sqlalchemy import func
+    from app.shared.core.rbac import Role
+    from app.domains.audio.models import AudioTranscript, AiTaskCandidate
+    from app.domains.users.models import User as UserModel
+    from app.domains.departments.models import Department
+    from app.domains.audio.schemas import (
+        ActiveSessionListOut,
+        ActiveSessionRow,
+        ActiveSessionUserInfo,
+    )
+
+    if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required (rahbar / super_admin)",
+        )
+
+    # Fetch all currently RECORDING sessions with their owner info
+    rows_result = await db.execute(
+        select(AudioSession, UserModel, Department)
+        .join(UserModel, UserModel.id == AudioSession.user_id)
+        .outerjoin(Department, Department.id == UserModel.department_id)
+        .where(AudioSession.status == AudioSessionStatus.RECORDING)
+        .order_by(AudioSession.started_at.asc())
+    )
+    rows = rows_result.all()
+
+    if not rows:
+        return ActiveSessionListOut(total=0, data=[])
+
+    session_ids = [r[0].id for r in rows]
+
+    # Candidate count per session
+    cand_q = await db.execute(
+        select(AiTaskCandidate.session_id, func.count().label("cnt"))
+        .where(AiTaskCandidate.session_id.in_(session_ids))
+        .group_by(AiTaskCandidate.session_id)
+    )
+    cand_counts: dict = {r.session_id: r.cnt for r in cand_q}
+
+    # Latest utterance text per session (from final transcripts)
+    latest_utt: dict = {}
+    tr_result = await db.execute(
+        select(AudioTranscript)
+        .where(
+            AudioTranscript.session_id.in_(session_ids),
+            AudioTranscript.is_final == True,  # noqa: E712
+        )
+        .order_by(AudioTranscript.created_at.desc())
+    )
+    for tr in tr_result.scalars():
+        if tr.session_id not in latest_utt and tr.utterances:
+            last = tr.utterances[-1]
+            latest_utt[tr.session_id] = last.get("text") if isinstance(last, dict) else None
+
+    now = datetime.now(tz=_tz.utc)
+    data = []
+    for session, user, dept in rows:
+        started = session.started_at
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=_tz.utc)
+        duration_s = int((now - started).total_seconds())
+
+        data.append(
+            ActiveSessionRow(
+                session_id=session.id,
+                title=session.title,
+                started_at=session.started_at,
+                duration_seconds=max(0, duration_s),
+                last_heartbeat_at=session.last_heartbeat_at,
+                user=ActiveSessionUserInfo(
+                    id=user.id,
+                    full_name=user.full_name,
+                    username=user.username,
+                    department_id=user.department_id,
+                    department_name=dept.name if dept else None,
+                ),
+                candidate_count=cand_counts.get(session.id, 0),
+                latest_utterance=latest_utt.get(session.id),
+            )
+        )
+
+    return ActiveSessionListOut(total=len(data), data=data)
+
+
+# ---------------------------------------------------------------------------
 # Meeting template CRUD (projects-asi3)
 # ---------------------------------------------------------------------------
 

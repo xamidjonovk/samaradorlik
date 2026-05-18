@@ -232,6 +232,37 @@ class SpeakerMappingOut(BaseModel):
     updated_utterances: int
 
 
+# ---------------------------------------------------------------------------
+# Admin org-wide recording monitor (projects-qw31)
+# ---------------------------------------------------------------------------
+
+class ActiveSessionUserInfo(BaseModel):
+    """Minimal user snapshot embedded in active session monitor rows."""
+    id: uuid.UUID
+    full_name: str
+    username: str
+    department_id: Optional[uuid.UUID]
+    department_name: Optional[str]
+
+
+class ActiveSessionRow(BaseModel):
+    """One active (RECORDING) session row for the admin monitor."""
+    session_id: uuid.UUID
+    title: Optional[str]
+    started_at: datetime
+    duration_seconds: int
+    last_heartbeat_at: Optional[datetime]
+    user: ActiveSessionUserInfo
+    candidate_count: int
+    # Latest utterance text (partial transcript feed)
+    latest_utterance: Optional[str]
+
+
+class ActiveSessionListOut(BaseModel):
+    total: int
+    data: list[ActiveSessionRow]
+
+
 class AiTaskCandidateApproveV2(BaseModel):
     """Approve body extended with assignee_user_id override and segment fields."""
     title: Optional[str] = Field(None, min_length=1, max_length=500)

@@ -102,6 +102,13 @@ const SECTIONS = [
       "Rol matritsasi va foydalanuvchi ruxsatlarini dinamik boshqarish — DB orqali admin tomonidan o'zgartiriladi",
     icon: "verified_user",
   },
+  {
+    href: "/admin/recording-monitor",
+    title: "Jonli yozish monitori",
+    description:
+      "Tashkilot bo'ylab barcha faol yozish sessiyalari — ishtirokchilar, davomiylik, vazifa soni va jonli transkripsiya",
+    icon: "radio_button_checked",
+  },
 ];
 
 export default function AdminIndexPage() {

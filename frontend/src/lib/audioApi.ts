@@ -245,3 +245,39 @@ export async function tagSessionTemplate(
   }
   return (await res.json()) as AudioSessionDTO;
 }
+
+// ---------------------------------------------------------------------------
+// Admin org-wide active recording monitor (projects-qw31)
+// ---------------------------------------------------------------------------
+
+export interface ActiveSessionUserInfo {
+  id: string;
+  full_name: string;
+  username: string;
+  department_id: string | null;
+  department_name: string | null;
+}
+
+export interface ActiveSessionRow {
+  session_id: string;
+  title: string | null;
+  started_at: string;
+  duration_seconds: number;
+  last_heartbeat_at: string | null;
+  user: ActiveSessionUserInfo;
+  candidate_count: number;
+  latest_utterance: string | null;
+}
+
+export interface ActiveSessionListDTO {
+  total: number;
+  data: ActiveSessionRow[];
+}
+
+export async function getAdminActiveSessions(): Promise<ActiveSessionListDTO> {
+  const res = await apiFetch(`${BASE}/sessions/admin/active`);
+  if (!res.ok) {
+    throw new Error(`getAdminActiveSessions: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as ActiveSessionListDTO;
+}
