@@ -70,8 +70,8 @@ All 27 beads issues across 4 phases. See [[Audio System — Plan]] for architect
 | --------------- | ---------------------------------------------- | ------------------------------------- |
 | `projects-jg04` | Speaker diarization — identify who is speaking | ✅ CLOSED — Gemini already returns `speaker_id` + timestamps per utterance; pipeline stores them. No pyannote needed. |
 | `projects-c299` | Speaker → user mapping                         | ✅ SHIPPED — `PATCH /audio/sessions/{id}/speakers` endpoint; `SpeakerMapModal` on review page; `AssigneeAutocomplete` per speaker. |
-| `projects-fweh` | Speaker-specific task assignment               | "Ahmad must do X" → assigned to Ahmad |
-| `projects-q8ro` | Sentiment + urgency detection                  | Flag urgent/blocked/conflict moments  |
+| `projects-fweh` | Speaker-specific task assignment               | ✅ SHIPPED — `assignee_name` from LLM now resolved via pg_trgm similarity (threshold 0.45, delta 0.05) in both auto-create and review paths. See [[Audio System — Phase 3 Status]]. |
+| `projects-q8ro` | Sentiment + urgency detection                  | ✅ SHIPPED — `flags` JSONB + `action_density` Float added to `audio_transcripts` (migration `h2i3j4k5l6m7`). Returned on `GET /sessions/{id}/utterances`. See [[Audio System — Phase 3 Status]]. |
 | `projects-dcea` | Meeting analytics dashboard                    | Talk-time, task rate, action density  |
 
 ---
