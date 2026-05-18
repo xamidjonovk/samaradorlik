@@ -47,6 +47,8 @@ from app.domains.audio.schemas import (
     MeetingTemplateListOut,
     MeetingTemplateOut,
     SessionTagTemplateBody,
+    SpeakerMappingBody,
+    SpeakerMappingOut,
     SessionTranscriptOut,
     SessionUtterancesOut,
     TranscriptSegmentOut,
@@ -1333,3 +1335,77 @@ async def tag_session_template(
         session_id, body.template_id, current_user.id,
     )
     return AudioSessionOut.model_validate(session)
+
+
+@router.patch(
+    "/sessions/{session_id}/speakers",
+    response_model=SpeakerMappingOut,
+    summary="Map diarized speaker IDs to system users or custom names",
+)
+async def map_speakers(
+    session_id: uuid.UUID,
+    body: SpeakerMappingBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SpeakerMappingOut:
+    """Write speaker_name into each matching utterance in audio_transcripts.utterances JSONB.
+
+    For each mapping: if user_id provided, fetch User.full_name and use that;
+    else fall back to custom_name. Unmapped speaker_ids are left untouched.
+    """
+    from app.domains.users.models import User as UserModel
+
+    # Verify session ownership
+    session_result = await db.execute(
+        select(AudioSession).where(
+            AudioSession.id == session_id,
+            AudioSession.user_id == current_user.id,
+        )
+    )
+    if session_result.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    # Fetch final transcript
+    tr_result = await db.execute(
+        select(AudioTranscript).where(
+            AudioTranscript.session_id == session_id,
+            AudioTranscript.is_final == True,  # noqa: E712
+        )
+    )
+    transcript = tr_result.scalar_one_or_none()
+    if transcript is None or not transcript.utterances:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No transcript found")
+
+    # Build speaker_id → resolved name map
+    name_map: dict[str, str | None] = {}
+    for item in body.mappings:
+        if item.user_id is not None:
+            user_result = await db.execute(
+                select(UserModel).where(UserModel.id == item.user_id, UserModel.is_active == True)  # noqa: E712
+            )
+            user = user_result.scalar_one_or_none()
+            name_map[item.speaker_id] = user.full_name if user else item.custom_name
+        else:
+            name_map[item.speaker_id] = item.custom_name or None
+
+    # Patch utterances list in-place
+    updated = 0
+    new_utterances = []
+    for utt in transcript.utterances:
+        sid = utt.get("speaker_id")
+        if sid in name_map:
+            utt = dict(utt)
+            utt["speaker_name"] = name_map[sid]
+            updated += 1
+        new_utterances.append(utt)
+
+    transcript.utterances = new_utterances
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(transcript, "utterances")
+    await db.commit()
+
+    logger.info(
+        "Speaker mapping applied session=%s updated_utterances=%d user=%s",
+        session_id, updated, current_user.id,
+    )
+    return SpeakerMappingOut(session_id=session_id, updated_utterances=updated)

@@ -137,3 +137,31 @@ export async function rejectCandidate(
 export async function retryFinalize(sessionId: string): Promise<ReviewSession> {
   return apiPost<ReviewSession>(`${BASE}/sessions/${sessionId}/retry-finalize`);
 }
+
+export interface SpeakerMappingItem {
+  speaker_id: string;
+  user_id?: string | null;
+  custom_name?: string | null;
+}
+
+export interface SpeakerMappingOut {
+  session_id: string;
+  updated_utterances: number;
+}
+
+/** Save speaker_id → user/name mappings for a session. */
+export async function mapSpeakers(
+  sessionId: string,
+  mappings: SpeakerMappingItem[]
+): Promise<SpeakerMappingOut> {
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/speakers`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mappings }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${res.status}: ${text}`);
+  }
+  return res.json() as Promise<SpeakerMappingOut>;
+}

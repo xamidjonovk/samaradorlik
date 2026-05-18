@@ -68,8 +68,8 @@ All 27 beads issues across 4 phases. See [[Audio System — Plan]] for architect
 
 | BD ID           | Task                                           | Notes                                 |
 | --------------- | ---------------------------------------------- | ------------------------------------- |
-| `projects-jg04` | Speaker diarization — identify who is speaking | pyannote.audio or Deepgram            |
-| `projects-c299` | Speaker → user mapping                         | Link speaker IDs to system users      |
+| `projects-jg04` | Speaker diarization — identify who is speaking | ✅ CLOSED — Gemini already returns `speaker_id` + timestamps per utterance; pipeline stores them. No pyannote needed. |
+| `projects-c299` | Speaker → user mapping                         | ✅ SHIPPED — `PATCH /audio/sessions/{id}/speakers` endpoint; `SpeakerMapModal` on review page; `AssigneeAutocomplete` per speaker. |
 | `projects-fweh` | Speaker-specific task assignment               | "Ahmad must do X" → assigned to Ahmad |
 | `projects-q8ro` | Sentiment + urgency detection                  | Flag urgent/blocked/conflict moments  |
 | `projects-dcea` | Meeting analytics dashboard                    | Talk-time, task rate, action density  |

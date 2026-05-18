@@ -15,6 +15,7 @@ import type { SessionUtterance, AiCandidate } from "@/lib/reviewApi";
 import { AudioPlayerWithSeek } from "@/components/AudioPlayerWithSeek";
 import type { AudioPlayerHandle } from "@/components/AudioPlayerWithSeek";
 import { ReviewerTaskCard } from "@/components/ReviewerTaskCard";
+import { SpeakerMapModal } from "@/components/SpeakerMapModal";
 
 interface PageProps {
   params: Promise<{ sessionId: string }>;
@@ -29,6 +30,7 @@ export default function ReviewSessionPage({ params }: PageProps) {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [speakerModalOpen, setSpeakerModalOpen] = useState(false);
 
   // Track which segment to auto-pause at
   const [activeSegmentEnd, setActiveSegmentEnd] = useState<number | null>(null);
@@ -64,6 +66,17 @@ export default function ReviewSessionPage({ params }: PageProps) {
   const totalCandidates = candidates.length;
   const reviewedCount = reviewedIds.size;
 
+  const uniqueSpeakerIds = [...new Set(utterances.map((u) => u.speaker_id))];
+  const hasMultipleSpeakers = uniqueSpeakerIds.length > 1;
+
+  function handleSpeakersSaved(nameMap: Record<string, string>) {
+    setUtterances((prev) =>
+      prev.map((u) =>
+        nameMap[u.speaker_id] ? { ...u, speaker_name: nameMap[u.speaker_id] } : u
+      )
+    );
+  }
+
   if (loading) {
     return (
       <div className="p-6 text-muted-foreground text-sm">Yuklanmoqda...</div>
@@ -98,10 +111,18 @@ export default function ReviewSessionPage({ params }: PageProps) {
       <div className="flex flex-1 overflow-hidden">
         {/* Left: utterance timeline */}
         <div className="w-72 shrink-0 border-r overflow-y-auto bg-muted/20">
-          <div className="p-3 border-b">
+          <div className="p-3 border-b flex items-center justify-between">
             <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Transkript ({utterances.length} ta)
             </h2>
+            {hasMultipleSpeakers && (
+              <button
+                onClick={() => setSpeakerModalOpen(true)}
+                className="text-xs text-primary underline-offset-2 hover:underline"
+              >
+                Spiker aniqlash
+              </button>
+            )}
           </div>
           {utterances.length === 0 ? (
             <p className="p-4 text-xs text-muted-foreground">Transkript mavjud emas</p>
@@ -155,6 +176,15 @@ export default function ReviewSessionPage({ params }: PageProps) {
           )}
         </div>
       </div>
+      {speakerModalOpen && (
+        <SpeakerMapModal
+          sessionId={sessionId}
+          speakerIds={uniqueSpeakerIds}
+          open={speakerModalOpen}
+          onClose={() => setSpeakerModalOpen(false)}
+          onSaved={handleSpeakersSaved}
+        />
+      )}
     </div>
   );
 }

@@ -202,6 +202,22 @@ class SessionTagTemplateBody(BaseModel):
     template_id: Optional[uuid.UUID] = Field(None, description="Set to null to remove template tag")
 
 
+class SpeakerMappingItem(BaseModel):
+    """One speaker_id → user resolution."""
+    speaker_id: str = Field(..., description="e.g. 'Speaker 1'")
+    user_id: Optional[uuid.UUID] = Field(None, description="Resolved system user; null for unnamed guest")
+    custom_name: Optional[str] = Field(None, max_length=255, description="Free-text name when no user_id")
+
+
+class SpeakerMappingBody(BaseModel):
+    mappings: List[SpeakerMappingItem]
+
+
+class SpeakerMappingOut(BaseModel):
+    session_id: uuid.UUID
+    updated_utterances: int
+
+
 class AiTaskCandidateApproveV2(BaseModel):
     """Approve body extended with assignee_user_id override and segment fields."""
     title: Optional[str] = Field(None, min_length=1, max_length=500)
