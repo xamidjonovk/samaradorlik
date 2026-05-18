@@ -139,9 +139,12 @@ Meeting transcript (structured utterances with timestamps):
 
 {utterances_json}
 
-Extract tasks and report requests from the above. Use the start_ms/end_ms \
-from the relevant utterances to populate segment_start_ms and segment_end_ms. \
-Put the speaker name in assignee_name if the task is clearly assigned to someone.
+Each utterance has a speaker_id (e.g. "Speaker 1") and optionally a speaker_name \
+when the participant was identified. Use start_ms/end_ms from the relevant utterances \
+to populate segment_start_ms and segment_end_ms. \
+When a task is clearly directed at a named person, copy their speaker_name \
+(or the name explicitly spoken in the transcript) verbatim into assignee_name. \
+This name will be matched against the user database — use the exact full name when known.
 """
 
 

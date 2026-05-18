@@ -552,3 +552,84 @@ async def test_consumer_loop_skips_empty_commands():
     # Only the valid message should have been processed
     assert len(called) == 1
     assert called[0]["tasks"][0]["title"] == "Do something"
+
+
+# ---------------------------------------------------------------------------
+# _process_command — assignee_name passed to _resolve_assignees (projects-fweh)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_process_command_assignee_name_passed_to_resolver():
+    """assignee_name from task data is forwarded to _resolve_assignees in auto-create mode."""
+    import app.shared.core.config as _cfg_mod
+
+    creator_uuid = uuid.UUID(USER_ID)
+    matched_user_uuid = uuid.uuid4()
+    added_objects = []
+    resolve_calls = []
+
+    fake_user = SimpleNamespace(id=creator_uuid, email="test@gov.uz")
+
+    class _FakeResult:
+        def __init__(self, row):
+            self._row = row
+        def scalar_one_or_none(self):
+            return self._row
+
+    class _FakeDB:
+        async def execute(self, stmt):
+            return _FakeResult(fake_user)
+        def add(self, obj):
+            added_objects.append(obj)
+        async def flush(self):
+            pass
+        async def commit(self):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+
+    import app.shared.db.session as _db_mod
+    _db_mod.AsyncSessionLocal = lambda: _FakeDB()
+
+    # Spy on _resolve_assignees to capture kwargs
+    async def fake_resolve(db, assignee_role, creator_id, assignee_name=None):
+        resolve_calls.append({"assignee_role": assignee_role, "assignee_name": assignee_name})
+        return [matched_user_uuid]
+
+    orig_review = _cfg_mod.settings.AI_TASK_REVIEW_MODE
+    _cfg_mod.settings.AI_TASK_REVIEW_MODE = False
+    try:
+        with patch.object(_mod, "_resolve_assignees", new=fake_resolve):
+            await _process_command({
+                "session_id": SESSION_ID,
+                "transcript_id": TRANSCRIPT_ID,
+                "user_id": USER_ID,
+                "tasks": [
+                    {
+                        "title": "Ahmad hisobot tayyorlaydi",
+                        "assignee_name": "Ahmad Karimov",
+                        "assignee_role": None,
+                        "deadline": "2026-05-20",
+                        "priority": "high",
+                        "description": None,
+                    }
+                ],
+                "reports": [],
+                "raw_json": "{}",
+            })
+    finally:
+        _cfg_mod.settings.AI_TASK_REVIEW_MODE = orig_review
+
+    # _resolve_assignees must have been called with assignee_name="Ahmad Karimov"
+    assert len(resolve_calls) == 1
+    assert resolve_calls[0]["assignee_name"] == "Ahmad Karimov"
+    assert resolve_calls[0]["assignee_role"] is None
+
+    # Verify audit log captured assignee_name_hint
+    type_names = [type(obj).__name__ for obj in added_objects]
+    assert "_Task" in type_names or "Task" in type_names
+    audit_objs = [o for o in added_objects if type(o).__name__ in ("_AuditLog", "AuditLog")]
+    assert len(audit_objs) == 1
+    assert audit_objs[0].new_data.get("assignee_name_hint") == "Ahmad Karimov"

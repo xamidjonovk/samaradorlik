@@ -101,14 +101,22 @@ def _parse_deadline(raw: str | None) -> datetime | None:
 # Role / assignee resolution
 # ---------------------------------------------------------------------------
 
+_SIMILARITY_THRESHOLD = 0.45
+_AMBIGUITY_DELTA = 0.05
+
+
 async def _resolve_assignees(
     db: Any,
     assignee_role: str | None,
     creator_id: uuid.UUID,
+    assignee_name: str | None = None,
 ) -> list[uuid.UUID]:
-    """Return a list of active user UUIDs for the requested role/department.
+    """Return a list of active user UUIDs for the requested role/department/name.
 
     Resolution order:
+    0. If assignee_name provided → pg_trgm similarity() match on User.full_name.
+       Uses same threshold/ambiguity logic as the candidate path. A clear winner
+       (score > 0.45, delta > 0.05 from next) is returned immediately.
     1. If assignee_role matches a Role enum value → first active user with
        that role (lowest level = most senior) in any department.
     2. If assignee_role matches a Department.name (case-insensitive) →
@@ -119,6 +127,44 @@ async def _resolve_assignees(
     from app.domains.users.models import User
     from app.domains.departments.models import Department
     from app.shared.core.rbac import Role
+
+    # 0. Try speaker name → user fuzzy match (pg_trgm similarity)
+    if assignee_name and assignee_name.strip():
+        sim_expr = func.similarity(User.full_name, assignee_name.strip())
+        rows = (
+            await db.execute(
+                select(User, sim_expr.label("score"))
+                .where(
+                    sim_expr > _SIMILARITY_THRESHOLD,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+                .order_by(sim_expr.desc())
+                .limit(2)
+            )
+        ).all()
+
+        if len(rows) == 1:
+            logger.info(
+                "Name-based assignee resolved: %r → user=%s (score=%.3f)",
+                assignee_name, rows[0][0].id, float(rows[0][1]),
+            )
+            return [rows[0][0].id]
+        elif len(rows) >= 2:
+            top_score = float(rows[0][1])
+            second_score = float(rows[1][1])
+            if top_score - second_score > _AMBIGUITY_DELTA:
+                logger.info(
+                    "Name-based assignee resolved: %r → user=%s (score=%.3f, delta=%.3f)",
+                    assignee_name, rows[0][0].id, top_score, top_score - second_score,
+                )
+                return [rows[0][0].id]
+            else:
+                logger.info(
+                    "Ambiguous trgm match for assignee_name=%r scores=[%.3f, %.3f] "
+                    "— falling through to role resolution",
+                    assignee_name, top_score, second_score,
+                )
 
     if not assignee_role:
         return [creator_id]
@@ -284,13 +330,15 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
             deadline_raw = task_data.get("deadline")
             priority_raw = (task_data.get("priority") or "medium").lower()
             description = task_data.get("description")
+            # Speaker name extracted by LLM from utterances (projects-fweh).
+            # Used for name-based user resolution in both auto-create and review paths.
+            assignee_name: str | None = task_data.get("assignee_name")
 
             if review_mode:
                 # --- Review gate: write candidate row, do NOT create live task ---
                 # Extract Gemini-batch segment anchors (projects-f21u)
                 segment_start_ms: int | None = task_data.get("segment_start_ms")
                 segment_end_ms: int | None = task_data.get("segment_end_ms")
-                assignee_name: str | None = task_data.get("assignee_name")
 
                 # Anchoring guard: if segment_ms missing, compute from source_utterance_indices
                 source_indices: list[int] = task_data.get("source_utterance_indices") or []
@@ -412,8 +460,10 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                 if deadline is None:
                     deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
 
-                # Resolve assignees
-                assignee_ids = await _resolve_assignees(db, assignee_role, creator_id)
+                # Resolve assignees — name takes priority over role (projects-fweh)
+                assignee_ids = await _resolve_assignees(
+                    db, assignee_role, creator_id, assignee_name=assignee_name
+                )
 
                 task = Task(
                     title=title,
@@ -448,6 +498,7 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                         "session_id": session_id,
                         "transcript_id": transcript_id,
                         "assignee_role": assignee_role,
+                        "assignee_name_hint": assignee_name,
                     },
                     user_id=creator_id,
                     user_email=creator.email,
@@ -455,8 +506,8 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
 
                 created_task_ids.append(str(task.id))
                 logger.info(
-                    "AI task created id=%s title=%r assignees=%s session=%s",
-                    task.id, title, assignee_ids, session_id,
+                    "AI task created id=%s title=%r assignees=%s assignee_name=%r session=%s",
+                    task.id, title, assignee_ids, assignee_name, session_id,
                 )
 
         # ---- Reports ---------------------------------------------------------
