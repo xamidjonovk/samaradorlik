@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import admin
 from app.api.v1.ws import router as ws_router
+from app.domains.ai import api as ai
 from app.domains.audio import api as audio
 from app.domains.districts import api as districts
 from app.domains.permissions import api as permissions
@@ -78,6 +79,7 @@ app.add_middleware(
 )
 
 api_router = APIRouter(prefix="/v1")
+api_router.include_router(ai.router)
 api_router.include_router(auth.router)
 api_router.include_router(tasks.router)
 api_router.include_router(tasks.removal_router)
