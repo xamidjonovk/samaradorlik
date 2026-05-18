@@ -14,6 +14,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum as SAEnum,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -177,6 +178,12 @@ class AudioTranscript(Base):
     utterances: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     gemini_file_uri: Mapped[str | None] = mapped_column(String(512), nullable=True)
     model_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Sentiment / urgency analysis flags (projects-q8ro).
+    # List of {type, summary, segment_start_ms, segment_end_ms} dicts.
+    # Types: "urgent", "blocked", "conflict"
+    flags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # Fraction 0.0–1.0: ratio of task-dense utterances to total (projects-q8ro)
+    action_density: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

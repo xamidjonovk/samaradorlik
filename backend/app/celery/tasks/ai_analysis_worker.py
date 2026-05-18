@@ -47,6 +47,15 @@ Output schema published to ai.task.commands
       "summary": str
     }
   ],
+  "flags": [
+    {
+      "type": "urgent" | "blocked" | "conflict",
+      "summary": str,
+      "segment_start_ms": int | null,
+      "segment_end_ms": int | null
+    }
+  ],
+  "action_density": float | null,   # 0.0–1.0 task density score
   "raw_json": str   # full LLM response text for audit
 }
 
@@ -76,8 +85,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PROMPT = """\
-You are a government task extraction assistant. Given a meeting transcript, \
-extract all actionable tasks and any report requests mentioned. \
+You are a government task extraction and meeting analysis assistant. \
+Given a meeting transcript, extract all actionable tasks, report requests, \
+and sentiment/urgency signals. \
 Respond ONLY with a valid JSON object — no markdown, no commentary. \
 The JSON must conform to this schema:
 {
@@ -100,11 +110,26 @@ The JSON must conform to this schema:
       "department": "<department name, or null>",
       "summary": "<what the report should cover>"
     }
-  ]
+  ],
+  "flags": [
+    {
+      "type": "<urgent|blocked|conflict>",
+      "summary": "<one-sentence description of the moment>",
+      "segment_start_ms": <integer ms or null>,
+      "segment_end_ms": <integer ms or null>
+    }
+  ],
+  "action_density": <float 0.0 to 1.0>
 }
+Flag type definitions:
+  urgent   — deadlines, emergencies, or high-stakes decisions explicitly mentioned
+  blocked  — problems, blockers, or obstacles preventing progress
+  conflict — disagreement or tension between participants
+action_density: fraction of the meeting (0.0–1.0) that contains task-generating discussion.
+  0.0 = purely informational, 1.0 = every utterance has actionable content.
 When utterances with timestamps are provided, use start_ms/end_ms of the
-FIRST and LAST utterance that mention each task.
-If there are no tasks, return an empty list. Same for reports.
+FIRST and LAST utterance that mention each task or flag.
+If there are no tasks, return an empty list. Same for reports and flags.
 """
 
 _USER_TEMPLATE_TEXT = "Meeting transcript:\n\n{transcript}"
@@ -400,12 +425,23 @@ async def _analyze_transcript(
         structured = {"tasks": [], "reports": []}
         raw_text = ""
 
+    # Validate action_density is a float in [0, 1]
+    raw_density = structured.get("action_density")
+    try:
+        action_density: float | None = float(raw_density) if raw_density is not None else None
+        if action_density is not None:
+            action_density = max(0.0, min(1.0, action_density))
+    except (TypeError, ValueError):
+        action_density = None
+
     payload = {
         "session_id": session_id,
         "transcript_id": transcript_id,
         "user_id": user_id,
         "tasks": structured.get("tasks", []),
         "reports": structured.get("reports", []),
+        "flags": structured.get("flags", []),
+        "action_density": action_density,
         "raw_json": raw_text,
     }
 

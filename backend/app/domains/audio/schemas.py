@@ -155,12 +155,26 @@ class UtteranceOut(BaseModel):
     language: Optional[str]
 
 
+class SentimentFlagOut(BaseModel):
+    """One sentiment/urgency signal detected in the transcript (projects-q8ro)."""
+    type: str  # "urgent" | "blocked" | "conflict"
+    summary: str
+    segment_start_ms: Optional[int] = None
+    segment_end_ms: Optional[int] = None
+
+
 class SessionUtterancesOut(BaseModel):
     """Structured transcript for the reviewer UI."""
     session_id: uuid.UUID
     model_name: Optional[str]
     language_hint: Optional[str]
     utterances: List[UtteranceOut]
+    # Sentiment / urgency analysis (projects-q8ro) — None when not yet analysed
+    flags: Optional[List[SentimentFlagOut]] = None
+    action_density: Optional[float] = Field(
+        None,
+        description="Fraction 0.0–1.0 of meeting with task-generating discussion",
+    )
 
 
 # ---------------------------------------------------------------------------

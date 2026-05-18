@@ -46,6 +46,7 @@ from app.domains.audio.schemas import (
     MeetingTemplateCreate,
     MeetingTemplateListOut,
     MeetingTemplateOut,
+    SentimentFlagOut,
     SessionTagTemplateBody,
     SpeakerMappingBody,
     SpeakerMappingOut,
@@ -777,11 +778,27 @@ async def get_session_utterances(
         for i, u in enumerate(transcript.utterances)
     ]
 
+    # Build sentiment flag objects (projects-q8ro)
+    flags_out: list[SentimentFlagOut] | None = None
+    if transcript.flags:
+        flags_out = [
+            SentimentFlagOut(
+                type=f.get("type", "urgent"),
+                summary=f.get("summary", ""),
+                segment_start_ms=f.get("segment_start_ms"),
+                segment_end_ms=f.get("segment_end_ms"),
+            )
+            for f in transcript.flags
+            if isinstance(f, dict)
+        ]
+
     return SessionUtterancesOut(
         session_id=session_id,
         model_name=transcript.model_name,
         language_hint="uz,ru",
         utterances=utterances,
+        flags=flags_out,
+        action_density=transcript.action_density,
     )
 
 

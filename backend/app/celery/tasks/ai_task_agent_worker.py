@@ -229,6 +229,8 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
     user_id_str: str = msg_value.get("user_id", "")
     tasks_data: list[dict] = msg_value.get("tasks", [])
     reports_data: list[dict] = msg_value.get("reports", [])
+    flags_data: list[dict] = msg_value.get("flags", [])
+    action_density: float | None = msg_value.get("action_density")
 
     if not user_id_str:
         logger.error("ai.task.commands message missing user_id — skipping")
@@ -475,6 +477,39 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                 "AI meeting report stored id=%s type=%r session=%s",
                 report.id, report.report_type, session_id,
             )
+
+        # ---- Sentiment / urgency flags (projects-q8ro) ----------------------
+        # Persist flags and action_density onto the AudioTranscript row so
+        # the reviewer UI can surface critical moments without re-listening.
+        if transcript_id and (flags_data or action_density is not None):
+            from app.domains.audio.models import AudioTranscript as _AudioTranscript
+            from sqlalchemy import select as _select
+
+            try:
+                tr = (
+                    await db.execute(
+                        _select(_AudioTranscript).where(
+                            _AudioTranscript.id == uuid.UUID(transcript_id)
+                        )
+                    )
+                ).scalar_one_or_none()
+                if tr is not None:
+                    if flags_data:
+                        tr.flags = flags_data
+                    if action_density is not None:
+                        tr.action_density = action_density
+                    logger.info(
+                        "Sentiment flags stored transcript=%s flags=%d density=%s",
+                        transcript_id,
+                        len(flags_data),
+                        action_density,
+                    )
+            except Exception as flag_exc:
+                logger.warning(
+                    "Failed to store sentiment flags transcript=%s: %s",
+                    transcript_id,
+                    flag_exc,
+                )
 
         await db.commit()
 
