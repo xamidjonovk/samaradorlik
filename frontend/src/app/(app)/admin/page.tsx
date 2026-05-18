@@ -16,42 +16,48 @@ const SECTIONS = [
     title: "Bo'limlar",
     description:
       "Bo'lim va ichki bo'limlar (sub-departments) ierarxiyasini boshqarish — CRUD",
-    icon: "business",
+    icon: "family_group",
   },
   {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",
-    description: "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",
+    description:
+      "Cron jadval bo'yicha avtomatik yaratiladigan topshiriqlar (TZ §4)",
     icon: "repeat",
   },
   {
     href: "/calendar",
     title: "Kalendar va bayramlar",
-    description: "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
+    description:
+      "Dam olish kunlari va bayramlarni belgilash — deadline hisobidan chiqariladi",
     icon: "calendar_month",
   },
   {
     href: "/admin/calendar",
     title: "Bo'lim kalendari",
-    description: "Har bir bo'lim uchun ish jadvali va bayram override — parent bo'limdan meros olinadi",
-    icon: "business",
+    description:
+      "Har bir bo'lim uchun ish jadvali va bayram override — parent bo'limdan meros olinadi",
+    icon: "calendar_today",
   },
   {
     href: "/admin/notifications",
     title: "Push bildirishnoma siyosati",
-    description: "Har bir hodisa uchun prioritet, TTL, iOS darajasi va kanal sozlamalari (TZ §6)",
+    description:
+      "Har bir hodisa uchun prioritet, TTL, iOS darajasi va kanal sozlamalari (TZ §6)",
     icon: "notifications",
   },
   {
     href: "/admin/manual-fcm-users",
     title: "Manual FCM ruxsati",
-    description: "Manual push paneliga kira oladigan foydalanuvchilarni belgilash",
+    description:
+      "Manual push paneliga kira oladigan foydalanuvchilarni belgilash",
     icon: "send",
   },
   {
     href: "/admin/notification-log",
     title: "Bildirishnomalar jurnali",
-    description: "Tizim bo'yicha yuborilgan barcha bildirishnomalar + o'qilish holati",
+    description:
+      "Tizim bo'yicha yuborilgan barcha bildirishnomalar + o'qilish holati",
     icon: "inbox",
   },
   {
@@ -103,7 +109,9 @@ export default function AdminIndexPage() {
     <div className="p-4 sm:p-6 space-y-4">
       <div>
         <h1 className="text-xl sm:text-2xl font-bold">Administratsiya</h1>
-        <p className="text-xs text-muted-foreground">Tizim sozlamalari va boshqaruv</p>
+        <p className="text-xs text-muted-foreground">
+          Tizim sozlamalari va boshqaruv
+        </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {SECTIONS.map((s) => {
@@ -116,7 +124,9 @@ export default function AdminIndexPage() {
                   </div>
                   <div>
                     <p className="font-semibold text-sm">{s.title}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">{s.description}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      {s.description}
+                    </p>
                   </div>
                 </div>
               </Card>

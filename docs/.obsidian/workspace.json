@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "AI Analysis — Local LLM.md",
+                "file": "Audio System — Phase 2 Status.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "AI Analysis — Local LLM"
+              "title": "Audio System — Phase 2 Status"
             }
           }
         ]
@@ -185,27 +185,31 @@
   },
   "active": "f45ed088d0bc2f83",
   "lastOpenFiles": [
-    "Audio System — Gemini Migration.md",
-    "Startup Module — Status.md",
-    "Audio System — Gemini Migration.md.tmp.821414.6841739c11f3",
-    "Startup Module — Plan.md",
+    "Audio System — STT Language Fix.md",
+    "Session Auth — Plan.md",
     "RBAC — Smoke Runbook.md",
-    "RBAC — Dynamic Permissions Plan.md.tmp.613981.a10fbf3b672b",
-    "RBAC — Dynamic Permissions Plan.md.tmp.613981.1038d02d13db",
-    "overview/Domains.md.tmp.613981.aecc323c7ed7",
-    "overview/Domains.md.tmp.613981.bc1b84478cb8",
-    "Startup Module — Status.md.tmp.613981.0c3b4c778077",
-    "Startup Module — Plan.md.tmp.613981.6edc4ac4414d",
-    "Startup Module — Plan.md.tmp.613981.6d9acc3344e7",
-    "RBAC — Smoke Runbook.md.tmp.24413.76570e4e4244",
     "RBAC — Migration Inventory.md",
-    "RBAC — Migration Inventory.md.tmp.24413.afd59d4bb3da",
-    "RBAC — Dynamic Permissions Plan.md",
-    "Audio System — Tasks.md",
-    "Audio System — Phase 1 Status.md",
+    "Audio System — Session-End STT.md",
     "Audio System — Operations.md",
     "Audio System — Phase 2 Status.md",
-    "Audio System — STT Language Fix.md",
+    "Audio System — Phase 1 Status.md",
+    "Session Auth — Status.md",
+    "Session Auth — Status.md.tmp.188999.630d7f00b8cc",
+    "Session Auth — Status.md.tmp.188999.2fbdd23edf21",
+    "Session Auth — Status.md.tmp.188999.17a018f9dde5",
+    "Session Auth — Status.md.tmp.188999.3972b250c92f",
+    "Session Auth — Status.md.tmp.188999.83faf3f7b911",
+    "Session Auth — Status.md.tmp.188999.0b51d4b8e1fc",
+    "Session Auth — Status.md.tmp.188999.7ac6c0d8669c",
+    "Session Auth — Status.md.tmp.188999.0bec5ff3bf1e",
+    "Session Auth — Status.md.tmp.188999.1e802dac6686",
+    "Session Auth — Status.md.tmp.188999.86742038cfcc",
+    "RBAC — Dynamic Permissions Plan.md",
+    "AI Analysis — Local LLM.md",
+    "Audio System — Gemini Migration.md",
+    "Startup Module — Status.md",
+    "Startup Module — Plan.md",
+    "Audio System — Tasks.md",
     "Audio System — Phase 2 SQLite Queue.md",
     "Audio System — Phase 2 Tauri.md",
     "Audio System — Plan.md",
@@ -217,7 +221,6 @@
     "overview/Frontend.md",
     "overview/Domains.md",
     "overview/Architecture.md",
-    "overview/Backend.md",
     "Untitled.canvas"
   ]
 }

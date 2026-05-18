@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
+  downloadSessionAudio,
   getSessionUtterances,
   sessionAudioUrl,
   type SessionUtterancesDTO,
@@ -79,6 +80,8 @@ export default function SessionPlaybackPage() {
   const [transcript, setTranscript] = useState<SessionUtterancesDTO | null>(null);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   // Scroll active utterance into view
   const activeUtteranceRef = useRef<HTMLDivElement | null>(null);
@@ -145,6 +148,26 @@ export default function SessionPlaybackPage() {
     }
   }, [isPlaying]);
 
+  const handleDownload = useCallback(async () => {
+    if (!sessionId || downloading) return;
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      await downloadSessionAudio(sessionId);
+    } catch (e) {
+      const msg = String(e);
+      if (msg.includes(" 403 ")) {
+        setDownloadError("Yuklab olishga ruxsat yo'q");
+      } else if (msg.includes(" 204 ") || msg.includes(" 404 ")) {
+        setDownloadError("Audio fayl topilmadi");
+      } else {
+        setDownloadError("Yuklab olishda xatolik");
+      }
+    } finally {
+      setDownloading(false);
+    }
+  }, [sessionId, downloading]);
+
   const audioSrc = sessionId ? sessionAudioUrl(sessionId) : undefined;
 
   // Determine active utterance index for scroll ref
@@ -183,6 +206,12 @@ export default function SessionPlaybackPage() {
           </p>
         )}
 
+        {downloadError && (
+          <p className="text-sm text-destructive rounded-md bg-destructive/10 px-3 py-2">
+            {downloadError}
+          </p>
+        )}
+
         {/* Progress bar */}
         <div className="flex items-center gap-3">
           <Button
@@ -210,9 +239,19 @@ export default function SessionPlaybackPage() {
           </span>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Transkripsiya qatorini bosing — audio o'sha joyga o'tadi.
-        </p>
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-muted-foreground">
+            Transkripsiya qatorini bosing — audio o'sha joyga o'tadi.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleDownload()}
+            disabled={downloading || !!audioError}
+          >
+            {downloading ? "Yuklanmoqda…" : "Yuklab olish"}
+          </Button>
+        </div>
       </div>
 
       {/* Transcript panel */}

@@ -545,6 +545,108 @@ async def stream_session_audio_ranged(
 
 
 @router.get(
+    "/sessions/{session_id}/audio/download",
+    summary="Download merged session audio as MP3 attachment",
+    response_class=None,
+)
+async def download_session_audio(
+    session_id: uuid.UUID,
+    current_user: User = Depends(get_current_user_media),
+    db: AsyncSession = Depends(get_db),
+):
+    """Download merged session audio transcoded to MP3.
+
+    Chunks are stored as WebM/Opus segments in MinIO. We pull every chunk
+    to a temp dir, concatenate via ffmpeg's concat demuxer, and re-encode
+    to MP3 (libmp3lame, 128 kbps). The temp dir is wiped via a background
+    task after the response body finishes streaming.
+
+    Access: session owner OR reviewer/rahbar/super_admin.
+    """
+    import asyncio
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+
+    from app.domains.audio import storage as audio_storage
+    from app.shared.core.rbac import Role
+
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    sess_result = await db.execute(select(AudioSession).where(AudioSession.id == session_id))
+    session = sess_result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    is_owner = session.user_id == current_user.id
+    is_reviewer = current_user.role in REVIEWER_ROLES
+    if not is_owner and not is_reviewer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    keys = audio_storage.list_session_chunk_keys(str(session_id))
+    if not keys:
+        raise HTTPException(status_code=status.HTTP_204_NO_CONTENT)
+
+    raw_title = (session.title or "").strip()
+    safe_stem = re.sub(r"[^\w\-. ]+", "_", raw_title).strip("._ ") if raw_title else ""
+    filename = f"{safe_stem or f'session-{session_id}'}.mp3"
+
+    tmpdir = Path(tempfile.mkdtemp(prefix=f"audio-dl-{session_id}-"))
+
+    def _build_mp3() -> Path:
+        parts = audio_storage.download_session_chunks(str(session_id), tmpdir)
+        if not parts:
+            raise HTTPException(status_code=status.HTTP_204_NO_CONTENT)
+
+        listing = tmpdir / "concat.txt"
+        with open(listing, "w") as fh:
+            for p in parts:
+                fh.write(f"file '{p.as_posix()}'\n")
+
+        mp3_path = tmpdir / "out.mp3"
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", str(listing),
+            "-vn",
+            "-c:a", "libmp3lame",
+            "-b:a", "128k",
+            str(mp3_path),
+        ]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=600)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=500, detail="ffmpeg not installed") from exc
+        except subprocess.CalledProcessError as exc:
+            stderr = exc.stderr.decode("utf-8", errors="ignore") if exc.stderr else ""
+            logger.warning("ffmpeg mp3 transcode failed: %s", stderr[:400])
+            raise HTTPException(status_code=500, detail="Transcode failed")
+        return mp3_path
+
+    try:
+        mp3_path = await asyncio.to_thread(_build_mp3)
+    except Exception:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+
+    return FileResponse(
+        path=str(mp3_path),
+        media_type="audio/mpeg",
+        filename=filename,
+        background=BackgroundTask(shutil.rmtree, str(tmpdir), True),
+    )
+
+
+@router.get(
     "/sessions/{session_id}/transcript",
     response_model=SessionTranscriptOut,
     summary="Fetch plain-text transcript rows for a session (legacy endpoint)",

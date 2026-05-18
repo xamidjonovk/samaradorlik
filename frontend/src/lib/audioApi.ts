@@ -90,6 +90,33 @@ export function sessionAudioUrl(sessionId: string): string {
   return `${BASE}/sessions/${sessionId}/audio`;
 }
 
+/**
+ * Download merged session audio as a file. Permission: owner OR reviewer
+ * /rahbar/super_admin (enforced server-side). Filename comes from the
+ * server's Content-Disposition header when present.
+ */
+export async function downloadSessionAudio(sessionId: string): Promise<void> {
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/audio/download`);
+  if (!res.ok) {
+    throw new Error(`downloadSessionAudio: ${res.status} ${await res.text()}`);
+  }
+  let filename = `session-${sessionId}.mp3`;
+  const cd = res.headers.get("Content-Disposition");
+  if (cd) {
+    const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+    if (m && m[1]) filename = decodeURIComponent(m[1]);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 // ---------------------------------------------------------------------------
 // Utterances — structured Gemini transcript (projects-cynn / projects-ma43)
 // ---------------------------------------------------------------------------
