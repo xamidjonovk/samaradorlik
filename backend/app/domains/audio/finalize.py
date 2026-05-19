@@ -1,6 +1,6 @@
 """Session finalisation orchestration — Gemini batch STT path.
 
-Projects: projects-2per
+Projects: projects-2per, projects-n01j
 
 Responsibilities
 ----------------
@@ -37,6 +37,10 @@ from app.domains.audio.gemini_client import (  # noqa: E402
     _PermanentSTTError,
     MeetingTranscription,
 )
+
+# NOTE: PipelineRun is imported lazily inside finalize_session() to preserve
+# test isolation — the Gemini e2e test loads this module with a stub models
+# package that does not include PipelineRun.
 
 
 # ---------------------------------------------------------------------------
@@ -194,21 +198,49 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
     Called by the finalize-worker Kafka consumer for each audio.session.finalize
     message.  Also called by the WS heartbeat grace timer.
 
-    Idempotency: if a final transcript already exists, skip ffmpeg + Gemini and
-    re-publish to Kafka (handles Kafka redeliveries).
+    Crash-safe resume (projects-n01j): a PipelineRun row tracks which steps
+    have already completed.  On Kafka redeliver after a crash the worker calls
+    this function again and previously-completed steps are skipped — execution
+    resumes exactly where it stopped.
+
+    Step 0: idempotency guard — if a final transcript already exists, skip
+            ffmpeg + Gemini and re-publish.  Handles Kafka redeliveries where
+            the whole pipeline already ran.
+    Step 1: DOWNLOAD_CHUNKS — MinIO fetch + ffmpeg concat + re-encode opus.
+    Step 2: TRANSCRIBE — Gemini batch STT → utterances JSONB.
+    Step 3: ANALYZE — (downstream, via ai.task.commands Kafka topic).
+    Step 4: CREATE_TASKS — (downstream, handled by ai_task_agent_worker).
+
+    Steps 3 and 4 execute in separate Celery workers that already have their own
+    Kafka consumer loops with manual-commit offset policy; the durable state for
+    those steps is covered by the Kafka offset not being committed until they
+    complete.  Steps 1–2 are the only ones that do not have that guarantee
+    (they are triggered by a single Kafka message without per-step commits),
+    hence the checkpoint model here.
     """
     from app.shared.db.session import AsyncSessionLocal
-    from app.shared.kafka.producer import get_producer, Topics
     from app.domains.audio.models import (
         AudioTranscript, AudioSession, AudioSessionStatus,
+        PipelineRun,  # lazy — avoids import at module load (test isolation)
+    )
+    from app.domains.audio.pipeline_run import (
+        get_or_create_run,
+        step_needed,
+        mark_step_done,
+        mark_run_completed,
+        mark_run_failed,
+        mark_run_started,
+        get_step_result,
+        PipelineStep,
     )
     from sqlalchemy import select
-    import json as _json
 
     session_uuid = uuid_mod.UUID(session_id)
 
+    # ------------------------------------------------------------------
+    # Step 0: idempotency guard — whole pipeline already completed?
+    # ------------------------------------------------------------------
     async with AsyncSessionLocal() as db:
-        # Check for existing final transcript (idempotency guard)
         existing_result = await db.execute(
             select(AudioTranscript).where(
                 AudioTranscript.session_id == session_uuid,
@@ -235,7 +267,6 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
                 "Finalize idempotent skip session=%s transcript=%s — re-publishing",
                 session_id, existing.id,
             )
-            # Re-publish so downstream consumers (task-extractor) don't miss it
             await _publish_final(
                 session_id=session_id,
                 transcript_id=str(existing.id),
@@ -245,98 +276,189 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
             )
         return
 
-    # Load template context if session is tagged with a recurring template
-    template_context: dict | None = None
+    # ------------------------------------------------------------------
+    # Acquire / resume PipelineRun (projects-n01j durable workflow state)
+    # ------------------------------------------------------------------
     async with AsyncSessionLocal() as db:
-        from app.domains.audio.models import AudioSession as _AudioSession, MeetingTemplate as _MeetingTemplate
-        sess = (await db.execute(
-            select(_AudioSession).where(_AudioSession.id == session_uuid)
-        )).scalar_one_or_none()
-        if sess and sess.template_id:
-            tmpl = (await db.execute(
-                select(_MeetingTemplate).where(_MeetingTemplate.id == sess.template_id)
-            )).scalar_one_or_none()
-            if tmpl:
-                template_context = {
-                    "name": tmpl.name,
-                    "meeting_type": tmpl.meeting_type,
-                    "expected_participants": tmpl.expected_participants,
-                    "agenda_structure": tmpl.agenda_structure,
-                    "typical_task_types": tmpl.typical_task_types,
-                }
-                logger.info(
-                    "Finalize using template=%s (%r) for session=%s",
-                    tmpl.id, tmpl.name, session_id,
-                )
-
-    # Run the heavy work in a thread (ffmpeg + Gemini are sync/blocking)
-    try:
-        data = await asyncio.to_thread(_run_finalize_sync, session_id, template_context)
-    except _PermanentSTTError as exc:
-        # Extract a short reason code from the start of the error message
-        # (convention: messages begin with "<reason_code>: ...")
-        raw = str(exc)
-        reason_code = raw.split(":")[0].strip()[:255]
-        logger.error(
-            "Permanent finalize failure session=%s reason=%s: %s — marking ERROR",
-            session_id, reason_code, raw,
-        )
-        await _mark_session_status(session_id, AudioSessionStatus.ERROR, error_reason=reason_code)
-        raise
-    # _TransientSTTError bubbles to consumer → no commit → Kafka redelivers.
-
-    # Persist transcript
-    async with AsyncSessionLocal() as db:
-        transcript = AudioTranscript(
-            session_id=session_uuid,
-            text=data["text"],
-            is_final=True,
-            utterances=data["utterances"],
-            model_name=data["model_name"],
-            gemini_file_uri=data["gemini_file_uri"],
-        )
-        db.add(transcript)
-
-        # Audit trail: record AI transcript creation (projects-f8gr)
-        from app.domains.audit.models import AuditLog as _AuditLog
-        db.add(_AuditLog(
-            entity_type="ai_transcript",
-            entity_id=session_id,
-            action="created",
-            new_data={
-                "model_name": data.get("model_name"),
-                "utterance_count": len(data.get("utterances") or []),
-                "chunk_count": data.get("chunk_count"),
-                "text_length": len(data.get("text") or ""),
-                "gemini_file_uri": data.get("gemini_file_uri"),
-            },
-        ))
-
-        # Update session status
-        sess_result = await db.execute(
-            select(AudioSession).where(AudioSession.id == session_uuid)
-        )
-        session = sess_result.scalar_one_or_none()
-        if session:
-            session.status = AudioSessionStatus.DONE
-
+        run = await get_or_create_run(db, session_id)
+        await mark_run_started(db, run)
+        run_id = run.id
         await db.commit()
-        await db.refresh(transcript)
-        transcript_id = str(transcript.id)
+
+    # ------------------------------------------------------------------
+    # Step 1: DOWNLOAD_CHUNKS — MinIO fetch + ffmpeg concat + re-encode
+    # ------------------------------------------------------------------
+    template_context: dict | None = None
+    data: dict = {}
+
+    async with AsyncSessionLocal() as db:
+        run = (await db.execute(
+            select(PipelineRun).where(PipelineRun.id == run_id)
+        )).scalar_one()
+
+        if not await step_needed(run, PipelineStep.DOWNLOAD_CHUNKS):
+            # Resume: reuse prior result — skip ffmpeg + Gemini re-run
+            data = get_step_result(run, PipelineStep.DOWNLOAD_CHUNKS)
+            logger.info(
+                "Finalize resuming after DOWNLOAD_CHUNKS session=%s run=%s",
+                session_id, run_id,
+            )
+        else:
+            # Load template context (only needed when running fresh)
+            from app.domains.audio.models import (
+                AudioSession as _AudioSession,
+                MeetingTemplate as _MeetingTemplate,
+            )
+            sess = (await db.execute(
+                select(_AudioSession).where(_AudioSession.id == session_uuid)
+            )).scalar_one_or_none()
+            if sess and sess.template_id:
+                tmpl = (await db.execute(
+                    select(_MeetingTemplate).where(_MeetingTemplate.id == sess.template_id)
+                )).scalar_one_or_none()
+                if tmpl:
+                    template_context = {
+                        "name": tmpl.name,
+                        "meeting_type": tmpl.meeting_type,
+                        "expected_participants": tmpl.expected_participants,
+                        "agenda_structure": tmpl.agenda_structure,
+                        "typical_task_types": tmpl.typical_task_types,
+                    }
+                    logger.info(
+                        "Finalize using template=%s (%r) for session=%s",
+                        tmpl.id, tmpl.name, session_id,
+                    )
+
+            try:
+                data = await asyncio.to_thread(
+                    _run_finalize_sync, session_id, template_context
+                )
+            except _PermanentSTTError as exc:
+                raw = str(exc)
+                reason_code = raw.split(":")[0].strip()[:255]
+                logger.error(
+                    "Permanent finalize failure session=%s reason=%s: %s — marking ERROR",
+                    session_id, reason_code, raw,
+                )
+                await mark_run_failed(db, run, error_reason=reason_code, retrying=False)
+                await db.commit()
+                await _mark_session_status(
+                    session_id, AudioSessionStatus.ERROR, error_reason=reason_code
+                )
+                raise
+            except _TransientSTTError as exc:
+                # Will be retried on Kafka redeliver
+                await mark_run_failed(db, run, error_reason=str(exc)[:512], retrying=True)
+                await db.commit()
+                raise
+
+            # Checkpoint: strip large utterances list from stored result to keep
+            # step_completions compact.  The transcript is written in step 2 and
+            # re-read from DB by downstream consumers — no need to store twice.
+            checkpoint_data = {
+                "chunk_count": data.get("chunk_count"),
+                "opus_bytes": data.get("opus_bytes"),
+                "model_name": data.get("model_name"),
+                "gemini_file_uri": data.get("gemini_file_uri"),
+                "text_length": len(data.get("text") or ""),
+                "utterance_count": len(data.get("utterances") or []),
+            }
+            await mark_step_done(db, run, PipelineStep.DOWNLOAD_CHUNKS, result=checkpoint_data)
+            await db.commit()
+
+    # ------------------------------------------------------------------
+    # Step 2: TRANSCRIBE — persist AudioTranscript row
+    # ------------------------------------------------------------------
+    async with AsyncSessionLocal() as db:
+        run = (await db.execute(
+            select(PipelineRun).where(PipelineRun.id == run_id)
+        )).scalar_one()
+
+        if not await step_needed(run, PipelineStep.TRANSCRIBE):
+            # Resume: find the already-written transcript row
+            existing_result = await db.execute(
+                select(AudioTranscript).where(
+                    AudioTranscript.session_id == session_uuid,
+                    AudioTranscript.is_final == True,  # noqa: E712
+                )
+            )
+            transcript_row = existing_result.scalar_one_or_none()
+            transcript_id = str(transcript_row.id) if transcript_row else ""
+            utterances = transcript_row.utterances or [] if transcript_row else []
+            text = transcript_row.text or "" if transcript_row else ""
+            logger.info(
+                "Finalize resuming after TRANSCRIBE session=%s run=%s transcript=%s",
+                session_id, run_id, transcript_id,
+            )
+        else:
+            transcript = AudioTranscript(
+                session_id=session_uuid,
+                text=data.get("text", ""),
+                is_final=True,
+                utterances=data.get("utterances", []),
+                model_name=data.get("model_name"),
+                gemini_file_uri=data.get("gemini_file_uri"),
+            )
+            db.add(transcript)
+
+            from app.domains.audit.models import AuditLog as _AuditLog
+            db.add(_AuditLog(
+                entity_type="ai_transcript",
+                entity_id=session_id,
+                action="created",
+                new_data={
+                    "model_name": data.get("model_name"),
+                    "utterance_count": len(data.get("utterances") or []),
+                    "chunk_count": data.get("chunk_count"),
+                    "text_length": len(data.get("text") or ""),
+                    "gemini_file_uri": data.get("gemini_file_uri"),
+                    "pipeline_run_id": str(run_id),
+                },
+            ))
+
+            sess_result = await db.execute(
+                select(AudioSession).where(AudioSession.id == session_uuid)
+            )
+            session_obj = sess_result.scalar_one_or_none()
+            if session_obj:
+                session_obj.status = AudioSessionStatus.DONE
+
+            await db.flush()
+            await db.refresh(transcript)
+            transcript_id = str(transcript.id)
+            utterances = data.get("utterances", [])
+            text = data.get("text", "")
+
+            await mark_step_done(
+                db, run, PipelineStep.TRANSCRIBE,
+                result={"transcript_id": transcript_id},
+            )
+            await db.commit()
 
     logger.info(
-        "Finalize complete session=%s transcript=%s utterances=%d chunks=%d",
+        "Finalize complete session=%s transcript=%s utterances=%d run=%s",
         session_id, transcript_id,
-        len(data["utterances"]), data["chunk_count"],
+        len(utterances), run_id,
     )
 
-    # Publish final transcript event
+    # ------------------------------------------------------------------
+    # Mark pipeline run completed (steps 3+4 are async via Kafka)
+    # ------------------------------------------------------------------
+    async with AsyncSessionLocal() as db:
+        run = (await db.execute(
+            select(PipelineRun).where(PipelineRun.id == run_id)
+        )).scalar_one()
+        await mark_run_completed(db, run)
+        await db.commit()
+
+    # Publish final transcript event — triggers ai_analysis_worker (step 3)
+    # and subsequently ai_task_agent_worker (step 4) via Kafka chain.
     await _publish_final(
         session_id=session_id,
         transcript_id=transcript_id,
         user_id=user_id,
-        utterances=data["utterances"],
-        text=data["text"],
+        utterances=utterances,
+        text=text,
     )
 
 

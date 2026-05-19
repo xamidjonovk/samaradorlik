@@ -316,6 +316,103 @@ class AiTaskCandidate(Base):
     )
 
 
+class PipelineRunStatus(str, enum.Enum):
+    """Lifecycle of one session's AI processing pipeline run.
+
+    Mirrors Temporal.io workflow states without requiring the server:
+      PENDING      — created but not yet started
+      RUNNING      — actively executing a step
+      COMPLETED    — all steps finished successfully
+      FAILED       — permanent failure; error_reason recorded
+      RETRYING     — transient failure; will be retried by Kafka redeliver
+    """
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    RETRYING = "retrying"
+
+
+class PipelineStep(str, enum.Enum):
+    """Ordered steps in the audio AI pipeline.
+
+    Each step is a checkpoint — if the worker crashes, it resumes from
+    the last completed step on the next Kafka redeliver.
+
+    Step order:
+      DOWNLOAD_CHUNKS  → MinIO fetch + ffmpeg concat + re-encode
+      TRANSCRIBE       → Gemini batch STT → utterances JSONB
+      ANALYZE          → LLM task/report/flag extraction
+      CREATE_TASKS     → write ai_task_candidates or live tasks
+    """
+    DOWNLOAD_CHUNKS = "download_chunks"
+    TRANSCRIBE = "transcribe"
+    ANALYZE = "analyze"
+    CREATE_TASKS = "create_tasks"
+
+
+class PipelineRun(Base):
+    """Durable workflow state for one session's AI processing pipeline.
+
+    Provides the key benefit of Temporal.io workflows (crash-safe resume
+    from last checkpoint) without deploying a Temporal server.
+
+    One row is created when audio.session.finalize is consumed.  The worker
+    updates current_step and step_completions as each step finishes.  If the
+    worker crashes mid-step, Kafka redelivers the message and the consumer
+    calls resume_pipeline_run() which skips already-completed steps.
+
+    Projects: projects-n01j
+    """
+    __tablename__ = "pipeline_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("audio_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,   # one run per session at a time
+        index=True,
+    )
+    status: Mapped[PipelineRunStatus] = mapped_column(
+        SAEnum(
+            PipelineRunStatus,
+            name="pipelinerunstatus",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=False,
+        default=PipelineRunStatus.PENDING,
+        server_default=PipelineRunStatus.PENDING.value,
+        index=True,
+    )
+    # The step currently executing (or last attempted).
+    current_step: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # JSONB map of step_name → {"completed_at": ISO str, "result": partial dict}
+    # Written atomically after each step succeeds. On resume, steps present
+    # here are skipped. This is the "workflow history" Temporal maintains.
+    step_completions: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Human-readable error from the failing step
+    error_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # Retry counter — incremented each time Kafka redelivers this session
+    retry_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
 class AiMeetingReport(Base):
     """AI-extracted report request from a meeting transcript.
 

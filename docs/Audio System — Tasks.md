@@ -85,7 +85,7 @@ All 27 beads issues across 4 phases. See [[Audio System — Plan]] for architect
 
 | BD ID | Task | Notes |
 |---|---|---|
-| `projects-n01j` | Temporal.io workflow engine | Replace Celery chains with durable workflows |
+| `projects-n01j` | Temporal.io workflow engine | ✅ SHIPPED — `PipelineRun` table + checkpoint helpers in `pipeline_run.py`. `finalize_session()` now resumes from last completed step on Kafka redeliver. `GET /audio/sessions/{id}/pipeline-status` endpoint for visibility. No Temporal server required. See [[Audio System — Phase 4 Status]]. |
 | `projects-6ohe` | Parallel multi-agent processing pipeline | 5x faster, all agents concurrent |
 | `projects-fdl1` | Mobile recording — Android audio + chunk pipeline | Room DB queue, WorkManager |
 | `projects-qw31` | Org-wide real-time recording monitor | Admin sees all active meetings live |

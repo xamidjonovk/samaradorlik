@@ -1320,6 +1320,86 @@ async def admin_active_sessions(
 
 
 # ---------------------------------------------------------------------------
+# Pipeline status endpoint (projects-n01j)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/sessions/{session_id}/pipeline-status",
+    summary="Get durable pipeline run state for a session (admin/owner)",
+)
+async def get_pipeline_status(
+    session_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the PipelineRun record for a session.
+
+    Shows which workflow steps have completed, the current step, retry count,
+    and any error reason.  Useful for diagnosing stuck or failed AI pipelines
+    without reading Kafka offsets.
+
+    Access: session owner OR REVIEWER/RAHBAR/SUPER_ADMIN.
+
+    Response fields
+    ---------------
+    run_id          — UUID of the PipelineRun row
+    status          — pending | running | completed | failed | retrying
+    current_step    — last step attempted (download_chunks | transcribe | ...)
+    step_completions — map of completed step → {completed_at, result}
+    retry_count     — how many times Kafka has redelivered this session
+    error_reason    — last error message (when status=failed|retrying)
+    started_at      — when the run was first created
+    completed_at    — when the run reached COMPLETED (null until then)
+    """
+    from app.shared.core.rbac import Role
+    from app.domains.audio.models import PipelineRun
+
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    sess_result = await db.execute(
+        select(AudioSession).where(AudioSession.id == session_id)
+    )
+    session = sess_result.scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    is_owner = session.user_id == current_user.id
+    is_reviewer = current_user.role in REVIEWER_ROLES
+    if not is_owner and not is_reviewer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    run_result = await db.execute(
+        select(PipelineRun).where(PipelineRun.session_id == session_id)
+    )
+    run = run_result.scalar_one_or_none()
+    if run is None:
+        return {
+            "session_id": str(session_id),
+            "run_id": None,
+            "status": "not_started",
+            "current_step": None,
+            "step_completions": {},
+            "retry_count": 0,
+            "error_reason": None,
+            "started_at": None,
+            "completed_at": None,
+        }
+
+    return {
+        "session_id": str(session_id),
+        "run_id": str(run.id),
+        "status": run.status.value,
+        "current_step": run.current_step,
+        "step_completions": run.step_completions or {},
+        "retry_count": run.retry_count,
+        "error_reason": run.error_reason,
+        "started_at": run.started_at.isoformat() if run.started_at else None,
+        "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+        "updated_at": run.updated_at.isoformat() if run.updated_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Meeting template CRUD (projects-asi3)
 # ---------------------------------------------------------------------------
 
