@@ -12,7 +12,7 @@ web/mobile dropdowns call ``get_assignable_users`` for UX parity.
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.departments.models import Department
@@ -27,11 +27,6 @@ class _Policy:
     max_level: int
     allow_cross_dept: bool
     allow_assign_creator: bool
-
-
-# Roles that may always assign across departments when no explicit rule narrows
-# them. Department heads are intentionally absent: they are dept-scoped.
-_ORG_WIDE_ROLES = {Role.SUPER_ADMIN, Role.RAHBAR}
 
 
 async def _department_subtree_ids(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.UUID]:
@@ -50,14 +45,28 @@ async def _department_subtree_ids(db: AsyncSession, root_id: uuid.UUID) -> set[u
     return ids
 
 
-async def _resolve_policy(db: AsyncSession, assigner: User) -> _Policy:
-    """Pick the most specific enabled rule for this assigner, else the default."""
+async def _resolve_policy(db: AsyncSession, assigner: User) -> _Policy | None:
+    """Most specific enabled rule for this assigner, or None if none match.
+
+    Default-deny: when no rule covers the assigner's (role, department), there is
+    no policy and the assigner may assign nobody (super_admin is handled
+    separately as a hard override).
+    """
+    # NOTE: use IS NULL / = explicitly. ``col.in_([None, x])`` compiles to
+    # ``col IN (NULL, x)`` and SQL never matches NULL via ``=``, so wildcard
+    # (NULL-scope) rules would silently never apply.
     rules = (
         await db.execute(
             select(TaskFlowRule).where(
                 TaskFlowRule.enabled.is_(True),
-                TaskFlowRule.scope_role.in_([None, assigner.role]),
-                TaskFlowRule.scope_department_id.in_([None, assigner.department_id]),
+                or_(
+                    TaskFlowRule.scope_role.is_(None),
+                    TaskFlowRule.scope_role == assigner.role,
+                ),
+                or_(
+                    TaskFlowRule.scope_department_id.is_(None),
+                    TaskFlowRule.scope_department_id == assigner.department_id,
+                ),
             )
         )
     ).scalars().all()
@@ -72,22 +81,38 @@ async def _resolve_policy(db: AsyncSession, assigner: User) -> _Policy:
         r = sorted(rules, key=specificity)[0]
         return _Policy(r.min_level, r.max_level, r.allow_cross_dept, r.allow_assign_creator)
 
-    # ---- Built-in default when no rule is configured ----
-    # Org-wide roles may assign anyone (any level, cross-dept); everyone else is
-    # confined to their own department subtree. Creator never auto-included.
-    if assigner.role in _ORG_WIDE_ROLES:
-        return _Policy(1, 9, allow_cross_dept=True, allow_assign_creator=False)
-    return _Policy(1, 9, allow_cross_dept=False, allow_assign_creator=False)
+    # Default-deny: no configured flow for this assigner.
+    return None
 
 
-async def get_assignable_users(db: AsyncSession, assigner: User) -> list[User]:
-    """Active users the assigner may put on an assignee list, per active policy."""
-    policy = await _resolve_policy(db, assigner)
-
-    q = select(User).where(
+def _active_users_query():
+    return select(User).where(
         User.is_active.is_(True),
         User.deleted_at.is_(None),
         User.assignment_locked.is_(False),
+    )
+
+
+async def get_assignable_users(db: AsyncSession, assigner: User) -> list[User]:
+    """Active users the assigner may put on an assignee list.
+
+    - super_admin: hard override — the full active directory (minus self).
+    - any other role: governed by the matching TaskFlowRule. No rule → empty.
+    """
+    if assigner.role == Role.SUPER_ADMIN:
+        q = _active_users_query().where(User.id != assigner.id)
+        return list(
+            (await db.execute(q.order_by(User.level.asc(), User.full_name.asc())))
+            .scalars()
+            .all()
+        )
+
+    policy = await _resolve_policy(db, assigner)
+    if policy is None:
+        # No task-flow rule covers this role → nobody is assignable.
+        return []
+
+    q = _active_users_query().where(
         User.level >= policy.min_level,
         User.level <= policy.max_level,
     )
@@ -112,17 +137,23 @@ async def validate_assignment(
 ) -> None:
     """Raise ValueError if any assignee is outside the assigner's allowed set.
 
-    SUPER_ADMIN bypasses the gate (full override) but the creator-exclusion rule
-    still holds unless the chosen policy allows self-assignment.
+    super_admin is a hard override (may assign anyone but themselves). Every
+    other role is default-deny: with no matching TaskFlowRule, the allowed set is
+    empty and any assignee is rejected.
     """
     if not assignee_ids:
         return
 
-    policy = await _resolve_policy(db, assigner)
     if assigner.role == Role.SUPER_ADMIN:
-        if not policy.allow_assign_creator and assigner.id in set(assignee_ids):
+        if assigner.id in set(assignee_ids):
             raise ValueError("Vazifa yaratuvchini ijrochi sifatida tanlab bo‘lmaydi")
         return
+
+    if await _resolve_policy(db, assigner) is None:
+        raise ValueError(
+            "Sizning rolingiz uchun topshiriq oqimi sozlanmagan — "
+            "ijrochi tayinlay olmaysiz (admin bilan bog‘laning)"
+        )
 
     allowed = {u.id for u in await get_assignable_users(db, assigner)}
     illegal = [i for i in assignee_ids if i not in allowed]
