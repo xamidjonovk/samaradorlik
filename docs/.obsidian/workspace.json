@@ -4,21 +4,17 @@
     "type": "split",
     "children": [
       {
-        "id": "892676074512e56c",
+        "id": "4aef71f85f9ac3f2",
         "type": "tabs",
         "children": [
           {
-            "id": "f45ed088d0bc2f83",
+            "id": "aa3e4f9713564101",
             "type": "leaf",
             "state": {
-              "type": "markdown",
-              "state": {
-                "file": "Audio System — Phase 2 Status.md",
-                "mode": "source",
-                "source": false
-              },
+              "type": "empty",
+              "state": {},
               "icon": "lucide-file",
-              "title": "Audio System — Phase 2 Status"
+              "title": "New tab"
             }
           }
         ]
@@ -183,15 +179,27 @@
       "bases:Create new base": false
     }
   },
-  "active": "f45ed088d0bc2f83",
+  "active": "aa3e4f9713564101",
   "lastOpenFiles": [
+    "Audio System — Speaker Mapping & RBAC.md",
+    "Task Flow — Assignment Rules.md",
+    "Task Flow — Assignment Rules.md.tmp.610773.e4e780c8b3db",
+    "Audio System — Plan.md",
+    "Audio System — Phase 3 Status.md.tmp.75560.62eb76581511",
+    "Audio System — Phase 3 Status.md.tmp.75560.24020eae890d",
+    "Audio System — Speaker Mapping & RBAC.md.tmp.75560.de3e410603e9",
+    "RBAC — Migration Inventory.md",
+    "RBAC — Dynamic Permissions Plan.md",
+    "RBAC — Smoke Runbook.md",
+    "Startup Module — Plan.md",
+    "overview/Backend.md",
+    "overview/Architecture.md",
+    "Audio System — Phase 2 Status.md",
+    "overview/Platform.md.tmp.32395.164a8967a0fb",
     "Audio System — STT Language Fix.md",
     "Session Auth — Plan.md",
-    "RBAC — Smoke Runbook.md",
-    "RBAC — Migration Inventory.md",
     "Audio System — Session-End STT.md",
     "Audio System — Operations.md",
-    "Audio System — Phase 2 Status.md",
     "Audio System — Phase 1 Status.md",
     "Session Auth — Status.md",
     "Session Auth — Status.md.tmp.188999.630d7f00b8cc",
@@ -199,28 +207,16 @@
     "Session Auth — Status.md.tmp.188999.17a018f9dde5",
     "Session Auth — Status.md.tmp.188999.3972b250c92f",
     "Session Auth — Status.md.tmp.188999.83faf3f7b911",
-    "Session Auth — Status.md.tmp.188999.0b51d4b8e1fc",
-    "Session Auth — Status.md.tmp.188999.7ac6c0d8669c",
-    "Session Auth — Status.md.tmp.188999.0bec5ff3bf1e",
-    "Session Auth — Status.md.tmp.188999.1e802dac6686",
-    "Session Auth — Status.md.tmp.188999.86742038cfcc",
-    "RBAC — Dynamic Permissions Plan.md",
     "AI Analysis — Local LLM.md",
     "Audio System — Gemini Migration.md",
     "Startup Module — Status.md",
-    "Startup Module — Plan.md",
     "Audio System — Tasks.md",
     "Audio System — Phase 2 SQLite Queue.md",
     "Audio System — Phase 2 Tauri.md",
-    "Audio System — Plan.md",
     "overview/README.md",
     "Audio System — Human Review Gate.md",
     "Audio System — Docker Services.md",
     "overview/Platform.md",
-    "overview/Infrastructure.md",
-    "overview/Frontend.md",
-    "overview/Domains.md",
-    "overview/Architecture.md",
     "Untitled.canvas"
   ]
 }

@@ -91,12 +91,14 @@ Project knowledge base lives in `./docs/` as Obsidian Flavored Markdown.
 **When to write:** After planning a new feature, making an architecture decision, or completing a phase — create or update a note in `./docs/`.
 
 **Format rules:**
+
 - Use Obsidian frontmatter (`title`, `tags`, `date`, `status`)
 - Link related notes with wikilinks `[[Note Name]]`
 - Use callouts for warnings/decisions: `> [!warning]`, `> [!success]`, `> [!note]`
 - Use Mermaid for flow diagrams
 
 **Current notes:**
+
 - `Audio System — Plan.md` — audio pipeline architecture, stack decisions, zero data loss pattern
 - `Audio System — Tasks.md` — all 27 bd tasks across 4 phases with outcomes
 - `Audio System — Phase 1 Status.md` — what shipped, BD↔code map, gotchas
@@ -135,3 +137,14 @@ Bajarilgan ishlar:
 - One file per day, overwrite if exists.
 - Act as a developer that report daily works on development
 ```
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

@@ -75,7 +75,7 @@ These are business-logic role checks (not simple permission gates). Migration ma
 | `reports/page.tsx` | 123–124 | `ALLOWED_ROLES.includes(user.role)` | `useHasPermission("report:view")` | Report view gate |
 | `startups/[id]/page.tsx` | 54–56 | `role in (super_admin, rahbar, bolim_boshlighi)` | `useHasPermission("admin:settings")` | Startup admin view |
 | `admin/calendar/page.tsx` | 74 | `user?.role === "super_admin"` | `useHasPermission("admin:departments")` | Calendar admin ops |
-| `admin/users/page.tsx` | 859 | `user.role` display only | Keep as-is | Read-only display |
+| `admin/users/page.tsx` | 306 | `ROLES.find(r => r.value === u.role)?.label ?? u.role` | Keep as-is | Human-label lookup via `ROLES` array — `reviewer` handled (2026-06-22) |
 | `components/tasks/TaskDrawer.tsx` | 457 | `me.role === "super_admin"` | `useHasPermission("task:delete")` | Delete action gate |
 | `calendar/page.tsx` | 79 | `role === "super_admin" \|\| role === "rahbar"` | `useHasPermission("task:assign")` | Calendar admin edit |
 
@@ -94,6 +94,28 @@ These don't exist in the current `Permission` enum and would need to be added + 
 ## Mobile (platform/ — Kotlin)
 
 No `platform/` directory found — mobile not in scope for this phase.
+
+## `reviewer` role — enum case fix (2026-06-22)
+
+The `reviewer` role was planned in [[Audio System — Gemini Migration]] as `Role.REVIEWER`. A prior migration (`a2b3c4d5e6f7`, revision unknown) added the PG enum value as lowercase `'reviewer'`. SQLAlchemy stores Python enum members by **name** (uppercased), so all existing role values in Postgres are uppercase (`SUPER_ADMIN`, `RAHBAR`, etc.). The mismatch caused INSERTs with `role='REVIEWER'` to fail.
+
+Fix: migration `j4k5l6m7n8o9` adds `'REVIEWER'` (uppercase) via `ALTER TYPE role ADD VALUE IF NOT EXISTS 'REVIEWER'`.
+
+> [!warning]
+> `ALTER TYPE … ADD VALUE` cannot run inside a transaction block in Postgres. Alembic executes it outside the implicit transaction via `op.execute(...)` directly. The `downgrade()` is a no-op — Postgres does not support removing enum values. Plan rollbacks at the application level, not the enum level.
+
+> [!note]
+> The same pattern applies if any future role is added via migration. Always use the **uppercase Python enum name** as the PG enum value, not the lowercased API string. The API layer (`user.role` as returned by `/v1/me`) uses lowercase strings; the DB stores uppercase. Mapping is handled by SQLAlchemy's `Enum(Role)`.
+
+Cross-layer `reviewer` support as of 2026-06-22:
+
+| Layer | File | What changed |
+|---|---|---|
+| DB | `alembic/versions/j4k5l6m7n8o9_fix_reviewer_role_enum_case.py` | Added `'REVIEWER'` to PG `role` enum |
+| Frontend | `admin/users/page.tsx:38–45` | `ROLES` array includes `{value:"reviewer", label:"Ko'rib chiquvchi"}` |
+| Android | `navigation/MoreScreen.kt:354–362` | `roleLabel("reviewer")` → `I18nR.string.role_reviewer` |
+| i18n (UZ) | `values/strings.xml` | `role_reviewer` = `"Ko'rib chiquvchi"` |
+| i18n (EN) | `values-en/strings.xml` | `role_reviewer` = `"Reviewer"` |
 
 ## Follow-up issues
 
