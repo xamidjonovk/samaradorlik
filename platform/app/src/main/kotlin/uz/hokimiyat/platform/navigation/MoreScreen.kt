@@ -355,6 +355,7 @@ private fun roleLabel(role: String): Int = when (role) {
     "super_admin" -> I18nR.string.role_super_admin
     "rahbar" -> I18nR.string.role_rahbar
     "bolim_boshlighi" -> I18nR.string.role_bolim_boshlighi
+    "reviewer" -> I18nR.string.role_reviewer
     "xodim" -> I18nR.string.role_xodim
     "kuzatuvchi" -> I18nR.string.role_kuzatuvchi
     else -> I18nR.string.role_xodim

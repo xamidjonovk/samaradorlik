@@ -183,6 +183,7 @@
     <string name="role_bolim_boshlighi">Department head</string>
     <string name="role_xodim">Employee</string>
     <string name="role_kuzatuvchi">Observer</string>
+    <string name="role_reviewer">Reviewer</string>
 
     <!-- ===== Kanban ===== -->
     <string name="kanban_count">{count}</string>

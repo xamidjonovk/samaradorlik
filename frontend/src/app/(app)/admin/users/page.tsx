@@ -303,7 +303,7 @@ export default function AdminUsersPage() {
                           variant="secondary"
                           className="text-[10px] justify-self-start"
                         >
-                          {u.role}
+                          {ROLES.find((r) => r.value === u.role)?.label ?? u.role}
                         </Badge>
                         <div className="flex justify-center">
                           <Badge
