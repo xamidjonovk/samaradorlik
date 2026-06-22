@@ -54,7 +54,8 @@ class TaskNewViewModel @Inject constructor(
 
     private suspend fun loadUsers() {
         _state.update { it.copy(isLoadingUsers = true, usersError = null) }
-        userRepository.listActive()
+        // projects-o9i1: assignee options gated by admin task-flow policy.
+        userRepository.listAssignable()
             .onSuccess { users ->
                 _state.update {
                     it.copy(

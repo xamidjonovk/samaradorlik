@@ -339,6 +339,17 @@ export const createDepartmentsApi = (api: AxiosInstance) => ({
   remove: (id: string) => api.delete(`/departments/${id}`),
 });
 
+// projects-o9i1: admin task-flow assignment rules + the policy-filtered
+// assignable-user list consumed by the task-create dropdown.
+export const createTaskFlowApi = (api: AxiosInstance) => ({
+  assignableUsers: () => api.get("/task-flow/assignable-users"),
+  listRules: () => api.get("/task-flow/rules"),
+  createRule: (data: unknown) => api.post("/task-flow/rules", data),
+  updateRule: (id: string, data: unknown) =>
+    api.put(`/task-flow/rules/${id}`, data),
+  removeRule: (id: string) => api.delete(`/task-flow/rules/${id}`),
+});
+
 export const createSavedViewsApi = (api: AxiosInstance) => ({
   list: (scope?: string) =>
     api.get("/saved-views", { params: scope ? { scope } : undefined }),
@@ -622,6 +633,7 @@ export const notificationsApi = createNotificationsApi(api);
 export const devicesApi = createDevicesApi(api);
 export const usersApi = createUsersApi(api);
 export const departmentsApi = createDepartmentsApi(api);
+export const taskFlowApi = createTaskFlowApi(api);
 export const savedViewsApi = createSavedViewsApi(api);
 export const recurrencesApi = createRecurrencesApi(api);
 export const calendarApi = createCalendarApi(api);

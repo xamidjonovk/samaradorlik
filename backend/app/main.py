@@ -22,6 +22,7 @@ from app.domains.recurrences import api as recurrences
 from app.domains.reports import api as reports
 from app.domains.saved_views import api as saved_views
 from app.domains.startups import api as startups
+from app.domains.taskflow import api as taskflow
 from app.domains.tasks import api as tasks
 from app.domains.users import api as users
 from app.shared.core.config import settings
@@ -99,6 +100,7 @@ api_router.include_router(audio.router)
 api_router.include_router(startups.router)
 api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
+api_router.include_router(taskflow.router)
 
 app.include_router(api_router)
 app.include_router(ws_router)

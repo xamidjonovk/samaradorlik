@@ -96,6 +96,13 @@ const SECTIONS = [
     icon: "verified_user",
   },
   {
+    href: "/admin/task-flow",
+    title: "Topshiriq oqimi",
+    description:
+      "Topshiriq tayinlash qoidalari — kim kimga vazifa bera oladi (rol/daraja/bo'lim bo'yicha). Bo'lim boshlig'i faqat o'z bo'limiga, yaratuvchi ro'yxatdan chiqariladi",
+    icon: "account_tree",
+  },
+  {
     href: "/admin/permissions",
     title: "Ruxsatlarni boshqarish",
     description:

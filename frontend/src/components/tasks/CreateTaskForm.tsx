@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { tasksApi, usersApi, departmentsApi, calendarApi } from "@hokimiyat/shared/api";
+import { tasksApi, taskFlowApi, departmentsApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
   User,
   Department,
@@ -72,9 +72,12 @@ export function CreateTaskForm({
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [isPreflighting, setIsPreflighting] = useState(false);
 
+  // projects-o9i1: assignee options are gated by the admin task-flow policy
+  // (department-head scoping, level band, creator exclusion). Backend
+  // re-validates on submit; this just keeps the picker in sync.
   const { data: users } = useQuery({
-    queryKey: ["users"],
-    queryFn: () => usersApi.list({ is_active: true }).then((r) => r.data as User[]),
+    queryKey: ["assignable-users"],
+    queryFn: () => taskFlowApi.assignableUsers().then((r) => r.data as User[]),
   });
 
   const { data: departments } = useQuery({

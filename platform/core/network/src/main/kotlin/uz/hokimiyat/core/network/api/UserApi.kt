@@ -18,6 +18,14 @@ interface UserApi {
         @Query("role") role: String? = null,
         @Query("search") search: String? = null,
     ): List<UserDto>
+
+    /**
+     * projects-o9i1: users the current user may put on a new task's assignee
+     * list, gated by the admin task-flow policy (department-head scoping,
+     * level band, creator exclusion). Backend re-validates on task create.
+     */
+    @GET("task-flow/assignable-users")
+    suspend fun assignableUsers(): List<UserDto>
 }
 
 @Serializable

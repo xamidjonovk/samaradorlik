@@ -21,4 +21,13 @@ class UserRepository @Inject constructor(
     suspend fun listActive(): Result<List<UserDto>> = resultOf {
         userApi.list(isActive = true)
     }
+
+    /**
+     * projects-o9i1: assignee options filtered by the admin task-flow policy
+     * (department-head scoping, level band, creator exclusion). Preferred over
+     * [listActive] for the task-create picker.
+     */
+    suspend fun listAssignable(): Result<List<UserDto>> = resultOf {
+        userApi.assignableUsers()
+    }
 }

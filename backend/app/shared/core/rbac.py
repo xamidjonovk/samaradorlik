@@ -35,6 +35,7 @@ class Permission(str, Enum):
     TASK_APPROVE_DEADLINE = "task:approve_deadline"
     TASK_CANCEL = "task:cancel"             # cancel a task (Rahbar+)
     TASK_ADMIN_ASSIGN = "task:admin_assign" # override assignee as admin
+    TASKFLOW_CONFIG = "taskflow:config"     # configure assignment-flow rules (SUPER_ADMIN)
 
     # Blockers
     BLOCKER_CREATE = "blocker:create"

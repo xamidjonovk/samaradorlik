@@ -1,5 +1,21 @@
 export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "reviewer" | "xodim" | "kuzatuvchi";
 
+// projects-o9i1: admin-configurable assignment-flow rule.
+export interface TaskFlowRule {
+  id: string;
+  name: string;
+  scope_role?: Role | null;
+  scope_department_id?: string | null;
+  min_level: number;
+  max_level: number;
+  allow_cross_dept: boolean;
+  allow_assign_creator: boolean;
+  enabled: boolean;
+  priority: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export type TaskType = "simple" | "linked" | "recurring" | "urgent" | "team";
 export type TaskPriority = "high" | "medium" | "low";
 

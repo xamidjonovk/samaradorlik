@@ -551,6 +551,16 @@ async def create_task(
                 detail="Sub-task deadline must be within parent task deadline",
             )
 
+    # projects-o9i1: admin task-flow gate. The assigner (creator) may only put
+    # users allowed by the active TaskFlowRule policy on the assignee list —
+    # department-head scoping, level band, creator exclusion. This is the
+    # authoritative security boundary; the UI dropdown is a convenience mirror.
+    from app.domains.taskflow import service as flow_service
+    try:
+        await flow_service.validate_assignment(db, current_user, body.assignee_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
     # TASK_FLOW.md §10: assignment is hard-blocked for locked offenders.
     # Done before the soft workload warning so a 409 short-circuits any
     # downstream side effects.
