@@ -1555,16 +1555,21 @@ async def map_speakers(
 
     For each mapping: if user_id provided, fetch User.full_name and use that;
     else fall back to custom_name. Unmapped speaker_ids are left untouched.
+
+    Access (mirrors the candidate-review endpoints):
+    - Session OWNER may map their own session.
+    - REVIEWER, RAHBAR, SUPER_ADMIN may map ANY session (post-meeting audit role).
     """
     from app.domains.users.models import User as UserModel
+    from app.shared.core.rbac import Role
 
-    # Verify session ownership
-    session_result = await db.execute(
-        select(AudioSession).where(
-            AudioSession.id == session_id,
-            AudioSession.user_id == current_user.id,
-        )
-    )
+    REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
+
+    # Verify access: owner, or a cross-session reviewer role
+    session_conditions = [AudioSession.id == session_id]
+    if current_user.role not in REVIEWER_ROLES:
+        session_conditions.append(AudioSession.user_id == current_user.id)
+    session_result = await db.execute(select(AudioSession).where(*session_conditions))
     if session_result.scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 

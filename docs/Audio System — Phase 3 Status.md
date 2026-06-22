@@ -132,7 +132,8 @@ No schema migration for this fix — `assignee_name_hint` on `AiTaskCandidate` a
 | BD ID | Task | Status |
 |---|---|---|
 | `projects-jg04` | Speaker diarization | CLOSED — Gemini returns speaker_id natively |
-| `projects-c299` | Speaker → user mapping | SHIPPED — PATCH /speakers endpoint + SpeakerMapModal |
+| `projects-c299` | Speaker → user mapping | SHIPPED — PATCH /speakers endpoint + SpeakerMapModal. See [[Audio System — Speaker Mapping & RBAC]] |
+| `projects-4nrh` | Speaker mapping RBAC | SHIPPED — REVIEWER/RAHBAR/SUPER_ADMIN cross-session access added to PATCH /speakers |
 | `projects-fweh` | Speaker-specific task assignment | SHIPPED — pg_trgm name resolution in auto-create + review paths |
 | `projects-q8ro` | Sentiment + urgency detection | SHIPPED — flags JSONB + action_density on audio_transcripts |
 | `projects-dcea` | Meeting analytics dashboard | open |
@@ -159,4 +160,5 @@ No schema migration for this fix — `assignee_name_hint` on `AiTaskCandidate` a
 - [[Audio System — Phase 2 Status]]
 - [[Audio System — Gemini Migration]]
 - [[Audio System — Human Review Gate]]
+- [[Audio System — Speaker Mapping & RBAC]]
 - [[Audio System — Operations]]
