@@ -36,16 +36,22 @@ internal val LightSemanticColors = SemanticColors(
     dangerContainer = Palette.Rose100,
 )
 
+// Dark-mode semantic ramp. Each role pairs a BRIGHT foreground (legible both as
+// chip/badge text over its deep container AND as a text-button label on the dark
+// app surface) with a DEEP, low-luminance container. The previous values placed
+// foreground and container on adjacent mid-tones of the same hue (e.g. green text
+// on a green container), which collapsed to unreadable in dark mode. `on*` stays
+// dark for the inverse case — a bright role color used as a filled button fill.
 internal val DarkSemanticColors = SemanticColors(
-    success = Palette.Emerald500,
+    success = Color(0xFF4ADE80),          // bright green — chip/button text
     onSuccess = Palette.Slate950,
-    successContainer = Palette.Emerald600,
-    warning = Palette.Amber500,
+    successContainer = Color(0xFF14331F), // deep green — chip/banner background
+    warning = Color(0xFFFBBF24),          // bright amber
     onWarning = Palette.Slate950,
-    warningContainer = Palette.Amber600,
-    danger = Palette.Rose500,
+    warningContainer = Color(0xFF3D2D08), // deep amber
+    danger = Color(0xFFFB7185),           // bright rose
     onDanger = Palette.Slate950,
-    dangerContainer = Palette.Rose600,
+    dangerContainer = Color(0xFF4A1421),  // deep rose
 )
 
 internal val LocalSemanticColors = compositionLocalOf<SemanticColors> {

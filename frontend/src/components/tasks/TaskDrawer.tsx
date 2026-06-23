@@ -599,7 +599,8 @@ export function TaskDrawer({
 
                 {task.description && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="description" className="h-3.5 w-3.5" />
                       Tavsif
                     </h3>
                     <p className="text-sm whitespace-pre-wrap">
@@ -610,7 +611,8 @@ export function TaskDrawer({
 
                 <section className="grid grid-cols-2 gap-3">
                   <div>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="schedule" className="h-3.5 w-3.5" />
                       Deadline
                     </h3>
                     {deadline ? (
@@ -648,7 +650,8 @@ export function TaskDrawer({
                     )}
                   </div>
                   <div>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="block" className="h-3.5 w-3.5" />
                       Blokerlar
                     </h3>
                     <p className="text-sm">
@@ -666,7 +669,8 @@ export function TaskDrawer({
 
                 {task.overdue_reason && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="running_with_errors" className="h-3.5 w-3.5" />
                       Kechikish sababi
                     </h3>
                     <p className="text-sm bg-destructive/10 border border-destructive/20 rounded px-3 py-2">
@@ -677,7 +681,8 @@ export function TaskDrawer({
 
                 {task.cancellation_reason && task.status === "cancelled" && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="cancel" className="h-3.5 w-3.5" />
                       Bekor qilish sababi
                     </h3>
                     <p className="text-sm bg-rose-50 border border-rose-200 rounded px-3 py-2">
@@ -688,7 +693,8 @@ export function TaskDrawer({
 
                 {ancestors && ancestors.length > 1 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="account_tree" className="h-3.5 w-3.5" />
                       Ota topshiriq zanjiri
                     </h3>
                     <ol className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -718,7 +724,8 @@ export function TaskDrawer({
 
                 {task.last_rejection && (
                   <section>
-                    <h3 className="text-xs font-semibold text-destructive uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-destructive uppercase tracking-wide mb-1.5">
+                      <MSIcon name="thumb_down" className="h-3.5 w-3.5" />
                       Rad etildi
                     </h3>
                     {/* projects-l350: persistent rejection banner. Surfaces
@@ -758,7 +765,8 @@ export function TaskDrawer({
 
                 {approvals && approvals.length > 0 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="how_to_reg" className="h-3.5 w-3.5" />
                       Tasdiqlovchi
                     </h3>
                     {/* projects-rl1p: chain is creator-only — show the latest
@@ -806,16 +814,19 @@ export function TaskDrawer({
                       type="button"
                       variant="outline"
                       size="sm"
+                      className="gap-1.5"
                       onClick={() => setSubTaskOpen(true)}
                     >
                       Sub-topshiriq yaratish
+                      <MSIcon name="add" className="h-4 w-4" />
                     </Button>
                   </section>
                 )}
 
                 {descendants && descendants.length > 0 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="account_tree" className="h-3.5 w-3.5" />
                       Sub-topshiriqlar ({descendants.length})
                     </h3>
                     <ul className="space-y-1">
@@ -852,7 +863,8 @@ export function TaskDrawer({
 
                 {task.tags.length > 0 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="sell" className="h-3.5 w-3.5" />
                       Teglar
                     </h3>
                     <div className="flex gap-1.5 flex-wrap">
@@ -870,7 +882,8 @@ export function TaskDrawer({
                 )}
 
                 <section>
-                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                    <MSIcon name="group" className="h-3.5 w-3.5" />
                     Ijrochilar ({task.assignees.length})
                   </h3>
                   <div className="space-y-1.5">
@@ -928,7 +941,8 @@ export function TaskDrawer({
                     prior pattern of stuffing comment + files into IN_REVIEW. */}
                 {(responses?.length ?? 0) > 0 && (
                   <section className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="forum" className="h-3.5 w-3.5" />
                       Ijro javoblari
                     </h3>
                     <ul className="space-y-2">
@@ -1006,7 +1020,8 @@ export function TaskDrawer({
                     creator-chain; section is hidden when result is empty/403. */}
                 {(descendantResponses?.length ?? 0) > 0 && (
                   <section className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="forum" className="h-3.5 w-3.5" />
                       Sub-topshiriq javoblari
                     </h3>
                     <ul className="space-y-2">
@@ -1162,7 +1177,8 @@ export function TaskDrawer({
 
                 {task.status === "in_progress" && isAssignee && (
                   <section className="space-y-2">
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="add_comment" className="h-3.5 w-3.5" />
                       Javob qo'shish
                     </h3>
                     <Textarea
@@ -1355,7 +1371,8 @@ export function TaskDrawer({
                   </div>
                 ) : (
                   <>
-                    <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="bolt" className="h-3.5 w-3.5" />
                       Amallar
                     </h3>
                     {genericNextStatuses.length > 0 && (

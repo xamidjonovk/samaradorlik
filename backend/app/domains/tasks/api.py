@@ -510,7 +510,7 @@ async def create_task(
     # already executing.
     if body.parent_task_id is None:
         from app.domains.permissions import service as perm_service
-        import aioredis
+        import redis.asyncio as aioredis
         _redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
         if not await perm_service.has_permission(current_user, Permission.TASK_CREATE, db=db, redis=_redis):
             raise HTTPException(status_code=403, detail="Permission denied")

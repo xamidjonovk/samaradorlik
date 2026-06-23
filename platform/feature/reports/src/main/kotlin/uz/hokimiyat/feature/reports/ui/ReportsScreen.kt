@@ -468,7 +468,10 @@ private fun EmployeeListCard(rows: List<KpiRow>, yoyById: Map<String, KpiRow>) {
 @Composable
 private fun EmployeeRow(row: KpiRow, yoy: KpiRow?) {
     Surface(
-        color = Palette.Slate50,
+        // surfaceVariant (not a fixed Slate50) so the per-employee row follows
+        // light/dark mode — warm paper in light, deep ink in dark — instead of
+        // staying clinical white when dark mode is active.
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
