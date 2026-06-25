@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { regionApi } from "@hokimiyat/shared/api";
 import { useHasPermission } from "@/hooks/use-permissions";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { EChart } from "./EChart";
 import { MapView } from "./MapView";
 import { fmt, INTENT_UZ, KIND_UZ } from "@/lib/region/helpers";
@@ -19,22 +20,9 @@ import {
 import "./region.css";
 
 const VIRTUAL_REGION = {
-  id: 0, code: 0, name_lat: "🏛 Toshkent viloyati (umumiy)",
+  id: 0, code: 0, name_lat: "Toshkent viloyati (umumiy)",
   name_cyr: "Тошкент вилояти", kind: "region",
 };
-
-const TABS: { key: string; label: string }[] = [
-  { key: "overview", label: "⬡ Umumiy ko'rinish" },
-  { key: "block1", label: "Demografiya va ijtimoiy" },
-  { key: "block2", label: "Iqtisodiyot" },
-  { key: "block3", label: "Resurslar va infratuzilma" },
-  { key: "block4", label: "Boshqaruv va innovatsiya" },
-  { key: "rank", label: "Reyting va taqqoslash" },
-  { key: "map", label: "🗺 Interaktiv xarita" },
-  { key: "narx", label: "₿ Narx monitoring" },
-  { key: "forecast", label: "Prognoz 2026–2027" },
-  { key: "ai", label: "🤖 AI tahlilchi" },
-];
 
 function routeFor(key: string): string {
   if (key === "overview") return "/region";
@@ -104,30 +92,60 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
     }
   }, [goTab]);
 
-  // voice setup
+  // voice setup — continuous capture: record until the user presses stop,
+  // transcript builds into the search input live, then auto-submits.
+  // Chrome's SpeechRecognition fires `end` on silence/short network blips even
+  // with continuous=true, which would silently deactivate the button. We keep
+  // it alive by auto-restarting while the user still intends to listen, and
+  // only hard-stop on real permission/device errors.
+  const finalTranscriptRef = useRef("");
+  const stoppingRef = useRef(false);   // user pressed stop → submit, do not restart
+  const intentRef = useRef(false);     // user wants to be listening
+  const restartRef = useRef(0);        // consecutive auto-restart guard
   useEffect(() => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) return;
     const recog = new SR();
     recog.lang = "uz-UZ";
-    recog.interimResults = false;
+    recog.continuous = true;
+    recog.interimResults = true;
     recog.maxAlternatives = 1;
-    let triedRu = false;
     recog.onresult = (e: any) => {
-      const text = e.results[0][0].transcript;
-      setListening(false);
-      askAI(text);
+      restartRef.current = 0; // real audio came through → reset dead-end guard
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const chunk = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalTranscriptRef.current += chunk + " ";
+        else interim += chunk;
+      }
+      setAiInput((finalTranscriptRef.current + interim).trim());
     };
     recog.onerror = (e: any) => {
-      if ((e.error === "language-not-supported" || e.error === "no-speech") && !triedRu) {
-        triedRu = true; recog.lang = "ru-RU";
-        try { recog.start(); return; } catch { /* ignore */ }
+      // hard failures: tell the user and give up
+      if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "audio-capture") {
+        intentRef.current = false; stoppingRef.current = false; setListening(false);
+        alert(e.error === "audio-capture"
+          ? "Mikrofon topilmadi. Qurilmani tekshiring."
+          : "Mikrofonga ruxsat berilmadi. Brauzer manzil panelidagi mikrofon ruxsatini yoqing.");
+        return;
       }
-      setListening(false);
+      // benign (no-speech / aborted / network blip): onend decides whether to restart
     };
-    recog.onend = () => setListening(false);
+    recog.onend = () => {
+      const text = finalTranscriptRef.current.trim();
+      if (stoppingRef.current) {            // user pressed stop
+        stoppingRef.current = false; intentRef.current = false; setListening(false);
+        if (text) askAI(text);
+        return;
+      }
+      if (intentRef.current && restartRef.current < 5) {  // Chrome auto-ended → keep listening
+        restartRef.current++;
+        try { recog.start(); return; } catch { /* fall through to stop */ }
+      }
+      intentRef.current = false; setListening(false);     // repeated dead-ends → stop
+    };
     recogRef.current = recog;
-    return () => { try { recog.abort(); } catch { /* ignore */ } };
+    return () => { intentRef.current = false; try { recog.abort(); } catch { /* ignore */ } };
   }, [askAI]);
 
   const toggleListen = () => {
@@ -136,10 +154,18 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
       alert("Brauzeringiz ovozli qidiruvni qo'llamaydi (Chrome tavsiya etiladi)");
       return;
     }
-    if (listening) {
+    if (intentRef.current) {
+      // stop recording → submit what was captured (handled in onend)
+      stoppingRef.current = true;
+      intentRef.current = false;
       setListening(false);
       try { recog.stop(); } catch { /* ignore */ }
     } else {
+      finalTranscriptRef.current = "";
+      stoppingRef.current = false;
+      intentRef.current = true;
+      restartRef.current = 0;
+      setAiInput("");
       goTab("ai");
       setListening(true);
       try { recog.start(); } catch { /* ignore */ }
@@ -165,13 +191,6 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
   return (
     <div className="region-root">
       <header className="r-header">
-        <div className="r-brand">
-          <div className="r-logo">TV</div>
-          <div>
-            <h1>Toshkent viloyati</h1>
-            <small>Hududiy analitik platforma · 2021–2025 → 2027</small>
-          </div>
-        </div>
         <div className="search-wrap">
           <input
             value={aiInput}
@@ -180,9 +199,15 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
             type="text"
             placeholder="Savol bering: «Qibrayda ishsizlik qanday?», «Eng kambag'al tuman qaysi?», «Sanoat prognozi»..."
           />
-          <button className="send-btn" title="Yuborish" onClick={() => { if (aiInput.trim()) askAI(aiInput.trim()); }}>➤</button>
-          <button className={"mic-btn" + (listening ? " listening" : "")} title="Ovozli qidiruv" onClick={toggleListen}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z" /></svg>
+          <button className="send-btn" title="Yuborish" onClick={() => { if (aiInput.trim()) askAI(aiInput.trim()); }}>
+            <MSIcon name="arrow_upward" width={18} height={18} />
+          </button>
+          <button
+            className={"mic-btn" + (listening ? " listening" : "")}
+            title={listening ? "Yozishni to'xtatish" : "Ovozli qidiruv"}
+            onClick={toggleListen}
+          >
+            <MSIcon name={listening ? "stop" : "mic"} width={18} height={18} />
           </button>
         </div>
         {meta && (
@@ -193,14 +218,6 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
           </select>
         )}
       </header>
-
-      <nav className="r-tabs">
-        {TABS.map((t) => (
-          <button key={t.key} className={activeTab === t.key ? "active" : ""} onClick={() => goTab(t.key)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
 
       <main className="r-main">
         {!meta ? (
@@ -485,7 +502,7 @@ function MapSidePanel({ meta, dbName, iid, openIndicatorFor }: any) {
           ))}
         </tbody>
       </table>
-      <button className="send-btn" style={{ width: "100%", borderRadius: 12, marginTop: 10, fontSize: 13 }} onClick={() => openIndicatorFor(iid, t.id)}>
+      <button className="send-btn" style={{ width: "100%", height: 40, marginTop: 10, fontSize: 13 }} onClick={() => openIndicatorFor(iid, t.id)}>
         To&apos;liq tahlil va prognoz →
       </button>
     </>
@@ -571,7 +588,7 @@ function AiTab({ answer, loading, listening, meta, onChip, openIndicatorFor }: a
   return (
     <>
       <div className="card">
-        <h3 style={{ fontSize: 16 }}>🤖 AI tahlilchi — ovozli va matnli qidiruv</h3>
+        <h3 style={{ fontSize: 16 }}>AI tahlilchi — ovozli va matnli qidiruv</h3>
         <p className="ai-hint">Mikrofon tugmasini bosib savolingizni ayting yoki yozing. Tizim kerakli ko&apos;rsatkichlarni topadi, dashboard quradi, xulosa chiqaradi va jahon tajribasi asosida tavsiya beradi.</p>
         {listening && <div className="listening-banner"><span className="dot" /> Eshitilmoqda... gapiring</div>}
         <div className="ai-chips">
@@ -603,7 +620,7 @@ function AiWidgets({ d, meta, openIndicatorFor }: any) {
       </div>
       {d.recommendations.length > 0 && (
         <>
-          <div className="rec-title">🌍 Jahon tajribasidan tavsiyalar</div>
+          <div className="rec-title">Jahon tajribasidan tavsiyalar</div>
           <div className="rec-grid">
             {d.recommendations.map((r: any, i: number) => (
               <div className="rec-card" key={i}><h4>{r.title}</h4><p>{r.text}</p></div>
@@ -686,7 +703,7 @@ function IndicatorModal({ tid, iid, onClose }: any) {
   return (
     <div className="region-modal-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="region-modal">
-        <button className="close" onClick={onClose}>✕</button>
+        <button className="close" onClick={onClose}><MSIcon name="close" width={18} height={18} /></button>
         {!d ? <div className="loader" /> : (
           <>
             <h3 style={{ fontSize: 17 }}>{d.indicator.name_lat}</h3>
@@ -714,7 +731,7 @@ function QualityModal({ onClose }: any) {
   return (
     <div className="region-modal-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="region-modal">
-        <button className="close" onClick={onClose}>✕</button>
+        <button className="close" onClick={onClose}><MSIcon name="close" width={18} height={18} /></button>
         {!d ? <div className="loader" /> : (
           <>
             <h3 style={{ fontSize: 17 }}>Data sifati jurnali</h3>

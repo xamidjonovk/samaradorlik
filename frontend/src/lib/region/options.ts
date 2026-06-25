@@ -86,9 +86,8 @@ export function rankOption(rk: any, highlight?: string | null): any {
       type: "bar", data: items.map((i: any) => ({
         value: i.value,
         itemStyle: {
-          borderRadius: [0, 8, 8, 0],
-          color: i.name_lat === highlight ? "#f59e0b"
-            : { type: "linear", x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: "#2563eb" }, { offset: 1, color: "#06b6d4" }] },
+          borderRadius: [0, 4, 4, 0],
+          color: i.name_lat === highlight ? "#f59e0b" : "#2563eb",
         },
       })),
       label: { show: true, position: "right", formatter: (p: any) => fmt(p.value), color: "#475569", fontSize: 11 },
@@ -139,7 +138,6 @@ export function geoMapBuild(items: any[], indicator: any, opts: any = {}) {
 
   const distLabel = (sz: number) => ({
     show: true, fontSize: sz, fontWeight: 600, color: "#0f172a",
-    fontFamily: "Space Grotesk, Inter, sans-serif",
     textBorderColor: "#ffffff", textBorderWidth: 3, lineHeight: sz + 4,
     formatter: (p: any) => {
       const v = byName[GEO_NAME_REV[p.name]];
@@ -248,7 +246,7 @@ export function priceDistrictsOption(items: any[]): any {
     yAxis: { type: "category", data: sorted.map((i: any) => i.name), axisLabel: { color: "#334155", fontSize: 11.5 } },
     series: [{
       type: "bar", barWidth: "62%",
-      data: sorted.map((i: any) => ({ value: i.price, itemStyle: { borderRadius: [0, 8, 8, 0], color: { type: "linear", x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: "#10b981" }, { offset: 1, color: "#06b6d4" }] } } })),
+      data: sorted.map((i: any) => ({ value: i.price, itemStyle: { borderRadius: [0, 4, 4, 0], color: "#2563eb" } })),
       label: { show: true, position: "right", formatter: (p: any) => fmt(p.value), color: "#475569", fontSize: 11 },
     }],
   };

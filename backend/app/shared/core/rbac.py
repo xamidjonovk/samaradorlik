@@ -66,6 +66,9 @@ class Permission(str, Enum):
     # Region analytics (Toshkent viloyati hududiy analitik platforma)
     REGION_VIEW = "region:view"             # view regional analytics dashboards
 
+    # Dashboard widgets
+    DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"

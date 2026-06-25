@@ -267,7 +267,7 @@ function SidebarBody({
         </div>
       </div>
 
-      <nav className="flex-1 py-3 overflow-y-auto">
+      <nav className="flex-1 py-3 overflow-y-auto scroll-thin">
         {visibleNav.map((item) =>
           item.children && item.children.length > 0 ? (
             <NavGroup
@@ -494,7 +494,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto">{children}</main>
+        <main className="flex-1 overflow-y-auto scroll-thin">{children}</main>
       </div>
     </div>
   );

@@ -1,9 +1,19 @@
 "use client";
+import type { ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
+import { useHasPermission } from "@/hooks/use-permissions";
+
+// ECharts-backed map → browser only, lazy so it never weighs down the dashboard
+// for users without the widget permission.
+const RegionMapWidget = dynamic(
+  () => import("@/components/region/RegionMapWidget"),
+  { ssr: false, loading: () => <Skeleton className="h-[460px]" /> },
+);
 import type { Task, TaskFlagType } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import {
   FLAG_CLASS,
@@ -53,8 +64,18 @@ const PRIORITY_VARIANT: Record<string, { label: string; className: string }> = {
   low: { label: "Past", className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" },
 };
 
+function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 pt-2">
+      <h2 className="text-sm font-semibold text-foreground shrink-0">{children}</h2>
+      <Separator className="flex-1" />
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
+  const canRegionMap = useHasPermission("dashboard:region_map");
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks", "all"],
@@ -145,6 +166,15 @@ export default function DashboardPage() {
           Salom, <span className="font-medium text-foreground">{user?.full_name}</span>
         </p>
       </div>
+
+      {canRegionMap && (
+        <>
+          <SectionTitle>Hududiy tahlil</SectionTitle>
+          <RegionMapWidget />
+        </>
+      )}
+
+      <SectionTitle>Topshiriqlar</SectionTitle>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <KpiCard label="Jami" value={total} barClass="border-l-slate-400" />
