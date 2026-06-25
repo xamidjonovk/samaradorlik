@@ -147,6 +147,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SECRET_KEY: ${SECRET_KEY:-changeme_in_production_very_long_secret_key}
+      # Bootstrap SUPER_ADMIN account, created by the seed migration on first
+      # `alembic upgrade head`. Override per deployment.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@hokimiyat.uz}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin1234!}
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
@@ -157,7 +162,9 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
       - ./backend:/app
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    # Run migrations (schema + seed bootstrap data) before serving. Confined to
+    # the api service so celery-worker never races on `alembic upgrade head`.
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
