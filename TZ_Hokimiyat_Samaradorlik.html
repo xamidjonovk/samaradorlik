@@ -1,0 +1,1319 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TZ — Hokimiyat Topshiriqlar Samaradorlik Tizimi</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Manrope:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #1c2330;
+    --border: #21262d;
+    --accent: #f0883e;
+    --accent2: #58a6ff;
+    --accent3: #3fb950;
+    --accent4: #ff7b72;
+    --text: #e6edf3;
+    --text-muted: #7d8590;
+    --text-subtle: #484f58;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'Manrope', sans-serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.7;
+  }
+
+  /* COVER */
+  .cover {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 80px;
+    background: var(--bg);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .cover::before {
+    content: '';
+    position: absolute;
+    top: -200px; right: -200px;
+    width: 700px; height: 700px;
+    background: radial-gradient(circle, rgba(240,136,62,0.08) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .cover::after {
+    content: '';
+    position: absolute;
+    bottom: -100px; left: 200px;
+    width: 500px; height: 500px;
+    background: radial-gradient(circle, rgba(88,166,255,0.06) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .doc-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    margin-bottom: 32px;
+    border: 1px solid rgba(240,136,62,0.3);
+    padding: 6px 14px;
+    display: inline-block;
+  }
+
+  .cover h1 {
+    font-size: clamp(36px, 5vw, 64px);
+    font-weight: 800;
+    line-height: 1.1;
+    max-width: 800px;
+    margin-bottom: 24px;
+    letter-spacing: -1px;
+  }
+
+  .cover h1 span { color: var(--accent); }
+
+  .cover-desc {
+    font-size: 18px;
+    color: var(--text-muted);
+    max-width: 600px;
+    margin-bottom: 48px;
+    font-weight: 300;
+  }
+
+  .cover-meta {
+    display: flex;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+
+  .meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .meta-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-subtle);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  .meta-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  /* LAYOUT */
+  .container {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 0 40px 80px;
+  }
+
+  /* TOC */
+  .toc {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    padding: 32px 40px;
+    margin-bottom: 64px;
+  }
+
+  .toc-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    margin-bottom: 20px;
+  }
+
+  .toc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 8px;
+  }
+
+  .toc-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    color: var(--text-muted);
+    font-size: 13px;
+    transition: color 0.2s;
+    text-decoration: none;
+    border: 1px solid transparent;
+  }
+
+  .toc-item:hover { color: var(--accent2); border-color: var(--border); }
+
+  .toc-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-subtle);
+    min-width: 22px;
+  }
+
+  /* SECTIONS */
+  .section {
+    margin-bottom: 80px;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    margin-bottom: 32px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    letter-spacing: 2px;
+  }
+
+  .section-title {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+
+  /* CARDS */
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0;
+    width: 3px; height: 100%;
+    background: var(--accent);
+  }
+
+  .card.blue::before { background: var(--accent2); }
+  .card.green::before { background: var(--accent3); }
+  .card.red::before { background: var(--accent4); }
+
+  .card-icon {
+    font-size: 28px;
+    margin-bottom: 12px;
+  }
+
+  .card-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    color: var(--text);
+  }
+
+  .card-body {
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+
+  /* MODULE BLOCKS */
+  .module {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    margin-bottom: 24px;
+    overflow: hidden;
+  }
+
+  .module-header {
+    background: var(--surface2);
+    padding: 20px 28px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .module-badge {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--bg);
+    background: var(--accent);
+    padding: 3px 10px;
+    letter-spacing: 1px;
+    font-weight: 600;
+  }
+
+  .module-badge.blue { background: var(--accent2); }
+  .module-badge.green { background: var(--accent3); }
+  .module-badge.red { background: var(--accent4); }
+  .module-badge.purple { background: #bc8cff; }
+  .module-badge.yellow { background: #e3b341; }
+  .module-badge.teal { background: #39c5cf; }
+
+  .module-name {
+    font-size: 17px;
+    font-weight: 700;
+  }
+
+  .module-body {
+    padding: 24px 28px;
+  }
+
+  /* FEATURE LIST */
+  .feature-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .feature-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    font-size: 14px;
+    color: var(--text-muted);
+    padding: 10px 14px;
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border);
+  }
+
+  .feature-list li::before {
+    content: '▸';
+    color: var(--accent);
+    font-size: 12px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .feature-list.blue li::before { color: var(--accent2); }
+  .feature-list.green li::before { color: var(--accent3); }
+  .feature-list.red li::before { color: var(--accent4); }
+  .feature-list.purple li::before { color: #bc8cff; }
+  .feature-list.teal li::before { color: #39c5cf; }
+  .feature-list.yellow li::before { color: #e3b341; }
+
+  /* SUB-FEATURES */
+  .sub-list {
+    list-style: none;
+    margin-top: 8px;
+    margin-left: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sub-list li {
+    font-size: 12.5px;
+    color: var(--text-subtle);
+    padding: 4px 8px;
+    border: none;
+    background: none;
+    display: flex;
+    gap: 8px;
+  }
+
+  .sub-list li::before {
+    content: '·';
+    color: var(--text-subtle);
+    font-size: 16px;
+    line-height: 1;
+    margin-top: 1px;
+    flex-shrink: 0;
+  }
+
+  /* TAG */
+  .tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 8px;
+    border: 1px solid;
+    letter-spacing: 1px;
+    margin-left: 8px;
+    vertical-align: middle;
+  }
+
+  .tag.high { color: var(--accent4); border-color: rgba(255,123,114,0.3); }
+  .tag.med { color: var(--accent); border-color: rgba(240,136,62,0.3); }
+  .tag.low { color: var(--accent3); border-color: rgba(63,185,80,0.3); }
+
+  /* TABLE */
+  .spec-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin-bottom: 24px;
+  }
+
+  .spec-table th {
+    background: var(--surface2);
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 12px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .spec-table td {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-muted);
+    vertical-align: top;
+  }
+
+  .spec-table tr:hover td { background: rgba(255,255,255,0.02); }
+
+  .spec-table td:first-child {
+    color: var(--text);
+    font-weight: 600;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  /* ROLE BADGE */
+  .role {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 2px 8px;
+    background: rgba(88,166,255,0.1);
+    border: 1px solid rgba(88,166,255,0.2);
+    color: var(--accent2);
+    margin: 2px;
+    letter-spacing: 1px;
+  }
+
+  /* CALLOUT */
+  .callout {
+    background: rgba(240,136,62,0.05);
+    border: 1px solid rgba(240,136,62,0.2);
+    border-left: 3px solid var(--accent);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+
+  .callout strong { color: var(--accent); }
+
+  .callout.blue {
+    background: rgba(88,166,255,0.05);
+    border-color: rgba(88,166,255,0.2);
+    border-left-color: var(--accent2);
+  }
+
+  .callout.blue strong { color: var(--accent2); }
+
+  .callout.green {
+    background: rgba(63,185,80,0.05);
+    border-color: rgba(63,185,80,0.2);
+    border-left-color: var(--accent3);
+  }
+
+  /* STATUS FLOW */
+  .flow {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    flex-wrap: wrap;
+    margin: 20px 0;
+  }
+
+  .flow-step {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    padding: 10px 20px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .flow-step.active { background: rgba(240,136,62,0.1); border-color: var(--accent); color: var(--accent); }
+  .flow-step.done { background: rgba(63,185,80,0.1); border-color: var(--accent3); color: var(--accent3); }
+  .flow-step.danger { background: rgba(255,123,114,0.1); border-color: var(--accent4); color: var(--accent4); }
+
+  .flow-arrow {
+    color: var(--text-subtle);
+    padding: 0 4px;
+    font-size: 16px;
+  }
+
+  /* TWO-COL */
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    margin-bottom: 24px;
+  }
+
+  @media (max-width: 700px) {
+    .two-col { grid-template-columns: 1fr; }
+    .cover { padding: 40px 24px; }
+    .container { padding: 0 20px 60px; }
+  }
+
+  /* SECTION DIVIDER */
+  .divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 48px 0;
+  }
+
+  /* PRIORITY MATRIX */
+  .priority-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+
+  .priority-row:last-child { border-bottom: none; }
+
+  .p-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .p-dot.high { background: var(--accent4); }
+  .p-dot.med { background: var(--accent); }
+  .p-dot.low { background: var(--accent3); }
+
+  .p-name { flex: 1; font-weight: 600; color: var(--text); }
+  .p-sprint { font-family: var(--mono); font-size: 11px; color: var(--text-subtle); }
+
+  /* FOOTER */
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 40px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: gap;
+    color: var(--text-subtle);
+    font-size: 12px;
+    font-family: var(--mono);
+  }
+</style>
+</head>
+<body>
+
+<!-- COVER -->
+<div class="cover">
+  <div class="doc-label">Texnik Topshiriq · v1.0</div>
+  <h1>Hokimiyat Topshiriqlar<br><span>Samaradorlik Tizimi</span></h1>
+  <p class="cover-desc">Toshkent viloyati hokimiyati xodimlarining vazifalarini boshqarish, deadline nazorati va samaradorligini oshirish uchun mobil va web platforma.</p>
+  <div class="cover-meta">
+    <div class="meta-item">
+      <span class="meta-label">Versiya</span>
+      <span class="meta-value">1.0 — Draft</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">Platforma</span>
+      <span class="meta-value">Web + Mobile (iOS/Android)</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">Auditoriya</span>
+      <span class="meta-value">Hokimiyat xodimlari</span>
+    </div>
+    <div class="meta-item">
+      <span class="meta-label">Holat</span>
+      <span class="meta-value">Ishlab chiqishga tayyorlanmoqda</span>
+    </div>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- TOC -->
+  <div class="toc">
+    <div class="toc-title">Mundarija</div>
+    <div class="toc-grid">
+      <a class="toc-item" href="#s1"><span class="toc-num">01</span> Kirish va maqsad</a>
+      <a class="toc-item" href="#s2"><span class="toc-num">02</span> Foydalanuvchi rollari</a>
+      <a class="toc-item" href="#s3"><span class="toc-num">03</span> Asosiy funksionallik</a>
+      <a class="toc-item" href="#s4"><span class="toc-num">04</span> Topshiriqlar moduli</a>
+      <a class="toc-item" href="#s5"><span class="toc-num">05</span> Deadline va Bloker tizimi</a>
+      <a class="toc-item" href="#s6"><span class="toc-num">06</span> Kalendar va rejalashtirish</a>
+      <a class="toc-item" href="#s7"><span class="toc-num">07</span> Bildirishnomalar</a>
+      <a class="toc-item" href="#s8"><span class="toc-num">08</span> Dashboard va Kanban</a>
+      <a class="toc-item" href="#s9"><span class="toc-num">09</span> Statistika va hisobotlar</a>
+      <a class="toc-item" href="#s10"><span class="toc-num">10</span> Admin panel</a>
+      <a class="toc-item" href="#s11"><span class="toc-num">11</span> Texnik talablar</a>
+      <a class="toc-item" href="#s12"><span class="toc-num">12</span> Ishlab chiqish rejasi</a>
+    </div>
+  </div>
+
+  <!-- 01 KIRISH -->
+  <div class="section" id="s1">
+    <div class="section-header">
+      <span class="section-num">01</span>
+      <h2 class="section-title">Kirish va Maqsad</h2>
+    </div>
+
+    <div class="callout">
+      <strong>Muammo:</strong> Hokimiyatda topshiriqlar kog'oz va verbal ravishda beriladi. Bajarilishi nazorat qilinmaydi, deadline o'tib ketsa bildirishnoma yo'q, xodimning ish samaradorligi o'lchanmaydi.
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <div class="card-icon">🎯</div>
+        <div class="card-title">Asosiy maqsad</div>
+        <div class="card-body">Hokimiyat xodimlariga berilgan topshiriqlarni raqamlashtirish, deadline nazoratini avtomatlashtirish va bajarilish samaradorligini real vaqtda kuzatish.</div>
+      </div>
+      <div class="card blue">
+        <div class="card-icon">📊</div>
+        <div class="card-title">Kutilgan natija</div>
+        <div class="card-body">Topshiriqlar bajarilish darajasi ≥85%, kechikishlar soni -60%, rahbariyat uchun real vaqtda hisobotlar mavjud bo'lishi.</div>
+      </div>
+      <div class="card green">
+        <div class="card-icon">🔗</div>
+        <div class="card-title">Integratsiya</div>
+        <div class="card-body">Mavjud hokimiyat axborot tizimlari, elektron hujjat aylanmasi va xodimlar bazasi bilan integratsiya.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 02 ROLLAR -->
+  <div class="section" id="s2">
+    <div class="section-header">
+      <span class="section-num">02</span>
+      <h2 class="section-title">Foydalanuvchi Rollari</h2>
+    </div>
+
+    <table class="spec-table">
+      <thead>
+        <tr>
+          <th>Rol</th>
+          <th>Vazifalari</th>
+          <th>Ruxsatlar</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>🏛️ Super Admin</td>
+          <td>Tizimni to'liq boshqarish, rollarni tayinlash, hisobotlar</td>
+          <td>Barcha ruxsatlar + tizim sozlamalari</td>
+        </tr>
+        <tr>
+          <td>👔 Rahbar (Hokim/Muovin)</td>
+          <td>Topshiriq yaratish, bo'limlarni nazorat qilish, hisobotlarni ko'rish</td>
+          <td>Topshiriq CRUD, bo'lim statistikasi, kechikish haqida xabar</td>
+        </tr>
+        <tr>
+          <td>📋 Bo'lim boshlig'i</td>
+          <td>Bo'lim ichida topshiriqlarni taqsimlash, xodimlarga biriktirish</td>
+          <td>Bo'lim topshiriqlari CRUD, xodim statistikasi</td>
+        </tr>
+        <tr>
+          <td>🧑‍💼 Xodim (Ijrochi)</td>
+          <td>Topshiriqlarni bajarish, holat yangilash, izoh qoldirish, bloker bildirish</td>
+          <td>O'z topshiriqlari, calendar ko'rish, bloker yaratish</td>
+        </tr>
+        <tr>
+          <td>👁️ Kuzatuvchi</td>
+          <td>Faqat ko'rish, hisobotlarni yuklab olish</td>
+          <td>Read-only barcha bo'limlar uchun</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout blue">
+      <strong>Eslatma:</strong> Har bir xodimda faqat bitta asosiy rol bo'ladi. Bo'lim boshlig'i ham ijrochi sifatida topshiriq olishi mumkin.
+    </div>
+  </div>
+
+  <!-- 03 ASOSIY FUNKSIONALLIK -->
+  <div class="section" id="s3">
+    <div class="section-header">
+      <span class="section-num">03</span>
+      <h2 class="section-title">Asosiy Funksionallik — Umumiy Ko'rinish</h2>
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <div class="card-icon">📌</div>
+        <div class="card-title">Topshiriq boshqaruvi</div>
+        <div class="card-body">Yaratish, biriktirish, tasnif qilish, holat kuzatish, audit log. 1 yoki bir nechta xodimga bir vaqtda biriktirish.</div>
+      </div>
+      <div class="card blue">
+        <div class="card-icon">⏰</div>
+        <div class="card-title">Deadline nazorati</div>
+        <div class="card-body">Avtomatik eslatmalar, kechikish hisob-kitobi, o'tgan deadline uchun qayta tayinlash mexanizmi.</div>
+      </div>
+      <div class="card green">
+        <div class="card-icon">🚧</div>
+        <div class="card-title">Bloker tizimi</div>
+        <div class="card-body">Xodim to'sqinlik bildiradi → rahbar ko'radi → bloker hal qilinadi → topshiriq davom etadi.</div>
+      </div>
+      <div class="card red">
+        <div class="card-icon">📅</div>
+        <div class="card-title">Shaxsiy kalendar</div>
+        <div class="card-body">Har bir xodimning topshiriqlari kalendarda ko'rinadi. Bo'limlar va xodimlar kalendarlari birlashtirilishi mumkin.</div>
+      </div>
+      <div class="card blue">
+        <div class="card-icon">🔔</div>
+        <div class="card-title">Smart bildirishnomalar</div>
+        <div class="card-body">Push, in-app, email — deadline yaqinlashganda, holat o'zgarganda, bloker kelganda.</div>
+      </div>
+      <div class="card">
+        <div class="card-icon">📈</div>
+        <div class="card-title">Tahlil va hisobotlar</div>
+        <div class="card-body">Xodim, bo'lim, tashkilot bo'yicha bajarilish darajasi, kechikish trendlari, samaradorlik reytingi.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 04 TOPSHIRIQLAR MODULI -->
+  <div class="section" id="s4">
+    <div class="section-header">
+      <span class="section-num">04</span>
+      <h2 class="section-title">Topshiriqlar Moduli</h2>
+    </div>
+
+    <!-- Topshiriq turlari -->
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge">TASNIF</span>
+        <span class="module-name">Topshiriq Turlari va Tuzilmasi</span>
+      </div>
+      <div class="module-body">
+        <div class="two-col">
+          <div>
+            <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;font-weight:600;">Topshiriq turlari:</p>
+            <ul class="feature-list">
+              <li><strong>Oddiy (T)</strong> — bitta xodimga beriladigan standart topshiriq</li>
+              <li><strong>Bog'liq (BT)</strong> — boshqa topshiriqqa bog'liq, predecessor bor</li>
+              <li><strong>Takrorlanuvchi</strong> — kunlik / haftalik / oylik avtomatik yaratiladi</li>
+              <li><strong>Tezkor</strong> — maxsus ustunlik, deadline ≤24 soat</li>
+              <li><strong>Jamoaviy</strong> — 2+ xodimga birgalikda beriladigan topshiriq</li>
+            </ul>
+          </div>
+          <div>
+            <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;font-weight:600;">Topshiriq maydonlari:</p>
+            <ul class="feature-list blue">
+              <li><strong>Sarlavha</strong> — qisqa, aniq nom</li>
+              <li><strong>Tavsif</strong> — batafsil ko'rsatma, fayl biriktirishli</li>
+              <li><strong>Ijrochi(lar)</strong> — 1 yoki ko'p xodim</li>
+              <li><strong>Mas'ul bo'lim</strong> — qaysi bo'limga tegishli</li>
+              <li><strong>Ustunlik</strong> — Yuqori / O'rta / Past</li>
+              <li><strong>Deadline</strong> — sana va vaqt (ixtiyoriy)</li>
+              <li><strong>Tag / Kategoriya</strong> — erkin belgilash</li>
+              <li><strong>Bog'liq topshiriqlar</strong> — predecessor/successor</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Holat aylanishi -->
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge blue">STATUS FLOW</span>
+        <span class="module-name">Topshiriq Holati Aylanishi</span>
+      </div>
+      <div class="module-body">
+        <div class="flow">
+          <div class="flow-step">📝 Yaratildi</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step active">👤 Biriktirildi</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step active">🔄 Jarayonda</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step danger">🚧 Bloker</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step active">✅ Bajarish uchun tekshirish</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step done">🏁 Bajarildi</div>
+        </div>
+        <div class="flow" style="margin-top:8px;">
+          <div class="flow-step danger">⏰ Kechikdi</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step danger">🔄 Qayta belgilandi</div>
+          <span class="flow-arrow">→</span>
+          <div class="flow-step">📋 Arxiv</div>
+        </div>
+        <div class="callout" style="margin-top:16px;">
+          <strong>Muhim:</strong> Kechikkan topshiriq avtomatik ravishda "Kechikdi" holatiga o'tadi. Ijrochi sabab va yangi deadline taklif qilishi kerak. Rahbar tasdiqlaydi.
+        </div>
+      </div>
+    </div>
+
+    <!-- Biriktirish logikasi -->
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge green">BIRIKTIRISH</span>
+        <span class="module-name">Ko'p Xodimga Biriktirish</span>
+      </div>
+      <div class="module-body">
+        <ul class="feature-list green">
+          <li>Bitta topshiriqni 2+ xodimga berish mumkin — har biri mustaqil holat kuzatadi</li>
+          <li>Jamoaviy topshiriqlarda bitta xodim "Mas'ul ijrochi" sifatida belgilanadi</li>
+          <li>Barcha ijrochilar bajarmaguncha topshiriq "Bajarildi" bo'lmaydi</li>
+          <li>Bitta ijrochi "Bloker" qo'ysa — barcha mas'ullar bildirishnoma oladi</li>
+          <li>Topshiriqni boshqa xodimga o'tkazish (qayta biriktirish) — faqat Rahbar yoki Bo'lim boshlig'i</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Audit log -->
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge purple">AUDIT</span>
+        <span class="module-name">Topshiriq Audit Logi</span>
+      </div>
+      <div class="module-body">
+        <ul class="feature-list purple">
+          <li>Har qanday o'zgarish (holat, deadline, ijrochi) avtomatik logga tushadi</li>
+          <li>Log: kim, qachon, nima o'zgartirdi — o'chirib bo'lmaydi</li>
+          <li>Izohlar (comments) alohida thread sifatida saqlanadi</li>
+          <li>Fayllar va rasmlar biriktirib qo'yish imkoniyati</li>
+          <li>Audit logni PDF/Excel shaklida yuklab olish</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 05 DEADLINE VA BLOKER -->
+  <div class="section" id="s5">
+    <div class="section-header">
+      <span class="section-num">05</span>
+      <h2 class="section-title">Deadline va Bloker Tizimi</h2>
+    </div>
+
+    <div class="two-col">
+      <div class="module">
+        <div class="module-header">
+          <span class="module-badge red">DEADLINE</span>
+          <span class="module-name">Deadline Nazorati</span>
+        </div>
+        <div class="module-body">
+          <ul class="feature-list red">
+            <li>Har bir topshiriqqa yaratilganda <strong>default deadline</strong> belgilanadi (sozlamada o'rnatiladi, masalan: 3 ish kuni)</li>
+            <li>Deadline o'tib ketganda topshiriq avtomatik <strong>"Kechikdi"</strong> holatiga o'tadi</li>
+            <li>Kechikish vaqti minutgacha hisob-kitob qilinadi va ko'rsatiladi</li>
+            <li>Rahbar ko'p kechikkan xodimlar haqida <strong>haftalik digest</strong> oladi</li>
+            <li>O'tgan deadline uchun <strong>sabab kiritish majburiy</strong> — "Kechikish sababi" maydoni</li>
+            <li>Yangi deadline faqat rahbar tasdig'i bilan tayinlanadi</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="module">
+        <div class="module-header">
+          <span class="module-badge yellow">BLOKER</span>
+          <span class="module-name">Bloker Tizimi</span>
+        </div>
+        <div class="module-body">
+          <ul class="feature-list yellow">
+            <li>Xodim topshiriqda to'siqqa duch kelganda <strong>Bloker yaratadi</strong></li>
+            <li>Bloker turlari: texnik muammo, axborot yetishmasligi, boshqa bo'lim kutish, resurs yetishmasligi</li>
+            <li>Bloker yaratilganda deadline <strong>vaqtincha to'xtatiladi</strong> (rahbar tasdig'i bilan)</li>
+            <li>Rahbar va Bo'lim boshlig'i darhol bildirishnoma oladi</li>
+            <li>Bloker hal qilinganini rahbar belgilaydi — deadline davom etadi</li>
+            <li>Har bir blokerning yechilish vaqti statistikada saqlanadi</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout blue">
+      <strong>Biznes qoida:</strong> Bir xodimda bir vaqtda 4 tadan ortiq "Jarayonda" holat topshiriq bo'lsa — tizim yangi topshiriq berishni ogohlantiradi (hard limit emas, soft warning). Bu "Topshiriq yuklanish nazorati" deyiladi.
+    </div>
+
+    <!-- Kechikish hisobi -->
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge red">KECHIKISH BALL</span>
+        <span class="module-name">Kechikish Ball Tizimi (Penalty Score)</span>
+      </div>
+      <div class="module-body">
+        <table class="spec-table">
+          <thead>
+            <tr><th>Vaziyat</th><th>Ball</th><th>Natija</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>O'z vaqtida bajarildi</td><td>+10 ball</td><td>Samaradorlik reytingi oshadi</td></tr>
+            <tr><td>1-3 kun kechikdi</td><td>-5 ball</td><td>Rahbar xabardor qilinadi</td></tr>
+            <tr><td>3-7 kun kechikdi</td><td>-15 ball</td><td>Profilda "Kechikish" belgisi</td></tr>
+            <tr><td>7+ kun kechikdi</td><td>-30 ball</td><td>Rahbar tasdig'isiz topshiriq olishdan chiqariladi</td></tr>
+            <tr><td>Bloker o'z vaqtida hal qilindi</td><td>0 (neytral)</td><td>Kechikish hisoblanmaydi</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 06 KALENDAR -->
+  <div class="section" id="s6">
+    <div class="section-header">
+      <span class="section-num">06</span>
+      <h2 class="section-title">Kalendar va Rejalashtirish</h2>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge teal">KALENDAR</span>
+        <span class="module-name">Xodim va Bo'lim Kalendari</span>
+      </div>
+      <div class="module-body">
+        <div class="two-col">
+          <ul class="feature-list teal">
+            <li><strong>Shaxsiy kalendar</strong> — xodimning barcha topshiriqlari deadline bo'yicha ko'rsatiladi</li>
+            <li>Kunlik / Haftalik / Oylik ko'rinishlar</li>
+            <li>Topshiriqlar rangi ustunlik bo'yicha: Yuqori = qizil, O'rta = sariq, Past = yashil</li>
+            <li>Deadline yaqin (≤24 soat) topshiriqlar <strong>pulsirlanib</strong> ko'rsatiladi</li>
+            <li>Kechikkan topshiriqlar to'q qizil bilan belgilanadi</li>
+          </ul>
+          <ul class="feature-list teal">
+            <li><strong>Bo'lim kalendari</strong> — barcha xodimlarning yuklanishi bir ko'rinishda</li>
+            <li>Xodimlarning band vaqtlarini ko'rib, yangi topshiriq berishni rejalashtirish</li>
+            <li><strong>Overlap detection</strong> — bitta xodimga bir vaqtda juda ko'p topshiriq berilganda ogohlantirish</li>
+            <li>Kalendar Google Calendar / Outlook bilan sinxronizatsiya (ixtiyoriy)</li>
+            <li>Export: .ics format</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 07 BILDIRISHNOMALAR -->
+  <div class="section" id="s7">
+    <div class="section-header">
+      <span class="section-num">07</span>
+      <h2 class="section-title">Bildirishnomalar (Notifications)</h2>
+    </div>
+
+    <table class="spec-table">
+      <thead>
+        <tr>
+          <th>Tadbir</th>
+          <th>Kim oladi</th>
+          <th>Kanal</th>
+          <th>Vaqt</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Yangi topshiriq biriktirildi</td>
+          <td>Ijrochi(lar)</td>
+          <td>Push + In-app</td>
+          <td>Darhol</td>
+        </tr>
+        <tr>
+          <td>Deadline 48 soat qoldi</td>
+          <td>Ijrochi</td>
+          <td>Push + Email</td>
+          <td>Avtomatik</td>
+        </tr>
+        <tr>
+          <td>Deadline 24 soat qoldi</td>
+          <td>Ijrochi + Rahbar</td>
+          <td>Push + Email + SMS</td>
+          <td>Avtomatik</td>
+        </tr>
+        <tr>
+          <td>Deadline o'tdi</td>
+          <td>Ijrochi + Rahbar + Bo'lim boshlig'i</td>
+          <td>Push + Email + SMS</td>
+          <td>Darhol</td>
+        </tr>
+        <tr>
+          <td>Bloker yaratildi</td>
+          <td>Rahbar + Bo'lim boshlig'i</td>
+          <td>Push + In-app</td>
+          <td>Darhol</td>
+        </tr>
+        <tr>
+          <td>Bloker hal qilindi</td>
+          <td>Ijrochi</td>
+          <td>Push + In-app</td>
+          <td>Darhol</td>
+        </tr>
+        <tr>
+          <td>Topshiriq bajarildi</td>
+          <td>Topshiriq yaratuvchi</td>
+          <td>In-app</td>
+          <td>Darhol</td>
+        </tr>
+        <tr>
+          <td>Haftalik samaradorlik xulosasi</td>
+          <td>Rahbar</td>
+          <td>Email</td>
+          <td>Har dushanba 09:00</td>
+        </tr>
+        <tr>
+          <td>Yangi izoh qo'shildi</td>
+          <td>Topshiriq ishtirokchilari</td>
+          <td>In-app</td>
+          <td>Darhol</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout green">
+      <strong>Notification markazi:</strong> Barcha bildirishnomalar tizim ichida "Notification Center"da to'planadi. Foydalanuvchi qaysi kanaldan qabul qilishini sozlay oladi (opt-out imkoniyati mavjud, faqat deadline uchun emas).
+    </div>
+  </div>
+
+  <!-- 08 DASHBOARD & KANBAN -->
+  <div class="section" id="s8">
+    <div class="section-header">
+      <span class="section-num">08</span>
+      <h2 class="section-title">Dashboard va Kanban Board</h2>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge">KANBAN</span>
+        <span class="module-name">Topshiriqlar Kanbani</span>
+      </div>
+      <div class="module-body">
+        <div class="callout" style="margin-bottom:20px;">
+          <strong>Ko'rinish turlari:</strong> Kanban (ustunlar bo'yicha) · Ro'yxat (jadval) · Kalendar · Gantt (timeline)
+        </div>
+        <div style="display:grid; grid-template-columns: repeat(5, 1fr); gap: 12px;">
+          <div style="background:var(--surface2);border:1px solid var(--border);padding:16px;text-align:center;">
+            <div style="font-family:var(--mono);font-size:10px;color:var(--text-subtle);letter-spacing:2px;margin-bottom:8px;">YANGI</div>
+            <div style="font-size:22px;font-weight:700;">📝</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--accent);padding:16px;text-align:center;">
+            <div style="font-family:var(--mono);font-size:10px;color:var(--accent);letter-spacing:2px;margin-bottom:8px;">JARAYONDA</div>
+            <div style="font-size:22px;font-weight:700;">🔄</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--accent4);padding:16px;text-align:center;">
+            <div style="font-family:var(--mono);font-size:10px;color:var(--accent4);letter-spacing:2px;margin-bottom:8px;">BLOKER</div>
+            <div style="font-size:22px;font-weight:700;">🚧</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid #bc8cff;padding:16px;text-align:center;">
+            <div style="font-family:var(--mono);font-size:10px;color:#bc8cff;letter-spacing:2px;margin-bottom:8px;">TEKSHIRISH</div>
+            <div style="font-size:22px;font-weight:700;">🔍</div>
+          </div>
+          <div style="background:var(--surface2);border:1px solid var(--accent3);padding:16px;text-align:center;">
+            <div style="font-family:var(--mono);font-size:10px;color:var(--accent3);letter-spacing:2px;margin-bottom:8px;">BAJARILDI</div>
+            <div style="font-size:22px;font-weight:700;">✅</div>
+          </div>
+        </div>
+        <ul class="feature-list" style="margin-top:16px;">
+          <li>Ustunlar drag-and-drop bilan o'zgartiriladi (faqat ruxsat berilgan holatlarga)</li>
+          <li>Filtr: bo'lim, xodim, ustunlik, deadline, tag</li>
+          <li>Saralash: deadline yaqinligi, yaratilgan sana, ustunlik bo'yicha</li>
+          <li>Qidiruv: sarlavha, tavsif, tag bo'yicha real vaqtda qidiruv</li>
+          <li>Kechikkan kartochkalar avtomatik qizil chegara bilan belgilanadi</li>
+          <li>Board ko'rinishini saqlash (saved views) — har xodim o'z filtrlangan ko'rinishini saqlaydi</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge blue">DASHBOARD</span>
+        <span class="module-name">Rahbar Dashboard — Asosiy Ko'rsatkichlar</span>
+      </div>
+      <div class="module-body">
+        <div class="card-grid">
+          <div class="card">
+            <div class="card-title">📊 Umumiy holat</div>
+            <div class="card-body">Jami topshiriqlar / Bajarilmoqda / Kechikkan / Bajarildi — donut chart bilan.</div>
+          </div>
+          <div class="card blue">
+            <div class="card-title">👥 Xodim yuklanishi</div>
+            <div class="card-body">Har bir xodim qancha topshiriqda — bar chart. Ortiqcha yuklanganlar ajratib ko'rsatiladi.</div>
+          </div>
+          <div class="card green">
+            <div class="card-title">⏱️ O'rtacha bajarilish vaqti</div>
+            <div class="card-body">Topshiriq turlariga ko'ra o'rtacha bajarilish davomiyligi. Trend: oshmoqda / kamaymoqda.</div>
+          </div>
+          <div class="card red">
+            <div class="card-title">🚨 Kechikish ogohlantirishi</div>
+            <div class="card-body">Real vaqtda kechikayotgan topshiriqlar ro'yxati. Eng uzoq kechikkan birinchi.</div>
+          </div>
+          <div class="card">
+            <div class="card-title">📅 Yaqin deadline'lar</div>
+            <div class="card-body">Keyingi 24/48/72 soatda deadline'si tugaydigan topshiriqlar.</div>
+          </div>
+          <div class="card blue">
+            <div class="card-title">🏆 Samaradorlik reytingi</div>
+            <div class="card-body">O'tgan oyga nisbatan bo'limlar va xodimlar reytingi. Top-3 va eng past-3.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 09 STATISTIKA -->
+  <div class="section" id="s9">
+    <div class="section-header">
+      <span class="section-num">09</span>
+      <h2 class="section-title">Statistika va Hisobotlar</h2>
+    </div>
+
+    <div class="two-col">
+      <div class="module">
+        <div class="module-header">
+          <span class="module-badge green">ANALYTICS</span>
+          <span class="module-name">Samaradorlik Tahlili</span>
+        </div>
+        <div class="module-body">
+          <ul class="feature-list green">
+            <li><strong>Xodim profili:</strong> bajarilgan / kechikkan / bloker soni, o'rtacha bajarilish vaqti, ball reytingi</li>
+            <li><strong>Bo'lim tahlili:</strong> bo'limlar bo'yicha qiyoslash grafigi</li>
+            <li><strong>Trend analiz:</strong> oylik / choraklik kechikish tendentsiyasi</li>
+            <li><strong>Topshiriq turi tahlili:</strong> qaysi tur ko'proq kechikadi</li>
+            <li><strong>Bloker tahlili:</strong> eng ko'p uchraydigan bloker turlari</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="module">
+        <div class="module-header">
+          <span class="module-badge purple">HISOBOTLAR</span>
+          <span class="module-name">Export va Hisobotlar</span>
+        </div>
+        <div class="module-body">
+          <ul class="feature-list purple">
+            <li>Kunlik / Haftalik / Oylik avtomatik hisobotlar — rahbarga email</li>
+            <li>Maxsus hisobot — sana oralig'i, bo'lim, xodim bo'yicha filter</li>
+            <li>Export formatlari: PDF, Excel (.xlsx), CSV</li>
+            <li>Jadval (tabular) va grafik (chart) ko'rinishida yuklab olish</li>
+            <li>Hisobot shablonlarini saqlash va qayta ishlatish</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>KPI ko'rsatkichlari:</strong> Har bir xodim uchun tizim avtomatik hisoblaydi: Bajarilish foizi · O'rtacha kechikish (soat) · Bloker chiqarish chastotasi · Ball reytingi. Bu ko'rsatkichlar HR baholash jarayonida foydalanish uchun eksport qilinadi.
+    </div>
+  </div>
+
+  <!-- 10 ADMIN PANEL -->
+  <div class="section" id="s10">
+    <div class="section-header">
+      <span class="section-num">10</span>
+      <h2 class="section-title">Admin Panel</h2>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge red">ADMIN</span>
+        <span class="module-name">Tizim Boshqaruvi</span>
+      </div>
+      <div class="module-body">
+        <div class="two-col">
+          <ul class="feature-list red">
+            <li><strong>Xodimlar boshqaruvi:</strong> qo'shish, tahrirlash, o'chirish, rol tayinlash, bo'limga biriktirish</li>
+            <li><strong>Bo'limlar boshqaruvi:</strong> tuzilma daraxti, ierarxiya sozlamalari</li>
+            <li><strong>Topshiriq shablonlari:</strong> tez-tez ishlatiladigan topshiriqlar uchun shablon yaratish</li>
+            <li><strong>Default deadline sozlamalari:</strong> topshiriq turiga qarab standart muddatlar</li>
+            <li><strong>Ball tizimi sozlamalari:</strong> to'plam va ayirma miqdorlarini o'zgartirish</li>
+          </ul>
+          <ul class="feature-list red">
+            <li><strong>Notification sozlamalari:</strong> qaysi hodisa qaysi kanalda yuborilishini boshqarish</li>
+            <li><strong>Integratsiyalar:</strong> API kalitlari, webhook URL, tashqi tizimlar</li>
+            <li><strong>Audit log viewer:</strong> butun tizim bo'yicha barcha o'zgarishlar tarixi</li>
+            <li><strong>Backup va arxivlash:</strong> ma'lumotlarni arxivlash jadvali, yuklab olish</li>
+            <li><strong>Tizim sozlamalari:</strong> ish soatlari, bayram kunlari (deadline hisob-kitobiga ta'sir)</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11 TEXNIK TALABLAR -->
+  <div class="section" id="s11">
+    <div class="section-header">
+      <span class="section-num">11</span>
+      <h2 class="section-title">Texnik Talablar</h2>
+    </div>
+
+    <div class="two-col">
+      <div>
+        <div class="module">
+          <div class="module-header">
+            <span class="module-badge blue">FRONTEND</span>
+            <span class="module-name">Klient tomoni</span>
+          </div>
+          <div class="module-body">
+            <ul class="feature-list blue">
+              <li><strong>Web:</strong> React.js / Next.js — server-side rendering, SEO-ready</li>
+              <li><strong>Mobile:</strong> React Native (iOS va Android bitta kod bazasida)</li>
+              <li>Progressive Web App (PWA) qo'llab-quvvatlash</li>
+              <li>Responsive dizayn: 320px — 2560px kenglik</li>
+              <li>Dark/Light tema</li>
+              <li>Offline rejim: cache'langan topshiriqlarni ko'rish</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="module">
+          <div class="module-header">
+            <span class="module-badge green">BACKEND</span>
+            <span class="module-name">Server tomoni</span>
+          </div>
+          <div class="module-body">
+            <ul class="feature-list green">
+              <li><strong>API:</strong> Node.js (NestJS) yoki Python (FastAPI) — RESTful + WebSocket</li>
+              <li><strong>Ma'lumotlar bazasi:</strong> PostgreSQL (asosiy) + Redis (kesh)</li>
+              <li><strong>Autentifikatsiya:</strong> JWT + Refresh token, SSO (agar hokimiyat tizimi bilan)</li>
+              <li><strong>Push notifications:</strong> Firebase Cloud Messaging (FCM)</li>
+              <li><strong>Fayllar:</strong> MinIO (self-hosted S3)</li>
+              <li><strong>Deployment:</strong> Docker + Kubernetes yoki VPS (Hetzner)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge purple">XAVFSIZLIK</span>
+        <span class="module-name">Xavfsizlik Talablari</span>
+      </div>
+      <div class="module-body">
+        <ul class="feature-list purple">
+          <li>HTTPS majburiy — TLS 1.3 sertifikati</li>
+          <li>Ma'lumotlar shifrlash: at-rest (AES-256) va in-transit (TLS)</li>
+          <li>Rol asosida kirish nazorati (RBAC) — har bir endpoint himoyalangan</li>
+          <li>Brute-force himoya: 5 muvaffaqiyatsiz urinishdan so'ng 15 daqiqa bloklanish</li>
+          <li>Session boshqaruvi: 8 soatlik sessiya, mobilda 30 kun (biometrik bilan)</li>
+          <li>2FA (ikki faktorli autentifikatsiya) — rahbarlar uchun majburiy</li>
+          <li>Audit log o'zgartirib bo'lmaydigan (append-only) tarzda saqlanadi</li>
+          <li>GDPR / O'zbekiston ma'lumotlarni himoya qilish qonunlariga muvofiqlik</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge teal">PERFORMANCE</span>
+        <span class="module-name">Ishlash Ko'rsatkichlari</span>
+      </div>
+      <div class="module-body">
+        <table class="spec-table">
+          <thead><tr><th>Ko'rsatkich</th><th>Maqsad</th></tr></thead>
+          <tbody>
+            <tr><td>API javob vaqti (p95)</td><td>≤ 300ms</td></tr>
+            <tr><td>Sahifa yuklanish vaqti (LCP)</td><td>≤ 2.5 soniya</td></tr>
+            <tr><td>Bir vaqtda foydalanuvchilar</td><td>500+ concurrent users</td></tr>
+            <tr><td>Uptime SLA</td><td>99.5% (ish soatlarida)</td></tr>
+            <tr><td>Push notification yetib borish vaqti</td><td>≤ 5 soniya</td></tr>
+            <tr><td>Ma'lumot backup chastotasi</td><td>Har 6 soatda</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 12 ISHLAB CHIQISH REJASI -->
+  <div class="section" id="s12">
+    <div class="section-header">
+      <span class="section-num">12</span>
+      <h2 class="section-title">Ishlab Chiqish Rejasi</h2>
+    </div>
+
+    <div class="module">
+      <div class="module-header">
+        <span class="module-badge">SPRINTLAR</span>
+        <span class="module-name">Bosqichma-bosqich Ishlab Chiqish</span>
+      </div>
+      <div class="module-body">
+        <div style="background:var(--bg);border:1px solid var(--border);">
+          <div class="priority-row">
+            <div class="p-dot high"></div>
+            <span class="p-name">MVP — Faza 1: Asosiy tizim</span>
+            <span class="p-sprint">Sprint 1–4 · ~2 oy</span>
+          </div>
+          <div style="padding:0 16px 16px 36px;">
+            <ul class="sub-list">
+              <li>Autentifikatsiya, rollar, xodimlar boshqaruvi</li>
+              <li>Topshiriq CRUD — yaratish, ko'rish, holat o'zgartirish</li>
+              <li>Kanban board (asosiy)</li>
+              <li>Deadline eslatmalari (push + in-app)</li>
+              <li>Rahbar dashboard (asosiy ko'rsatkichlar)</li>
+            </ul>
+          </div>
+          <div class="priority-row" style="border-top: 1px solid var(--border);">
+            <div class="p-dot med"></div>
+            <span class="p-name">Faza 2: Kengaytirilgan funksionallik</span>
+            <span class="p-sprint">Sprint 5–8 · ~2 oy</span>
+          </div>
+          <div style="padding:0 16px 16px 36px;">
+            <ul class="sub-list">
+              <li>Bloker tizimi to'liq ishlab chiqish</li>
+              <li>Kalendar ko'rinishi</li>
+              <li>Ko'p xodimga biriktirish, jamoaviy topshiriqlar</li>
+              <li>Ball tizimi va samaradorlik reytingi</li>
+              <li>Audit log va hisobot moduli (PDF/Excel export)</li>
+            </ul>
+          </div>
+          <div class="priority-row" style="border-top: 1px solid var(--border);">
+            <div class="p-dot low"></div>
+            <span class="p-name">Faza 3: Optimallashtirish va integratsiyalar</span>
+            <span class="p-sprint">Sprint 9–12 · ~2 oy</span>
+          </div>
+          <div style="padding:0 16px 16px 36px;">
+            <ul class="sub-list">
+              <li>Mobil ilova (React Native) to'liq chiqarish</li>
+              <li>Gantt / Timeline ko'rinishi</li>
+              <li>Tashqi tizimlar bilan integratsiya (elektron hujjat aylanmasi)</li>
+              <li>AI-asosida topshiriq tavsiyalar (ixtiyoriy kelajak funksiyasi)</li>
+              <li>Advanced analytics va custom hisobotlar</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout blue">
+      <strong>Loyiha jamoasi (tavsiya):</strong> 1 × Loyiha menejeri · 2 × Backend dasturchi · 2 × Frontend dasturchi · 1 × Mobile dasturchi · 1 × UI/UX dizayner · 1 × QA muhandis · 1 × DevOps
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  <span>TZ v1.0 — Hokimiyat Topshiriqlar Samaradorlik Tizimi</span>
+  <span>Barcha huquqlar himoyalangan · 2025</span>
+</footer>
+
+</body>
+</html>

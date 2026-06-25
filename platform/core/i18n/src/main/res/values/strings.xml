@@ -1,0 +1,383 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Default locale: Uzbek (uz). Ported from mobile/src/i18n/locales/uz.ts (projects-yjc.13.1).
+    English fallback lives in values-en/strings.xml.
+
+    Placeholders use the mobile-style `{name}` syntax (e.g. {count}, {value}).
+    These are NOT Android format strings — Compose-side formatting must substitute
+    `{token}` → value at call site (LocaleManager utility, see projects-yjc.13.2).
+-->
+<resources>
+
+    <!-- ===== Brand ===== -->
+    <string name="brand_name">Hokimiyat</string>
+    <string name="brand_tagline">Topshiriqlar boshqaruvi</string>
+
+    <!-- ===== Navigation ===== -->
+    <string name="nav_home">Bosh sahifa</string>
+    <string name="nav_tasks">Topshiriqlar</string>
+    <string name="nav_task">Topshiriq</string>
+    <string name="nav_task_new">Yangi topshiriq</string>
+    <string name="nav_setup_2fa">2FA sozlash</string>
+    <string name="nav_calendar">Kalendar</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_list">Ro\'yxat</string>
+    <string name="nav_kanban">Kanban</string>
+    <string name="nav_reports">Hisobotlar</string>
+    <string name="nav_quick_action">Tezkor doska</string>
+    <string name="nav_notifications">Bildirishnomalar</string>
+    <string name="nav_more">Yana</string>
+    <string name="more_title">Yana</string>
+    <string name="more_section_modules">Modullar</string>
+    <string name="more_section_admin">Boshqaruv</string>
+    <string name="more_kanban">Kanban doska</string>
+    <string name="more_reports">Hisobotlar</string>
+    <string name="more_dashboard">Dashboard</string>
+    <string name="more_messages">Xabarlar</string>
+    <string name="more_admin_panel">Admin panel</string>
+    <string name="more_module_disabled">Modul faollashtirilmagan</string>
+    <string name="more_settings">Sozlamalar</string>
+    <string name="more_menu">Menyu</string>
+    <string name="more_signout">Chiqish</string>
+    <string name="more_signout_title">Chiqishni tasdiqlang</string>
+    <string name="more_signout_message">Hisobdan chiqasizmi? Qayta kirish uchun ma\'lumotlaringiz so\'raladi.</string>
+    <string name="more_profile_unknown">Foydalanuvchi</string>
+
+    <!-- ===== Settings ===== -->
+    <string name="settings_title">Sozlamalar</string>
+    <string name="settings_theme">Mavzu</string>
+    <string name="settings_theme_system">Tizim bo\'yicha</string>
+    <string name="settings_theme_light">Yorqin</string>
+    <string name="settings_theme_dark">Qorong\'i</string>
+    <string name="settings_language">Til</string>
+    <string name="settings_language_system">Tizim bo\'yicha</string>
+    <string name="settings_language_uzbek">O\'zbekcha</string>
+    <string name="settings_language_english">English</string>
+
+    <!-- ===== Common ===== -->
+    <string name="common_cancel">Bekor</string>
+    <string name="common_confirm">Tasdiqlash</string>
+    <string name="common_submit">Yuborish</string>
+    <string name="common_error">Xatolik</string>
+    <string name="common_today">Bugun</string>
+    <string name="common_tomorrow">Ertaga</string>
+    <string name="common_yesterday">Kecha</string>
+    <string name="common_days_short">{count} kun</string>
+    <string name="common_dash">—</string>
+    <string name="common_unit_day">k</string>
+    <string name="common_unit_hour">s</string>
+    <string name="common_unit_min">d</string>
+    <string name="common_just_now">Hozirgina</string>
+    <string name="common_load_error">Yuklashda xatolik</string>
+    <string name="common_retry">Qayta urinish</string>
+    <string name="common_go_back">Orqaga</string>
+    <string name="common_unexpected_error">Nimadir noto\'g\'ri ketdi</string>
+    <string name="common_error_screen_hint">Sahifa yuklanmadi. Qayta urinib ko\'ring yoki orqaga qayting.</string>
+    <string name="common_not_found">Topilmadi</string>
+    <string name="common_not_found_hint">Siz qidirayotgan element mavjud emas yoki o\'chirilgan.</string>
+    <string name="common_offline_hint">Internet ulanishini tekshirib, qayta urinib ko\'ring.</string>
+
+    <!-- ===== Auth — Login ===== -->
+    <string name="auth_login_title">Tizimga kirish</string>
+    <string name="auth_login_subtitle">Hokimiyat Samaradorlik Tizimi</string>
+    <string name="auth_login_username">Foydalanuvchi nomi</string>
+    <string name="auth_login_username_placeholder">username</string>
+    <string name="auth_login_password">Parol</string>
+    <string name="auth_login_totp">2FA Kodi (majburiy)</string>
+    <string name="auth_login_totp_help">Authenticator ilovangizdan 6 xonali kodni kiriting</string>
+    <string name="auth_login_submit">Kirish</string>
+    <string name="auth_login_rate_limited">Juda ko\'p urinish. Keyinroq qayta urinib ko\'ring.</string>
+    <string name="auth_login_invalid_credentials">Foydalanuvchi nomi yoki parol noto\'g\'ri</string>
+    <string name="auth_login_username_required">Foydalanuvchi nomi kerak</string>
+    <string name="auth_login_username_invalid">Foydalanuvchi nomi noto\'g\'ri formatda</string>
+    <string name="auth_login_password_required">Parol kerak</string>
+    <string name="auth_login_totp_required">2FA kodi kerak</string>
+    <string name="auth_login_totp_format">Kod 6 xonali bo\'lishi kerak</string>
+    <string name="auth_login_totp_invalid">Noto\'g\'ri 2FA kodi. Qayta urinib ko\'ring.</string>
+    <string name="auth_login_change_language">Tilni o\'zgartirish</string>
+    <string name="auth_login_locale_uzbek_flag">🇺🇿</string>
+    <string name="auth_login_locale_english_flag">🇬🇧</string>
+    <string name="auth_login_locale_uzbek">O\'zbek</string>
+    <string name="auth_login_locale_english">English</string>
+
+    <!-- ===== Auth — Setup 2FA ===== -->
+    <string name="auth_setup2fa_title">2FA sozlash</string>
+    <string name="auth_setup2fa_subtitle">Rahbar akkauntingiz uchun ikki faktorli autentifikatsiya majburiy</string>
+    <string name="auth_setup2fa_step1">1. Authenticator ilovasini oching (Google Authenticator, Authy).</string>
+    <string name="auth_setup2fa_step2">2. QR kodni skaner qiling yoki kalitni qo\'lda kiriting.</string>
+    <string name="auth_setup2fa_step3">3. 6 xonali kodni kiriting.</string>
+    <string name="auth_setup2fa_code_label">Tasdiqlash kodi</string>
+    <string name="auth_setup2fa_setup_failed">Sozlashni boshlab bo\'lmadi. Qayta kirib ko\'ring.</string>
+    <string name="auth_setup2fa_wrong_code">Noto\'g\'ri kod. Qayta urinib ko\'ring.</string>
+    <string name="auth_setup2fa_session_expired">Sessiya muddati tugadi. Qayta kiring.</string>
+    <string name="auth_setup2fa_verify_failed">Tasdiqlash muvaffaqiyatsiz.</string>
+    <string name="auth_setup2fa_loading">Sozlanmoqda...</string>
+    <string name="auth_setup2fa_back_to_login">Kirish sahifasiga qaytish</string>
+
+    <!-- ===== Auth — Change password ===== -->
+    <string name="auth_change_password_title">Yangi parol o\'rnatish</string>
+    <string name="auth_change_password_subtitle">Administrator parolingizni vaqtincha o\'zgartirdi. Davom etish uchun yangi parol kiriting.</string>
+    <string name="auth_change_password_new_label">Yangi parol (kamida 8 belgi)</string>
+    <string name="auth_change_password_confirm_label">Parolni tasdiqlang</string>
+    <string name="auth_change_password_save">Saqlash</string>
+    <string name="auth_change_password_too_short">Yangi parol kamida 8 belgi bo\'lishi kerak.</string>
+    <string name="auth_change_password_mismatch">Parollar mos kelmadi.</string>
+    <string name="auth_change_password_same_as_temp">Yangi parol vaqtinchalik paroldan farq qilishi kerak.</string>
+    <string name="auth_change_password_invalid">Parol talablarga javob bermaydi (8–128 belgi).</string>
+    <string name="auth_change_password_session_expired">Vaqtinchalik token muddati tugadi. Qayta kiring.</string>
+    <string name="auth_change_password_generic_error">Parolni yangilab bo\'lmadi. Qayta urinib ko\'ring.</string>
+
+    <!-- ===== Auth — Biometric ===== -->
+    <string name="auth_biometric_unavailable_title">Biometrika mavjud emas</string>
+    <string name="auth_biometric_unavailable_message">Qurilmangizda biometrik autentifikatsiya sozlanmagan.</string>
+    <string name="auth_biometric_unlock_prompt">Ilovaga kirish uchun tasdiqlang</string>
+    <string name="auth_biometric_locked_title">Ilova bloklangan</string>
+    <string name="auth_biometric_locked_message">Davom etish uchun biometrik tasdiqlashdan o\'ting</string>
+    <string name="auth_biometric_fails_counter">Muvaffaqiyatsiz urinish: {fails}/{max}</string>
+    <string name="auth_biometric_fails_remaining">" · qolgan: {remaining}"</string>
+
+    <!-- ===== Home ===== -->
+    <string name="home_workspace">Ish joyingiz</string>
+    <string name="home_tasks_card">Topshiriqlar</string>
+    <string name="home_tasks_hint">Sizga biriktirilgan va kuzatib borayotgan topshiriqlar</string>
+    <string name="home_calendar_card">Kalendar</string>
+    <string name="home_calendar_hint">Deadline, dam olish va bayram kunlari</string>
+    <string name="home_dashboard_card">Dashboard</string>
+    <string name="home_dashboard_hint">KPI va holat taqsimoti</string>
+    <string name="home_kanban_card">Kanban</string>
+    <string name="home_kanban_hint">Ustunlar bo\'yicha topshiriqlar</string>
+    <string name="home_reports_card">Hisobotlar</string>
+    <string name="home_reports_hint">KPI, YoY taqqos, Excel eksport</string>
+    <string name="home_settings">Sozlamalar</string>
+    <string name="home_biometric_toggle">Biometrik qulf</string>
+    <string name="home_biometric_hint">Ilova fonda bo\'lganda biometrik tasdiqlash talab qilinadi</string>
+    <string name="home_logout">Chiqish</string>
+    <string name="home_greeting_morning">Xayrli tong, {name}</string>
+    <string name="home_greeting_day">Salom, {name}</string>
+    <string name="home_greeting_evening">Xayrli kech, {name}</string>
+    <string name="home_hero_hint">Bugun {count} ta ochiq topshiriq sizda</string>
+    <string name="home_stat_open">Ochiq</string>
+    <string name="home_stat_due_soon">Muddat yaqin</string>
+    <string name="home_stat_overdue">Kechikkan</string>
+    <string name="home_notifications_aria">Bildirishnomalar</string>
+
+    <!-- ===== Notifications ===== -->
+    <string name="notif_title">Bildirishnomalar</string>
+    <string name="notif_mark_all_read">Hammasini o\'qildi</string>
+    <string name="notif_empty">Bildirishnomalar yo\'q</string>
+    <string name="notif_empty_hint">Yangilik kelganda shu yerda paydo bo\'ladi</string>
+    <string name="notif_load_error">Yuklashda xatolik</string>
+    <string name="notif_type_task">Topshiriq</string>
+    <string name="notif_type_deadline">Muddat</string>
+    <string name="notif_type_blocker">Bloker</string>
+    <string name="notif_type_comment">Izoh</string>
+    <string name="notif_type_request">So\'rov</string>
+    <string name="notif_type_report">Hisobot</string>
+    <string name="notif_type_digest">Sharh</string>
+    <string name="notif_type_score">Reyting</string>
+    <string name="notif_type_broadcast">E\'lon</string>
+    <string name="notif_type_other">Boshqa</string>
+
+    <!-- ===== Role ===== -->
+    <string name="role_super_admin">Super admin</string>
+    <string name="role_rahbar">Rahbar</string>
+    <string name="role_bolim_boshlighi">Bo\'lim boshlig\'i</string>
+    <string name="role_xodim">Xodim</string>
+    <string name="role_kuzatuvchi">Kuzatuvchi</string>
+    <string name="role_reviewer">Ko\'rib chiquvchi</string>
+
+    <!-- ===== Kanban ===== -->
+    <string name="kanban_count">{count} ta</string>
+    <string name="kanban_empty">Bo\'sh</string>
+    <string name="kanban_urgent">Shoshilinch</string>
+    <string name="kanban_search">Qidiruv...</string>
+    <string name="kanban_sort">Tartib</string>
+    <string name="kanban_sort_deadline">Muddat</string>
+    <string name="kanban_sort_priority">Muhimlik</string>
+    <string name="kanban_sort_created">Yaratilgan</string>
+    <string name="kanban_priority_all">Barcha muhimlik</string>
+    <string name="kanban_type_all">Barcha turlari</string>
+    <string name="kanban_type_simple">Oddiy</string>
+    <string name="kanban_type_linked">Bog\'liq</string>
+    <string name="kanban_type_urgent">Tezkor</string>
+    <string name="kanban_type_recurring">Takrorlanuvchi</string>
+    <string name="kanban_type_team">Jamoaviy</string>
+    <string name="kanban_clear_filters">Tozalash</string>
+    <string name="kanban_columns">Ustunlar</string>
+    <string name="kanban_saved_views">Ko\'rinishlar</string>
+    <string name="kanban_saved_views_default">Standart</string>
+    <string name="kanban_saved_views_dirty">*</string>
+    <string name="kanban_save_current">Joriy filtrlarni saqlash</string>
+    <string name="kanban_update_view">\"{name}\" yangilash</string>
+    <string name="kanban_save_title">Ko\'rinishni saqlash</string>
+    <string name="kanban_save_name">Nom</string>
+    <string name="kanban_save_name_placeholder">Masalan: Shoshilinch ishlarim</string>
+    <string name="kanban_save_error">Saqlashda xatolik</string>
+    <string name="kanban_save_duplicate">Bu nomli ko\'rinish mavjud</string>
+    <string name="kanban_save">Saqlash</string>
+    <string name="kanban_cancel">Bekor qilish</string>
+    <string name="kanban_delete_view">O\'chirish</string>
+    <string name="kanban_drag_hint">Uzoq bosib boshqa ustunga tashlang</string>
+    <string name="kanban_move_error">O\'tkazishda xatolik</string>
+    <string name="kanban_move_invalid">Bu o\'tkazish ruxsat etilmagan</string>
+
+    <!-- ===== Dashboard ===== -->
+    <string name="dashboard_title">Dashboard</string>
+    <string name="dashboard_greeting">Salom, {name}</string>
+    <string name="dashboard_total">Jami</string>
+    <string name="dashboard_in_progress">Jarayonda</string>
+    <string name="dashboard_done">Bajarildi</string>
+    <string name="dashboard_overdue">Kechikdi</string>
+    <string name="dashboard_blocker">Bloker</string>
+    <string name="dashboard_completion_rate">{rate}% bajarildi</string>
+    <string name="dashboard_status_distribution">Holat bo\'yicha taqsimot</string>
+    <string name="dashboard_total_label">Jami</string>
+    <string name="dashboard_no_data">Ma\'lumot yo\'q</string>
+    <string name="dashboard_urgent_24h">24 soatda deadline</string>
+    <string name="dashboard_no_urgent">Hozircha yo\'q</string>
+    <string name="dashboard_minutes_left">{mins}daq</string>
+    <string name="dashboard_overdue_title">Kechikkan topshiriqlar</string>
+
+    <!-- ===== Reports ===== -->
+    <string name="reports_title">Hisobotlar</string>
+    <string name="reports_subtitle">KPI ko\'rsatkichlari va YoY taqqoslash</string>
+    <string name="reports_range">Davr</string>
+    <string name="reports_department">Bo\'lim</string>
+    <string name="reports_all_depts">Barchasi</string>
+    <string name="reports_export_xlsx">Excel yuklab olish</string>
+    <string name="reports_exporting">Yuklanmoqda…</string>
+    <string name="reports_forbidden">Sizda hisobotlarni ko\'rish huquqi yo\'q.</string>
+    <string name="reports_empty">Tanlangan oraliqda topshiriqlar topilmadi.</string>
+    <string name="reports_people">Xodimlar</string>
+    <string name="reports_completion_pct">Bajarish %</string>
+    <string name="reports_avg_delay">O\'rtacha kechikish</string>
+    <string name="reports_hours">soat</string>
+    <string name="reports_blockers">Blokerlar</string>
+    <string name="reports_of_assigned">{count} topshiriqdan</string>
+    <string name="reports_yoy_delta">YoY: {value}</string>
+    <string name="reports_top_performers">Top 10 — bajarish foizi</string>
+    <string name="reports_by_employee">Xodimlar bo\'yicha</string>
+    <string name="reports_assigned">Tayinlangan</string>
+    <string name="reports_done">Bajardi</string>
+    <string name="reports_score">Ball</string>
+    <string name="reports_saved_title">Fayl saqlandi</string>
+    <string name="reports_saved_message">Yo\'l: {path}</string>
+
+    <!-- ===== Calendar ===== -->
+    <string name="calendar_no_tasks">Bu kunda topshiriq yo\'q</string>
+    <string name="calendar_add_holiday">Bayram qo\'shish</string>
+    <string name="calendar_delete_holiday">O\'chirish</string>
+    <string name="calendar_add_holiday_title">Bayram qo\'shish</string>
+    <string name="calendar_date">Sana</string>
+    <string name="calendar_name">Nomi</string>
+    <string name="calendar_name_placeholder">Masalan: Mustaqillik kuni</string>
+    <string name="calendar_recurring">Har yili takrorlansin</string>
+    <string name="calendar_recurring_tag">har yili</string>
+    <string name="calendar_delete_holiday_title">Bayramni o\'chirish</string>
+    <string name="calendar_delete_holiday_message">\'{name}\' bayramini o\'chirishni tasdiqlaysizmi?</string>
+    <string name="calendar_today_panel">Bugungi topshiriqlar</string>
+    <string name="calendar_today_empty">Bugun rejalashtirilgan ish yo\'q</string>
+    <string name="calendar_today_more">+ yana {count} ta</string>
+    <string name="calendar_month_progress">Oy bajarilishi</string>
+    <string name="calendar_month_progress_hint">{total} dan {done} ta bajarilgan</string>
+    <string name="calendar_month_progress_empty">Bu oyda topshiriq yo\'q</string>
+
+    <!-- ===== Tasks — List ===== -->
+    <string name="tasks_list_summary">Jami: {total} · ko\'rsatildi: {shown}</string>
+    <string name="tasks_list_search">Qidiruv...</string>
+    <string name="tasks_list_all_statuses">Barchasi</string>
+    <string name="tasks_list_clear_priority">Tozalash</string>
+    <string name="tasks_list_empty">Topshiriq topilmadi</string>
+    <string name="tasks_list_empty_hint">Filterlarni o\'zgartiring yoki qidiruvni tozalang</string>
+
+    <!-- ===== Tasks — New ===== -->
+    <string name="tasks_new_title">Yangi topshiriq</string>
+    <string name="tasks_new_title_field">Sarlavha</string>
+    <string name="tasks_new_title_placeholder">Topshiriq nomi</string>
+    <string name="tasks_new_description">Tavsif</string>
+    <string name="tasks_new_description_placeholder">Batafsil...</string>
+    <string name="tasks_new_priority">Muhimlik</string>
+    <string name="tasks_new_deadline">Deadline</string>
+    <string name="tasks_new_deadline_none">Yo\'q</string>
+    <string name="tasks_new_deadline_today">Bugun</string>
+    <string name="tasks_new_deadline_tomorrow">Ertaga</string>
+    <string name="tasks_new_deadline_plus">+{count} kun</string>
+    <string name="tasks_new_deadline_preview">Tanlangan: {value}</string>
+    <string name="tasks_new_assignees">Ijrochilar</string>
+    <string name="tasks_new_assignees_selected">{count} tanlandi</string>
+    <string name="tasks_new_assignees_empty">Xodimlar topilmadi</string>
+    <string name="tasks_new_assignees_search">Qidiruv...</string>
+    <string name="tasks_new_submit">Yaratish</string>
+    <string name="tasks_new_submitting">Yaratilmoqda...</string>
+    <string name="tasks_new_forbidden">Sizda topshiriq yaratish huquqi yo\'q.</string>
+    <string name="tasks_new_error_title_min">Sarlavha kamida 3 belgi</string>
+    <string name="tasks_new_error_assignee_min">Kamida bitta ijrochi tanlang</string>
+
+    <!-- ===== Tasks — Detail ===== -->
+    <string name="tasks_detail_tab_goals">Maqsadlar</string>
+    <string name="tasks_detail_tab_chat">Suhbat</string>
+    <string name="tasks_detail_chat_coming_soon">Suhbat tez orada</string>
+    <string name="tasks_detail_chat_coming_soon_hint">Topshiriq bo\'yicha izohlar va xabarlar yaqinda mavjud bo\'ladi</string>
+    <string name="tasks_detail_tile_deadline">Deadline</string>
+    <string name="tasks_detail_tile_no_deadline">Belgilanmagan</string>
+    <string name="tasks_detail_tile_people">Ijrochilar</string>
+    <string name="tasks_detail_tile_people_empty">Tayinlanmagan</string>
+    <string name="tasks_detail_countdown_left">{value} qoldi</string>
+    <string name="tasks_detail_countdown_past">{value} kechikdi</string>
+    <string name="tasks_detail_deadline">Deadline</string>
+    <string name="tasks_detail_description">Tavsif</string>
+    <string name="tasks_detail_overdue_reason">Kechikish sababi</string>
+    <string name="tasks_detail_tags">Teglar</string>
+    <string name="tasks_detail_assignees">Ijrochilar ({count})</string>
+    <string name="tasks_detail_responsible">Mas\'ul</string>
+    <string name="tasks_detail_change_status">Holatni o\'zgartirish</string>
+    <string name="tasks_detail_overdue_reason_required">Kechikish sababi (majburiy)</string>
+    <string name="tasks_detail_overdue_reason_placeholder">Masalan: Boshqa bo\'limdan ma\'lumot kutildi</string>
+    <string name="tasks_detail_review_comment_label">Izoh (ixtiyoriy)</string>
+    <string name="tasks_detail_review_comment_placeholder">Tekshiruvchi uchun qisqacha izoh</string>
+    <string name="tasks_detail_review_attach_files">Fayl biriktirish</string>
+    <string name="tasks_detail_review_uploaded">Yuklandi: {id}</string>
+    <string name="tasks_detail_review_submit">Tekshiruvga yuborish</string>
+    <string name="tasks_detail_deadline_request">Deadline so\'rovi</string>
+    <string name="tasks_detail_new_deadline">Yangi deadline</string>
+    <string name="tasks_detail_estimate_new_deadline">Taxminiy yangi deadline: {value}</string>
+    <string name="tasks_detail_reason_required">Sabab (majburiy)</string>
+    <string name="tasks_detail_reason_placeholder">Nega qo\'shimcha vaqt kerak?</string>
+    <string name="tasks_detail_open_deadline_form">Yangi deadline taklif qilish</string>
+    <string name="tasks_detail_deadline_submitted_title">Yuborildi</string>
+    <string name="tasks_detail_deadline_submitted_message">Deadline so\'rovi tasdiqqa yuborildi.</string>
+    <string name="tasks_detail_deadline_in_future">Yangi deadline kelajakda bo\'lishi kerak</string>
+    <string name="tasks_detail_extend_days">+{count} kun</string>
+    <string name="tasks_detail_blocker_count">⚠ {count} bloker</string>
+    <string name="tasks_detail_created_at">Yaratildi: {value}</string>
+    <string name="tasks_detail_completed_at">Bajarilgan: {value}</string>
+    <string name="tasks_detail_title">Topshiriq</string>
+    <string name="tasks_detail_create_subtask">Sub-topshiriq yaratish</string>
+    <string name="tasks_detail_descendant_responses">Sub-topshiriq javoblari ({count})</string>
+    <string name="tasks_detail_descendant_response_depth">L{depth}</string>
+    <string name="tasks_detail_tab_task">Vazifa</string>
+    <string name="tasks_detail_tab_comments">Izohlar ({count})</string>
+
+    <!-- ===== Task Status ===== -->
+    <string name="task_status_created">Yaratildi</string>
+    <string name="task_status_locked">Bog\'liq</string>
+    <string name="task_status_assigned">Yangi</string>
+    <string name="task_status_in_progress">Jarayonda</string>
+    <string name="task_status_blocked">Bloklangan</string>
+    <string name="task_status_in_review">Tekshiruvda</string>
+    <string name="task_status_completed">Bajarildi</string>
+    <string name="task_status_cancelled">Bekor qilindi</string>
+    <string name="task_status_archived">Arxiv</string>
+
+    <!-- ===== Task Flags (TASK_FLOW.md §2.2) ===== -->
+    <string name="task_flag_delayed">Kechikdi</string>
+    <string name="task_flag_blocked">Bloklangan</string>
+    <string name="task_flag_escalated">Eskalatsiya</string>
+
+    <!-- ===== Task Priority ===== -->
+    <string name="task_priority_high">Yuqori</string>
+    <string name="task_priority_medium">O\'rta</string>
+    <string name="task_priority_low">Past</string>
+
+</resources>

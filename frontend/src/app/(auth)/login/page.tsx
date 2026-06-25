@@ -1,0 +1,219 @@
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  loginSchema,
+  type LoginInput,
+} from "@hokimiyat/shared/validators/auth";
+import { authApi } from "@hokimiyat/shared/api";
+import { setTokens } from "@/lib/auth";
+import { useAuthStore } from "@/store/authStore";
+import type { TokenResponse, User } from "@hokimiyat/shared/types";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+
+type FormData = LoginInput;
+
+export default function LoginPage() {
+  const router = useRouter();
+  const setUser = useAuthStore((s) => s.setUser);
+  const [need2fa, setNeed2fa] = useState(false);
+  const [serverError, setServerError] = useState("");
+
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<FormData>({ resolver: zodResolver(loginSchema) });
+
+  async function onSubmit(data: FormData) {
+    setServerError("");
+    try {
+      const res = await authApi.login(
+        data.username,
+        data.password,
+        data.totp_code,
+      );
+      const payload = res.data as
+        | TokenResponse
+        | {
+            setup_2fa_required: true;
+            bootstrap_token: string;
+            expires_in: number;
+            user: User;
+          }
+        | {
+            must_change_password: true;
+            password_change_token: string;
+            expires_in: number;
+            user: User;
+          };
+
+      if ("setup_2fa_required" in payload && payload.setup_2fa_required) {
+        sessionStorage.setItem("bootstrap_token", payload.bootstrap_token);
+        sessionStorage.setItem("bootstrap_user", JSON.stringify(payload.user));
+        router.push("/setup-2fa");
+        return;
+      }
+
+      if ("must_change_password" in payload && payload.must_change_password) {
+        sessionStorage.setItem(
+          "password_change_token",
+          payload.password_change_token,
+        );
+        sessionStorage.setItem(
+          "password_change_user",
+          JSON.stringify(payload.user),
+        );
+        router.push("/change-password");
+        return;
+      }
+
+      const tokens = payload as TokenResponse;
+      setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
+      setUser(tokens.user);
+      useAuthStore.getState().scheduleRefresh(tokens.expires_in);
+      router.push("/dashboard");
+    } catch (err: unknown) {
+      const status = (
+        err as { response?: { status: number; data?: { detail?: string } } }
+      )?.response?.status;
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "";
+
+      if (status === 401 && detail.includes("2FA")) {
+        setNeed2fa(true);
+        return;
+      }
+      if (status === 429) {
+        setServerError("Juda ko'p urinish. Keyinroq qayta urinib ko'ring.");
+        return;
+      }
+      setServerError("Foydalanuvchi nomi yoki parol noto'g'ri");
+    }
+  }
+
+  return (
+    <section className="bg-white border border-[#d8d8d8] shadow-sm">
+      <div className="flex">
+        <div aria-hidden className="w-1.5 bg-[#154273]" />
+        <div className="flex-1 px-6 sm:px-8 py-7">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="leading-tight">
+              <div className="text-[10px] uppercase tracking-[0.22em] text-[#535353]">
+                Rasmiy kirish
+              </div>
+              <h1 className="text-xl font-semibold tracking-wide text-[#154273]">
+                KOTIBYAT
+              </h1>
+            </div>
+          </div>
+
+          <div className="border-l-2 border-[#94c11f] pl-3 mb-6">
+            <p className="text-sm text-[#0a0a0a]">
+              Samaradorlik tizimiga xizmat ma&apos;lumotlari bilan kiring.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="username"
+                className="text-xs uppercase tracking-wider text-[#154273]"
+              >
+                Foydalanuvchi nomi
+              </Label>
+              <Input
+                id="username"
+                type="text"
+                autoComplete="username"
+                placeholder="username"
+                className="rounded-none border-[#767676] focus-visible:ring-0 focus-visible:border-[#154273] focus-visible:shadow-[0_0_0_2px_#154273]"
+                {...register("username")}
+              />
+              {errors.username && (
+                <p className="text-destructive text-xs">
+                  {errors.username.message}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="password"
+                className="text-xs uppercase tracking-wider text-[#154273]"
+              >
+                Parol
+              </Label>
+              <Input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                className="rounded-none border-[#767676] focus-visible:ring-0 focus-visible:border-[#154273] focus-visible:shadow-[0_0_0_2px_#154273]"
+                {...register("password")}
+              />
+              {errors.password && (
+                <p className="text-destructive text-xs">
+                  {errors.password.message}
+                </p>
+              )}
+            </div>
+
+            {need2fa && (
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="totp"
+                  className="text-xs uppercase tracking-wider text-[#154273]"
+                >
+                  2FA Kodi{" "}
+                  <span className="text-[#a90061] normal-case">(majburiy)</span>
+                </Label>
+                <Input
+                  id="totp"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="000000"
+                  autoFocus
+                  className="rounded-none border-[#767676] font-mono tracking-widest focus-visible:ring-0 focus-visible:border-[#154273] focus-visible:shadow-[0_0_0_2px_#154273]"
+                  {...register("totp_code")}
+                />
+                <p className="text-[#535353] text-xs">
+                  Authenticator ilovangizdan 6 xonali kodni kiriting
+                </p>
+              </div>
+            )}
+
+            {serverError && (
+              <div className="border-l-4 border-[#a90061] bg-[#fbe8f0] text-[#a90061] text-sm px-3 py-2">
+                {serverError}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full min-h-11 rounded-none bg-[#154273] hover:bg-[#0d2e51] text-white font-semibold tracking-wide uppercase text-sm"
+            >
+              {isSubmitting
+                ? "Tekshirilmoqda..."
+                : need2fa
+                  ? "Tasdiqlash"
+                  : "Kirish"}
+            </Button>
+          </form>
+
+          <p className="mt-6 pt-4 border-t border-[#e6e6e6] text-[11px] text-[#535353]">
+            Ruxsatsiz kirish urinishlari qayd etiladi va tegishli choralar
+            ko&apos;riladi.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}

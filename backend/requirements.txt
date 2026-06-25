@@ -1,0 +1,66 @@
+# Web framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+
+# Database
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.0
+psycopg2-binary==2.9.10
+
+# Redis
+redis[hiredis]==5.2.1
+
+# Kafka
+aiokafka==0.11.0
+
+# Celery
+celery==5.4.0
+celery[redis]==5.4.0
+croniter==3.0.3  # TZ §4 recurring task cron parsing
+
+# Auth
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+pyotp==2.9.0  # 2FA TOTP
+
+# Validation
+pydantic==2.10.3
+pydantic-settings==2.6.1
+email-validator==2.2.0
+python-multipart==0.0.20
+
+# File storage (MinIO / S3)
+boto3==1.35.81
+minio==7.2.11
+
+# STT — Gemini (primary, STT_PROVIDER=gemini) or faster-whisper (fallback, STT_PROVIDER=whisper)
+google-genai==1.16.0
+faster-whisper==1.1.1
+
+# AI analysis — Claude API
+anthropic==0.40.0
+
+# Push notifications
+firebase-admin==6.6.0
+
+# Email
+aiosmtplib==3.0.2
+jinja2==3.1.4  # email templates
+
+# Reports
+openpyxl==3.1.5
+reportlab==4.2.5  # PDF
+
+# HTTP client (SMS gateway, webhooks)
+httpx==0.28.1
+
+# Utilities
+python-dateutil==2.9.0
+pytz==2024.2
+
+# Dev
+pytest==8.3.4
+pytest-asyncio==0.24.0
+httpx==0.28.1  # test client
+import-linter==2.3  # DDD bounded-context enforcement (see backend/.importlinter)

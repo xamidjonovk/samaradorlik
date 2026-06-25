@@ -1,0 +1,459 @@
+import secrets
+import string
+from datetime import datetime, timezone
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domains.auth.deps import (
+    get_current_user,
+    get_redis_client,
+    require_permission,
+    require_roles,
+)
+from app.domains.blockers.models import Blocker
+from app.domains.notifications.models import UserNotificationPrefs
+from app.domains.notifications.schemas import (
+    UserNotificationPrefsOut,
+    UserNotificationPrefsUpdate,
+)
+from app.domains.users.models import User, UserDevice
+from app.domains.users.schemas import (
+    AdminResetPasswordRequest,
+    AdminResetPasswordResponse,
+    UserActiveUpdate,
+    UserCreate,
+    UserFcmTokenUpdate,
+    UserManualFcmPermissionUpdate,
+    UserOut,
+    UserProfileOut,
+    UserRoleUpdate,
+    UserUpdate,
+)
+from app.domains.users.service import revoke_all_sessions
+from app.shared.audit import publisher as audit_publisher
+from app.shared.audit.events import AuditEvent
+from app.shared.core.rbac import Permission, Role
+from app.shared.core.security import hash_password
+from app.shared.db.session import get_db
+
+router = APIRouter(prefix="/users", tags=["users"])
+
+
+# ---------------------------------------------------------------------------
+# GET /users/search — autocomplete for assignee picker (projects-qn07)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/search",
+    response_model=list[UserOut],
+    summary="Fuzzy search users by full_name for assignee autocomplete",
+)
+async def search_users(
+    q: str = Query(..., min_length=1, max_length=100, description="Search query"),
+    limit: int = Query(10, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return active users whose full_name, email, or username contains q.
+
+    Intended for use by the reviewer's AssigneeAutocomplete dropdown.
+    Returns at most `limit` results (default 10) ordered by full_name.
+    """
+    needle = f"%{q.strip().lower()}%"
+    result = await db.execute(
+        select(User)
+        .where(
+            User.deleted_at.is_(None),
+            User.is_active.is_(True),
+            (
+                func.lower(User.full_name).like(needle)
+                | func.lower(User.email).like(needle)
+                | func.lower(User.username).like(needle)
+            ),
+        )
+        .order_by(User.full_name.asc())
+        .limit(limit)
+    )
+    return [UserOut.model_validate(u) for u in result.scalars().all()]
+
+
+@router.get("/me", response_model=UserProfileOut)
+async def get_me(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _build_profile(current_user, db)
+
+
+@router.get("/{user_id}/profile", response_model=UserProfileOut)
+async def get_profile(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    return await _build_profile(user, db)
+
+
+@router.get("", response_model=list[UserOut])
+async def list_users(
+    department_id: UUID | None = None,
+    role: Role | None = None,
+    is_active: bool | None = Query(True, description="true=active only, false=inactive only, null=any"),
+    include_deleted: bool = False,
+    search: str | None = Query(None, min_length=1, max_length=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    q = select(User)
+    if not include_deleted:
+        q = q.where(User.deleted_at.is_(None))
+    if is_active is not None:
+        q = q.where(User.is_active == is_active)
+    if department_id:
+        q = q.where(User.department_id == department_id)
+    if role:
+        q = q.where(User.role == role)
+    if search:
+        needle = f"%{search.lower()}%"
+        q = q.where(
+            (func.lower(User.full_name).like(needle))
+            | (func.lower(User.email).like(needle))
+            | (func.lower(User.username).like(needle))
+        )
+    result = await db.execute(q.order_by(User.level.asc(), User.full_name.asc()))
+    return [UserOut.model_validate(u) for u in result.scalars().all()]
+
+
+@router.post("", response_model=UserOut, status_code=201)
+async def create_user(
+    body: UserCreate,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+):
+    existing = await db.execute(
+        select(User).where(
+            (User.email == body.email) | (User.username == body.username)
+        )
+    )
+    dup = existing.scalar_one_or_none()
+    if dup:
+        field = "Username" if dup.username == body.username else "Email"
+        raise HTTPException(status_code=409, detail=f"{field} already registered")
+
+    user = User(
+        username=body.username,
+        email=body.email,
+        phone=body.phone,
+        full_name=body.full_name,
+        hashed_password=hash_password(body.password),
+        role=body.role,
+        department_id=body.department_id,
+        level=body.level,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: UUID,
+    body: UserUpdate,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    # Only super_admin can change roles; reject loudly for non-privileged callers.
+    payload = body.model_dump(exclude_none=True)
+    if "role" in payload and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only super_admin can change roles")
+    for field, value in payload.items():
+        setattr(user, field, value)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}/active", response_model=UserOut)
+async def set_user_active(
+    user_id: UUID,
+    body: UserActiveUpdate,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+    redis_client=Depends(get_redis_client),
+):
+    """Toggle is_active. Deactivation force-revokes all sessions:
+    bumps token_version (kills live access tokens) and deletes every
+    tracked refresh token for the user."""
+    if user_id == current_user.id and body.is_active is False:
+        raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+
+    if user.is_active and not body.is_active:
+        user.is_active = False
+        user.token_version = (user.token_version or 0) + 1
+        await revoke_all_sessions(redis_client, user.id)
+    elif not user.is_active and body.is_active:
+        user.is_active = True
+
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}/role", response_model=UserOut)
+async def update_role(
+    user_id: UUID,
+    body: UserRoleUpdate,
+    current_user: User = Depends(require_roles(Role.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    user.role = body.role
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}/manual-fcm-permission", response_model=UserOut)
+async def update_manual_fcm_permission(
+    user_id: UUID,
+    body: UserManualFcmPermissionUpdate,
+    current_user: User = Depends(require_roles(Role.SUPER_ADMIN)),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    user.can_send_manual_fcm = body.can_send_manual_fcm
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.delete("/{user_id}", status_code=204)
+async def soft_delete_user(
+    user_id: UUID,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+    redis_client=Depends(get_redis_client),
+):
+    """Soft-delete: set deleted_at=now(), deactivate, and force-revoke all
+    sessions. Row preserved for FK integrity (task assignments, audit log).
+    Deleted users are hidden from list endpoints by default."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    user.deleted_at = datetime.now(timezone.utc)
+    user.is_active = False
+    user.token_version = (user.token_version or 0) + 1
+    await revoke_all_sessions(redis_client, user.id)
+    await db.commit()
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    """URL-safe-ish temp password: letters + digits, no ambiguous 0/O/1/l.
+    `secrets.choice` for crypto-safe randomness."""
+    alphabet = (
+        string.ascii_uppercase.replace("O", "").replace("I", "")
+        + string.ascii_lowercase.replace("l", "").replace("o", "")
+        + "23456789"
+    )
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+@router.post("/{user_id}/reset-password", response_model=AdminResetPasswordResponse)
+async def admin_reset_password(
+    user_id: UUID,
+    body: AdminResetPasswordRequest,
+    request: Request,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+    redis_client=Depends(get_redis_client),
+):
+    """Admin-driven password reset (Option B from projects-oycb).
+
+    Sets a temp password, flags `must_change_password=true`, bumps token_version
+    and revokes every refresh session so the user is forced through the
+    change-password screen on next login (gate lives in /auth flow)."""
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Cannot reset your own password here")
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+
+    temp_password = body.temp_password or _generate_temp_password()
+    user.hashed_password = hash_password(temp_password)
+    user.must_change_password = True
+    user.token_version = (user.token_version or 0) + 1
+    await revoke_all_sessions(redis_client, user.id)
+
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="user",
+            entity_id=str(user.id),
+            action="password_reset",
+            user_id=current_user.id,
+            user_email=current_user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={
+                "target_user_id": str(user.id),
+                "target_user_email": user.email,
+                "generated": body.temp_password is None,
+            },
+        ),
+    )
+    await db.commit()
+
+    return AdminResetPasswordResponse(
+        user_id=user.id,
+        temp_password=temp_password,
+        must_change_password=True,
+    )
+
+
+@router.post("/me/fcm-token")
+async def update_fcm_token(
+    body: UserFcmTokenUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    current_user.fcm_token = body.fcm_token
+    result = await db.execute(
+        select(UserDevice).where(
+            UserDevice.user_id == current_user.id,
+            UserDevice.device_type == body.device_type,
+        )
+    )
+    device = result.scalar_one_or_none()
+    if device:
+        device.fcm_token = body.fcm_token
+        device.is_active = True
+    else:
+        db.add(UserDevice(user_id=current_user.id, fcm_token=body.fcm_token, device_type=body.device_type))
+    await db.commit()
+    return {"ok": True}
+
+
+@router.get("/me/notification-prefs", response_model=UserNotificationPrefsOut)
+async def get_my_notification_prefs(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    row = await db.get(UserNotificationPrefs, current_user.id)
+    if row is None:
+        return UserNotificationPrefsOut()
+    return UserNotificationPrefsOut.model_validate(row)
+
+
+@router.put("/me/notification-prefs", response_model=UserNotificationPrefsOut)
+async def put_my_notification_prefs(
+    body: UserNotificationPrefsUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    # Both-or-neither for quiet window — single side is ambiguous for the
+    # delay calc, so reject at the edge rather than guess.
+    if (body.quiet_start is None) != (body.quiet_end is None):
+        raise HTTPException(
+            status_code=400,
+            detail="quiet_start and quiet_end must be set together or both null",
+        )
+
+    row = await db.get(UserNotificationPrefs, current_user.id)
+    if row is None:
+        row = UserNotificationPrefs(
+            user_id=current_user.id,
+            quiet_start=body.quiet_start,
+            quiet_end=body.quiet_end,
+            muted_events=body.muted_events,
+        )
+        db.add(row)
+    else:
+        row.quiet_start = body.quiet_start
+        row.quiet_end = body.quiet_end
+        row.muted_events = body.muted_events
+
+    await db.commit()
+    await db.refresh(row)
+    return UserNotificationPrefsOut.model_validate(row)
+
+
+@router.get("/leaderboard", response_model=list[UserOut])
+async def leaderboard(
+    limit: int = 10,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(User)
+        .where(User.is_active == True, User.deleted_at.is_(None))
+        .order_by(User.score.desc())
+        .limit(limit)
+    )
+    return [UserOut.model_validate(u) for u in result.scalars().all()]
+
+
+async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
+    from app.domains.tasks.models import TaskAssignee, TaskFlag, TaskFlagType, TaskStatus
+
+    done_count = await db.scalar(
+        select(func.count()).select_from(TaskAssignee).where(
+            TaskAssignee.user_id == user.id, TaskAssignee.status == TaskStatus.COMPLETED
+        )
+    )
+    # "Overdue" is a TaskFlag (DELAYED) on the parent task, not a per-assignee
+    # status — count assignments to the user where the parent task currently
+    # has the DELAYED flag active.
+    overdue_count = await db.scalar(
+        select(func.count(TaskAssignee.id.distinct()))
+        .select_from(TaskAssignee)
+        .join(TaskFlag, TaskFlag.task_id == TaskAssignee.task_id)
+        .where(
+            TaskAssignee.user_id == user.id,
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+    )
+    blocker_count = await db.scalar(
+        select(func.count()).select_from(Blocker).where(Blocker.reporter_id == user.id)
+    )
+
+    return UserProfileOut(
+        **UserOut.model_validate(user).model_dump(),
+        total_tasks_done=done_count or 0,
+        total_tasks_overdue=overdue_count or 0,
+        total_blockers_created=blocker_count or 0,
+    )

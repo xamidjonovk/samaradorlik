@@ -1,0 +1,114 @@
+"""Users bounded context — ORM models.
+
+Owns the user account row, its push devices, and the per-user score history.
+ScoreHistory lives here (not tasks) because the meaningful aggregate is the
+user's running score; the task FK is just provenance for an individual delta.
+"""
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum as SAEnum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.shared.core.rbac import Role
+from app.shared.db.session import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Login credential. Lowercase ascii letters/digits/_./- (validated at the
+    # API edge). Email is contact-only and no longer used to authenticate.
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    role: Mapped[Role] = mapped_column(SAEnum(Role), nullable=False, default=Role.XODIM)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
+
+    score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    # Seniority level 1=highest .. 9=lowest. Used to group users in admin lists
+    # and break ties when ranking by department.
+    level: Mapped[int] = mapped_column(Integer, default=9, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Set to true when an admin resets the password to a temp value. While true,
+    # the user is forced through /auth/change-password on next login (see
+    # auth.deps.get_current_user gate) and cannot reach normal endpoints.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # 2FA (mandatory for Rahbar / SuperAdmin)
+    totp_secret: Mapped[str | None] = mapped_column(String(32))
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # FCM push token (latest)
+    fcm_token: Mapped[str | None] = mapped_column(String(512))
+
+    # Grants access to manual FCM broadcast panel (projects-3w0)
+    can_send_manual_fcm: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    # TASK_FLOW.md §10 — repeat-offender penalty. While true, no new assignments
+    # may be created or added (enforced in tasks.api). Cleared via the admin
+    # POST /admin/users/{id}/unlock-assignments endpoint.
+    assignment_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_reason: Mapped[str | None] = mapped_column(Text)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    department: Mapped["Department"] = relationship("Department", back_populates="members", foreign_keys=[department_id])
+    assigned_tasks: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="user")
+    created_tasks: Mapped[list["Task"]] = relationship("Task", back_populates="creator", foreign_keys="Task.creator_id")
+    notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="user")
+    score_history: Mapped[list["ScoreHistory"]] = relationship("ScoreHistory", back_populates="user")
+    devices: Mapped[list["UserDevice"]] = relationship("UserDevice", back_populates="user")
+
+    def __repr__(self) -> str:
+        return f"<User {self.username} [{self.role}]>"
+
+
+class UserDevice(Base):
+    """Track user devices for push notifications."""
+    __tablename__ = "user_devices"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    fcm_token: Mapped[str] = mapped_column(String(512), nullable=False)
+    device_type: Mapped[str] = mapped_column(String(20), nullable=False)  # web, ios, android
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    user: Mapped["User"] = relationship("User", back_populates="devices")
+
+
+class ScoreHistory(Base):
+    __tablename__ = "score_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="SET NULL"))
+
+    delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    score_after: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    user: Mapped["User"] = relationship("User", back_populates="score_history")
+    task: Mapped["Task | None"] = relationship("Task")

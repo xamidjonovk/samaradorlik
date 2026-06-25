@@ -1,0 +1,475 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any, List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.domains.tasks.models import (
+    ExecutorRemovalRequestStatus,
+    GranteeType,
+    TaskApprovalDecision,
+    TaskFlagType,
+    TaskPriority,
+    TaskStatus,
+    TaskType,
+)
+
+
+URGENT_MAX_DEADLINE_HOURS = 24
+
+
+class TaskCreate(BaseModel):
+    title: str
+    description: Optional[str] = None
+    type: TaskType = TaskType.SIMPLE
+    priority: TaskPriority = TaskPriority.MEDIUM
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    depends_on_ids: List[UUID] = []
+    template_id: Optional[UUID] = None
+    repeat_config: Optional[dict] = None
+    # projects-rl1p: when set, this task is a sub-task. Creator must be an
+    # assignee on the parent task; deadline must be ≤ parent.deadline.
+    parent_task_id: Optional[UUID] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one_assignee(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_urgent_deadline(self):
+        if self.type == TaskType.URGENT and self.deadline is not None:
+            now = datetime.now(timezone.utc)
+            dl = self.deadline if self.deadline.tzinfo else self.deadline.replace(tzinfo=timezone.utc)
+            if dl <= now:
+                raise ValueError("Tezkor deadline must be in the future")
+            if dl - now > timedelta(hours=URGENT_MAX_DEADLINE_HOURS):
+                raise ValueError(f"Tezkor deadline must be ≤ {URGENT_MAX_DEADLINE_HOURS}h from now")
+        return self
+
+
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    priority: Optional[TaskPriority] = None
+    deadline: Optional[datetime] = None
+    tags: Optional[List[str]] = None
+    overdue_reason: Optional[str] = None
+
+
+class TaskStatusUpdate(BaseModel):
+    status: TaskStatus
+    overdue_reason: Optional[str] = None
+    proposed_deadline: Optional[datetime] = None
+
+
+class TaskFileOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    user_id: UUID
+    filename: str
+    size_bytes: int
+    content_type: Optional[str] = None
+    response_id: Optional[UUID] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# projects-q7t9.1: executor's work submission while task is IN_PROGRESS.
+class TaskResponseCreate(BaseModel):
+    comment: Optional[str] = Field(None, max_length=4000)
+    attachment_ids: List[UUID] = []
+
+    @model_validator(mode="after")
+    def _at_least_one(self):
+        if not self.comment and not self.attachment_ids:
+            raise ValueError("Response must include comment or at least one attachment")
+        return self
+
+
+class AuthorRef(BaseModel):
+    """Embedded {id, full_name} for response authors — projects-3f0g.
+
+    Lets descendant-response consumers render the author without joining
+    the root task's assignees (which won't include sub-task executors)."""
+    id: UUID
+    full_name: str
+
+    model_config = {"from_attributes": True}
+
+
+class TaskResponseOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    author_id: UUID
+    author: AuthorRef
+    comment: Optional[str] = None
+    created_at: datetime
+    files: List[TaskFileOut] = []
+
+    model_config = {"from_attributes": True}
+
+
+# projects-2jnn.1: free-form thread between executors and creator chain.
+# projects-lpsi: edit/delete by author within a short window (see api).
+class TaskCommentCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class TaskCommentUpdate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class TaskCommentOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    user_id: UUID
+    author: AuthorRef
+    content: str
+    created_at: datetime
+    edited_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskCommentListOut(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    data: List[TaskCommentOut]
+
+
+# Spec §5: per-executor state — narrower than full TaskStatus.
+_PER_EXECUTOR_ALLOWED = {
+    TaskStatus.ASSIGNED,
+    TaskStatus.IN_PROGRESS,
+    TaskStatus.BLOCKED,
+    TaskStatus.COMPLETED,
+}
+
+
+class AssigneeStatusUpdate(BaseModel):
+    status: TaskStatus
+
+    @field_validator("status")
+    @classmethod
+    def _per_executor_only(cls, v):
+        if v not in _PER_EXECUTOR_ALLOWED:
+            raise ValueError(
+                f"Per-executor status must be one of {sorted(s.value for s in _PER_EXECUTOR_ALLOWED)}"
+            )
+        return v
+
+
+class TaskCancelRequest(BaseModel):
+    """Body for POST /tasks/{id}/cancel — TASK_FLOW.md §4 + §12."""
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class TaskCascadePreviewItem(BaseModel):
+    """One non-terminal descendant that would auto-cancel — TASK_FLOW.md §11."""
+    id: UUID
+    title: str
+    status: TaskStatus
+
+    model_config = {"from_attributes": True}
+
+
+class TaskApprovalAction(BaseModel):
+    """Body for POST /tasks/{id}/approve and /reject — TASK_FLOW.md §9."""
+    reason: Optional[str] = Field(None, max_length=2000)
+
+
+class TaskApprovalOut(BaseModel):
+    id: UUID
+    approver_id: UUID
+    level: int
+    round: int
+    decision: TaskApprovalDecision
+    decided_at: Optional[datetime] = None
+    reason: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+class AssigneeOut(BaseModel):
+    user_id: UUID
+    full_name: str
+    email: str
+    is_responsible: bool
+    status: TaskStatus
+    completed_at: Optional[datetime] = None
+    # Populated by the API layer from notification_send_log for the latest
+    # task.assigned send to this user. None until decoration runs.
+    notification_outcome: Optional[str] = None
+    notification_at: Optional[datetime] = None
+    notification_skip_reason: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_user(cls, data: Any) -> Any:
+        # Handle ORM TaskAssignee objects — pull full_name/email from .user relationship
+        if hasattr(data, "user_id") and hasattr(data, "user"):
+            user = data.user
+            return {
+                "user_id": data.user_id,
+                "full_name": user.full_name if user else "",
+                "email": user.email if user else "",
+                "is_responsible": data.is_responsible,
+                "status": data.status,
+                "completed_at": data.completed_at,
+            }
+        return data
+
+
+class WorkloadWarning(BaseModel):
+    user_id: UUID
+    full_name: str
+    active_count: int
+
+
+class WorkloadCheckOut(BaseModel):
+    threshold: int
+    entries: List[WorkloadWarning]
+
+
+class AssigneesUpdate(BaseModel):
+    assignee_ids: List[UUID]
+    responsible_assignee_id: Optional[UUID] = None
+
+    @field_validator("assignee_ids")
+    @classmethod
+    def at_least_one(cls, v):
+        if not v:
+            raise ValueError("At least one assignee required")
+        return v
+
+
+class PendingApprovalOut(BaseModel):
+    """Next pending approver in the active round (TASK_FLOW.md §9)."""
+    level: int
+    round: int
+    approver_id: UUID
+
+    model_config = {"from_attributes": True}
+
+
+class LastRejectionOut(BaseModel):
+    """Latest REJECTED approval surfaced on TaskOut (projects-l350).
+
+    Persists across the in_progress window after a reject so creator + every
+    assignee in the delegation chain can see why the task was sent back."""
+    approver_id: UUID
+    level: int
+    round: int
+    reason: Optional[str] = None
+    decided_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskOut(BaseModel):
+    id: UUID
+    title: str
+    description: Optional[str] = None
+    type: TaskType
+    priority: TaskPriority
+    status: TaskStatus
+    creator_id: UUID
+    department_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    tags: List[str] = []
+    total_paused_minutes: int
+    overdue_reason: Optional[str] = None
+    completed_at: Optional[datetime] = None
+    cancelled_at: Optional[datetime] = None
+    cancelled_by: Optional[UUID] = None
+    cancellation_reason: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    assignees: List[AssigneeOut] = []
+    active_blocker_count: int = 0
+    workload_warnings: Optional[List[WorkloadWarning]] = None
+    # TASK_FLOW.md §2.2 sub-state flags surfaced from task_flags (resolved_at IS NULL).
+    active_flags: List[TaskFlagType] = []
+    # TASK_FLOW.md §11 dependency parents (LOCKED gate).
+    depends_on_ids: List[UUID] = []
+    # TASK_FLOW.md §9: next pending approver, populated when status=IN_REVIEW.
+    pending_approval: Optional[PendingApprovalOut] = None
+    # projects-l350: latest REJECTED approval, persists after the task drops
+    # back to IN_PROGRESS so the chain can read the rejector's reason without
+    # querying /approvals.
+    last_rejection: Optional[LastRejectionOut] = None
+    # projects-rl1p: hierarchical creator-chain. NULL → root task.
+    parent_task_id: Optional[UUID] = None
+    # projects-raq5: comment thread counters surfaced on list/detail so clients
+    # can render badge + "new comment" dot without an extra round-trip per row.
+    # `last_comment_at` is null when the task has no comments. Unread is computed
+    # client-side by comparing against a locally-stored last-seen-at per task —
+    # the backend has no TaskCommentRead table.
+    comment_count: int = 0
+    last_comment_at: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskAncestorOut(BaseModel):
+    """One ancestor entry in the breadcrumb (root → ... → parent → current)."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    deadline: Optional[datetime] = None
+
+    model_config = {"from_attributes": True}
+
+
+class TaskChildOut(BaseModel):
+    """Direct child of a task — light projection for tree views."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    deadline: Optional[datetime] = None
+    assignee_ids: List[UUID] = []
+
+    model_config = {"from_attributes": True}
+
+
+class TaskDescendantOut(BaseModel):
+    """Recursive descendant of a task — flat row carrying parent_task_id so
+    callers can rebuild the subtree client-side. Used by the hierarchy
+    drill-down view (projects-r4x6)."""
+    id: UUID
+    title: str
+    status: TaskStatus
+    creator_id: UUID
+    parent_task_id: Optional[UUID] = None
+    deadline: Optional[datetime] = None
+    assignee_ids: List[UUID] = []
+
+    model_config = {"from_attributes": True}
+
+
+# projects-xehn: aggregate descendant TaskResponses on root task view.
+class SubTaskRef(BaseModel):
+    id: UUID
+    title: str
+    depth: int  # 1 = direct child, 2 = grandchild, ...
+
+
+class DescendantTaskResponseOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    author_id: UUID
+    author: AuthorRef
+    comment: Optional[str] = None
+    created_at: datetime
+    files: List[TaskFileOut] = []
+    sub_task: SubTaskRef
+
+
+class TaskListFilter(BaseModel):
+    status: Optional[TaskStatus] = None
+    priority: Optional[TaskPriority] = None
+    type: Optional[TaskType] = None
+    department_id: Optional[UUID] = None
+    assignee_id: Optional[UUID] = None
+    tag: Optional[str] = None
+    deadline_before: Optional[datetime] = None
+    deadline_after: Optional[datetime] = None
+    search: Optional[str] = None
+    page: int = 1
+    page_size: int = 20
+
+
+# ---- task history ----------------------------------------------------------
+
+
+class TaskHistoryEntryOut(BaseModel):
+    id: UUID
+    action: str
+    old_data: Optional[dict[str, Any]] = None
+    new_data: Optional[dict[str, Any]] = None
+    user_id: Optional[UUID] = None
+    user_email: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TaskHistoryCanViewOut(BaseModel):
+    can_view: bool
+    is_admin: bool
+
+
+class TaskHistoryGrantCreate(BaseModel):
+    grantee_type: GranteeType
+    grantee_id: str = Field(min_length=1, max_length=255)
+
+
+# ---- executor removal request (TASK_FLOW.md §8) ----------------------------
+
+
+class ExecutorRemovalRequestCreate(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+
+class ExecutorRemovalDecision(BaseModel):
+    """Body for /removal-requests/{id}/approve|reject — decision_reason optional on approve, required on reject."""
+    decision_reason: Optional[str] = Field(None, max_length=2000)
+
+
+class ExecutorRemovalRequestOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    executor_id: UUID
+    reason: str
+    status: ExecutorRemovalRequestStatus
+    decided_by: Optional[UUID] = None
+    decided_at: Optional[datetime] = None
+    decision_reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TaskHistoryGrantOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    grantee_type: GranteeType
+    grantee_id: str
+    granted_by: UUID
+    granter_email: Optional[str] = None
+    granter_name: Optional[str] = None
+    granted_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# projects-g8yb: system-wide grant — admin allows a user or role to view
+# ANY task's history without per-task bookkeeping.
+class TaskHistoryGlobalGrantCreate(BaseModel):
+    grantee_type: GranteeType
+    grantee_id: str = Field(min_length=1, max_length=255)
+
+
+class TaskHistoryGlobalGrantOut(BaseModel):
+    id: UUID
+    grantee_type: GranteeType
+    grantee_id: str
+    grantee_label: str
+    grantee_email: Optional[str] = None
+    granted_by: UUID
+    granter_email: Optional[str] = None
+    granter_name: Optional[str] = None
+    granted_at: datetime

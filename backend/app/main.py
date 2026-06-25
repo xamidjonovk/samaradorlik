@@ -1,0 +1,111 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.v1 import admin
+from app.api.v1.ws import router as ws_router
+from app.domains.ai import api as ai
+from app.domains.audio import api as audio
+from app.domains.districts import api as districts
+from app.domains.permissions import api as permissions
+from app.domains.audit import api as audit
+from app.domains.auth import api as auth
+from app.domains.blockers import api as blockers
+from app.domains.calendar import api as calendar
+from app.domains.deadline_requests import api as deadline_requests
+from app.domains.departments import api as departments
+from app.domains.notifications import api as notifications
+from app.domains.recurrences import api as recurrences
+from app.domains.reports import api as reports
+from app.domains.saved_views import api as saved_views
+from app.domains.startups import api as startups
+from app.domains.taskflow import api as taskflow
+from app.domains.tasks import api as tasks
+from app.domains.users import api as users
+from app.shared.core.config import settings
+from app.shared.kafka.producer import stop_producer
+
+logger = logging.getLogger(__name__)
+
+_consumer_task: asyncio.Task | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Starting Hokimiyat API...")
+
+    # Per-domain Kafka consumers — registered here, owned by their domain.
+    from app.domains.tasks.events import run_dashboard_consumer, run_score_consumer
+    global _consumer_task
+    _consumer_task = asyncio.create_task(run_dashboard_consumer())
+    _score_task = asyncio.create_task(run_score_consumer())
+    logger.info("Kafka consumers started")
+
+    # Recover stale recording sessions (projects-xqyx): publish finalize signals
+    # for any RECORDING sessions whose WS heartbeat has expired.
+    from app.domains.audio.ws_heartbeat import recover_stale_sessions
+    asyncio.create_task(recover_stale_sessions())
+
+    yield
+
+    if _consumer_task:
+        _consumer_task.cancel()
+        try:
+            await _consumer_task
+        except asyncio.CancelledError:
+            pass
+
+    await stop_producer()
+    logger.info("Shutdown complete")
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url="/api/docs" if settings.DEBUG else None,
+    redoc_url="/api/redoc" if settings.DEBUG else None,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+api_router = APIRouter(prefix="/v1")
+api_router.include_router(ai.router)
+api_router.include_router(auth.router)
+api_router.include_router(tasks.router)
+api_router.include_router(tasks.removal_router)
+api_router.include_router(blockers.router)
+api_router.include_router(users.router)
+api_router.include_router(departments.router)
+api_router.include_router(notifications.router)
+api_router.include_router(admin.router)
+api_router.include_router(deadline_requests.task_router)
+api_router.include_router(deadline_requests.router)
+api_router.include_router(calendar.router)
+api_router.include_router(saved_views.router)
+api_router.include_router(recurrences.router)
+api_router.include_router(reports.router)
+api_router.include_router(audit.router)
+api_router.include_router(audio.router)
+api_router.include_router(startups.router)
+api_router.include_router(districts.router)
+api_router.include_router(permissions.router)
+api_router.include_router(taskflow.router)
+
+app.include_router(api_router)
+app.include_router(ws_router)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": settings.APP_NAME}

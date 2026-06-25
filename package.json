@@ -1,0 +1,13 @@
+{
+  "name": "hokimiyat-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "scripts": {
+    "dev": "pnpm -C frontend dev",
+    "build": "pnpm -C frontend build",
+    "type-check": "pnpm -r --parallel type-check",
+    "desktop:dev": "cargo tauri dev --config src-tauri/tauri.conf.json",
+    "desktop:build": "cargo tauri build --config src-tauri/tauri.conf.json"
+  }
+}

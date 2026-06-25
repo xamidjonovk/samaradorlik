@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash background — slate-900. Full Material3 palette in projects-yjc.1.6. -->
+    <color name="splash_background">#0F172A</color>
+</resources>

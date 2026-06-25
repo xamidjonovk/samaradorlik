@@ -1,0 +1,807 @@
+export type Role = "super_admin" | "rahbar" | "bolim_boshlighi" | "reviewer" | "xodim" | "kuzatuvchi";
+
+// projects-o9i1: admin-configurable assignment-flow rule.
+export interface TaskFlowRule {
+  id: string;
+  name: string;
+  scope_role?: Role | null;
+  scope_department_id?: string | null;
+  min_level: number;
+  max_level: number;
+  allow_cross_dept: boolean;
+  allow_assign_creator: boolean;
+  enabled: boolean;
+  priority: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TaskType = "simple" | "linked" | "recurring" | "urgent" | "team";
+export type TaskPriority = "high" | "medium" | "low";
+
+// TASK_FLOW.md §2.1: canonical global Task statuses (+ §11 LOCKED dependency gate).
+// "blocked" is per-executor only and "delayed/escalated" are flags — never set on Task.status.
+export type TaskStatus =
+  | "created"
+  | "locked"
+  | "assigned"
+  | "in_progress"
+  | "in_review"
+  | "completed"
+  | "cancelled"
+  | "archived"
+  // Per-executor only (TaskAssignee.status). Listed here so the type covers
+  // both Task.status and TaskAssignee.status without a second alias.
+  | "blocked";
+
+// TASK_FLOW.md §2.2: non-blocking sub-state flags. Combine with TaskStatus.
+export type TaskFlagType = "delayed" | "blocked" | "escalated";
+
+export type TaskApprovalDecision = "pending" | "approved" | "rejected" | "stale";
+
+export type ExecutorRemovalRequestStatus =
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "cancelled";
+
+export type BlockerType = "technical" | "missing_info" | "waiting_dept" | "resource" | "other";
+export type BlockerStatus = "open" | "acknowledged" | "resolved";
+
+export interface User {
+  id: string;
+  username: string;
+  email: string;
+  phone?: string;
+  full_name: string;
+  role: Role;
+  department_id?: string;
+  score: number;
+  level?: number;
+  is_active?: boolean;
+  deleted_at?: string | null;
+  can_send_manual_fcm?: boolean;
+  totp_enabled?: boolean;
+  must_change_password?: boolean;
+  // TASK_FLOW.md §10: repeat-offender assignment lock.
+  assignment_locked?: boolean;
+  locked_at?: string | null;
+  locked_reason?: string | null;
+  created_at?: string;
+  last_login_at?: string | null;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  code?: string;
+  parent_id?: string;
+  head_id?: string;
+  created_at?: string;
+  member_count?: number;
+}
+
+export interface DepartmentTreeNode extends Department {
+  children: DepartmentTreeNode[];
+}
+
+export interface TaskAssignee {
+  user_id: string;
+  full_name: string;
+  email: string;
+  is_responsible: boolean;
+  status: TaskStatus;
+  completed_at?: string;
+  // Per-assignee task.assigned FCM delivery state. 'pending' means the
+  // Celery push worker hasn't reported back yet. Other values mirror
+  // NotificationSendOutcome from the backend.
+  notification_outcome?:
+    | "pending"
+    | "sent"
+    | "partial"
+    | "failed"
+    | "skipped"
+    | "no_devices";
+  notification_at?: string;
+  notification_skip_reason?: string;
+}
+
+export interface WorkloadWarning {
+  user_id: string;
+  full_name: string;
+  active_count: number;
+}
+
+export interface WorkloadCheck {
+  threshold: number;
+  entries: WorkloadWarning[];
+}
+
+export interface CalendarConflict {
+  task_id: string;
+  title: string;
+  deadline: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  is_responsible: boolean;
+}
+
+// TASK_FLOW.md §11: descendants that auto-cancel when parent is cancelled.
+export interface TaskCascadePreviewItem {
+  id: string;
+  title: string;
+  status: TaskStatus;
+}
+
+export interface CalendarOverlap {
+  user_id: string;
+  from: string;
+  to: string;
+  conflicts: CalendarConflict[];
+}
+
+export interface CalendarOverlapSummary {
+  user_id: string;
+  full_name: string;
+  conflicts: CalendarConflict[];
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  type: TaskType;
+  priority: TaskPriority;
+  status: TaskStatus;
+  creator_id: string;
+  department_id?: string;
+  deadline?: string;
+  tags: string[];
+  total_paused_minutes: number;
+  overdue_reason?: string;
+  completed_at?: string;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
+  cancellation_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+  assignees: TaskAssignee[];
+  active_blocker_count: number;
+  workload_warnings?: WorkloadWarning[];
+  // TASK_FLOW.md §2.2: active sub-state flags surfaced from /tasks endpoint.
+  active_flags?: TaskFlagType[];
+  // TASK_FLOW.md §11: parent dependency ids that gate LOCKED→ASSIGNED.
+  depends_on_ids?: string[];
+  // TASK_FLOW.md §9: pending approval pointer (next approver level/round).
+  pending_approval?: {
+    level: number;
+    round: number;
+    approver_id: string;
+  } | null;
+  // projects-l350: latest REJECTED approval surfaced on the Task — persists
+  // after the task drops back to in_progress so creator + every assignee in
+  // the chain can read the rejector's reason without polling /approvals.
+  last_rejection?: LastRejection | null;
+  // projects-rl1p: hierarchical creator-chain. NULL → root task.
+  parent_task_id?: string | null;
+  // projects-raq5: comment thread counters. `last_comment_at` is null when
+  // the task has no comments. Unread is computed client-side by comparing
+  // against a locally-stored last-seen-at — backend has no read tracking.
+  comment_count?: number;
+  last_comment_at?: string | null;
+}
+
+// projects-l350: latest REJECTED approval surfaced on the Task — persists
+// after the task drops back to in_progress so creator + every assignee in
+// the chain can see the rejector's reason without polling /approvals.
+export interface LastRejection {
+  approver_id: string;
+  level: number;
+  round: number;
+  reason?: string | null;
+  decided_at?: string | null;
+}
+
+export interface TaskAncestor {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  deadline?: string | null;
+}
+
+export interface TaskChild {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  deadline?: string | null;
+  assignee_ids: string[];
+}
+
+// projects-r4x6: recursive descendant of a task. Returned flat with
+// parent_task_id so the client rebuilds the subtree for hierarchy drill-down.
+export interface TaskDescendant {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  creator_id: string;
+  parent_task_id?: string | null;
+  deadline?: string | null;
+  assignee_ids: string[];
+}
+
+// projects-q7t9.1: file attachment row on a task. Standalone uploads carry
+// response_id=null; files grouped into a TaskResponse share that response's id.
+// Status transitions no longer carry attachment_ids — see TaskResponse below.
+export interface TaskFile {
+  id: string;
+  task_id: string;
+  user_id: string;
+  filename: string;
+  size_bytes: number;
+  content_type?: string | null;
+  response_id?: string | null;
+  created_at: string;
+}
+
+export interface TaskFileUrl {
+  id: string;
+  url: string;
+  expires_in: number;
+}
+
+// projects-q7t9.1: executor's work submission while task is IN_PROGRESS —
+// optional comment + linked files. Replaces the prior pattern of bundling
+// comment + attachment_ids into the IN_REVIEW status transition.
+// projects-3f0g: embedded {id, full_name} so descendant-response consumers
+// can render the author without joining the root task's assignees (which
+// don't include sub-task executors). `author_id` kept for compatibility.
+export interface AuthorRef {
+  id: string;
+  full_name: string;
+}
+
+export interface TaskResponse {
+  id: string;
+  task_id: string;
+  author_id: string;
+  author: AuthorRef;
+  comment?: string | null;
+  created_at: string;
+  files: TaskFile[];
+}
+
+// projects-xehn: aggregated descendant TaskResponse with the originating
+// sub-task's identity + depth (1 = direct child) so the root view can group
+// without an extra metadata round-trip.
+export interface DescendantTaskResponse extends TaskResponse {
+  sub_task: { id: string; title: string; depth: number };
+}
+
+// projects-2jnn.1: free-form thread between executors and creator chain.
+// projects-lpsi: edit/delete by author within a 5-minute window. edited_at
+// is non-null once the comment has been touched; UI shows "(tahrirlangan)".
+export interface TaskComment {
+  id: string;
+  task_id: string;
+  user_id: string;
+  author: AuthorRef;
+  content: string;
+  created_at: string;
+  edited_at?: string | null;
+}
+
+export interface TaskCommentList {
+  total: number;
+  page: number;
+  page_size: number;
+  data: TaskComment[];
+}
+
+export interface TaskFlag {
+  id: string;
+  task_id: string;
+  flag_type: TaskFlagType;
+  set_at: string;
+  set_by?: string | null;
+  reason?: string | null;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface TaskApproval {
+  id: string;
+  approver_id: string;
+  level: number;
+  round: number;
+  decision: TaskApprovalDecision;
+  decided_at?: string | null;
+  reason?: string | null;
+}
+
+export interface ExecutorRemovalRequest {
+  id: string;
+  task_id: string;
+  executor_id: string;
+  reason: string;
+  status: ExecutorRemovalRequestStatus;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_reason?: string | null;
+  created_at: string;
+}
+
+export interface Blocker {
+  id: string;
+  task_id: string;
+  type: BlockerType;
+  description: string;
+  status: BlockerStatus;
+  reporter_id: string;
+  resolver_id?: string;
+  paused_at?: string;
+  resolved_at?: string;
+  paused_minutes: number;
+  created_at: string;
+}
+
+export interface Notification {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AdminNotificationLogItem {
+  id: string;
+  user_id: string;
+  user_full_name: string;
+  user_email: string;
+  type: string;
+  title: string;
+  body: string;
+  is_read: boolean;
+  read_at: string | null;
+  channel: "in_app" | "push" | "email" | "sms";
+  created_at: string;
+}
+
+export interface AdminNotificationLog {
+  items: AdminNotificationLogItem[];
+  total: number;
+  read: number;
+  unread: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AuditLogItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  old_data: Record<string, unknown> | null;
+  new_data: Record<string, unknown> | null;
+  user_id: string | null;
+  user_email: string | null;
+  user_full_name: string | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+export interface AuditLogList {
+  items: AuditLogItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  user: User;
+}
+
+// WebSocket event types from Kafka
+export interface WsEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+// Audio pipeline WS events (projects-u0qb)
+export interface AudioTranscriptPartialData {
+  session_id: string;
+  chunk_id: string;
+  transcript_id: string;
+  sequence: number;
+  text: string;
+  user_id: string;
+}
+
+export interface AudioTranscriptFinalData {
+  session_id: string;
+  transcript_id: string;
+  text: string;
+  partial_count: number;
+  user_id: string;
+}
+
+export interface ExtractedTask {
+  title: string;
+  assignee_role: string | null;
+  deadline: string | null;
+  priority: "low" | "medium" | "high";
+  description: string | null;
+}
+
+export interface ExtractedReport {
+  type: string;
+  department: string | null;
+  summary: string;
+}
+
+export interface AiTaskCommandsData {
+  session_id: string;
+  transcript_id: string;
+  user_id: string;
+  tasks: ExtractedTask[];
+  reports: ExtractedReport[];
+  raw_json: string;
+}
+
+export type AudioSessionStatus = "recording" | "processing" | "done" | "error";
+
+// ---------------------------------------------------------------------------
+// District types (Toshkent viloyati tumanlar)
+// ---------------------------------------------------------------------------
+
+export interface District {
+  id: string;
+  name_uz: string;
+  name_ru: string;
+  name_en: string;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Startup module types
+// ---------------------------------------------------------------------------
+
+export type StartupStatus = "idea" | "mvp" | "dev" | "prod";
+
+export interface StartupLink {
+  id: string;
+  startup_id: string;
+  url: string;
+  label: string | null;
+  created_at: string;
+}
+
+export interface StartupFile {
+  id: string;
+  startup_id: string;
+  filename: string;
+  size_bytes: number;
+  content_type: string;
+  created_at: string;
+}
+
+export interface StartupMember {
+  id: string;
+  startup_id: string;
+  name: string;
+  role_label: string;
+  bio: string | null;
+  created_at: string;
+}
+
+export interface StartupStatusChange {
+  id: string;
+  startup_id: string;
+  from_status: StartupStatus | null;
+  to_status: StartupStatus;
+  note: string | null;
+  created_at: string;
+}
+
+export interface Startup {
+  id: string;
+  title: string;
+  idea: string;
+  status: StartupStatus;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  district_id: string | null;
+  district_name: string | null;
+  links: StartupLink[];
+  files: StartupFile[];
+  members: StartupMember[];
+  status_changes: StartupStatusChange[];
+}
+
+export interface MemberNamePreview {
+  name: string;
+  role_label: string;
+}
+
+export interface StartupListItem {
+  id: string;
+  title: string;
+  idea_preview: string;
+  status: StartupStatus;
+  created_at: string;
+  updated_at: string;
+  link_count: number;
+  file_count: number;
+  member_count: number;
+  member_previews: MemberNamePreview[];
+  district_id: string | null;
+  district_name: string | null;
+}
+
+export interface StartupListResponse {
+  items: StartupListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface StartupListParams {
+  status?: StartupStatus;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface StartupCreateBody {
+  title: string;
+  idea: string;
+  district_id: string;  // REQUIRED on create
+  status?: StartupStatus;  // defaults to "idea" server-side
+  initial_links?: Array<{ url: string; label?: string | null }>;
+  initial_members?: Array<{ name: string; role_label: string; bio?: string | null }>;
+}
+
+export interface StartupUpdateBody {
+  title?: string;
+  idea?: string;
+  district_id?: string;
+}
+
+export interface StartupStatusUpdateBody {
+  to_status: StartupStatus;
+  note?: string | null;
+}
+
+export interface StartupMemberCreateBody {
+  name: string;
+  role_label: string;
+  bio?: string | null;
+}
+
+export interface StartupMemberUpdateBody {
+  role_label?: string;
+  bio?: string | null;
+}
+
+export type KanbanSort = "deadline" | "priority" | "created_at";
+
+export interface KanbanViewConfig {
+  filters?: {
+    priority?: TaskPriority | null;
+    type?: TaskType | null;
+    assignee_id?: string | null;
+    search?: string;
+  };
+  visible_columns?: TaskStatus[];
+  sort?: KanbanSort;
+}
+
+export interface TaskRecurrence {
+  id: string;
+  name: string;
+  description?: string;
+  cron_expr: string;
+  timezone: string;
+  template_task_id: string;
+  created_by: string;
+  deadline_offset_hours: number;
+  active: boolean;
+  last_run_at?: string;
+  next_run_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkConfig {
+  work_start_hour: number;
+  work_end_hour: number;
+  work_days: number[]; // 0=Mon..6=Sun
+  timezone: string;
+  updated_at?: string | null;
+}
+
+export interface Holiday {
+  id: string;
+  holiday_date: string; // YYYY-MM-DD
+  name: string;
+  is_recurring: boolean;
+}
+
+export type DeptHolidayOverrideKind = "add" | "skip";
+
+export interface DepartmentWorkConfigOverride {
+  department_id: string;
+  work_start_hour: number | null;
+  work_end_hour: number | null;
+  work_days: number[] | null;
+  timezone: string | null;
+  updated_at: string | null;
+}
+
+export interface DepartmentWorkConfigUpdate {
+  work_start_hour?: number | null;
+  work_end_hour?: number | null;
+  work_days?: number[] | null;
+  timezone?: string | null;
+}
+
+export interface DepartmentHolidayOverride {
+  id: string;
+  department_id: string;
+  holiday_date: string; // YYYY-MM-DD
+  kind: DeptHolidayOverrideKind;
+  name: string | null;
+}
+
+export type GranteeType = "user" | "role";
+
+export interface TaskHistoryEntry {
+  id: string;
+  action: string;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
+  user_id?: string | null;
+  user_email?: string | null;
+  created_at: string;
+}
+
+export interface TaskHistoryGrant {
+  id: string;
+  task_id: string;
+  grantee_type: GranteeType;
+  grantee_id: string;
+  granted_by: string;
+  granter_email?: string | null;
+  granter_name?: string | null;
+  granted_at: string;
+}
+
+// projects-g8yb: system-wide task-history grant. Grantee (user UUID or role
+// value) gets read access to every task's history.
+export interface TaskHistoryGlobalGrant {
+  id: string;
+  grantee_type: GranteeType;
+  grantee_id: string;
+  grantee_label: string;
+  grantee_email?: string | null;
+  granted_by: string;
+  granter_email?: string | null;
+  granter_name?: string | null;
+  granted_at: string;
+}
+
+export type PushPriority = "high" | "normal" | "low";
+export type IOSInterruptionLevel =
+  | "active"
+  | "passive"
+  | "time_sensitive"
+  | "critical";
+
+export interface NotificationPolicy {
+  event_type: string;
+  enabled: boolean;
+  priority: PushPriority;
+  ttl_seconds: number;
+  android_channel_id: string | null;
+  ios_interruption_level: IOSInterruptionLevel;
+  require_biometric_unlock: boolean;
+  quiet_hours_start: number | null;
+  quiet_hours_end: number | null;
+  quiet_hours_respect: boolean;
+  updated_at?: string | null;
+  last_modified_by_email?: string | null;
+}
+
+export interface NotificationPolicyUpdate {
+  enabled: boolean;
+  priority: PushPriority;
+  ttl_seconds: number;
+  android_channel_id?: string | null;
+  ios_interruption_level: IOSInterruptionLevel;
+  require_biometric_unlock: boolean;
+  quiet_hours_start?: number | null;
+  quiet_hours_end?: number | null;
+  quiet_hours_respect: boolean;
+}
+
+export interface SavedView {
+  id: string;
+  user_id: string;
+  scope: string;
+  name: string;
+  config: KanbanViewConfig;
+  created_at: string;
+  updated_at: string;
+}
+
+export type NotificationSendSource = "manual" | "system" | "scheduled";
+export type NotificationSendOutcome =
+  | "sent"
+  | "partial"
+  | "failed"
+  | "skipped"
+  | "no_devices";
+
+export interface NotificationSendLogItem {
+  id: string;
+  event_type: string;
+  source: NotificationSendSource;
+  sender_id: string | null;
+  sender_email: string | null;
+  sender_full_name: string | null;
+  recipient_user_id: string | null;
+  recipient_email: string | null;
+  recipient_full_name: string | null;
+  recipient_count: number;
+  success_count: number;
+  failed_count: number;
+  revoked_count: number;
+  outcome: NotificationSendOutcome;
+  skip_reason: string | null;
+  delayed_seconds: number | null;
+  error_summary: string | null;
+  triggered_at: string;
+}
+
+export interface NotificationSendLogList {
+  items: NotificationSendLogItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface EventTypeBreakdown {
+  event_type: string;
+  sends: number;
+  success: number;
+  failed: number;
+  revoked: number;
+}
+
+export interface NotificationSendMetrics {
+  window_hours: number;
+  total_sends: number;
+  delivered: number;
+  failed: number;
+  skipped: number;
+  no_devices: number;
+  quiet_hours_skips: number;
+  revoked_tokens: number;
+  failure_rate: number;
+  revoked_token_rate: number;
+  top_failing_events: EventTypeBreakdown[];
+  recent_failures: NotificationSendLogItem[];
+}

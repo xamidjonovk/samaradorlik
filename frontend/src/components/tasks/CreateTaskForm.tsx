@@ -1,0 +1,480 @@
+"use client";
+import { useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { tasksApi, taskFlowApi, departmentsApi, calendarApi } from "@hokimiyat/shared/api";
+import type {
+  User,
+  Department,
+  TaskType,
+  TaskPriority,
+  WorkloadCheck,
+  WorkloadWarning,
+  CalendarOverlap,
+  CalendarOverlapSummary,
+} from "@hokimiyat/shared/types";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { MSIcon } from "@/components/ui/ms-icon";
+
+type FormValues = CreateTaskInput;
+
+const TYPE_OPTIONS: { value: TaskType; label: string }[] = [
+  { value: "simple", label: "Oddiy" },
+  { value: "linked", label: "Bog'liq" },
+  { value: "recurring", label: "Takrorlanuvchi" },
+  { value: "urgent", label: "Tezkor" },
+  { value: "team", label: "Jamoaviy" },
+];
+
+const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
+  { value: "high", label: "Yuqori" },
+  { value: "medium", label: "O'rta" },
+  { value: "low", label: "Past" },
+];
+
+export function CreateTaskForm({
+  open,
+  onClose,
+  parentTaskId,
+  parentDeadline,
+}: {
+  open: boolean;
+  onClose: () => void;
+  // projects-rl1p: when present, this dialog spawns a sub-task under the
+  // parent. parent_task_id is forwarded to the API; the deadline picker is
+  // clamped client-side so the user can't pick beyond the parent window.
+  parentTaskId?: string;
+  parentDeadline?: string | null;
+}) {
+  const qc = useQueryClient();
+  const [pendingValues, setPendingValues] = useState<FormValues | null>(null);
+  const [workloadWarnings, setWorkloadWarnings] = useState<WorkloadWarning[]>([]);
+  const [calendarWarnings, setCalendarWarnings] = useState<CalendarOverlapSummary[]>([]);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [isPreflighting, setIsPreflighting] = useState(false);
+
+  // projects-o9i1: assignee options are gated by the admin task-flow policy
+  // (department-head scoping, level band, creator exclusion). Backend
+  // re-validates on submit; this just keeps the picker in sync.
+  const { data: users } = useQuery({
+    queryKey: ["assignable-users"],
+    queryFn: () => taskFlowApi.assignableUsers().then((r) => r.data as User[]),
+  });
+
+  const { data: departments } = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
+  });
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+    setValue,
+    watch,
+  } = useForm<FormValues>({
+    resolver: zodResolver(createTaskSchema),
+    defaultValues: {
+      type: "simple",
+      priority: "medium",
+      assignee_ids: [],
+      department_id: "",
+    },
+  });
+
+  const selectedAssignees = watch("assignee_ids") ?? [];
+  const currentType = watch("type");
+  const currentPriority = watch("priority");
+  const currentDepartment = watch("department_id") ?? "";
+
+  const mutation = useMutation({
+    mutationFn: (body: FormValues) => {
+      const payload: Record<string, unknown> = {
+        title: body.title,
+        description: body.description || undefined,
+        type: body.type,
+        priority: body.priority,
+        assignee_ids: body.assignee_ids,
+        department_id: body.department_id || undefined,
+        deadline: body.deadline ? new Date(body.deadline).toISOString() : undefined,
+        tags: body.tags_csv
+          ? body.tags_csv.split(",").map((t) => t.trim()).filter(Boolean)
+          : [],
+      };
+      if (parentTaskId) payload.parent_task_id = parentTaskId;
+      return tasksApi.create(payload);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["tasks"] });
+      if (parentTaskId) {
+        // projects-rl1p: refresh parent's children list immediately.
+        qc.invalidateQueries({ queryKey: ["task", parentTaskId, "children"] });
+      }
+      setPendingValues(null);
+      setWorkloadWarnings([]);
+      setCalendarWarnings([]);
+      reset();
+      onClose();
+    },
+  });
+
+  const runPreflight = async (values: FormValues) => {
+    setPreflightError(null);
+    setIsPreflighting(true);
+    try {
+      const workloadPromise = tasksApi
+        .workloadCheck(values.assignee_ids)
+        .then((r) => r.data as WorkloadCheck);
+
+      let calendarPromise: Promise<CalendarOverlapSummary[]> = Promise.resolve([]);
+      if (values.deadline) {
+        const deadlineIso = new Date(values.deadline).toISOString();
+        const fromIso = new Date().toISOString();
+        const userById = new Map((users ?? []).map((u) => [u.id, u]));
+        calendarPromise = Promise.all(
+          values.assignee_ids.map((uid) =>
+            calendarApi
+              .overlap({ user_id: uid, from: fromIso, to: deadlineIso })
+              .then((r) => r.data as CalendarOverlap)
+              .then<CalendarOverlapSummary>((data) => ({
+                user_id: uid,
+                full_name: userById.get(uid)?.full_name ?? "",
+                conflicts: data.conflicts,
+              })),
+          ),
+        ).then((list) => list.filter((s) => s.conflicts.length > 0));
+      }
+
+      const [workload, calendar] = await Promise.all([workloadPromise, calendarPromise]);
+
+      if (workload.entries.length > 0 || calendar.length > 0) {
+        setWorkloadWarnings(workload.entries);
+        setCalendarWarnings(calendar);
+        setPendingValues(values);
+      } else {
+        mutation.mutate(values);
+      }
+    } catch (err) {
+      setPreflightError(
+        err instanceof Error ? err.message : "Tekshiruv xatosi",
+      );
+    } finally {
+      setIsPreflighting(false);
+    }
+  };
+
+  const onSubmit = handleSubmit((values) => runPreflight(values));
+
+  const confirmProceed = () => {
+    if (pendingValues) mutation.mutate(pendingValues);
+  };
+
+  const cancelWorkloadDialog = () => {
+    setPendingValues(null);
+    setWorkloadWarnings([]);
+    setCalendarWarnings([]);
+  };
+
+  const showWarningDialog =
+    workloadWarnings.length > 0 || calendarWarnings.length > 0;
+
+  const toggleAssignee = (id: string) => {
+    const next = selectedAssignees.includes(id)
+      ? selectedAssignees.filter((x) => x !== id)
+      : [...selectedAssignees, id];
+    setValue("assignee_ids", next, { shouldValidate: true });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="w-[calc(100vw-1rem)] max-w-lg max-h-[90vh] overflow-y-auto p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle>Yangi topshiriq</DialogTitle>
+        </DialogHeader>
+
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="title">Sarlavha *</Label>
+            <Input id="title" placeholder="Topshiriq nomi" {...register("title")} />
+            {errors.title && <p className="text-xs text-destructive">{errors.title.message}</p>}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="description">Tavsif</Label>
+            <Textarea id="description" rows={3} placeholder="Batafsil..." {...register("description")} />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label>Tur</Label>
+              <Select
+                value={currentType}
+                onValueChange={(v) => setValue("type", v as TaskType, { shouldValidate: true })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TYPE_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Ustunlik</Label>
+              <Select
+                value={currentPriority}
+                onValueChange={(v) =>
+                  setValue("priority", v as TaskPriority, { shouldValidate: true })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PRIORITY_OPTIONS.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Bo'lim</Label>
+            <Select
+              value={currentDepartment || "__none__"}
+              onValueChange={(v) =>
+                setValue("department_id", v === "__none__" ? "" : v, { shouldValidate: true })
+              }
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="— tanlanmagan —" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">— tanlanmagan —</SelectItem>
+                {(departments ?? []).map((d) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>
+              Ijrochilar *{" "}
+              {selectedAssignees.length > 0 && (
+                <span className="text-muted-foreground font-normal">
+                  ({selectedAssignees.length} tanlandi)
+                </span>
+              )}
+            </Label>
+            <div className="max-h-48 overflow-y-auto rounded-md border p-1 space-y-0.5">
+              {(users ?? []).map((u) => {
+                const checked = selectedAssignees.includes(u.id);
+                return (
+                  <label
+                    key={u.id}
+                    className="flex items-center gap-2 px-2 min-h-11 hover:bg-muted/50 rounded cursor-pointer text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleAssignee(u.id)}
+                      className="h-4 w-4 rounded border-input text-primary focus:ring-ring"
+                    />
+                    <span className="truncate">{u.full_name}</span>
+                    <span className="text-xs text-muted-foreground ml-auto shrink-0">{u.role}</span>
+                  </label>
+                );
+              })}
+            </div>
+            {errors.assignee_ids && (
+              <p className="text-xs text-destructive">{errors.assignee_ids.message}</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="deadline">
+              Deadline
+              {currentType === "urgent" && (
+                <span className="ml-1.5 text-xs text-destructive font-normal">
+                  (≤ {URGENT_MAX_HOURS} soat)
+                </span>
+              )}
+              {parentDeadline && (
+                <span className="ml-1.5 text-xs text-muted-foreground font-normal">
+                  (Ota topshiriq deadline ichida bo'lishi shart)
+                </span>
+              )}
+            </Label>
+            <Input
+              id="deadline"
+              type="datetime-local"
+              max={
+                parentDeadline
+                  ? new Date(parentDeadline).toISOString().slice(0, 16)
+                  : undefined
+              }
+              {...register("deadline")}
+            />
+            {errors.deadline && (
+              <p className="text-xs text-destructive">{errors.deadline.message}</p>
+            )}
+            {currentType === "urgent" && !errors.deadline && (
+              <p className="text-xs text-muted-foreground inline-flex items-center gap-1">
+                <MSIcon name="bolt" className="h-3 w-3" />
+                Tezkor: bo'sh qoldirsangiz, {URGENT_MAX_HOURS}h avtomatik o'rnatiladi
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="tags">Teglar (vergul bilan)</Label>
+            <Input id="tags" placeholder="hujjat, muhim, 2026" {...register("tags_csv")} />
+          </div>
+
+          {mutation.isError && (
+            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+              Xatolik: {(mutation.error as Error)?.message ?? "noma'lum"}
+            </p>
+          )}
+
+          {preflightError && (
+            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+              Tekshiruv xatosi: {preflightError}
+            </p>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Bekor
+            </Button>
+            <Button
+              type="submit"
+              disabled={isSubmitting || mutation.isPending || isPreflighting}
+            >
+              {mutation.isPending || isPreflighting
+                ? "Yaratilmoqda..."
+                : "Yaratish"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+
+      <Dialog
+        open={showWarningDialog}
+        onOpenChange={(v) => !v && cancelWorkloadDialog()}
+      >
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-md max-h-[90vh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <MSIcon name="warning" className="h-5 w-5 text-amber-500" />
+              Yuklanish va kalendar nazorati
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 text-sm">
+            {workloadWarnings.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground">
+                  Quyidagi ijrochi(lar) allaqachon 4+ faol topshiriqqa ega:
+                </p>
+                <ul className="space-y-1 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
+                  {workloadWarnings.map((w) => (
+                    <li key={w.user_id} className="flex justify-between">
+                      <span>{w.full_name}</span>
+                      <span className="font-medium text-amber-700 dark:text-amber-400">
+                        {w.active_count} faol
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {calendarWarnings.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-muted-foreground flex items-center gap-1.5">
+                  <MSIcon name="event" className="h-4 w-4" />
+                  Deadline oralig'ida mavjud topshiriqlar bilan to'qnashuv:
+                </p>
+                <ul className="space-y-2 rounded-md border bg-amber-50 dark:bg-amber-950/20 px-3 py-2">
+                  {calendarWarnings.map((entry) => (
+                    <li key={entry.user_id} className="space-y-1">
+                      <div className="font-medium">
+                        {entry.full_name}{" "}
+                        <span className="text-xs text-muted-foreground font-normal">
+                          ({entry.conflicts.length} to'qnashuv)
+                        </span>
+                      </div>
+                      <ul className="pl-3 space-y-0.5 text-xs text-muted-foreground">
+                        {entry.conflicts.slice(0, 5).map((c) => (
+                          <li
+                            key={c.task_id}
+                            className="flex justify-between gap-2"
+                          >
+                            <span className="truncate">{c.title}</span>
+                            <span className="shrink-0 tabular-nums">
+                              {new Date(c.deadline).toLocaleString()}
+                            </span>
+                          </li>
+                        ))}
+                        {entry.conflicts.length > 5 && (
+                          <li className="italic">
+                            +{entry.conflicts.length - 5} boshqa...
+                          </li>
+                        )}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <p className="text-muted-foreground">Davom etasizmi?</p>
+          </div>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="ghost" onClick={cancelWorkloadDialog}>
+              Bekor
+            </Button>
+            <Button
+              type="button"
+              onClick={confirmProceed}
+              disabled={mutation.isPending}
+            >
+              {mutation.isPending ? "Yaratilmoqda..." : "Davom etish"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Dialog>
+  );
+}

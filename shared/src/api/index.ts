@@ -1,0 +1,647 @@
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
+import Cookies from "js-cookie";
+
+export interface TokenAdapter {
+  getBaseURL(): string;
+  getAccessToken(): Promise<string | null> | string | null;
+  getRefreshToken(): Promise<string | null> | string | null;
+  setTokens(access: string, refresh: string): Promise<void> | void;
+  clearTokens(): Promise<void> | void;
+  onUnauthorized?(): void;
+}
+
+const AUTH_ENDPOINTS = [
+  "/auth/login",
+  "/auth/refresh",
+  "/auth/2fa/setup",
+  "/auth/2fa/verify",
+];
+
+export function createApiClient(adapter: TokenAdapter): AxiosInstance {
+  const api = axios.create({
+    baseURL: adapter.getBaseURL(),
+    timeout: 30_000,
+    headers: { "Content-Type": "application/json" },
+  });
+
+  api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+    if (config.headers.Authorization) return config;
+    const token = await adapter.getAccessToken();
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  });
+
+  let refreshing = false;
+  let refreshQueue: Array<(token: string) => void> = [];
+
+  api.interceptors.response.use(
+    (res) => res,
+    async (error: AxiosError) => {
+      const original = error.config as InternalAxiosRequestConfig & {
+        _retry?: boolean;
+      };
+
+      const isAuthCall =
+        original?.url && AUTH_ENDPOINTS.some((p) => original.url!.includes(p));
+
+      if (error.response?.status === 401 && !original._retry && !isAuthCall) {
+        original._retry = true;
+
+        if (refreshing) {
+          return new Promise((resolve) => {
+            refreshQueue.push((token: string) => {
+              original.headers.Authorization = `Bearer ${token}`;
+              resolve(api(original));
+            });
+          });
+        }
+
+        refreshing = true;
+        const refreshToken = await adapter.getRefreshToken();
+
+        if (!refreshToken) {
+          refreshing = false;
+          adapter.onUnauthorized?.();
+          return Promise.reject(error);
+        }
+
+        try {
+          const { data } = await axios.post(
+            `${adapter.getBaseURL()}/auth/refresh`,
+            { refresh_token: refreshToken },
+          );
+          await adapter.setTokens(data.access_token, data.refresh_token);
+
+          refreshQueue.forEach((cb) => cb(data.access_token));
+          refreshQueue = [];
+
+          original.headers.Authorization = `Bearer ${data.access_token}`;
+          return api(original);
+        } catch {
+          await adapter.clearTokens();
+          adapter.onUnauthorized?.();
+          return Promise.reject(error);
+        } finally {
+          refreshing = false;
+        }
+      }
+
+      return Promise.reject(error);
+    },
+  );
+
+  return api;
+}
+
+// ─── Resource factories ─────────────────────────────────────────────────────
+
+export const createAuthApi = (api: AxiosInstance) => ({
+  login: (username: string, password: string, totp_code?: string) =>
+    api.post("/auth/login", { username, password, totp_code }),
+  logout: (refresh_token: string) =>
+    api.post("/auth/logout", { refresh_token }),
+  setup2fa: (bootstrap_token: string) =>
+    api.post("/auth/2fa/setup", null, {
+      headers: { Authorization: `Bearer ${bootstrap_token}` },
+    }),
+  verify2fa: (bootstrap_token: string, totp_code: string) =>
+    api.post(
+      "/auth/2fa/verify",
+      { totp_code },
+      { headers: { Authorization: `Bearer ${bootstrap_token}` } },
+    ),
+  changePassword: (password_change_token: string, new_password: string) =>
+    api.post(
+      "/auth/change-password",
+      { new_password },
+      { headers: { Authorization: `Bearer ${password_change_token}` } },
+    ),
+});
+
+export const createTasksApi = (api: AxiosInstance) => ({
+  list: (params?: Record<string, unknown>) => api.get("/tasks", { params }),
+  get: (id: string) => api.get(`/tasks/${id}`),
+  create: (data: unknown) => api.post("/tasks", data),
+  update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
+  updateStatus: (id: string, status: string) =>
+    api.post(`/tasks/${id}/status`, { status }),
+  // projects-q7t9.1: standalone file uploads on a task. Group them into a
+  // TaskResponse via createResponse() while task.status === IN_PROGRESS.
+  uploadFile: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return api.post(`/tasks/${id}/files`, fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+  listFiles: (id: string) => api.get(`/tasks/${id}/files`),
+  // projects-4q04: backend streams the file bytes through this endpoint
+  // (instead of returning a presigned MinIO URL the browser couldn't reach).
+  // Bearer auth is enforced; callers consume `data` as a Blob.
+  downloadFile: (id: string, fileId: string) =>
+    api.get(`/tasks/${id}/files/${fileId}`, { responseType: "blob" }),
+  deleteFile: (id: string, fileId: string) =>
+    api.delete(`/tasks/${id}/files/${fileId}`),
+  // projects-q7t9.1: executor work submission. Server validates
+  // status===IN_PROGRESS and that the caller is an assignee.
+  createResponse: (
+    id: string,
+    body: { comment?: string | null; attachment_ids?: string[] },
+  ) => api.post(`/tasks/${id}/responses`, body),
+  listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
+  // projects-2jnn.1: append-only comment thread between executors and the
+  // creator chain. Server returns asc, paginated; UI scrolls to bottom.
+  listComments: (
+    id: string,
+    params?: { page?: number; page_size?: number },
+  ) => api.get(`/tasks/${id}/comments`, { params }),
+  createComment: (id: string, content: string) =>
+    api.post(`/tasks/${id}/comments`, { content }),
+  // projects-lpsi: author-only edit/delete within a 5-minute window. Server
+  // returns 410 once the window has elapsed; FE surfaces "vaqt tugadi".
+  editComment: (id: string, commentId: string, content: string) =>
+    api.patch(`/tasks/${id}/comments/${commentId}`, { content }),
+  deleteComment: (id: string, commentId: string) =>
+    api.delete(`/tasks/${id}/comments/${commentId}`),
+  // projects-xehn: aggregated TaskResponses across the descendant subtree
+  // for the root creator's review surface. Backend gates to caller's
+  // creator-chain — non-chain users get 403.
+  listDescendantResponses: (id: string) =>
+    api.get(`/tasks/${id}/descendant-responses`),
+  updateAssigneeStatus: (id: string, userId: string, status: string) =>
+    api.post(`/tasks/${id}/assignees/${userId}/status`, { status }),
+  updateAssignees: (
+    id: string,
+    data: { assignee_ids: string[]; responsible_assignee_id?: string },
+  ) => api.patch(`/tasks/${id}/assignees`, data),
+  workloadCheck: (userIds: string[], excludeTaskId?: string) =>
+    api.get("/tasks/workload-check", {
+      params: { user_ids: userIds, exclude_task_id: excludeTaskId },
+      paramsSerializer: {
+        indexes: null,
+      },
+    }),
+  requestDeadline: (
+    id: string,
+    data: { new_deadline: string; reason: string },
+  ) => api.post(`/tasks/${id}/deadline-request`, data),
+  // TASK_FLOW.md §4 + §12 — Rahbar / Bo'lim boshlig'i only.
+  cancel: (id: string, reason: string) =>
+    api.post(`/tasks/${id}/cancel`, { reason }),
+  // TASK_FLOW.md §11 — non-terminal descendants that auto-cancel on parent
+  // cancel. Used by the cascade-cancel confirmation modal.
+  cascadePreview: (id: string) =>
+    api.get(`/tasks/${id}/cascade-preview`),
+  // TASK_FLOW.md §9 — multi-level approval chain.
+  listApprovals: (id: string) => api.get(`/tasks/${id}/approvals`),
+  approve: (id: string, reason?: string) =>
+    api.post(`/tasks/${id}/approve`, { reason }),
+  reject: (id: string, reason?: string) =>
+    api.post(`/tasks/${id}/reject`, { reason }),
+  // projects-rl1p — hierarchical creator-chain.
+  children: (id: string) => api.get(`/tasks/${id}/children`),
+  ancestors: (id: string) => api.get(`/tasks/${id}/ancestors`),
+  // projects-r4x6 — full descendant subtree for hierarchy drill-down. Flat
+  // list endpoint is scoped to direct creator/assignee involvement; ancestors
+  // use this to surface sub-tasks delegated further down the chain.
+  descendants: (id: string) => api.get(`/tasks/${id}/descendants`),
+  // TASK_FLOW.md §8 — executor cannot reject directly; requests removal.
+  createRemovalRequest: (id: string, reason: string) =>
+    api.post(`/tasks/${id}/removal-requests`, { reason }),
+  listRemovalRequests: (id: string) =>
+    api.get(`/tasks/${id}/removal-requests`),
+  history: (id: string) => api.get(`/tasks/${id}/history`),
+  historyCanView: (id: string) => api.get(`/tasks/${id}/history/can-view`),
+  listHistoryGrants: (id: string) => api.get(`/tasks/${id}/history/grants`),
+  createHistoryGrant: (
+    id: string,
+    data: { grantee_type: "user" | "role"; grantee_id: string },
+  ) => api.post(`/tasks/${id}/history/grants`, data),
+  deleteHistoryGrant: (id: string, grantId: string) =>
+    api.delete(`/tasks/${id}/history/grants/${grantId}`),
+});
+
+export const createRemovalRequestsApi = (api: AxiosInstance) => ({
+  list: (params?: { status?: "pending" | "approved" | "rejected" | "cancelled" }) =>
+    api.get("/removal-requests", { params }),
+  get: (id: string) => api.get(`/removal-requests/${id}`),
+  approve: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/approve`, { decision_reason }),
+  reject: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/reject`, { decision_reason }),
+  cancel: (id: string, decision_reason?: string) =>
+    api.post(`/removal-requests/${id}/cancel`, { decision_reason }),
+});
+
+export const createBlockersApi = (api: AxiosInstance) => ({
+  create: (data: unknown) => api.post("/blockers", data),
+  resolve: (id: string) => api.post(`/blockers/${id}/resolve`),
+});
+
+export const createNotificationsApi = (api: AxiosInstance) => ({
+  list: (params?: Record<string, unknown>) =>
+    api.get("/notifications", { params }),
+  markRead: (id: string) => api.post(`/notifications/${id}/read`),
+  markAllRead: () => api.post("/notifications/read-all"),
+  manualSend: (data: {
+    title: string;
+    body: string;
+    user_ids?: string[];
+    department_ids?: string[];
+    data?: Record<string, unknown>;
+  }) => api.post("/notifications/manual-send", data),
+  adminLog: (params?: {
+    page?: number;
+    page_size?: number;
+    user_id?: string;
+    event_type?: string;
+    is_read?: boolean;
+    category?: "manual" | "auto";
+  }) => api.get("/notifications/admin/log", { params }),
+});
+
+export const createDevicesApi = (api: AxiosInstance) => ({
+  register: (data: {
+    platform: "ios" | "android";
+    fcm_token: string;
+    app_version?: string;
+  }) => api.post("/notifications/devices", data),
+  heartbeat: (deviceId: string, data: { app_version?: string } = {}) =>
+    api.patch(`/notifications/devices/${deviceId}/heartbeat`, data),
+  unregister: (deviceId: string) =>
+    api.delete(`/notifications/devices/${deviceId}`),
+});
+
+export const createUsersApi = (api: AxiosInstance) => ({
+  list: (params?: {
+    department_id?: string;
+    role?: string;
+    is_active?: boolean | null;
+    include_deleted?: boolean;
+    search?: string;
+  }) => api.get("/users", { params }),
+  me: () => api.get("/users/me"),
+  create: (data: {
+    username: string;
+    email: string;
+    full_name: string;
+    password: string;
+    phone?: string | null;
+    role?: string;
+    department_id?: string | null;
+    level?: number;
+  }) => api.post("/users", data),
+  update: (
+    userId: string,
+    data: {
+      email?: string;
+      full_name?: string;
+      phone?: string | null;
+      department_id?: string | null;
+      role?: string;
+      level?: number;
+    },
+  ) => api.patch(`/users/${userId}`, data),
+  setActive: (userId: string, isActive: boolean) =>
+    api.patch(`/users/${userId}/active`, { is_active: isActive }),
+  remove: (userId: string) => api.delete(`/users/${userId}`),
+  resetPassword: (userId: string, tempPassword?: string) =>
+    api.post(`/users/${userId}/reset-password`, {
+      temp_password: tempPassword ?? null,
+    }),
+  setManualFcmPermission: (userId: string, canSend: boolean) =>
+    api.patch(`/users/${userId}/manual-fcm-permission`, {
+      can_send_manual_fcm: canSend,
+    }),
+});
+
+export const createDepartmentsApi = (api: AxiosInstance) => ({
+  list: () => api.get("/departments"),
+  tree: () => api.get("/departments/tree"),
+  get: (id: string) => api.get(`/departments/${id}`),
+  create: (data: {
+    name: string;
+    code?: string | null;
+    parent_id?: string | null;
+    head_id?: string | null;
+  }) => api.post("/departments", data),
+  update: (
+    id: string,
+    data: {
+      name?: string;
+      code?: string | null;
+      parent_id?: string | null;
+      head_id?: string | null;
+    },
+  ) => api.patch(`/departments/${id}`, data),
+  remove: (id: string) => api.delete(`/departments/${id}`),
+});
+
+// projects-o9i1: admin task-flow assignment rules + the policy-filtered
+// assignable-user list consumed by the task-create dropdown.
+export const createTaskFlowApi = (api: AxiosInstance) => ({
+  assignableUsers: () => api.get("/task-flow/assignable-users"),
+  listRules: () => api.get("/task-flow/rules"),
+  createRule: (data: unknown) => api.post("/task-flow/rules", data),
+  updateRule: (id: string, data: unknown) =>
+    api.put(`/task-flow/rules/${id}`, data),
+  removeRule: (id: string) => api.delete(`/task-flow/rules/${id}`),
+});
+
+export const createSavedViewsApi = (api: AxiosInstance) => ({
+  list: (scope?: string) =>
+    api.get("/saved-views", { params: scope ? { scope } : undefined }),
+  create: (data: { name: string; scope?: string; config: unknown }) =>
+    api.post("/saved-views", data),
+  update: (id: string, data: { name?: string; config?: unknown }) =>
+    api.patch(`/saved-views/${id}`, data),
+  remove: (id: string) => api.delete(`/saved-views/${id}`),
+});
+
+export const createRecurrencesApi = (api: AxiosInstance) => ({
+  list: (params?: { active?: boolean }) =>
+    api.get("/recurrences", { params }),
+  get: (id: string) => api.get(`/recurrences/${id}`),
+  create: (data: {
+    name: string;
+    description?: string;
+    cron_expr: string;
+    timezone?: string;
+    template_task_id: string;
+    deadline_offset_hours?: number;
+    active?: boolean;
+  }) => api.post("/recurrences", data),
+  update: (
+    id: string,
+    data: {
+      name?: string;
+      description?: string;
+      cron_expr?: string;
+      timezone?: string;
+      deadline_offset_hours?: number;
+      active?: boolean;
+    },
+  ) => api.patch(`/recurrences/${id}`, data),
+  remove: (id: string) => api.delete(`/recurrences/${id}`),
+  runNow: (id: string) => api.post(`/recurrences/${id}/run-now`),
+});
+
+export const createCalendarApi = (api: AxiosInstance) => ({
+  overlap: (params: {
+    user_id: string;
+    from: string;
+    to: string;
+    exclude_task_id?: string;
+  }) => api.get("/calendar/overlap", { params }),
+  workConfig: (deptId?: string) =>
+    api.get("/calendar/work-config", {
+      params: deptId ? { department_id: deptId } : undefined,
+    }),
+  holidays: (deptId?: string) =>
+    api.get("/calendar/holidays", {
+      params: deptId ? { department_id: deptId } : undefined,
+    }),
+});
+
+export const createReportsApi = (api: AxiosInstance) => ({
+  kpi: (params: { from: string; to: string; department_id?: string }) =>
+    api.get("/reports/kpi/export", { params: { ...params, format: "json" } }),
+  exportXlsx: (params: { from: string; to: string; department_id?: string }) =>
+    api.get("/reports/kpi/export", {
+      params: { ...params, format: "xlsx" },
+      responseType: "blob",
+    }),
+});
+
+export const createAuditApi = (api: AxiosInstance) => ({
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    entity_type?: string;
+    entity_id?: string;
+    action?: string;
+    user_id?: string;
+    from?: string;
+    to?: string;
+  }) => api.get("/audit", { params }),
+  exportJob: (params: {
+    format: "pdf" | "xlsx";
+    entity_type?: string;
+    entity_id?: string;
+    action?: string;
+    user_id?: string;
+    task_id?: string;
+    from?: string;
+    to?: string;
+  }) => api.get("/audit/export", { params }),
+});
+
+export const createNotificationMonitoringApi = (api: AxiosInstance) => ({
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    event_type?: string;
+    source?: "manual" | "system" | "scheduled";
+    outcome?: "sent" | "partial" | "failed" | "skipped" | "no_devices";
+    sender_id?: string;
+    recipient_user_id?: string;
+    since_hours?: number;
+  }) => api.get("/admin/notification-sends", { params }),
+  metrics: (windowHours: number = 24) =>
+    api.get("/admin/notification-sends/metrics", {
+      params: { window_hours: windowHours },
+    }),
+});
+
+export const createNotificationPoliciesApi = (api: AxiosInstance) => ({
+  list: () => api.get("/admin/notification-policies"),
+  get: (eventType: string) =>
+    api.get(`/admin/notification-policies/${eventType}`),
+  upsert: (
+    eventType: string,
+    data: {
+      enabled: boolean;
+      priority: "high" | "normal" | "low";
+      ttl_seconds: number;
+      android_channel_id?: string | null;
+      ios_interruption_level:
+        | "active"
+        | "passive"
+        | "time_sensitive"
+        | "critical";
+      require_biometric_unlock: boolean;
+      quiet_hours_start?: number | null;
+      quiet_hours_end?: number | null;
+      quiet_hours_respect: boolean;
+    },
+  ) => api.put(`/admin/notification-policies/${eventType}`, data),
+});
+
+export const createAdminUsersApi = (api: AxiosInstance) => ({
+  // TASK_FLOW.md §10: clear repeat-offender assignment lock.
+  unlockAssignments: (userId: string) =>
+    api.post(`/admin/users/${userId}/unlock-assignments`),
+});
+
+export const createAdminApi = (api: AxiosInstance) => ({
+  getSystemConfig: () => api.get("/admin/system-config"),
+  updateSystemConfig: (data: {
+    work_start_hour: number;
+    work_end_hour: number;
+    work_days: number[];
+    timezone: string;
+  }) => api.put("/admin/system-config", data),
+  listHolidays: () => api.get("/admin/holidays"),
+  createHoliday: (data: {
+    holiday_date: string;
+    name: string;
+    is_recurring?: boolean;
+  }) => api.post("/admin/holidays", data),
+  deleteHoliday: (id: string) => api.delete(`/admin/holidays/${id}`),
+
+  // Per-department work-config overrides
+  getDepartmentWorkConfig: (deptId: string) =>
+    api.get(`/admin/departments/${deptId}/work-config`),
+  upsertDepartmentWorkConfig: (
+    deptId: string,
+    data: {
+      work_start_hour?: number | null;
+      work_end_hour?: number | null;
+      work_days?: number[] | null;
+      timezone?: string | null;
+    },
+  ) => api.put(`/admin/departments/${deptId}/work-config`, data),
+  clearDepartmentWorkConfig: (deptId: string) =>
+    api.delete(`/admin/departments/${deptId}/work-config`),
+
+  // Per-department holiday overrides
+  listDepartmentHolidays: (deptId: string) =>
+    api.get(`/admin/departments/${deptId}/holidays`),
+  createDepartmentHoliday: (
+    deptId: string,
+    data: { holiday_date: string; kind: "add" | "skip"; name?: string | null },
+  ) => api.post(`/admin/departments/${deptId}/holidays`, data),
+  deleteDepartmentHoliday: (
+    deptId: string,
+    holidayDate: string,
+    kind: "add" | "skip",
+  ) =>
+    api.delete(`/admin/departments/${deptId}/holidays/${holidayDate}`, {
+      params: { kind },
+    }),
+});
+
+// ─── Web singleton (Next.js / browser) ──────────────────────────────────────
+
+const WEB_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
+
+const webAdapter: TokenAdapter = {
+  getBaseURL: () => WEB_BASE,
+  getAccessToken: () => Cookies.get("access_token") ?? null,
+  getRefreshToken: () => Cookies.get("refresh_token") ?? null,
+  setTokens: (access, refresh) => {
+    Cookies.set("access_token", access, { expires: 1 / 24 });
+    Cookies.set("refresh_token", refresh, { expires: 30 });
+  },
+  clearTokens: () => {
+    Cookies.remove("access_token");
+    Cookies.remove("refresh_token");
+  },
+  onUnauthorized: () => {
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  },
+};
+
+export const createDistrictsApi = (api: AxiosInstance) => ({
+  list: () => api.get("/districts/"),
+});
+
+export const createStartupsApi = (api: AxiosInstance) => ({
+  list: (params?: Record<string, unknown>) =>
+    api.get("/startups/", { params }),
+  get: (id: string) =>
+    api.get(`/startups/${id}`),
+  create: (body: unknown) =>
+    api.post("/startups/", body),
+  update: (id: string, body: unknown) =>
+    api.patch(`/startups/${id}`, body),
+  remove: (id: string) =>
+    api.delete(`/startups/${id}`),
+
+  // Status
+  setStatus: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/status`, body),
+  getTimeline: (id: string) =>
+    api.get(`/startups/${id}/status`),
+
+  // Links
+  addLink: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/links`, body),
+  removeLink: (id: string, linkId: string) =>
+    api.delete(`/startups/${id}/links/${linkId}`),
+
+  // Files
+  uploadFile: (
+    id: string,
+    formData: FormData,
+    onProgress?: (pct: number) => void,
+  ) =>
+    api.post(`/startups/${id}/files`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+      onUploadProgress: onProgress
+        ? (e) => {
+            if (e.total) onProgress(Math.round((e.loaded * 100) / e.total));
+          }
+        : undefined,
+    }),
+  // Streams file bytes through the API; callers consume `data` as a Blob.
+  downloadFile: (id: string, fileId: string) =>
+    api.get(`/startups/${id}/files/${fileId}`, { responseType: "blob" }),
+  removeFile: (id: string, fileId: string) =>
+    api.delete(`/startups/${id}/files/${fileId}`),
+
+  // Members
+  addMember: (id: string, body: unknown) =>
+    api.post(`/startups/${id}/members`, body),
+  updateMember: (id: string, memberId: string, body: unknown) =>
+    api.patch(`/startups/${id}/members/${memberId}`, body),
+  removeMember: (id: string, memberId: string) =>
+    api.delete(`/startups/${id}/members/${memberId}`),
+});
+
+export const api = createApiClient(webAdapter);
+export const authApi = createAuthApi(api);
+export const tasksApi = createTasksApi(api);
+
+// projects-g8yb: system-wide task-history grants. Admin grants a user or
+// role read access to the history of EVERY task. Per-task overrides
+// (TaskHistoryGrantsDialog) remain a separate, narrower path.
+export const adminTaskHistoryGrantsApi = {
+  list: () => api.get("/admin/task-history-grants"),
+  create: (data: { grantee_type: "user" | "role"; grantee_id: string }) =>
+    api.post("/admin/task-history-grants", data),
+  revoke: (grantId: string) =>
+    api.delete(`/admin/task-history-grants/${grantId}`),
+};
+export const removalRequestsApi = createRemovalRequestsApi(api);
+export const blockersApi = createBlockersApi(api);
+export const notificationsApi = createNotificationsApi(api);
+export const devicesApi = createDevicesApi(api);
+export const usersApi = createUsersApi(api);
+export const departmentsApi = createDepartmentsApi(api);
+export const taskFlowApi = createTaskFlowApi(api);
+export const savedViewsApi = createSavedViewsApi(api);
+export const recurrencesApi = createRecurrencesApi(api);
+export const calendarApi = createCalendarApi(api);
+export const reportsApi = createReportsApi(api);
+export const notificationPoliciesApi = createNotificationPoliciesApi(api);
+export const notificationMonitoringApi = createNotificationMonitoringApi(api);
+export const adminApi = createAdminApi(api);
+export const adminUsersApi = createAdminUsersApi(api);
+export const auditApi = createAuditApi(api);
+export const districtsApi = createDistrictsApi(api);
+export const startupsApi = createStartupsApi(api);

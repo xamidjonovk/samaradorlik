@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+            Subclassed FileProvider so the manifest merger keys this provider
+            separately from :feature:tasks's provider on the same applicationId.
+            Authority is namespaced (.reportsfileprovider) for the same reason.
+        -->
+        <provider
+            android:name="uz.hokimiyat.feature.reports.ui.ReportsFileProvider"
+            android:authorities="${applicationId}.reportsfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/reports_file_paths" />
+        </provider>
+    </application>
+</manifest>
