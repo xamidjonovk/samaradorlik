@@ -55,6 +55,9 @@ reportlab==4.2.5  # PDF
 # HTTP client (SMS gateway, webhooks)
 httpx==0.28.1
 
+# Region analytics — narxtahlil.uz TLS bundle (region_analytics/narx.py)
+certifi>=2024.2.2
+
 # Utilities
 python-dateutil==2.9.0
 pytz==2024.2

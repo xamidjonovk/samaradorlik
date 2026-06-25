@@ -560,6 +560,30 @@ export const createDistrictsApi = (api: AxiosInstance) => ({
   list: () => api.get("/districts/"),
 });
 
+// Region analytics — Toshkent viloyati hududiy analitik platforma.
+// All endpoints gated server-side by the `region:view` permission.
+export const createRegionApi = (api: AxiosInstance) => ({
+  meta: () => api.get("/region/meta"),
+  overview: (tid: number) => api.get(`/region/overview/${tid}`),
+  series: (territoryId: number, indicatorId: number, fc = 1) =>
+    api.get("/region/series", {
+      params: { territory_id: territoryId, indicator_id: indicatorId, fc },
+    }),
+  rank: (indicatorId: number, year = 2025) =>
+    api.get("/region/rank", { params: { indicator_id: indicatorId, year } }),
+  matrix: (indicatorId: number) =>
+    api.get("/region/matrix", { params: { indicator_id: indicatorId } }),
+  section: (territoryId: number, blockNum: number) =>
+    api.get("/region/section", {
+      params: { territory_id: territoryId, block_num: blockNum },
+    }),
+  quality: () => api.get("/region/quality"),
+  narxOverview: () => api.get("/region/narx/overview"),
+  narxProduct: (productId: number, fc = 1) =>
+    api.get(`/region/narx/product/${productId}`, { params: { fc } }),
+  aiQuery: (text: string) => api.post("/region/ai/query", { text }),
+});
+
 export const createStartupsApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/startups/", { params }),
@@ -645,3 +669,4 @@ export const adminUsersApi = createAdminUsersApi(api);
 export const auditApi = createAuditApi(api);
 export const districtsApi = createDistrictsApi(api);
 export const startupsApi = createStartupsApi(api);
+export const regionApi = createRegionApi(api);

@@ -21,6 +21,7 @@ import app.domains.startups.models  # noqa: F401
 import app.domains.tasks.models  # noqa: F401
 import app.domains.users.models  # noqa: F401
 import app.domains.permissions.models  # noqa: F401
+import app.domains.region_analytics.models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("+asyncpg", ""))

@@ -29,7 +29,10 @@ from alembic import op
 revision = "b2c3d4e5f6a7"
 down_revision = "a1b2c3d4e5f6"
 branch_labels = None
-depends_on = None
+# These legacy columns are ADDED by d1a2b3c4e5f6 on a parallel branch. Without
+# this cross-branch dependency Alembic may schedule this drop before that add,
+# so replaying from base fails with UndefinedColumn. (Pre-existing chain bug.)
+depends_on = "d1a2b3c4e5f6"
 
 
 def upgrade() -> None:

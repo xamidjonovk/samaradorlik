@@ -63,6 +63,9 @@ class Permission(str, Enum):
     # Recurrences
     RECURRENCE_ADMIN = "recurrence:admin"   # manage recurring task templates
 
+    # Region analytics (Toshkent viloyati hududiy analitik platforma)
+    REGION_VIEW = "region:view"             # view regional analytics dashboards
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"
@@ -79,6 +82,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
         Permission.STARTUP_READ,
+        Permission.REGION_VIEW,
     },
     Role.REVIEWER: {
         # Core review permissions
@@ -101,6 +105,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_TRANSITION,
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
+        Permission.REGION_VIEW,
     },
     Role.BOLIM_BOSHLIGHI: {
         Permission.TASK_CREATE,
@@ -121,6 +126,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_TRANSITION,
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
+        Permission.REGION_VIEW,
     },
     Role.RAHBAR: {
         Permission.TASK_CREATE,
@@ -153,6 +159,8 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.CANDIDATE_APPROVE,
         Permission.CANDIDATE_REJECT,
         Permission.CANDIDATE_REASSIGN_AUDIO,
+        # Region analytics
+        Permission.REGION_VIEW,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }

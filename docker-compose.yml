@@ -129,6 +129,31 @@ services:
       timeout: 20s
       retries: 3
 
+  # One-shot initializer — runs migrations + seeds the initial admin (if empty),
+  # then exits. Every backend service waits for it (api depends on it directly;
+  # the workers chain through `api`). Makes a fresh-server deploy self-setup:
+  # `docker compose up` builds the schema, RBAC catalog/matrix and region dataset
+  # (all via `alembic upgrade head`) and creates a loginable super_admin.
+  db-init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hokimiyat_db_init
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-changeme_in_production_very_long_secret_key}
+      INIT_ADMIN_USERNAME: ${INIT_ADMIN_USERNAME:-admin}
+      INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:-Admin1234!}
+      INIT_ADMIN_EMAIL: ${INIT_ADMIN_EMAIL:-admin@hokimiyat.uz}
+    volumes:
+      - ./backend:/app
+    command: python scripts/init_db.py
+
   api:
     build:
       context: ./backend
@@ -142,6 +167,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0

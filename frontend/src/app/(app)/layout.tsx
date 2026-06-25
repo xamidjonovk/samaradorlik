@@ -10,6 +10,7 @@ import { clearTokens } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
 import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
+import { usePermissions } from "@/hooks/use-permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -82,6 +83,11 @@ type NavItem = {
   icon: string;
   roles: string[] | null;
   permission?: (u: User) => boolean;
+  // Fine-grained permission key (checked against the user's effective
+  // permission set from /me/permissions). Makes the item admin-manageable.
+  permissionKey?: string;
+  // Optional sub-menu rendered as an indented, collapsible group.
+  children?: NavItem[];
 };
 
 const NAV: NavItem[] = [
@@ -120,8 +126,117 @@ const NAV: NavItem[] = [
     icon: "rocket_launch",
     roles: null,
   },
+  {
+    href: "/region",
+    label: "Hududiy tahlil",
+    icon: "insights",
+    roles: null,
+    permissionKey: "region:view",
+    children: [
+      { href: "/region", label: "Umumiy ko'rinish", icon: "dashboard", roles: null, permissionKey: "region:view" },
+      { href: "/region/block/1", label: "Demografiya va ijtimoiy", icon: "groups", roles: null, permissionKey: "region:view" },
+      { href: "/region/block/2", label: "Iqtisodiyot", icon: "trending_up", roles: null, permissionKey: "region:view" },
+      { href: "/region/block/3", label: "Resurslar va infratuzilma", icon: "water_drop", roles: null, permissionKey: "region:view" },
+      { href: "/region/block/4", label: "Boshqaruv va innovatsiya", icon: "hub", roles: null, permissionKey: "region:view" },
+      { href: "/region/rank", label: "Reyting va taqqoslash", icon: "leaderboard", roles: null, permissionKey: "region:view" },
+      { href: "/region/map", label: "Interaktiv xarita", icon: "map", roles: null, permissionKey: "region:view" },
+      { href: "/region/narx", label: "Narx monitoring", icon: "payments", roles: null, permissionKey: "region:view" },
+      { href: "/region/forecast", label: "Prognoz 2026–2027", icon: "query_stats", roles: null, permissionKey: "region:view" },
+      { href: "/region/ai", label: "AI tahlilchi", icon: "smart_toy", roles: null, permissionKey: "region:view" },
+    ],
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
+
+function isItemActive(href: string, pathname: string): boolean {
+  // "/region" is the overview leaf — match exactly so it doesn't light up for
+  // every /region/* sub-route.
+  if (href === "/region") return pathname === "/region";
+  return pathname === href || pathname.startsWith(href + "/");
+}
+
+function NavLink({
+  item,
+  pathname,
+  onNavigate,
+  nested = false,
+}: {
+  item: NavItem;
+  pathname: string;
+  onNavigate?: () => void;
+  nested?: boolean;
+}) {
+  const active = isItemActive(item.href, pathname);
+  return (
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      className={cn(
+        "flex items-center gap-3 min-h-11 py-2.5 text-sm transition-colors border-l-2",
+        nested ? "pl-12 pr-4 text-[13px]" : "px-4",
+        active
+          ? "bg-[#0d2e51] text-white font-semibold border-[#94c11f]"
+          : "text-white/75 hover:text-white hover:bg-white/10 border-transparent",
+      )}
+    >
+      <MSIcon name={item.icon} className={cn("shrink-0", nested ? "h-4 w-4" : "h-5 w-5")} />
+      {item.label}
+    </Link>
+  );
+}
+
+function NavGroup({
+  item,
+  pathname,
+  onNavigate,
+}: {
+  item: NavItem;
+  pathname: string;
+  onNavigate?: () => void;
+}) {
+  const sectionActive = pathname === item.href || pathname.startsWith(item.href + "/");
+  const [open, setOpen] = useState(sectionActive);
+  // Keep the group open whenever the user is somewhere inside it.
+  useEffect(() => {
+    if (sectionActive) setOpen(true);
+  }, [sectionActive]);
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "flex w-full items-center gap-3 px-4 min-h-11 py-2.5 text-sm transition-colors border-l-2",
+          sectionActive
+            ? "text-white font-semibold border-[#94c11f] bg-white/5"
+            : "text-white/75 hover:text-white hover:bg-white/10 border-transparent",
+        )}
+        aria-expanded={open}
+      >
+        <MSIcon name={item.icon} className="h-5 w-5 shrink-0" />
+        <span className="flex-1 text-left">{item.label}</span>
+        <MSIcon
+          name={open ? "expand_less" : "expand_more"}
+          className="h-4 w-4 shrink-0"
+        />
+      </button>
+      {open && (
+        <div className="pb-1">
+          {item.children!.map((child) => (
+            <NavLink
+              key={child.href}
+              item={child}
+              pathname={pathname}
+              onNavigate={onNavigate}
+              nested
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function SidebarBody({
   visibleNav,
@@ -153,26 +268,23 @@ function SidebarBody({
       </div>
 
       <nav className="flex-1 py-3 overflow-y-auto">
-        {visibleNav.map((item) => {
-          const active =
-            pathname === item.href || pathname.startsWith(item.href + "/");
-          return (
-            <Link
+        {visibleNav.map((item) =>
+          item.children && item.children.length > 0 ? (
+            <NavGroup
               key={item.href}
-              href={item.href}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-3 px-4 min-h-11 py-2.5 text-sm transition-colors border-l-2",
-                active
-                  ? "bg-[#0d2e51] text-white font-semibold border-[#94c11f]"
-                  : "text-white/75 hover:text-white hover:bg-white/10 border-transparent",
-              )}
-            >
-              <MSIcon name={item.icon} className="h-5 w-5 shrink-0" />
-              {item.label}
-            </Link>
-          );
-        })}
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+            />
+          ) : (
+            <NavLink
+              key={item.href}
+              item={item}
+              pathname={pathname}
+              onNavigate={onNavigate}
+            />
+          ),
+        )}
       </nav>
 
       <div className="border-t border-white/15 px-3 py-3 space-y-2.5">
@@ -221,6 +333,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   // Proactively refresh the access token when returning to a backgrounded tab.
   useVisibilityRefresh();
+  // Effective permission set (drives permission-managed menu items).
+  const { data: permSet } = usePermissions();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<"checking" | "authed" | "error">(
     "checking",
@@ -306,11 +420,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const visibleNav = NAV.filter((item) => {
+  const isVisible = (item: NavItem): boolean => {
+    if (item.permissionKey && !permSet.has(item.permissionKey)) return false;
     if (item.permission) return user ? item.permission(user) : false;
     if (!item.roles) return true;
     return !!user && item.roles.includes(user.role);
-  });
+  };
+
+  const visibleNav = NAV.filter(isVisible).map((item) =>
+    item.children
+      ? { ...item, children: item.children.filter(isVisible) }
+      : item,
+  );
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">

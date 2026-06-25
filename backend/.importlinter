@@ -43,6 +43,7 @@ modules =
     app.domains.departments
     app.domains.notifications
     app.domains.recurrences
+    app.domains.region_analytics
     app.domains.reports
     app.domains.saved_views
     app.domains.tasks
@@ -50,6 +51,8 @@ modules =
 ignore_imports =
     app.domains.audit.api -> app.domains.auth.deps
     app.domains.audit.api -> app.domains.users.models
+    app.domains.region_analytics.api -> app.domains.auth.deps
+    app.domains.region_analytics.api -> app.domains.users.models
     app.domains.auth.api -> app.domains.users.models
     app.domains.auth.api -> app.domains.users.service
     app.domains.auth.deps -> app.domains.users.models
