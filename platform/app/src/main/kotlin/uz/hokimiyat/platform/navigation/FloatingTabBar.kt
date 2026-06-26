@@ -106,29 +106,32 @@ fun FloatingTabBar(
 ) {
     if (!shouldShowFloatingTabBar(destination)) return
 
-    val left = listOf(Tab.Tasks, Tab.Calendar, Tab.VirtualOffice)
-    val right = listOf(Tab.Notifications, Tab.More)
-
     val unread = rememberUnreadCount()
 
-    // Outer Box does NOT clip — hosts the FAB on top so its arc isn't sliced
-    // by the bar Surface's rounded corners. Top padding on the Surface leaves
-    // a 22.dp halo for the FAB above the bar.
+    // Outer Box hosts both the tab bar Surface and, when the role permits, a
+    // bottom-right FAB that floats above the bar surface without overlapping it.
+    // The Box itself handles the navigation-bar inset and the outer gutters so
+    // neither child needs to repeat them.  The FAB is offset upward so its
+    // bottom clears the bar's top edge by ~16 dp.
+    //
+    // Layout math (all relative to the Box bottom edge, upward = negative Y):
+    //   bar bottom padding : 12 dp  (vertical outer padding)
+    //   bar Surface height : 60 dp
+    //   desired gap        : 16 dp
+    //   FAB bottom pos     : 12 + 60 + 16 = 88 dp above Box bottom  →  offset(y = -88.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        contentAlignment = Alignment.TopCenter,
+        contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = SLATE_900,
             tonalElevation = 0.dp,
             shadowElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = if (canCreateTask) 22.dp else 0.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
@@ -138,17 +141,7 @@ fun FloatingTabBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                left.forEach { tab ->
-                    TabButton(
-                        tab = tab,
-                        active = tab.isActive(destination),
-                        badge = 0,
-                        onClick = { onNavigate(tab.route) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (canCreateTask) Box(modifier = Modifier.weight(1f))
-                right.forEach { tab ->
+                Tab.entries.forEach { tab ->
                     val badge = if (tab == Tab.Notifications) unread else 0
                     TabButton(
                         tab = tab,
@@ -160,10 +153,15 @@ fun FloatingTabBar(
                 }
             }
         }
-        if (canCreateTask) {
+        // Virtual office creates tasks via voice/chat and has its own bottom-right
+        // send controls — hide the global "+" there so it doesn't overlap them.
+        val onVirtualOffice = destination?.hasRoute<Route.VirtualOffice>() == true
+        if (canCreateTask && !onVirtualOffice) {
             CenterFab(
                 onClick = { onNavigate(Route.TaskNew()) },
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(y = (-88).dp),
             )
         }
     }

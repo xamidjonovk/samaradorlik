@@ -1106,19 +1106,6 @@ const DEPUTY_SLOTS: Array<[number, number, number]> = [
   [32, 0, 27],
 ];
 
-const DEFAULT_DEPARTMENTS = [
-  "1-o'rinbosar",
-  "Hokim o'rinbosari",
-  "Hokim o'rinbosari",
-  "Hokim o'rinbosari",
-  "Hokim o'rinbosari",
-  "Hokim o'rinbosari",
-  "Hokim o'rinbosari",
-  "Maslahatchi",
-  "Maslahatchi",
-  "Maslahatchi",
-];
-
 /**
  * Shorten long position titles for the desk label.
  * Examples:
@@ -1164,7 +1151,9 @@ function OfficeScene({
     const seen = new Set<number>();
     const out: number[] = [];
     for (const t of recording.tasks) {
-      const slotIdx = deputies.findIndex((d) => d.id === t.deputy?.id);
+      // Session tasks carry assignee_id (real member uuid); fall back to legacy deputy.id
+      const assigneeId = t.assignee_id ?? t.deputy?.id;
+      const slotIdx = deputies.findIndex((d) => String(d.id) === String(assigneeId));
       if (slotIdx >= 0 && slotIdx < DEPUTY_SLOTS.length && !seen.has(slotIdx)) {
         seen.add(slotIdx);
         out.push(slotIdx);
@@ -1391,19 +1380,15 @@ function OfficeScene({
       <Plant         position={[31,  0, 14]} tall />
       <ReceptionDesk position={[18,  0, 14]} />
 
-      {/* ── LEADERSHIP WING (10 desks in 5×2 grid) ── */}
-      {DEPUTY_SLOTS.map((slotPos, i) => {
-        const deputy = deputies[i];
-        const fullPosition = deputy?.position ?? DEFAULT_DEPARTMENTS[i] ?? "Hokim o'rinbosari";
-        return (
-          <DeputyDesk
-            key={i}
-            position={slotPos}
-            deputyName={deputy?.full_name}
-            departmentName={shortenPosition(fullPosition)}
-          />
-        );
-      })}
+      {/* ── LEADERSHIP WING — one desk per REAL office member (no placeholders) ── */}
+      {deputies.slice(0, DEPUTY_SLOTS.length).map((deputy, i) => (
+        <DeputyDesk
+          key={deputy.id ?? i}
+          position={DEPUTY_SLOTS[i]}
+          deputyName={deputy.full_name}
+          departmentName={shortenPosition(deputy.position)}
+        />
+      ))}
       {/* Gold inlay strips between deputy rows */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[18, 0.025, 23.5]}>
         <planeGeometry args={[34, 0.08]} />
@@ -1663,6 +1648,20 @@ const ROOM_BTN_BASE: React.CSSProperties = {
   userSelect: "none",
 };
 
+// Small caption pill shown under each room button so an icon-only (sometimes
+// white) button is never left without a text label.
+const ROOM_BTN_CAPTION: React.CSSProperties = {
+  fontSize: 11,
+  fontWeight: 700,
+  color: "#334155",
+  background: "rgba(255,255,255,0.96)",
+  padding: "2px 10px",
+  borderRadius: 8,
+  border: "1px solid rgba(15,23,42,0.08)",
+  boxShadow: "0 1px 3px rgba(0,0,0,0.08)",
+  whiteSpace: "nowrap",
+};
+
 // ─── Mic Button (Yordamchi room — navy blue) ─────────────────────────────────
 
 function MicButton({ stage, elapsedSeconds, onStart, onStop, onReset }: {
@@ -1719,69 +1718,78 @@ function MicButton({ stage, elapsedSeconds, onStart, onStop, onReset }: {
   // ─ Processing states: dim spinner
   if (stage === "uploading" || stage === "transcribing" || stage === "summarizing") {
     return (
-      <button
-        disabled
-        aria-label="Jarayon davom etmoqda"
-        style={{
-          ...ROOM_BTN_BASE,
-          background: "rgba(255,255,255,0.92)",
-          color: COLORS.yordamchiCol,
-          boxShadow: "0 0 0 3px rgba(30,64,175,0.18), 0 6px 18px rgba(30,64,175,0.25)",
-          cursor: "default",
-        }}
-      >
-        <Loader2 className="animate-spin" size={28} />
-      </button>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+        <button
+          disabled
+          aria-label="Jarayon davom etmoqda"
+          style={{
+            ...ROOM_BTN_BASE,
+            background: "rgba(255,255,255,0.92)",
+            color: COLORS.yordamchiCol,
+            boxShadow: "0 0 0 3px rgba(30,64,175,0.18), 0 6px 18px rgba(30,64,175,0.25)",
+            cursor: "default",
+          }}
+        >
+          <Loader2 className="animate-spin" size={28} />
+        </button>
+        <span style={ROOM_BTN_CAPTION}>Jarayonda…</span>
+      </div>
     );
   }
 
   // ─ Done / error: reset
   if (stage === "done" || stage === "error") {
     return (
-      <button
-        onClick={onReset}
-        aria-label="Qaytadan boshlash"
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        style={{
-          ...ROOM_BTN_BASE,
-          background: "rgba(255,255,255,0.95)",
-          color: "#475569",
-          boxShadow: hover
-            ? "0 0 0 5px rgba(100,116,139,0.15), 0 8px 22px rgba(15,23,42,0.18)"
-            : "0 0 0 3px rgba(100,116,139,0.1), 0 6px 16px rgba(15,23,42,0.12)",
-          transform: hover ? "scale(1.06)" : "scale(1)",
-        }}
-      >
-        <RotateCcw size={26} strokeWidth={2.2} />
-      </button>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+        <button
+          onClick={onReset}
+          aria-label="Qaytadan boshlash"
+          onMouseEnter={() => setHover(true)}
+          onMouseLeave={() => setHover(false)}
+          style={{
+            ...ROOM_BTN_BASE,
+            background: "rgba(255,255,255,0.95)",
+            color: "#475569",
+            boxShadow: hover
+              ? "0 0 0 5px rgba(100,116,139,0.15), 0 8px 22px rgba(15,23,42,0.18)"
+              : "0 0 0 3px rgba(100,116,139,0.1), 0 6px 16px rgba(15,23,42,0.12)",
+            transform: hover ? "scale(1.06)" : "scale(1)",
+          }}
+        >
+          <RotateCcw size={26} strokeWidth={2.2} />
+        </button>
+        <span style={ROOM_BTN_CAPTION}>Qaytadan</span>
+      </div>
     );
   }
 
   // ─ Idle: navy mic button — primary CTA
   return (
-    <button
-      onClick={handleStart}
-      disabled={loading}
-      aria-label="Yozishni boshlash"
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        ...ROOM_BTN_BASE,
-        background: hover
-          ? "linear-gradient(135deg, #2563EB 0%, #1E40AF 100%)"
-          : "linear-gradient(135deg, #1E40AF 0%, #1E3A8A 100%)",
-        color: "white",
-        boxShadow: hover
-          ? "0 0 0 6px rgba(30,64,175,0.18), 0 10px 28px rgba(30,64,175,0.45)"
-          : "0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35)",
-        transform: hover ? "scale(1.08)" : "scale(1)",
-        animation: "micIdle 2.4s ease-in-out infinite",
-      }}
-    >
-      {loading ? <Loader2 className="animate-spin" size={28} /> : <Mic size={30} strokeWidth={2.2} />}
-      <style>{`@keyframes micIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35); } 50% { box-shadow: 0 0 0 8px rgba(30,64,175,0.1), 0 8px 24px rgba(30,64,175,0.42); } }`}</style>
-    </button>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+      <button
+        onClick={handleStart}
+        disabled={loading}
+        aria-label="Yozishni boshlash"
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        style={{
+          ...ROOM_BTN_BASE,
+          background: hover
+            ? "linear-gradient(135deg, #2563EB 0%, #1E40AF 100%)"
+            : "linear-gradient(135deg, #1E40AF 0%, #1E3A8A 100%)",
+          color: "white",
+          boxShadow: hover
+            ? "0 0 0 6px rgba(30,64,175,0.18), 0 10px 28px rgba(30,64,175,0.45)"
+            : "0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35)",
+          transform: hover ? "scale(1.08)" : "scale(1)",
+          animation: "micIdle 2.4s ease-in-out infinite",
+        }}
+      >
+        {loading ? <Loader2 className="animate-spin" size={28} /> : <Mic size={30} strokeWidth={2.2} />}
+        <style>{`@keyframes micIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35); } 50% { box-shadow: 0 0 0 8px rgba(30,64,175,0.1), 0 8px 24px rgba(30,64,175,0.42); } }`}</style>
+      </button>
+      <span style={ROOM_BTN_CAPTION}>Ovoz buyruq</span>
+    </div>
   );
 }
 
@@ -1835,6 +1843,7 @@ export function OfficeCanvas({ stage, elapsedSeconds, deputies, recording, onSta
     <div className="w-full h-full relative">
       <Canvas
         shadows
+        dpr={[1, 2]}
         camera={{ position: [18, 28, 42], fov: 42 }}
         style={{ background: "linear-gradient(180deg, #e0eaf7 0%, #f3ede0 100%)" }}
         gl={{ antialias: true, powerPreference: "high-performance" }}

@@ -3,8 +3,28 @@ plugins {
     id("hokimiyat.android.application.compose")
     id("hokimiyat.android.hilt")
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.google.services)
+    // Applied conditionally below — google-services.json is a gitignored,
+    // per-machine secret. Without it, processReleaseGoogleServices fails the
+    // build; here we skip the plugin entirely so the app still builds (FCM
+    // push is simply inactive until a real google-services.json is dropped in).
+    alias(libs.plugins.google.services) apply false
     alias(libs.plugins.sentry.android.gradle)
+}
+
+// Apply the Google Services (Firebase/FCM) plugin only when a config file is
+// actually present for the variant being built.
+run {
+    val hasGoogleServices = file("google-services.json").exists() ||
+        file("src/release/google-services.json").exists() ||
+        file("src/debug/google-services.json").exists()
+    if (hasGoogleServices) {
+        apply(plugin = libs.plugins.google.services.get().pluginId)
+    } else {
+        logger.warn(
+            "google-services.json not found — skipping Google Services plugin; " +
+                "FCM push notifications will be inactive in this build.",
+        )
+    }
 }
 
 android {

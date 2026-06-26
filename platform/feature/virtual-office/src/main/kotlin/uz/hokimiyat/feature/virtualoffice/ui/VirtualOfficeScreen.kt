@@ -312,11 +312,17 @@ private fun BottomInputRow(
     onMicClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The floating tab bar sits above the system navigation bar and adds
+    // another 84 dp of visual height (60 dp bar + 12 dp padding on each
+    // vertical side).  Add that as an explicit bottom offset so the input row
+    // is never hidden beneath the tab bar.  windowInsetsPadding still handles
+    // the raw navigation-bar inset; the extra 84 dp stacks on top of it.
     Surface(
         tonalElevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(bottom = 84.dp),
     ) {
         Row(
             modifier = Modifier
