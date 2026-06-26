@@ -68,6 +68,18 @@ export function MapView({
     updateLabelsRef.current?.();
   };
 
+  // Reset view — roam (pan/zoom) has no pan boundary, so a map dragged off the
+  // canvas can't be brought back by panning. Re-applying the built option with
+  // notMerge clears the accumulated roam offset and restores center + zoom.
+  const resetView = () => {
+    const chart = chartRef.current;
+    if (!chart || !built) return;
+    curZoom.current = zoom;
+    chart.setOption(built.option, true);
+    updateLabelsRef.current = built.makeUpdateLabels(chart);
+    updateLabelsRef.current();
+  };
+
   if (!ready || !built) {
     return <div className="loader" />;
   }
@@ -78,6 +90,7 @@ export function MapView({
         <div style={{ position: "absolute", right: 10, top: 10, zIndex: 5, display: "flex", gap: 6 }}>
           <button className="send-btn" style={{ borderRadius: 12 }} title="Yaqinlashtirish" onClick={() => zoomBy(1.4)}>＋</button>
           <button className="send-btn" style={{ borderRadius: 12 }} title="Uzoqlashtirish" onClick={() => zoomBy(1 / 1.4)}>－</button>
+          <button className="send-btn" style={{ borderRadius: 12 }} title="Boshlang'ich ko'rinish" onClick={resetView}>⌂</button>
         </div>
       )}
       <EChart

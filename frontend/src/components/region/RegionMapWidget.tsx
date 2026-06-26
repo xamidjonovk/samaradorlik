@@ -71,16 +71,11 @@ export default function RegionMapWidget() {
                   ))}
                 </select>
               </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns:
-                    typeof window !== "undefined" && window.innerWidth < 1000 ? "1fr" : "2fr 1fr",
-                  gap: 14,
-                  alignItems: "start",
-                }}
-              >
-                <div>
+              <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-3.5 items-start">
+                {/* min-w-0 lets the canvas track shrink with the box on resize;
+                    without it the grid column keeps the chart's intrinsic width
+                    and the canvas overflows (overlaps the side panel). */}
+                <div className="min-w-0">
                   {rk ? (
                     <MapView
                       items={rk.items}
@@ -94,7 +89,7 @@ export default function RegionMapWidget() {
                     <div className="loader" />
                   )}
                 </div>
-                <div className="scroll-thin" style={{ height: 420, overflowY: "auto", paddingRight: 6 }}>
+                <div className="scroll-thin min-w-0" style={{ height: 420, overflowY: "auto", paddingRight: 6 }}>
                   {picked && rk && activeIid ? (
                     <MapDetailPanel meta={meta} dbName={picked} iid={activeIid} />
                   ) : (

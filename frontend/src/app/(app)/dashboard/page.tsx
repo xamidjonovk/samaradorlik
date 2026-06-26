@@ -14,6 +14,12 @@ const RegionMapWidget = dynamic(
   () => import("@/components/region/RegionMapWidget"),
   { ssr: false, loading: () => <Skeleton className="h-[460px]" /> },
 );
+// Narx ticker → browser only, lazy so it never weighs down the dashboard
+// for users without the widget permission.
+const PriceTickerWidget = dynamic(
+  () => import("@/components/region/PriceTickerWidget"),
+  { ssr: false, loading: () => <Skeleton className="h-10 flex-1 min-w-0" /> },
+);
 import type { Task, TaskFlagType } from "@hokimiyat/shared/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -76,6 +82,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const canRegionMap = useHasPermission("dashboard:region_map");
+  const canPriceTicker = useHasPermission("dashboard:price_ticker");
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks", "all"],
@@ -160,11 +167,16 @@ export default function DashboardPage() {
 
   return (
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">Dashboard</h1>
-        <p className="text-muted-foreground text-sm mt-1">
-          Salom, <span className="font-medium text-foreground">{user?.full_name}</span>
-        </p>
+      <div className="flex flex-row items-center gap-4">
+        <div className="shrink-0">
+          <h1 className="text-xl sm:text-2xl font-bold">Dashboard</h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            Salom, <span className="font-medium text-foreground">{user?.full_name}</span>
+          </p>
+        </div>
+        {canPriceTicker && (
+          <PriceTickerWidget className="flex-1 min-w-0" />
+        )}
       </div>
 
       {canRegionMap && (

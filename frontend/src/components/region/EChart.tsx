@@ -26,9 +26,22 @@ export function EChart({ option, className, style, events, onInit, notMerge = tr
     const chart = echarts.init(elRef.current, undefined, { renderer: "canvas" });
     chartRef.current = chart;
     onInitRef.current?.(chart);
-    const ro = new ResizeObserver(() => chart.resize());
+    // Defer resize to the next frame: calling chart.resize() synchronously inside
+    // the ResizeObserver callback re-lays-out the DOM during observation, which
+    // trips "ResizeObserver loop completed with undelivered notifications" on
+    // window resize. rAF moves it out of the callback and breaks the loop.
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (chartRef.current && !chartRef.current.isDisposed()) {
+          chartRef.current.resize();
+        }
+      });
+    });
     ro.observe(elRef.current);
     return () => {
+      cancelAnimationFrame(raf);
       ro.disconnect();
       chart.dispose();
       chartRef.current = null;

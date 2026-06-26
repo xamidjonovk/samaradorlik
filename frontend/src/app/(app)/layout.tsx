@@ -3,7 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import Cookies from "js-cookie";
-import type { AxiosError } from "axios";
+// Structural type — avoids a direct `axios` dependency in the frontend package
+// (axios is pulled in transitively via @hokimiyat/shared; not resolvable here
+// under isolated node_modules in the container build).
+type AxiosError = { response?: { status?: number } };
 import { MSIcon } from "@/components/ui/ms-icon";
 import { usersApi } from "@hokimiyat/shared/api";
 import { clearTokens } from "@/lib/auth";

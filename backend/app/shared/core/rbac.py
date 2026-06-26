@@ -68,6 +68,7 @@ class Permission(str, Enum):
 
     # Dashboard widgets
     DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
+    DASHBOARD_PRICE_TICKER = "dashboard:price_ticker"  # auto-scrolling narx (price) ticker board on the dashboard
 
     # Admin
     ADMIN_USERS = "admin:users"
