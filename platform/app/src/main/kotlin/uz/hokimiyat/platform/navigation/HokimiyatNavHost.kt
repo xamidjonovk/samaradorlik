@@ -40,6 +40,7 @@ import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.create.TaskNewRoute
+import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -200,6 +201,11 @@ fun HokimiyatNavHost(
                             onOpenDashboard = { navController.navigateTopLevel(Route.Tasks) },
                         )
                     }
+                    composable<Route.VirtualOffice> {
+                        VirtualOfficeRoute(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                     composable<Route.More> {
                         MoreScreen(
                             modules = DynamicModules.empty(),
@@ -287,6 +293,7 @@ private fun NavDestination.isPastAuth(): Boolean =
 
 private fun Route.isTopLevel(): Boolean = when (this) {
     Route.Tasks, Route.Kanban, Route.Calendar,
-    Route.Reports, Route.Notifications, Route.More, Route.Settings -> true
+    Route.Reports, Route.Notifications, Route.VirtualOffice,
+    Route.More, Route.Settings -> true
     else -> false
 }

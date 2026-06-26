@@ -23,6 +23,7 @@ import uz.hokimiyat.core.network.api.RefreshApi
 import uz.hokimiyat.core.network.api.ReportApi
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.UserApi
+import uz.hokimiyat.core.network.api.VirtualOfficeApi
 import uz.hokimiyat.core.network.api.WorkConfigApi
 import uz.hokimiyat.core.network.auth.AuthInterceptor
 import uz.hokimiyat.core.network.auth.TokenAuthenticator
@@ -121,6 +122,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideWorkConfigApi(retrofit: Retrofit): WorkConfigApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideVirtualOfficeApi(retrofit: Retrofit): VirtualOfficeApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

@@ -66,6 +66,10 @@ class Permission(str, Enum):
     # Region analytics (Toshkent viloyati hududiy analitik platforma)
     REGION_VIEW = "region:view"             # view regional analytics dashboards
 
+    # Virtual office (kotibiyat — ovozli kotib + dinamik virtual ofis)
+    VIRTUAL_OFFICE_VIEW = "virtual_office:view"      # open virtual office + dept structure
+    VIRTUAL_OFFICE_MANAGE = "virtual_office:manage"  # create tasks via voice/chat agent
+
     # Dashboard widgets
     DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
     DASHBOARD_PRICE_TICKER = "dashboard:price_ticker"  # auto-scrolling narx (price) ticker board on the dashboard
@@ -131,6 +135,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
         Permission.REGION_VIEW,
+        # Virtual office — department heads own a v-office over their members
+        Permission.VIRTUAL_OFFICE_VIEW,
+        Permission.VIRTUAL_OFFICE_MANAGE,
     },
     Role.RAHBAR: {
         Permission.TASK_CREATE,
@@ -165,6 +172,9 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.CANDIDATE_REASSIGN_AUDIO,
         # Region analytics
         Permission.REGION_VIEW,
+        # Virtual office — Raxbar owns the top office over all level-2 heads
+        Permission.VIRTUAL_OFFICE_VIEW,
+        Permission.VIRTUAL_OFFICE_MANAGE,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }

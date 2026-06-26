@@ -16,6 +16,7 @@ sealed interface Route {
     @Serializable data object Calendar : Route
     @Serializable data object Reports : Route
     @Serializable data object Notifications : Route
+    @Serializable data object VirtualOffice : Route
     @Serializable data object More : Route
     @Serializable data object Settings : Route
 }

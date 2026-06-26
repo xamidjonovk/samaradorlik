@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ private enum class Tab(
 ) {
     Tasks(Route.Tasks, R.string.nav_tasks, Icons.Outlined.FormatListBulleted),
     Calendar(Route.Calendar, R.string.nav_calendar, Icons.Outlined.CalendarMonth),
+    VirtualOffice(Route.VirtualOffice, R.string.nav_virtual_office, Icons.Outlined.Mic),
     Notifications(Route.Notifications, R.string.nav_notifications, Icons.Outlined.Notifications),
     More(Route.More, R.string.nav_more, Icons.Outlined.MoreHoriz),
 }
@@ -90,6 +92,7 @@ fun shouldShowFloatingTabBar(destination: NavDestination?): Boolean {
 private fun Tab.isActive(destination: NavDestination?): Boolean = when (this) {
     Tab.Tasks -> destination?.hasRoute<Route.Tasks>() == true
     Tab.Calendar -> destination?.hasRoute<Route.Calendar>() == true
+    Tab.VirtualOffice -> destination?.hasRoute<Route.VirtualOffice>() == true
     Tab.Notifications -> destination?.hasRoute<Route.Notifications>() == true
     Tab.More -> destination?.hasRoute<Route.More>() == true
 }
@@ -103,7 +106,7 @@ fun FloatingTabBar(
 ) {
     if (!shouldShowFloatingTabBar(destination)) return
 
-    val left = listOf(Tab.Tasks, Tab.Calendar)
+    val left = listOf(Tab.Tasks, Tab.Calendar, Tab.VirtualOffice)
     val right = listOf(Tab.Notifications, Tab.More)
 
     val unread = rememberUnreadCount()

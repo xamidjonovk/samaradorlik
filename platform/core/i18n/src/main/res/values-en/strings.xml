@@ -25,6 +25,7 @@
     <string name="nav_reports">Reports</string>
     <string name="nav_quick_action">Quick board</string>
     <string name="nav_notifications">Notifications</string>
+    <string name="nav_virtual_office">Virtual office</string>
     <string name="nav_more">More</string>
     <string name="more_title">More</string>
     <string name="more_section_modules">Modules</string>
@@ -372,5 +373,16 @@
     <string name="task_priority_high">High</string>
     <string name="task_priority_medium">Medium</string>
     <string name="task_priority_low">Low</string>
+
+    <!-- ===== Virtual Office ===== -->
+    <string name="vo_empty_hint">Send a voice or text message</string>
+    <string name="vo_chat_placeholder">Type a message…</string>
+    <string name="vo_send">Send</string>
+    <string name="vo_start_recording">Start recording</string>
+    <string name="vo_stop_recording">Stop recording</string>
+    <string name="vo_generated_tasks">Generated tasks</string>
+    <string name="vo_permission_denied">Microphone permission denied</string>
+    <string name="vo_recording">Recording…</string>
+    <string name="vo_processing">Processing…</string>
 
 </resources>

@@ -27,6 +27,7 @@
     <string name="nav_reports">Hisobotlar</string>
     <string name="nav_quick_action">Tezkor doska</string>
     <string name="nav_notifications">Bildirishnomalar</string>
+    <string name="nav_virtual_office">Virtual ofis</string>
     <string name="nav_more">Yana</string>
     <string name="more_title">Yana</string>
     <string name="more_section_modules">Modullar</string>
@@ -379,5 +380,16 @@
     <string name="task_priority_high">Yuqori</string>
     <string name="task_priority_medium">O\'rta</string>
     <string name="task_priority_low">Past</string>
+
+    <!-- ===== Virtual Office ===== -->
+    <string name="vo_empty_hint">Ovozli yoki matnli xabar yuboring</string>
+    <string name="vo_chat_placeholder">Xabar yozing…</string>
+    <string name="vo_send">Yuborish</string>
+    <string name="vo_start_recording">Ovozni yozishni boshlash</string>
+    <string name="vo_stop_recording">Yozishni to\'xtatish</string>
+    <string name="vo_generated_tasks">Yaratilgan topshiriqlar</string>
+    <string name="vo_permission_denied">Mikrofon ruxsati rad etildi</string>
+    <string name="vo_recording">Yozilmoqda…</string>
+    <string name="vo_processing">Qayta ishlanmoqda…</string>
 
 </resources>

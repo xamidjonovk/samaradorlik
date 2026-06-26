@@ -1,0 +1,195 @@
+# -*- coding: utf-8 -*-
+"""Virtual office xizmat qatlami — seans pipeline + real Task yaratish.
+
+Oqim: manba (audio/chat/hujjat) → transkripsiya → Gemini xulosa+belgilash →
+har bir belgilangan a'zo uchun real core Task (assignee + bildirishnoma) →
+agentogram xabarlari + seansni saqlash.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domains.tasks.models import Task, TaskAssignee, TaskPriority, TaskStatus, TaskType
+from app.domains.users.models import User
+from app.shared.core.config import settings
+from app.shared.notifications import NotificationEvent, publisher as notifier
+
+from . import gemini, membership
+from .models import VoSession
+
+_PRIORITY_MAP = {
+    "yuqori": TaskPriority.HIGH,
+    "o'rta": TaskPriority.MEDIUM,
+    "o‘rta": TaskPriority.MEDIUM,
+    "past": TaskPriority.LOW,
+}
+
+
+def _parse_due(raw: str | None) -> datetime | None:
+    """ai_task_agent_worker._parse_deadline ni qayta ishlatadi (matn → datetime)."""
+    try:
+        from app.celery.tasks.ai_task_agent_worker import _parse_deadline
+        return _parse_deadline(raw)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _create_task_for_member(
+    db: AsyncSession, creator: User, member: User, t: dict
+) -> Task:
+    priority = _PRIORITY_MAP.get((t.get("priority") or "").lower(), TaskPriority.MEDIUM)
+    deadline = _parse_due(t.get("due_date"))
+    if deadline is None:
+        deadline = datetime.now(timezone.utc) + timedelta(days=settings.DEFAULT_DEADLINE_DAYS)
+
+    task = Task(
+        title=(t.get("title") or "Topshiriq").strip()[:500],
+        description=t.get("description"),
+        type=TaskType.SIMPLE,
+        priority=priority,
+        creator_id=creator.id,
+        department_id=member.department_id,
+        deadline=deadline,
+        status=TaskStatus.CREATED,
+        tags=["voice_agent", "virtual_office"],
+    )
+    db.add(task)
+    await db.flush()
+
+    db.add(
+        TaskAssignee(
+            task_id=task.id,
+            user_id=member.id,
+            is_responsible=True,
+            status=TaskStatus.ASSIGNED,
+        )
+    )
+    task.status = TaskStatus.ASSIGNED
+    return task
+
+
+async def process_assignment(
+    db: AsyncSession,
+    sess: VoSession,
+    creator: User,
+    transcript: str,
+    members: list[User],
+    *,
+    is_document: bool = False,
+) -> VoSession:
+    """Transkripsiyadan topshiriqlarni ajratib, real Tasklar yaratadi va seansni yangilaydi."""
+    member_payload = [
+        {
+            "id": str(m.id),
+            "full_name": m.full_name,
+            "role": m.role.value if hasattr(m.role, "value") else str(m.role),
+            "level": m.level,
+            "department_name": None,
+        }
+        for m in members
+    ]
+    member_by_id = {str(m.id): m for m in members}
+
+    try:
+        if is_document:
+            result = await gemini.summarize_document_and_assign(transcript, member_payload)
+        else:
+            result = await gemini.summarize_and_assign(transcript, member_payload)
+    except Exception as exc:  # noqa: BLE001
+        sess.status = "failed"
+        sess.error_message = str(exc)[:1000]
+        await db.commit()
+        return sess
+
+    summary = result.get("summary") or ""
+    raw_tasks = result.get("tasks") or []
+
+    messages: list[dict] = [
+        {"role": "user", "name": creator.full_name, "text": transcript, "ts": _now()},
+        {"role": "kotib", "name": "Kotib", "text": summary or "Topshiriqlar tahlil qilindi.", "ts": _now()},
+    ]
+    created_ids: list[str] = []
+
+    for t in raw_tasks:
+        member = member_by_id.get(str(t.get("member_id")))
+        if member is None:
+            # Gemini noto'g'ri id qaytarsa — birinchi a'zoga fallback
+            member = members[0] if members else None
+        if member is None:
+            continue
+        task = await _create_task_for_member(db, creator, member, t)
+        created_ids.append(str(task.id))
+        messages.append(
+            {
+                "role": "xodim",
+                "name": member.full_name,
+                "text": f"Qabul qilindi: {task.title}",
+                "ts": _now(),
+                "task_id": str(task.id),
+            }
+        )
+
+    sess.transcript = transcript
+    sess.summary = summary
+    sess.messages = messages
+    sess.created_task_ids = created_ids
+    sess.status = "done"
+    await db.flush()
+
+    # Bildirishnomalar (commit dan oldin — bir tranzaksiyada)
+    for t, tid in zip(raw_tasks, created_ids):
+        member = member_by_id.get(str(t.get("member_id"))) or (members[0] if members else None)
+        if member is None:
+            continue
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=member.id,
+                notif_type="task_assigned",
+                event_type="task.assigned",
+                title=f"Ovozli topshiriq: {(t.get('title') or '')[:80]}",
+                body=(t.get("description") or "")[:240],
+                data={"task_id": tid, "source": "virtual_office"},
+                sender_id=creator.id,
+            ),
+        )
+
+    await db.commit()
+    await db.refresh(sess)
+    return sess
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+async def session_tasks(db: AsyncSession, sess: VoSession) -> list[dict]:
+    """Seansga bog'langan core Tasklarni assignee bilan qaytaradi."""
+    ids = [uuid.UUID(x) for x in (sess.created_task_ids or [])]
+    if not ids:
+        return []
+    rows = (await db.execute(select(Task).where(Task.id.in_(ids)))).scalars().all()
+    out = []
+    for task in rows:
+        assignee = (
+            await db.execute(select(TaskAssignee).where(TaskAssignee.task_id == task.id))
+        ).scalars().first()
+        a_user = None
+        if assignee:
+            a_user = (await db.execute(select(User).where(User.id == assignee.user_id))).scalar_one_or_none()
+        out.append(
+            {
+                "id": str(task.id),
+                "title": task.title,
+                "description": task.description,
+                "priority": task.priority.value if hasattr(task.priority, "value") else str(task.priority),
+                "assignee_id": str(a_user.id) if a_user else None,
+                "assignee_name": a_user.full_name if a_user else None,
+                "deadline": task.deadline,
+            }
+        )
+    return out

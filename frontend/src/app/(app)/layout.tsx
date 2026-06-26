@@ -148,6 +148,17 @@ const NAV: NavItem[] = [
       { href: "/region/ai", label: "AI tahlilchi", icon: "smart_toy", roles: null, permissionKey: "region:view" },
     ],
   },
+  {
+    href: "/virtual-office",
+    label: "Virtual ofis",
+    icon: "groups",
+    roles: null,
+    permissionKey: "virtual_office:view",
+    children: [
+      { href: "/virtual-office", label: "Ofis", icon: "co_present", roles: null, permissionKey: "virtual_office:view" },
+      { href: "/virtual-office/history", label: "Tarix", icon: "history", roles: null, permissionKey: "virtual_office:view" },
+    ],
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 
@@ -155,6 +166,7 @@ function isItemActive(href: string, pathname: string): boolean {
   // "/region" is the overview leaf — match exactly so it doesn't light up for
   // every /region/* sub-route.
   if (href === "/region") return pathname === "/region";
+  if (href === "/virtual-office") return pathname === "/virtual-office";
   return pathname === href || pathname.startsWith(href + "/");
 }
 

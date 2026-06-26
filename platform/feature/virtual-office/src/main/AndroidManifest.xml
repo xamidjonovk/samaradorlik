@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    RECORD_AUDIO is a dangerous permission that must be declared in the app
+    module's manifest (app/src/main/AndroidManifest.xml). It is NOT declared
+    here so the feature stays self-contained and the permission appears only
+    once in the merged manifest. The feature's VirtualOfficeRoute requests it
+    at runtime via rememberLauncherForActivityResult(RequestPermission).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
