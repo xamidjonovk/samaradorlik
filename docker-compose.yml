@@ -182,6 +182,12 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      # Gemini — virtual office runs STT + task extraction synchronously in the
+      # api process, so the key/model must be present here (workers also get it).
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.0-flash}
+      STT_PROVIDER: ${STT_PROVIDER:-gemini}
+      LLM_PROVIDER: ${LLM_PROVIDER:-claude}
     volumes:
       - ./backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload

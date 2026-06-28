@@ -7,11 +7,14 @@ agentogram xabarlari + seansni saqlash.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger("app.domains.virtual_office")
 
 from app.domains.tasks.models import Task, TaskAssignee, TaskPriority, TaskStatus, TaskType
 from app.domains.users.models import User
@@ -82,13 +85,19 @@ async def process_assignment(
     is_document: bool = False,
 ) -> VoSession:
     """Transkripsiyadan topshiriqlarni ajratib, real Tasklar yaratadi va seansni yangilaydi."""
+    # Department nomlarini bir so'rovda olish — Gemini bo'lim bo'yicha to'g'ri belgilashi uchun
+    dept_ids = {m.department_id for m in members if m.department_id}
+    dept_names = await membership._dept_name_map(db, dept_ids)
+    # Ofis turi (Raxbar / bo'lim boshlig'i) — belgilash qoidasini tanlaydi
+    scope = "top" if membership._is_top(creator) else "department"
+
     member_payload = [
         {
             "id": str(m.id),
             "full_name": m.full_name,
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "level": m.level,
-            "department_name": None,
+            "department_name": dept_names.get(m.department_id),
         }
         for m in members
     ]
@@ -96,10 +105,11 @@ async def process_assignment(
 
     try:
         if is_document:
-            result = await gemini.summarize_document_and_assign(transcript, member_payload)
+            result = await gemini.summarize_document_and_assign(transcript, member_payload, scope=scope)
         else:
-            result = await gemini.summarize_and_assign(transcript, member_payload)
+            result = await gemini.summarize_and_assign(transcript, member_payload, scope=scope)
     except Exception as exc:  # noqa: BLE001
+        logger.exception("virtual_office: Gemini assignment failed for session %s", sess.id)
         sess.status = "failed"
         sess.error_message = str(exc)[:1000]
         await db.commit()
