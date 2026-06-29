@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { departmentsApi, usersApi } from "@hokimiyat/shared/api";
-import type { Department, Role, User } from "@hokimiyat/shared/types";
+import type {
+  DepartmentTreeNode,
+  Role,
+  User,
+} from "@hokimiyat/shared/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,6 +72,28 @@ type ActiveFilter = "active" | "inactive" | "all";
 
 const NO_DEPT_KEY = "__no_dept__";
 
+interface DeptOption {
+  id: string;
+  name: string;
+  depth: number;
+}
+
+// DFS flatten of the department tree, carrying depth for indented rendering.
+function flattenDeptTree(
+  nodes: DepartmentTreeNode[],
+  depth = 0,
+): DeptOption[] {
+  const out: DeptOption[] = [];
+  for (const n of nodes) {
+    out.push({ id: n.id, name: n.name, depth });
+    out.push(...flattenDeptTree(n.children ?? [], depth + 1));
+  }
+  return out;
+}
+
+// Non-breaking spaces so leading indentation survives in Select option text.
+const deptIndent = (depth: number) => "  ".repeat(depth);
+
 export default function AdminUsersPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
@@ -115,10 +141,17 @@ export default function AdminUsersPage() {
         .then((r) => r.data as User[]),
   });
 
-  const { data: departments } = useQuery({
-    queryKey: ["departments", "flat"],
-    queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
+  const { data: deptTree } = useQuery({
+    queryKey: ["departments", "tree"],
+    queryFn: () =>
+      departmentsApi.tree().then((r) => r.data as DepartmentTreeNode[]),
   });
+
+  // Flat, depth-tagged list for filter + dialog selects (indented rendering).
+  const deptOptions = useMemo(
+    () => flattenDeptTree(deptTree ?? []),
+    [deptTree],
+  );
 
   const setActive = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
@@ -134,31 +167,63 @@ export default function AdminUsersPage() {
     },
   });
 
-  const deptName = (id?: string | null) =>
-    (id && departments?.find((d) => d.id === id)?.name) || "—";
-
+  // Group users by department, then emit groups in tree (DFS) order with the
+  // department's depth so the list mirrors the real hierarchy. Sub-departments
+  // nest under their parent instead of becoming separate alphabetical groups.
   const groups = useMemo(() => {
-    const buckets = new Map<string, { name: string; users: User[] }>();
+    const buckets = new Map<string, User[]>();
     for (const u of users ?? []) {
       const key = u.department_id ?? NO_DEPT_KEY;
-      const name = u.department_id ? deptName(u.department_id) : "Bo'limsiz";
-      if (!buckets.has(key)) buckets.set(key, { name, users: [] });
-      buckets.get(key)!.users.push(u);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key)!.push(u);
     }
-    for (const b of buckets.values()) {
-      b.users.sort((a, c) => {
+    for (const arr of buckets.values()) {
+      arr.sort((a, c) => {
         const al = a.level ?? 9;
         const cl = c.level ?? 9;
         if (al !== cl) return al - cl;
         return a.full_name.localeCompare(c.full_name);
       });
     }
-    return Array.from(buckets.entries()).sort((a, c) => {
-      if (a[0] === NO_DEPT_KEY) return 1;
-      if (c[0] === NO_DEPT_KEY) return -1;
-      return a[1].name.localeCompare(c[1].name);
-    });
-  }, [users, departments]);
+
+    const out: Array<{
+      key: string;
+      name: string;
+      depth: number;
+      users: User[];
+    }> = [];
+    const emitted = new Set<string>();
+
+    const walk = (nodes: DepartmentTreeNode[], depth: number) => {
+      for (const n of nodes) {
+        const arr = buckets.get(n.id);
+        if (arr?.length) {
+          out.push({ key: n.id, name: n.name, depth, users: arr });
+          emitted.add(n.id);
+        }
+        walk(n.children ?? [], depth + 1);
+      }
+    };
+    walk(deptTree ?? [], 0);
+
+    // Departments with users but missing from the tree (stale/orphan) — keep
+    // them visible rather than silently dropping their members.
+    for (const [key, arr] of buckets) {
+      if (key === NO_DEPT_KEY || emitted.has(key)) continue;
+      out.push({ key, name: "—", depth: 0, users: arr });
+    }
+
+    const noDept = buckets.get(NO_DEPT_KEY);
+    if (noDept?.length) {
+      out.push({
+        key: NO_DEPT_KEY,
+        name: "Bo'limsiz",
+        depth: 0,
+        users: noDept,
+      });
+    }
+    return out;
+  }, [users, deptTree]);
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-6xl">
@@ -212,8 +277,9 @@ export default function AdminUsersPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Barcha bo&apos;limlar</SelectItem>
-            {(departments ?? []).map((d) => (
+            {deptOptions.map((d) => (
               <SelectItem key={d.id} value={d.id}>
+                {deptIndent(d.depth)}
                 {d.name}
               </SelectItem>
             ))}
@@ -257,7 +323,8 @@ export default function AdminUsersPage() {
             <span />
           </div>
           <div className="divide-y">
-            {groups.map(([key, group]) => {
+            {groups.map((group) => {
+              const key = group.key;
               const collapsed = collapsedDepts.has(key);
               return (
                 <div key={key}>
@@ -265,6 +332,7 @@ export default function AdminUsersPage() {
                     type="button"
                     onClick={() => toggleDept(key)}
                     className="w-full flex items-center gap-2 px-3 py-2 bg-muted/20 hover:bg-muted/40 text-left"
+                    style={{ paddingLeft: `${12 + group.depth * 20}px` }}
                   >
                     {collapsed ? (
                       <MSIcon name="chevron_right" className="h-3.5 w-3.5" />
@@ -281,6 +349,7 @@ export default function AdminUsersPage() {
                       <div
                         key={u.id}
                         className="grid grid-cols-[40px_1fr_120px_100px_60px_40px] items-center gap-2 px-3 py-2 hover:bg-muted/20"
+                        style={{ paddingLeft: `${12 + group.depth * 20}px` }}
                       >
                         <span />
                         <div className="min-w-0">
@@ -359,13 +428,13 @@ export default function AdminUsersPage() {
       <CreateUserDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        departments={departments ?? []}
+        departments={deptOptions}
         onCreated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
       />
 
       <EditUserDialog
         user={editTarget}
-        departments={departments ?? []}
+        departments={deptOptions}
         onClose={() => setEditTarget(null)}
         onUpdated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
       />
@@ -600,7 +669,7 @@ function CreateUserDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  departments: Department[];
+  departments: DeptOption[];
   onCreated: () => void;
 }) {
   const [form, setForm] = useState({
@@ -776,6 +845,7 @@ function CreateUserDialog({
                   <SelectItem value="none">Tanlanmagan</SelectItem>
                   {departments.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
+                      {deptIndent(d.depth)}
                       {d.name}
                     </SelectItem>
                   ))}
@@ -830,7 +900,7 @@ function EditUserDialog({
   onUpdated,
 }: {
   user: User | null;
-  departments: Department[];
+  departments: DeptOption[];
   onClose: () => void;
   onUpdated: () => void;
 }) {
@@ -946,6 +1016,7 @@ function EditUserDialog({
                   <SelectItem value="none">Tanlanmagan</SelectItem>
                   {departments.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
+                      {deptIndent(d.depth)}
                       {d.name}
                     </SelectItem>
                   ))}
