@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DepartmentCreate(BaseModel):
@@ -10,6 +10,7 @@ class DepartmentCreate(BaseModel):
     code: Optional[str] = None
     parent_id: Optional[UUID] = None
     head_id: Optional[UUID] = None
+    office_view_depth: Optional[int] = Field(default=None, ge=0)
 
 
 class DepartmentUpdate(BaseModel):
@@ -17,6 +18,7 @@ class DepartmentUpdate(BaseModel):
     code: Optional[str] = None
     parent_id: Optional[UUID] = None
     head_id: Optional[UUID] = None
+    office_view_depth: Optional[int] = Field(default=None, ge=0)
 
 
 class DepartmentOut(BaseModel):
@@ -25,6 +27,7 @@ class DepartmentOut(BaseModel):
     code: Optional[str] = None
     parent_id: Optional[UUID] = None
     head_id: Optional[UUID] = None
+    office_view_depth: Optional[int] = None
     created_at: datetime
     member_count: int = 0
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import Integer, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.departments.models import Department
@@ -47,6 +47,54 @@ async def _dept_name_map(db: AsyncSession, dept_ids: set[uuid.UUID]) -> dict[uui
     return {r[0]: r[1] for r in rows}
 
 
+async def _subtree_dept_ids(db: AsyncSession, seed_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """All department ids in the subtree of each seed, bounded by per-seed depth cap.
+
+    Walks `departments.parent_id` via a recursive CTE. Each seed starts at depth 0
+    and carries its own `office_view_depth` as the cap (propagated down its branch):
+      • cap IS NULL  → unlimited (full subtree)
+      • cap = 0      → seed only
+      • cap = N      → N levels below the seed
+    """
+    if not seed_ids:
+        return set()
+
+    # Anchor: seed departments at depth 0, carrying their configured cap.
+    anchor = (
+        select(
+            Department.id.label("id"),
+            literal(0).label("depth"),
+            Department.office_view_depth.label("cap"),
+        )
+        .where(Department.id.in_(seed_ids))
+        .cte("dept_subtree", recursive=True)
+    )
+
+    # Recurse into children, incrementing depth, propagating the seed's cap.
+    child = Department.__table__.alias("child")
+    recursive = select(
+        child.c.id,
+        (anchor.c.depth + 1).label("depth"),
+        anchor.c.cap,
+    ).join(anchor, child.c.parent_id == anchor.c.id).where(
+        # Stop a branch once the next level would exceed the cap (NULL => no cap).
+        (anchor.c.cap.is_(None)) | (anchor.c.depth + 1 <= anchor.c.cap.cast(Integer))
+    )
+
+    cte = anchor.union_all(recursive)
+    rows = (await db.execute(select(cte.c.id))).scalars().all()
+    return set(rows)
+
+
+async def _scope_dept_ids(db: AsyncSession, owner: User) -> set[uuid.UUID]:
+    """Department-head scope: own dept + headed depts, expanded over the subtree."""
+    led = (await db.execute(select(Department.id).where(Department.head_id == owner.id))).scalars().all()
+    seeds: set[uuid.UUID] = set(led)
+    if owner.department_id:
+        seeds.add(owner.department_id)
+    return await _subtree_dept_ids(db, seeds)
+
+
 async def get_office(db: AsyncSession, owner: User) -> dict:
     """Joriy foydalanuvchining virtual ofisi: ega + a'zolar ro'yxati."""
     if _is_top(owner):
@@ -63,11 +111,9 @@ async def get_office(db: AsyncSession, owner: User) -> dict:
         )
     else:
         scope = "department"
-        # Bu foydalanuvchi boshqaradigan bo'limlar + o'z bo'limi
-        led = (await db.execute(select(Department.id).where(Department.head_id == owner.id))).scalars().all()
-        scope_depts: set[uuid.UUID] = set(led)
-        if owner.department_id:
-            scope_depts.add(owner.department_id)
+        # Bu foydalanuvchi boshqaradigan bo'limlar + o'z bo'limi + ularning
+        # quyi bo'limlari (sub-dept daraxti, sozlanadigan chuqurlik bilan).
+        scope_depts = await _scope_dept_ids(db, owner)
         if not scope_depts:
             q = None
         else:
@@ -104,10 +150,7 @@ async def assignable_members(db: AsyncSession, owner: User) -> list[User]:
             User.is_active.is_(True), User.deleted_at.is_(None), User.level == 2, User.id != owner.id
         )
     else:
-        led = (await db.execute(select(Department.id).where(Department.head_id == owner.id))).scalars().all()
-        scope_depts: set[uuid.UUID] = set(led)
-        if owner.department_id:
-            scope_depts.add(owner.department_id)
+        scope_depts = await _scope_dept_ids(db, owner)
         if not scope_depts:
             return []
         q = select(User).where(

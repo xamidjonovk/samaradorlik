@@ -26,6 +26,8 @@ system's users, departments, RBAC, Gemini STT, MinIO and task engine.
   - Bo'lim boshlig'i (`level==2`) office → users in the department(s) they head
     (`departments.head_id == me`) or share, with `level > 2`. New department
     members appear automatically (live query, not cached).
+    - **Updated** (2026-06-29): now spans the full sub-department **subtree**,
+      bounded by a configurable per-dept depth — see [[Virtual Office — Subtree Depth]].
   - Read-only department structure (head + members name/role/level + sub-depts)
     opens when Raxbar clicks a department head.
 - **STT/storage**: reuse core's Gemini (`GEMINI_API_KEY`, `GEMINI_STT_MODEL`)
