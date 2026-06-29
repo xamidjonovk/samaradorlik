@@ -38,6 +38,7 @@ import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useCommentSeen } from "@/hooks/use-comment-seen";
 import { FLAG_CLASS, FLAG_LABEL, STATUS_CLASS, STATUS_LABEL } from "@/lib/taskStatus";
+import { formatUzDate } from "@/lib/businessCalendar";
 import { useAuthStore } from "@/store/authStore";
 
 // projects-wtrk: classify a task relative to the current user.
@@ -473,11 +474,7 @@ export default function TasksPage() {
                     <TableCell className="font-mono text-xs">
                       {task.deadline ? (
                         <span className={cn(isOverdue && "text-destructive font-bold")}>
-                          {new Date(task.deadline).toLocaleDateString("uz-UZ", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })}
+                          {formatUzDate(task.deadline, { year: true })}
                         </span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -598,10 +595,7 @@ export default function TasksPage() {
                         isOverdue ? "text-destructive font-bold" : "text-muted-foreground"
                       )}
                     >
-                      {new Date(task.deadline).toLocaleDateString("uz-UZ", {
-                        day: "numeric",
-                        month: "short",
-                      })}
+                      {formatUzDate(task.deadline)}
                     </span>
                   ) : (
                     <span className="text-muted-foreground">—</span>

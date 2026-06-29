@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { canTransition, transitionNeedsReason } from "@/lib/taskTransitions";
+import { formatUzDate } from "@/lib/businessCalendar";
 import { FLAG_CLASS, FLAG_LABEL } from "@/lib/taskStatus";
 
 // TASK_FLOW.md §2.1 + §3 — kanban shows the canonical state path.
@@ -152,7 +153,7 @@ function TaskCardContent({ task }: { task: Task }) {
                 : "text-muted-foreground"
             )}
           >
-            {new Date(task.deadline).toLocaleDateString("uz-UZ", { month: "short", day: "numeric" })}
+            {formatUzDate(task.deadline)}
           </span>
         )}
       </div>

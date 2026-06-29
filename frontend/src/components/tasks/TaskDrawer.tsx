@@ -26,6 +26,7 @@ import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
   indexHolidays,
+  formatUzDate,
 } from "@/lib/businessCalendar";
 import {
   Sheet,
@@ -624,13 +625,7 @@ export function TaskDrawer({
                             : "",
                         )}
                       >
-                        {deadline.toLocaleString("uz-UZ", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {formatUzDate(deadline, { year: true, time: true })}
                         {(isDelayed || isOverdueDate) && (
                           <span className="ml-1">⚠</span>
                         )}
