@@ -12,6 +12,7 @@ import uz.hokimiyat.core.datastore.tokens.TokenStore
 import uz.hokimiyat.core.network.api.AuthUser
 import uz.hokimiyat.core.network.api.DistrictApi
 import uz.hokimiyat.core.network.api.DistrictDto
+import uz.hokimiyat.core.network.api.PerformanceDto
 import uz.hokimiyat.core.network.api.UpdateProfileRequest
 import uz.hokimiyat.core.network.api.UserApi
 
@@ -61,6 +62,11 @@ class ProfileRepository @Inject constructor(
 
     suspend fun districts(): Result<List<DistrictDto>> = resultOf {
         districtApi.list()
+    }
+
+    /** Personal performance metrics + department standing for the profile tab. */
+    suspend fun performance(): Result<PerformanceDto> = resultOf {
+        userApi.performance()
     }
 
     private suspend fun cache(user: AuthUser) {

@@ -45,7 +45,43 @@ interface UserApi {
     @Multipart
     @POST("users/me/avatar")
     suspend fun uploadAvatar(@Part file: MultipartBody.Part): AuthUser
+
+    /**
+     * Personal performance + standing within the user's department. Powers the
+     * profile "Samaradorlik" tab; milestone badges are derived client-side from
+     * the raw counts (nothing is persisted server-side).
+     */
+    @GET("users/me/performance")
+    suspend fun performance(): PerformanceDto
 }
+
+/** One score delta in the performance timeline (oldest -> newest from server). */
+@Serializable
+data class ScoreHistoryItemDto(
+    @SerialName("created_at") val createdAt: String,
+    val delta: Int,
+    val reason: String,
+    @SerialName("score_after") val scoreAfter: Int,
+)
+
+/** GET users/me/performance — mirrors backend PerformanceOut. */
+@Serializable
+data class PerformanceDto(
+    val score: Int,
+    val level: Int = 9,
+    @SerialName("total_tasks_assigned") val totalTasksAssigned: Int = 0,
+    @SerialName("total_tasks_done") val totalTasksDone: Int = 0,
+    @SerialName("total_tasks_overdue") val totalTasksOverdue: Int = 0,
+    @SerialName("total_blockers_created") val totalBlockersCreated: Int = 0,
+    @SerialName("completion_pct") val completionPct: Double = 0.0,
+    @SerialName("department_id") val departmentId: String? = null,
+    @SerialName("dept_size") val deptSize: Int = 0,
+    @SerialName("dept_rank") val deptRank: Int? = null,
+    @SerialName("dept_percentile") val deptPercentile: Double? = null,
+    @SerialName("dept_avg_score") val deptAvgScore: Double = 0.0,
+    @SerialName("dept_avg_completion_pct") val deptAvgCompletionPct: Double = 0.0,
+    @SerialName("score_history") val scoreHistory: List<ScoreHistoryItemDto> = emptyList(),
+)
 
 /**
  * Self-service profile patch body. `explicitNulls = false` (NetworkJson) drops

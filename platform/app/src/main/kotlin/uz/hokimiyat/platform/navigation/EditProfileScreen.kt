@@ -31,7 +31,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -95,6 +97,10 @@ fun EditProfileScreen(
         }
     }
 
+    var selectedTab by remember { mutableStateOf(0) }
+    val perfViewModel: PerformanceViewModel = hiltViewModel()
+    val perfState by perfViewModel.state.collectAsStateWithLifecycle()
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -111,21 +117,54 @@ fun EditProfileScreen(
             )
         },
     ) { padding ->
-        if (state.loading) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            PrimaryTabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Profil") },
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Samaradorlik") },
+                )
             }
-            return@Scaffold
+            when (selectedTab) {
+                0 -> ProfileForm(
+                    state = state,
+                    viewModel = viewModel,
+                    onPickImage = { pickImage.launch("image/*") },
+                    onSaved = onBack,
+                )
+                else -> PerformanceContent(perfState)
+            }
         }
+    }
+}
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileForm(
+    state: EditProfileUiState,
+    viewModel: EditProfileViewModel,
+    onPickImage: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    if (state.loading) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
             // Avatar
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Box(
@@ -152,7 +191,7 @@ fun EditProfileScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = { pickImage.launch("image/*") },
+                    onClick = onPickImage,
                     enabled = !state.uploadingAvatar,
                 ) {
                     Text(if (state.uploadingAvatar) "Yuklanmoqda..." else "Rasm yuklash")
@@ -262,12 +301,11 @@ fun EditProfileScreen(
             )
 
             Button(
-                onClick = { viewModel.save(onSaved = onBack) },
+                onClick = { viewModel.save(onSaved = onSaved) },
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (state.saving) "Saqlanmoqda..." else "Saqlash")
             }
         }
-    }
 }
