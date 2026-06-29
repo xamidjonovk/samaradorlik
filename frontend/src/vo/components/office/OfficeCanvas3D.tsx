@@ -1,16 +1,21 @@
-// @ts-nocheck — verbatim-ported three.js/@react-three/fiber scene. R3F v9 augments
-// React.JSX, but this project's tsconfig (jsx: preserve) checks intrinsic three
-// elements (<mesh>/<group>/…) against the global JSX namespace which React 19 no
-// longer populates with them. The scene is vendored 3D code; skip type-checking it.
+// @ts-nocheck — vendored three.js/@react-three/fiber scene. Verified load-bearing
+// (samaradorlik-2c0): under `"jsx": "preserve"` TS resolves intrinsic elements
+// against the GLOBAL JSX namespace, but R3F v9 only augments the module-scoped
+// `react`/`react/jsx-runtime` JSX. three-jsx.d.ts mirrors ThreeElements into the
+// global namespace, yet TS still won't inject <mesh>/<group>/… from ThreeElements
+// into global JSX.IntrinsicElements (extends a computed mapped type → members
+// don't surface for JSX lookup). 60+ false "Property 'mesh' does not exist"
+// errors result. Skip type-checking this file. sceneResources.ts IS typed.
 "use client";
 
 import { useRef, useState, useEffect, useMemo, Suspense } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
-import { Html } from "@react-three/drei";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import { Mic, StopCircle, Loader2, RotateCcw, FileText } from "lucide-react";
+import { Mic, StopCircle, Loader2, RotateCcw, FileText, Lock, LockOpen } from "lucide-react";
 import type { OfficeStage } from "./useOfficeStore";
 import type { Deputy, Recording } from "@vo/lib/types";
+import { boxGeo, cylGeo, planeGeo, mat } from "./sceneResources";
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -139,20 +144,15 @@ const CHAR_SCALE = 1.3;
 // ─── Ceiling/Pendant light ────────────────────────────────────────────────────
 
 function CeilingLight({ position, color, intensity = 1.0 }: { position: [number, number, number]; color: string; intensity?: number }) {
-  const ref = useRef<THREE.Mesh>(null);
-  useFrame((state) => {
-    if (ref.current) {
-      const mat = ref.current.material as THREE.MeshStandardMaterial;
-      mat.emissiveIntensity = intensity * (0.9 + Math.sin(state.clock.elapsedTime * 0.3 + position[0]) * 0.1);
-    }
-  });
+  // Static fixture — the old per-frame emissive flicker (±10%) was imperceptible
+  // and cost one useFrame callback per light (×6). Dropped for a flat idle scene.
   return (
     <group position={position}>
       <mesh position={[0, 0, 0]}>
         <boxGeometry args={[1.6, 0.06, 0.5]} />
         <meshStandardMaterial color="#3F4854" roughness={0.4} metalness={0.7} />
       </mesh>
-      <mesh ref={ref} position={[0, -0.04, 0]}>
+      <mesh position={[0, -0.04, 0]}>
         <boxGeometry args={[1.45, 0.02, 0.42]} />
         <meshStandardMaterial color="#FFFBEB" emissive={color} emissiveIntensity={intensity} toneMapped={false} />
       </mesh>
@@ -209,28 +209,44 @@ function RoomLabel({ position, text, color }: { position: [number, number, numbe
 // ─── Marble Floor with veining ────────────────────────────────────────────────
 
 function MarbleFloor({ position, width, depth }: { position: [number, number, number]; width: number; depth: number }) {
-  const tileSize = 3;
-  const cols = Math.ceil(width / tileSize);
-  const rows = Math.ceil(depth / tileSize);
-  const tiles: JSX.Element[] = [];
-  for (let c = 0; c < cols; c++) {
-    for (let r = 0; r < rows; r++) {
-      const hash = (c * 7 + r * 13) % 3;
-      const color = hash === 0 ? COLORS.marbleLight : hash === 1 ? COLORS.marbleMid : COLORS.marbleDark;
-      tiles.push(
-        <mesh
-          key={`${c}-${r}`}
-          position={[position[0] + c * tileSize, position[1], position[2] + r * tileSize]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          receiveShadow
-        >
-          <planeGeometry args={[tileSize - 0.05, tileSize - 0.05]} />
-          <meshStandardMaterial color={color} roughness={0.25} metalness={0.05} />
-        </mesh>
-      );
+  // One InstancedMesh per marble shade (3 draw calls instead of cols*rows meshes).
+  const groups = useMemo(() => {
+    const tileSize = 3;
+    const cols = Math.ceil(width / tileSize);
+    const rows = Math.ceil(depth / tileSize);
+    const shades = [
+      { color: COLORS.marbleLight, m: [] as THREE.Matrix4[] },
+      { color: COLORS.marbleMid,   m: [] as THREE.Matrix4[] },
+      { color: COLORS.marbleDark,  m: [] as THREE.Matrix4[] },
+    ];
+    const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+    const scl = new THREE.Vector3(1, 1, 1);
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const hash = (c * 7 + r * 13) % 3;
+        const pos = new THREE.Vector3(position[0] + c * tileSize, position[1], position[2] + r * tileSize);
+        shades[hash].m.push(new THREE.Matrix4().compose(pos, rot, scl));
+      }
     }
-  }
-  return <group>{tiles}</group>;
+    return { tileSize, shades };
+  }, [position, width, depth]);
+
+  return (
+    <group>
+      {groups.shades.map((s, i) => (
+        <instancedMesh
+          key={i}
+          args={[planeGeo(groups.tileSize - 0.05, groups.tileSize - 0.05), mat({ color: s.color, roughness: 0.25, metalness: 0.05 }), s.m.length]}
+          receiveShadow
+          ref={(im: THREE.InstancedMesh | null) => {
+            if (!im) return;
+            s.m.forEach((mtx, idx) => im.setMatrixAt(idx, mtx));
+            im.instanceMatrix.needsUpdate = true;
+          }}
+        />
+      ))}
+    </group>
+  );
 }
 
 // ─── Carpet ───────────────────────────────────────────────────────────────────
@@ -247,33 +263,17 @@ function Carpet({ position, width, depth, color }: { position: [number, number, 
 // ─── Chair (executive style) ─────────────────────────────────────────────────
 
 function Chair({ position, color = "#1A2540" }: { position: [number, number, number]; color?: string }) {
+  const seatMat = mat({ color, roughness: 0.55, metalness: 0.05 });
+  const metalMat = mat({ color: COLORS.darkMetal, metalness: 0.7, roughness: 0.3 });
   return (
     <group position={position}>
-      <mesh position={[0, 0.48, 0]} castShadow>
-        <boxGeometry args={[0.78, 0.12, 0.78]} />
-        <meshStandardMaterial color={color} roughness={0.55} metalness={0.05} />
-      </mesh>
-      <mesh position={[0, 1.0, -0.33]} castShadow>
-        <boxGeometry args={[0.78, 0.95, 0.1]} />
-        <meshStandardMaterial color={color} roughness={0.55} metalness={0.05} />
-      </mesh>
-      <mesh position={[-0.42, 0.7, 0]}>
-        <boxGeometry args={[0.07, 0.07, 0.58]} />
-        <meshStandardMaterial color={COLORS.darkMetal} metalness={0.7} roughness={0.3} />
-      </mesh>
-      <mesh position={[0.42, 0.7, 0]}>
-        <boxGeometry args={[0.07, 0.07, 0.58]} />
-        <meshStandardMaterial color={COLORS.darkMetal} metalness={0.7} roughness={0.3} />
-      </mesh>
-      <mesh position={[0, 0.22, 0]}>
-        <cylinderGeometry args={[0.05, 0.09, 0.44, 10]} />
-        <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.85} roughness={0.15} />
-      </mesh>
+      <mesh position={[0, 0.48, 0]} castShadow geometry={boxGeo(0.78, 0.12, 0.78)} material={seatMat} />
+      <mesh position={[0, 1.0, -0.33]} castShadow geometry={boxGeo(0.78, 0.95, 0.1)} material={seatMat} />
+      <mesh position={[-0.42, 0.7, 0]} geometry={boxGeo(0.07, 0.07, 0.58)} material={metalMat} />
+      <mesh position={[0.42, 0.7, 0]} geometry={boxGeo(0.07, 0.07, 0.58)} material={metalMat} />
+      <mesh position={[0, 0.22, 0]} geometry={cylGeo(0.05, 0.09, 0.44, 10)} material={mat({ color: COLORS.chromeSilver, metalness: 0.85, roughness: 0.15 })} />
       {[0, 72, 144, 216, 288].map((deg, i) => (
-        <mesh key={i} position={[Math.cos(deg * Math.PI / 180) * 0.38, 0.04, Math.sin(deg * Math.PI / 180) * 0.38]}>
-          <boxGeometry args={[0.13, 0.05, 0.36]} />
-          <meshStandardMaterial color={COLORS.darkMetal} metalness={0.7} roughness={0.3} />
-        </mesh>
+        <mesh key={i} position={[Math.cos(deg * Math.PI / 180) * 0.38, 0.04, Math.sin(deg * Math.PI / 180) * 0.38]} geometry={boxGeo(0.13, 0.05, 0.36)} material={metalMat} />
       ))}
     </group>
   );
@@ -292,89 +292,44 @@ function Desk({
   rotation?: number;
   width?: number;
 }) {
+  const woodPanel = mat({ color: COLORS.walnutMid, roughness: 0.55, metalness: 0.08 });
+  const brass = mat({ color: COLORS.brassGold, metalness: 0.85, roughness: 0.3 });
+  const white = mat({ color: "#FFFFFF", roughness: 0.4 });
   return (
     <group position={position} rotation={[0, rotation, 0]}>
       {/* Wood panels */}
-      <mesh position={[-width / 2 + 0.4, 0.36, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.78, 0.72, 1.3]} />
-        <meshStandardMaterial color={COLORS.walnutMid} roughness={0.55} metalness={0.08} />
-      </mesh>
-      <mesh position={[width / 2 - 0.4, 0.36, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.78, 0.72, 1.3]} />
-        <meshStandardMaterial color={COLORS.walnutMid} roughness={0.55} metalness={0.08} />
-      </mesh>
+      <mesh position={[-width / 2 + 0.4, 0.36, 0]} castShadow receiveShadow geometry={boxGeo(0.78, 0.72, 1.3)} material={woodPanel} />
+      <mesh position={[width / 2 - 0.4, 0.36, 0]} castShadow receiveShadow geometry={boxGeo(0.78, 0.72, 1.3)} material={woodPanel} />
       {/* Wood top */}
-      <mesh position={[0, 0.74, 0]} castShadow receiveShadow>
-        <boxGeometry args={[width, 0.07, 1.3]} />
-        <meshStandardMaterial color={COLORS.walnutDark} roughness={0.4} metalness={0.15} />
-      </mesh>
+      <mesh position={[0, 0.74, 0]} castShadow receiveShadow geometry={boxGeo(width, 0.07, 1.3)} material={mat({ color: COLORS.walnutDark, roughness: 0.4, metalness: 0.15 })} />
       {/* Front trim accent */}
-      <mesh position={[0, 0.74, 0.66]}>
-        <boxGeometry args={[width, 0.04, 0.02]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.3} />
-      </mesh>
+      <mesh position={[0, 0.74, 0.66]} geometry={boxGeo(width, 0.04, 0.02)} material={brass} />
       {/* Monitor stand */}
-      <mesh position={[0, 0.92, -0.4]}>
-        <boxGeometry args={[0.13, 0.36, 0.13]} />
-        <meshStandardMaterial color={COLORS.darkMetal} metalness={0.6} roughness={0.4} />
-      </mesh>
+      <mesh position={[0, 0.92, -0.4]} geometry={boxGeo(0.13, 0.36, 0.13)} material={mat({ color: COLORS.darkMetal, metalness: 0.6, roughness: 0.4 })} />
       {/* Monitor frame */}
-      <mesh position={[0, 1.25, -0.4]} castShadow>
-        <boxGeometry args={[1.5, 0.88, 0.07]} />
-        <meshStandardMaterial color="#1A1F2C" roughness={0.4} metalness={0.4} />
-      </mesh>
+      <mesh position={[0, 1.25, -0.4]} castShadow geometry={boxGeo(1.5, 0.88, 0.07)} material={mat({ color: "#1A1F2C", roughness: 0.4, metalness: 0.4 })} />
       {/* Screen */}
-      <mesh position={[0, 1.27, -0.36]}>
-        <boxGeometry args={[1.38, 0.74, 0.01]} />
-        <meshStandardMaterial color={accentColor} emissive={accentColor} emissiveIntensity={0.4} roughness={0} toneMapped={false} />
-      </mesh>
+      <mesh position={[0, 1.27, -0.36]} geometry={boxGeo(1.38, 0.74, 0.01)} material={mat({ color: accentColor, emissive: accentColor, emissiveIntensity: 0.4, roughness: 0, toneMapped: false })} />
       {/* Keyboard */}
-      <mesh position={[0, 0.78, 0.1]}>
-        <boxGeometry args={[1.0, 0.03, 0.36]} />
-        <meshStandardMaterial color="#2A323F" roughness={0.6} />
-      </mesh>
+      <mesh position={[0, 0.78, 0.1]} geometry={boxGeo(1.0, 0.03, 0.36)} material={mat({ color: "#2A323F", roughness: 0.6 })} />
       {/* Mouse */}
-      <mesh position={[0.62, 0.775, 0.18]}>
-        <boxGeometry args={[0.17, 0.025, 0.27]} />
-        <meshStandardMaterial color="#1F2937" roughness={0.5} />
-      </mesh>
+      <mesh position={[0.62, 0.775, 0.18]} geometry={boxGeo(0.17, 0.025, 0.27)} material={mat({ color: "#1F2937", roughness: 0.5 })} />
       {/* Documents */}
-      <mesh position={[-0.78, 0.775, 0.22]}>
-        <boxGeometry args={[0.38, 0.014, 0.3]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.85} />
-      </mesh>
-      <mesh position={[-0.78, 0.79, 0.22]}>
-        <boxGeometry args={[0.36, 0.005, 0.28]} />
-        <meshStandardMaterial color="#F9FAFB" roughness={0.85} />
-      </mesh>
+      <mesh position={[-0.78, 0.775, 0.22]} geometry={boxGeo(0.38, 0.014, 0.3)} material={mat({ color: "#FFFFFF", roughness: 0.85 })} />
+      <mesh position={[-0.78, 0.79, 0.22]} geometry={boxGeo(0.36, 0.005, 0.28)} material={mat({ color: "#F9FAFB", roughness: 0.85 })} />
       {/* Coffee mug */}
-      <mesh position={[0.78, 0.83, 0.28]} castShadow>
-        <cylinderGeometry args={[0.07, 0.06, 0.13, 12]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
-      </mesh>
+      <mesh position={[0.78, 0.83, 0.28]} castShadow geometry={cylGeo(0.07, 0.06, 0.13, 12)} material={white} />
       {/* Mug handle */}
       <mesh position={[0.84, 0.83, 0.28]}>
         <torusGeometry args={[0.045, 0.012, 6, 10, Math.PI]} />
-        <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
+        <primitive object={white} attach="material" />
       </mesh>
       {/* Pen holder */}
-      <mesh position={[0.4, 0.83, -0.15]}>
-        <cylinderGeometry args={[0.05, 0.06, 0.16, 8]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.8} roughness={0.3} />
-      </mesh>
+      <mesh position={[0.4, 0.83, -0.15]} geometry={cylGeo(0.05, 0.06, 0.16, 8)} material={mat({ color: COLORS.brassGold, metalness: 0.8, roughness: 0.3 })} />
       {/* Desk lamp */}
-      <mesh position={[-0.85, 0.78, -0.3]}>
-        <cylinderGeometry args={[0.08, 0.1, 0.04, 10]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.25} />
-      </mesh>
-      <mesh position={[-0.85, 0.96, -0.3]}>
-        <cylinderGeometry args={[0.02, 0.02, 0.32, 6]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} />
-      </mesh>
-      <mesh position={[-0.85, 1.16, -0.18]} rotation={[Math.PI / 4, 0, 0]}>
-        <cylinderGeometry args={[0.12, 0.09, 0.18, 12]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.25} />
-      </mesh>
+      <mesh position={[-0.85, 0.78, -0.3]} geometry={cylGeo(0.08, 0.1, 0.04, 10)} material={mat({ color: COLORS.brassGold, metalness: 0.85, roughness: 0.25 })} />
+      <mesh position={[-0.85, 0.96, -0.3]} geometry={cylGeo(0.02, 0.02, 0.32, 6)} material={mat({ color: COLORS.brassGold, metalness: 0.85 })} />
+      <mesh position={[-0.85, 1.16, -0.18]} rotation={[Math.PI / 4, 0, 0]} geometry={cylGeo(0.12, 0.09, 0.18, 12)} material={mat({ color: COLORS.brassGold, metalness: 0.85, roughness: 0.25 })} />
     </group>
   );
 }
@@ -787,21 +742,27 @@ function BackWall({ x, width, accentColor }: { x: number; width: number; accentC
 
 // ─── Room Glow ────────────────────────────────────────────────────────────────
 
-function RoomGlow({ position, color, active, size = [9, 13] }: { position: [number, number, number]; color: string; active: boolean; size?: [number, number] }) {
+// Split so inactive glows don't register a useFrame at all — only the single
+// active room's glow subscribes to the render loop (was 4 callbacks, now 1).
+function RoomGlowActive({ position, color, size }: { position: [number, number, number]; color: string; size: [number, number] }) {
   const ref = useRef<THREE.Mesh>(null);
   useFrame((state) => {
-    if (ref.current && active) {
+    if (ref.current) {
       (ref.current.material as THREE.MeshBasicMaterial).opacity =
         0.1 + Math.sin(state.clock.elapsedTime * 1.2) * 0.05;
     }
   });
-  if (!active) return null;
   return (
     <mesh ref={ref} position={position} rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={size} />
       <meshBasicMaterial color={color} transparent opacity={0.12} depthWrite={false} />
     </mesh>
   );
+}
+
+function RoomGlow({ position, color, active, size = [9, 13] }: { position: [number, number, number]; color: string; active: boolean; size?: [number, number] }) {
+  if (!active) return null;
+  return <RoomGlowActive position={position} color={color} size={size} />;
 }
 
 // ─── Character (BIGGER, more proportional) ───────────────────────────────────
@@ -835,6 +796,8 @@ function Character3D({
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
   const currentPos = useRef(new THREE.Vector3(...position));
+  // Reusable target vector — avoids allocating a new Vector3 every frame (×4 chars).
+  const targetVec = useRef(new THREE.Vector3());
   // Each character has a unique seed so they don't move in lockstep
   const seed = useRef(Math.random() * 10);
 
@@ -843,7 +806,7 @@ function Character3D({
     const t = state.clock.elapsedTime + seed.current;
 
     // Smooth position lerp toward target
-    const target = new THREE.Vector3(...targetPosition);
+    const target = targetVec.current.set(targetPosition[0], targetPosition[1], targetPosition[2]);
     currentPos.current.lerp(target, Math.min(delta * 2.5, 1));
     groupRef.current.position.copy(currentPos.current);
 
@@ -1091,20 +1054,23 @@ function FlyingDoc({ from, to, color }: { from: [number, number, number]; to: [n
 
 // ─── Leadership layout — 10 desks arranged in 5×2 grid ───────────────────────
 
-const DEPUTY_SLOTS: Array<[number, number, number]> = [
-  // Row 1 (front, closer to camera)
-  [4,  0, 19],
-  [11, 0, 19],
-  [18, 0, 19],
-  [25, 0, 19],
-  [32, 0, 19],
-  // Row 2 (back)
-  [4,  0, 27],
-  [11, 0, 27],
-  [18, 0, 27],
-  [25, 0, 27],
-  [32, 0, 27],
-];
+// Leadership wing grid: 5 columns, unlimited rows. Built from the real member
+// count so no member is hidden and no task delivery is silently dropped (the old
+// fixed 10-slot array capped both). Row 0 nearest the corridor.
+const WING_COLS = [4, 11, 18, 25, 32];
+const WING_FRONT_Z = 19;   // z of row 0
+const WING_ROW_GAP = 8;    // z spacing between rows
+
+function buildDeputySlots(n: number): Array<[number, number, number]> {
+  const slots: Array<[number, number, number]> = [];
+  const count = Math.max(n, WING_COLS.length); // always render at least one full row
+  for (let i = 0; i < count; i++) {
+    const col = i % WING_COLS.length;
+    const row = Math.floor(i / WING_COLS.length);
+    slots.push([WING_COLS[col], 0, WING_FRONT_Z + row * WING_ROW_GAP]);
+  }
+  return slots;
+}
 
 /**
  * Shorten long position titles for the desk label.
@@ -1145,6 +1111,16 @@ function OfficeScene({
   //   2+N → Devon returns to Devonxona desk
   const [deliveryPhase, setDeliveryPhase] = useState(0);
 
+  // One desk per real member (5-col grid, unlimited rows) — see buildDeputySlots.
+  const deputySlots = useMemo(() => buildDeputySlots(deputies.length), [deputies.length]);
+  const wingRows = Math.ceil(Math.max(deputies.length, WING_COLS.length) / WING_COLS.length);
+  // z of the last row's back edge → drives carpet/wall sizing so the wing always
+  // wraps every row, however many members there are.
+  const wingBackZ = WING_FRONT_Z + (wingRows - 1) * WING_ROW_GAP + 5;
+  const wingFrontZ = 15.5;
+  const wingCenterZ = (wingFrontZ + wingBackZ) / 2;
+  const wingDepth = wingBackZ - wingFrontZ;
+
   // Compute which leadership slots received tasks (deduped, ordered)
   const taskDeputyIndices = useMemo(() => {
     if (!recording?.tasks?.length) return [] as number[];
@@ -1154,13 +1130,15 @@ function OfficeScene({
       // Session tasks carry assignee_id (real member uuid); fall back to legacy deputy.id
       const assigneeId = t.assignee_id ?? t.deputy?.id;
       const slotIdx = deputies.findIndex((d) => String(d.id) === String(assigneeId));
-      if (slotIdx >= 0 && slotIdx < DEPUTY_SLOTS.length && !seen.has(slotIdx)) {
+      // slotIdx is always < deputySlots.length now (slots == member count), so
+      // deliveries are never dropped for members beyond a fixed cap.
+      if (slotIdx >= 0 && slotIdx < deputySlots.length && !seen.has(slotIdx)) {
         seen.add(slotIdx);
         out.push(slotIdx);
       }
     }
     return out;
-  }, [recording, deputies]);
+  }, [recording, deputies, deputySlots.length]);
 
   // Reset on stage change
   useEffect(() => {
@@ -1198,7 +1176,7 @@ function OfficeScene({
     } else {
       const visitIdx = deliveryPhase - 2;
       if (visitIdx < taskDeputyIndices.length) {
-        const slot = DEPUTY_SLOTS[taskDeputyIndices[visitIdx]];
+        const slot = deputySlots[taskDeputyIndices[visitIdx]];
         // Stand at the front-side of the leader's desk (one tile closer to corridor)
         devonTarget = [slot[0], 0, slot[2] + 1.6];
       } else {
@@ -1228,7 +1206,8 @@ function OfficeScene({
         intensity={2.5}
         castShadow
         color="#fff8e7"
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[1024, 1024]}
+        shadow-bias={-0.0005}
         shadow-camera-near={1}
         shadow-camera-far={100}
         shadow-camera-left={-40}
@@ -1268,8 +1247,8 @@ function OfficeScene({
         <planeGeometry args={[34, 0.12]} />
         <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.3} />
       </mesh>
-      {/* Carpet for leadership wing */}
-      <Carpet position={[18, 0.005, 23.5]} width={36} depth={17} color={COLORS.carpetWarm} />
+      {/* Carpet for leadership wing — depth follows the actual row count */}
+      <Carpet position={[18, 0.005, wingCenterZ]} width={36} depth={wingDepth} color={COLORS.carpetWarm} />
 
       {/* Room floor glows */}
       <RoomGlow position={[4.5,  0.02, 6]}  color={COLORS.yordamchiCol} active={activeRoom === "yordamchi"} size={[9, 12]} />
@@ -1293,16 +1272,16 @@ function OfficeScene({
         <meshStandardMaterial color={COLORS.wallWarm} roughness={0.85} />
       </mesh>
 
-      {/* Deputies wing walls */}
-      <mesh position={[-0.12, 1.6, 23]} castShadow receiveShadow>
-        <boxGeometry args={[0.22, 3.2, 18]} />
+      {/* Deputies wing walls — length/position derived from wing depth */}
+      <mesh position={[-0.12, 1.6, wingCenterZ]} castShadow receiveShadow>
+        <boxGeometry args={[0.22, 3.2, wingDepth]} />
         <meshStandardMaterial color={COLORS.wallWarm} roughness={0.85} />
       </mesh>
-      <mesh position={[36.12, 1.6, 23]} castShadow receiveShadow>
-        <boxGeometry args={[0.22, 3.2, 18]} />
+      <mesh position={[36.12, 1.6, wingCenterZ]} castShadow receiveShadow>
+        <boxGeometry args={[0.22, 3.2, wingDepth]} />
         <meshStandardMaterial color={COLORS.wallWarm} roughness={0.85} />
       </mesh>
-      <mesh position={[18, 1.6, 32.1]} castShadow receiveShadow>
+      <mesh position={[18, 1.6, wingBackZ]} castShadow receiveShadow>
         <boxGeometry args={[36.4, 3.2, 0.22]} />
         <meshStandardMaterial color={COLORS.wallWarm} roughness={0.85} />
       </mesh>
@@ -1381,68 +1360,65 @@ function OfficeScene({
       <ReceptionDesk position={[18,  0, 14]} />
 
       {/* ── LEADERSHIP WING — one desk per REAL office member (no placeholders) ── */}
-      {deputies.slice(0, DEPUTY_SLOTS.length).map((deputy, i) => (
+      {deputies.map((deputy, i) => (
         <DeputyDesk
           key={deputy.id ?? i}
-          position={DEPUTY_SLOTS[i]}
+          position={deputySlots[i]}
           deputyName={deputy.full_name}
           departmentName={shortenPosition(deputy.position)}
         />
       ))}
       {/* Gold inlay strips between deputy rows */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[18, 0.025, 23.5]}>
-        <planeGeometry args={[34, 0.08]} />
-        <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.3} />
-      </mesh>
+      {Array.from({ length: wingRows - 1 }, (_, r) => (
+        <mesh key={`inlay-${r}`} rotation={[-Math.PI / 2, 0, 0]} position={[18, 0.025, WING_FRONT_Z + r * WING_ROW_GAP + WING_ROW_GAP / 2]}>
+          <planeGeometry args={[34, 0.08]} />
+          <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.3} />
+        </mesh>
+      ))}
 
       {/* ── LEADERSHIP CUBICLE PARTITIONS (private offices) ───────────────
          Glass walls with walnut trim, separating each desk into its own
          executive office. Heights ~2.6 — modern open-office partition.
       ─────────────────────────────────────────────────────────────────── */}
 
-      {/* Vertical dividers (between adjacent desks, x = 7.5 / 14.5 / 21.5 / 28.5) */}
+      {/* Vertical dividers (between adjacent desk columns) — span full wing depth */}
       {[7.5, 14.5, 21.5, 28.5].map((x) => (
-        <group key={`v-${x}`} position={[x, 0, 23.5]}>
+        <group key={`v-${x}`} position={[x, 0, wingCenterZ]}>
           {/* Glass panel */}
           <mesh position={[0, 1.3, 0]} castShadow>
-            <boxGeometry args={[0.06, 2.4, 14]} />
+            <boxGeometry args={[0.06, 2.4, wingDepth]} />
             <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
           </mesh>
           {/* Top walnut trim */}
           <mesh position={[0, 2.55, 0]}>
-            <boxGeometry args={[0.12, 0.1, 14]} />
+            <boxGeometry args={[0.12, 0.1, wingDepth]} />
             <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
           </mesh>
           {/* Bottom walnut base */}
           <mesh position={[0, 0.18, 0]}>
-            <boxGeometry args={[0.12, 0.36, 14]} />
+            <boxGeometry args={[0.12, 0.36, wingDepth]} />
             <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
           </mesh>
-          {/* Vertical stiles every 4m */}
-          {[-5, -1, 3].map((z, i) => (
-            <mesh key={i} position={[0, 1.3, z]}>
-              <boxGeometry args={[0.08, 2.45, 0.06]} />
-              <meshStandardMaterial color={COLORS.walnutMid} metalness={0.3} roughness={0.4} />
-            </mesh>
-          ))}
         </group>
       ))}
 
-      {/* Horizontal divider between row 1 and row 2 (z = 23.5) */}
-      <group position={[18, 0, 23.5]}>
-        <mesh position={[0, 1.3, 0]} castShadow>
-          <boxGeometry args={[36, 2.4, 0.06]} />
-          <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
-        </mesh>
-        <mesh position={[0, 2.55, 0]}>
-          <boxGeometry args={[36, 0.1, 0.12]} />
-          <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
-        </mesh>
-        <mesh position={[0, 0.18, 0]}>
-          <boxGeometry args={[36, 0.36, 0.12]} />
-          <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
-        </mesh>
-      </group>
+      {/* Horizontal dividers — one per inter-row boundary */}
+      {Array.from({ length: wingRows - 1 }, (_, r) => (
+        <group key={`h-${r}`} position={[18, 0, WING_FRONT_Z + r * WING_ROW_GAP + WING_ROW_GAP / 2]}>
+          <mesh position={[0, 1.3, 0]} castShadow>
+            <boxGeometry args={[36, 2.4, 0.06]} />
+            <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
+          </mesh>
+          <mesh position={[0, 2.55, 0]}>
+            <boxGeometry args={[36, 0.1, 0.12]} />
+            <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
+          </mesh>
+          <mesh position={[0, 0.18, 0]}>
+            <boxGeometry args={[36, 0.36, 0.12]} />
+            <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
+          </mesh>
+        </group>
+      ))}
 
       {/* Front-of-wing partition (between corridor and row 1, z = 15.5) */}
       <group position={[18, 0, 15.5]}>
@@ -1463,19 +1439,21 @@ function OfficeScene({
         ))}
       </group>
 
-      {/* Cubicle nameplates (small gold plate above each door) */}
-      {DEPUTY_SLOTS.slice(0, 5).map((s, i) => (
-        <mesh key={`name-${i}`} position={[s[0], 2.3, 15.55]}>
+      {/* Cubicle nameplates (small gold plate above each front-row door) */}
+      {WING_COLS.map((x, i) => (
+        <mesh key={`name-${i}`} position={[x, 2.3, 15.55]}>
           <boxGeometry args={[1.0, 0.18, 0.04]} />
           <meshStandardMaterial color={COLORS.brassGold} metalness={0.8} roughness={0.3} emissive={COLORS.brassGold} emissiveIntensity={0.15} />
         </mesh>
       ))}
 
-      {/* Per-cubicle desk lamps glowing emerald accent on the cubicle walls */}
-      {DEPUTY_SLOTS.map((s, i) => (
+      {/* Per-cubicle accent lamps — capped to the first row so the total dynamic
+          light count stays within the WebGL uniform budget regardless of member
+          count (extra rows are lit by the ambient/hemisphere fill). */}
+      {WING_COLS.map((x, i) => (
         <pointLight
           key={`cl-${i}`}
-          position={[s[0], 2.2, s[2]]}
+          position={[x, 2.2, WING_FRONT_Z]}
           intensity={0.6}
           color="#FFEDC2"
           distance={5}
@@ -1548,7 +1526,7 @@ function OfficeScene({
         deliveryPhase >= 2 &&
         deliveryPhase < 2 + taskDeputyIndices.length &&
         (() => {
-          const slot = DEPUTY_SLOTS[taskDeputyIndices[deliveryPhase - 2]];
+          const slot = deputySlots[taskDeputyIndices[deliveryPhase - 2]];
           return (
             <>
               <FlyingDoc
@@ -1568,7 +1546,7 @@ function OfficeScene({
       {/* Persistent gold check mark above each leader who has received their tasks */}
       {stage === "done" &&
         taskDeputyIndices.slice(0, Math.max(0, deliveryPhase - 1)).map((idx) => {
-          const slot = DEPUTY_SLOTS[idx];
+          const slot = deputySlots[idx];
           return (
             <Html key={`done-${idx}`} position={[slot[0], 2.7, slot[2]]} center distanceFactor={22} zIndexRange={[14, 14]}>
               <div style={{
@@ -1710,7 +1688,6 @@ function MicButton({ stage, elapsedSeconds, onStart, onStop, onReset }: {
         }}>
           {formatTime(elapsedSeconds)}
         </span>
-        <style>{`@keyframes officePulse { 0%,100% { box-shadow: 0 0 0 4px rgba(220,38,38,0.22), 0 8px 22px rgba(220,38,38,0.4); } 50% { box-shadow: 0 0 0 10px rgba(220,38,38,0.08), 0 10px 28px rgba(220,38,38,0.5); } }`}</style>
       </div>
     );
   }
@@ -1786,7 +1763,6 @@ function MicButton({ stage, elapsedSeconds, onStart, onStop, onReset }: {
         }}
       >
         {loading ? <Loader2 className="animate-spin" size={28} /> : <Mic size={30} strokeWidth={2.2} />}
-        <style>{`@keyframes micIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35); } 50% { box-shadow: 0 0 0 8px rgba(30,64,175,0.1), 0 8px 24px rgba(30,64,175,0.42); } }`}</style>
       </button>
       <span style={ROOM_BTN_CAPTION}>Ovoz buyruq</span>
     </div>
@@ -1830,25 +1806,89 @@ function PdfButton({ onPdfUpload }: { onPdfUpload: (file: File) => Promise<void>
         }}
       >
         {uploading ? <Loader2 className="animate-spin" size={28} /> : <FileText size={28} strokeWidth={2.2} />}
-        <style>{`@keyframes pdfIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(79,70,229,0.2), 0 6px 20px rgba(79,70,229,0.32); } 50% { box-shadow: 0 0 0 8px rgba(79,70,229,0.08), 0 8px 24px rgba(79,70,229,0.4); } }`}</style>
       </button>
     </>
   );
 }
 
+// ─── Responsive camera ─────────────────────────────────────────────────────────
+// The office is ~36 units wide. On a narrow viewport that gets clipped, so pull
+// the camera back / widen FOV as the aspect ratio shrinks. Re-applies on resize.
+const CAM_TARGET: [number, number, number] = [18, 0, 16];
+
+function CameraRig() {
+  const { camera, size } = useThree();
+  useEffect(() => {
+    const aspect = size.width / Math.max(size.height, 1);
+    // pull back & widen as it gets narrower than ~16:9
+    const k = Math.min(1.6, Math.max(1, 1.78 / aspect));
+    camera.position.set(18, 28 * k, 42 * k);
+    if ("fov" in camera) {
+      (camera as THREE.PerspectiveCamera).fov = Math.min(58, 42 * k);
+      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    }
+    camera.lookAt(...CAM_TARGET);
+  }, [camera, size.width, size.height]);
+  return null;
+}
+
 // ─── Export ───────────────────────────────────────────────────────────────────
 
 export function OfficeCanvas({ stage, elapsedSeconds, deputies, recording, onStart, onStop, onReset, onPdfUpload }: OfficeCanvasProps) {
+  // Camera lock — when locked the view is fixed (no orbit / no scroll-zoom) so the
+  // page scrolls normally; unlocking enables drag-rotate + scroll wheel zoom.
+  const [locked, setLocked] = useState(true);
+
   return (
     <div className="w-full h-full relative">
+      {/* Button pulse keyframes — defined once instead of re-injected per button render */}
+      <style>{`
+        @keyframes officePulse { 0%,100% { box-shadow: 0 0 0 4px rgba(220,38,38,0.22), 0 8px 22px rgba(220,38,38,0.4); } 50% { box-shadow: 0 0 0 10px rgba(220,38,38,0.08), 0 10px 28px rgba(220,38,38,0.5); } }
+        @keyframes micIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(30,64,175,0.22), 0 6px 20px rgba(30,64,175,0.35); } 50% { box-shadow: 0 0 0 8px rgba(30,64,175,0.1), 0 8px 24px rgba(30,64,175,0.42); } }
+        @keyframes pdfIdle { 0%,100% { box-shadow: 0 0 0 4px rgba(79,70,229,0.2), 0 6px 20px rgba(79,70,229,0.32); } 50% { box-shadow: 0 0 0 8px rgba(79,70,229,0.08), 0 8px 24px rgba(79,70,229,0.4); } }
+      `}</style>
+
+      {/* ── Camera lock / unlock toggle (top-left) ── */}
+      <button
+        type="button"
+        onClick={() => setLocked((v) => !v)}
+        aria-pressed={!locked}
+        aria-label={locked ? "Kamerani ochish" : "Kamerani qulflash"}
+        // zIndex above drei <Html> overlays (which portal in up to z-index 30) so
+        // the button isn't covered/click-blocked by the in-world kiosks.
+        style={{ zIndex: 50, pointerEvents: "auto" }}
+        className={`absolute top-3 left-3 flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-bold shadow-md ring-1 backdrop-blur transition-colors ${
+          locked
+            ? "bg-white/95 text-slate-700 ring-slate-200 hover:bg-white"
+            : "bg-blue-600 text-white ring-blue-700 hover:bg-blue-700"
+        }`}
+      >
+        {locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
+        {locked ? "Kamera qulflangan" : "Kamera ochiq"}
+      </button>
+
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         camera={{ position: [18, 28, 42], fov: 42 }}
         style={{ background: "linear-gradient(180deg, #e0eaf7 0%, #f3ede0 100%)" }}
         gl={{ antialias: true, powerPreference: "high-performance" }}
-        onCreated={({ camera }) => { camera.lookAt(18, 0, 16); }}
       >
+        <CameraRig />
+        <OrbitControls
+          target={CAM_TARGET}
+          enabled={!locked}
+          enablePan={false}
+          enableRotate={!locked}
+          enableZoom={!locked}
+          zoomToCursor
+          minDistance={18}
+          maxDistance={90}
+          minPolarAngle={0.15}
+          maxPolarAngle={Math.PI / 2.15}
+          enableDamping
+          dampingFactor={0.08}
+        />
         <Suspense fallback={null}>
           <OfficeScene
             stage={stage}
