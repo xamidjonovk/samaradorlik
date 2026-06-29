@@ -218,14 +218,19 @@ def _transcribe_bytes(audio: bytes, mime_type: str) -> str:
             file=tmp.name,
             config=gtypes.UploadFileConfig(mime_type=gemini_mime),
         )
-        # ACTIVE bo'lguncha kutish (max ~60s)
-        for _ in range(60):
+        # ACTIVE bo'lguncha kutish (max ~120s, eksponensial backoff)
+        # Kichik audio fayllar odatda 1-3s ichida tayyor bo'ladi.
+        wait = 0.5
+        elapsed = 0.0
+        while elapsed < 120:
             state = str(getattr(uploaded, "state", "")).upper()
             if state == "ACTIVE":
                 break
             if state == "FAILED":
                 raise RuntimeError("Gemini Files API fayli FAILED holatda")
-            time.sleep(1)
+            time.sleep(wait)
+            elapsed += wait
+            wait = min(wait * 1.5, 5)  # 0.5 → 0.75 → 1.1 → … cap at 5s
             uploaded = client.files.get(name=uploaded.name)
 
         resp = _generate_content_retry(
