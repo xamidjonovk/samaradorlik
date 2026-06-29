@@ -154,3 +154,41 @@ class UserProfileOut(UserOut):
     total_tasks_overdue: int = 0
     total_blockers_created: int = 0
     avg_completion_hours: float = 0.0
+
+
+class ScoreHistoryItem(BaseModel):
+    """A single score delta, for the performance-tab timeline."""
+    created_at: datetime
+    delta: int
+    reason: str
+    score_after: int
+
+    model_config = {"from_attributes": True}
+
+
+class PerformanceOut(BaseModel):
+    """GET /users/me/performance — personal metrics + department comparison.
+
+    Powers the profile "Samaradorlik" tab: KPI cards, milestone badges
+    (derived client-side from these counts) and a score-history line chart.
+    Department fields are null/zero when the user has no department.
+    """
+    # Personal metrics
+    score: int
+    level: int = 9
+    total_tasks_assigned: int = 0
+    total_tasks_done: int = 0
+    total_tasks_overdue: int = 0
+    total_blockers_created: int = 0
+    completion_pct: float = 0.0  # 0..100, done / assigned
+
+    # Department comparison (null when user.department_id is null)
+    department_id: Optional[UUID] = None
+    dept_size: int = 0
+    dept_rank: Optional[int] = None          # 1 = top scorer in department
+    dept_percentile: Optional[float] = None  # 0..100, higher = better standing
+    dept_avg_score: float = 0.0
+    dept_avg_completion_pct: float = 0.0
+
+    # Score timeline, chronological (oldest -> newest), capped server-side.
+    score_history: list[ScoreHistoryItem] = []

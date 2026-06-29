@@ -81,6 +81,33 @@ export interface User {
 
 export type Gender = "male" | "female";
 
+// One score delta in the performance-tab timeline (GET /users/me/performance).
+export interface ScoreHistoryItem {
+  created_at: string; // ISO datetime
+  delta: number;
+  reason: string;
+  score_after: number;
+}
+
+// Personal performance + department standing for the profile "Samaradorlik" tab.
+export interface UserPerformance {
+  score: number;
+  level: number;
+  total_tasks_assigned: number;
+  total_tasks_done: number;
+  total_tasks_overdue: number;
+  total_blockers_created: number;
+  completion_pct: number; // 0..100
+  // Department comparison — null/0 when the user has no department.
+  department_id?: string | null;
+  dept_size: number;
+  dept_rank?: number | null; // 1 = top scorer
+  dept_percentile?: number | null; // 0..100, higher = better
+  dept_avg_score: number;
+  dept_avg_completion_pct: number;
+  score_history: ScoreHistoryItem[];
+}
+
 // Fields a user may change about their own profile (PATCH /users/me/profile).
 export interface ProfileSelfUpdate {
   full_name?: string;

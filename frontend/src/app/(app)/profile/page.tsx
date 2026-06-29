@@ -17,6 +17,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import PerformanceTab from "./PerformanceTab";
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super admin",
@@ -178,6 +180,13 @@ export default function ProfilePage() {
         </p>
       </div>
 
+      <Tabs defaultValue="profile">
+        <TabsList>
+          <TabsTrigger value="profile">Profil</TabsTrigger>
+          <TabsTrigger value="performance">Samaradorlik</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="profile" className="space-y-6">
       {/* Avatar */}
       <Card>
         <CardHeader>
@@ -354,6 +363,12 @@ export default function ProfilePage() {
           {save.isPending ? "Saqlanmoqda..." : "Saqlash"}
         </Button>
       </div>
+        </TabsContent>
+
+        <TabsContent value="performance">
+          <PerformanceTab />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -311,6 +311,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
     search?: string;
   }) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
+  performance: () => api.get("/users/me/performance"),
   create: (data: {
     username: string;
     email: string;

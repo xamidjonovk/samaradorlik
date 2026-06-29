@@ -27,7 +27,9 @@ from app.domains.users.schemas import (
     UserCreate,
     UserFcmTokenUpdate,
     UserManualFcmPermissionUpdate,
+    PerformanceOut,
     ProfileSelfUpdate,
+    ScoreHistoryItem,
     UserOut,
     UserProfileOut,
     UserRoleUpdate,
@@ -88,6 +90,19 @@ async def get_me(
     db: AsyncSession = Depends(get_db),
 ):
     return await _build_profile(current_user, db)
+
+
+@router.get("/me/performance", response_model=PerformanceOut)
+async def get_my_performance(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Personal performance + standing within the user's department.
+
+    Used by the profile "Samaradorlik" tab. Milestone badges are derived on
+    the client from the raw counts returned here; no achievements are persisted.
+    """
+    return await _build_performance(current_user, db)
 
 
 # ---------------------------------------------------------------------------
@@ -564,3 +579,104 @@ async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
         total_tasks_overdue=overdue_count or 0,
         total_blockers_created=blocker_count or 0,
     )
+
+
+# Cap the timeline so the payload stays small; the chart only needs a trend.
+_SCORE_HISTORY_LIMIT = 50
+
+
+async def _build_performance(user: User, db: AsyncSession) -> PerformanceOut:
+    from app.domains.tasks.models import TaskAssignee, TaskFlag, TaskFlagType, TaskStatus
+    from app.domains.users.models import ScoreHistory
+
+    # --- Personal task aggregates -----------------------------------------
+    assigned_count = await db.scalar(
+        select(func.count()).select_from(TaskAssignee).where(
+            TaskAssignee.user_id == user.id
+        )
+    ) or 0
+    done_count = await db.scalar(
+        select(func.count()).select_from(TaskAssignee).where(
+            TaskAssignee.user_id == user.id, TaskAssignee.status == TaskStatus.COMPLETED
+        )
+    ) or 0
+    overdue_count = await db.scalar(
+        select(func.count(TaskAssignee.id.distinct()))
+        .select_from(TaskAssignee)
+        .join(TaskFlag, TaskFlag.task_id == TaskAssignee.task_id)
+        .where(
+            TaskAssignee.user_id == user.id,
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+    ) or 0
+    blocker_count = await db.scalar(
+        select(func.count()).select_from(Blocker).where(Blocker.reporter_id == user.id)
+    ) or 0
+
+    completion_pct = round(done_count / assigned_count * 100, 1) if assigned_count else 0.0
+
+    out = PerformanceOut(
+        score=user.score,
+        level=user.level,
+        total_tasks_assigned=assigned_count,
+        total_tasks_done=done_count,
+        total_tasks_overdue=overdue_count,
+        total_blockers_created=blocker_count,
+        completion_pct=completion_pct,
+        department_id=user.department_id,
+    )
+
+    # --- Department comparison --------------------------------------------
+    if user.department_id is not None:
+        # Active, non-deleted peers (includes the user) ranked by score.
+        peers = (
+            await db.execute(
+                select(User.id, User.score).where(
+                    User.department_id == user.department_id,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).all()
+        dept_size = len(peers)
+        if dept_size:
+            member_ids = [pid for pid, _ in peers]
+            scores = [s or 0 for _, s in peers]
+            out.dept_size = dept_size
+            out.dept_avg_score = round(sum(scores) / dept_size, 1)
+            # Rank: 1 + number of peers strictly ahead on score.
+            ahead = sum(1 for s in scores if s > user.score)
+            out.dept_rank = ahead + 1
+            # Higher = better; rank 1 -> 100, last -> ~ (1/size)*100.
+            out.dept_percentile = round((dept_size - out.dept_rank + 1) / dept_size * 100, 1)
+
+            # Department-wide completion ratio (aggregate, not per-user mean).
+            dept_assigned = await db.scalar(
+                select(func.count()).select_from(TaskAssignee).where(
+                    TaskAssignee.user_id.in_(member_ids)
+                )
+            ) or 0
+            dept_done = await db.scalar(
+                select(func.count()).select_from(TaskAssignee).where(
+                    TaskAssignee.user_id.in_(member_ids),
+                    TaskAssignee.status == TaskStatus.COMPLETED,
+                )
+            ) or 0
+            out.dept_avg_completion_pct = (
+                round(dept_done / dept_assigned * 100, 1) if dept_assigned else 0.0
+            )
+
+    # --- Score timeline ----------------------------------------------------
+    rows = (
+        await db.execute(
+            select(ScoreHistory)
+            .where(ScoreHistory.user_id == user.id)
+            .order_by(ScoreHistory.created_at.desc())
+            .limit(_SCORE_HISTORY_LIMIT)
+        )
+    ).scalars().all()
+    # Stored newest-first for the limit; return oldest-first for the chart.
+    out.score_history = [ScoreHistoryItem.model_validate(r) for r in reversed(rows)]
+
+    return out
