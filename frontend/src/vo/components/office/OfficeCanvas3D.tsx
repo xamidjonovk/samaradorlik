@@ -101,45 +101,252 @@ const COLORS = {
 
 // ─── Stage-based character positions ─────────────────────────────────────────
 
+// All targets sit on FREE floor (chair-side of desks / open corridor) so the
+// nav-mesh pathfinder always has a reachable goal cell. Characters route around
+// furniture via A* — these are destinations, not waypoints.
 const YORDAMCHI_POS: Record<OfficeStage, [number, number, number]> = {
-  idle:         [4,  0,  6],
-  recording:    [4,  0,  3.5],
-  uploading:    [4,  0,  5],
-  transcribing: [4,  0,  6],
-  summarizing:  [4,  0,  6],
-  done:         [4,  0,  6],
+  idle:         [4,  0,  6.5],
+  recording:    [4,  0,  3.5],   // window side — A* walks around the desk
+  uploading:    [4,  0,  6.5],
+  transcribing: [4,  0,  6.5],
+  summarizing:  [4,  0,  6.5],
+  done:         [4,  0,  6.5],
   error:        [4,  0,  7],
 };
 const KOTIB_POS: Record<OfficeStage, [number, number, number]> = {
-  idle:         [13, 0,  6],
-  recording:    [13, 0,  6],
-  uploading:    [13, 0,  6],
-  transcribing: [12, 0,  3.5],
-  summarizing:  [14, 0,  8],
-  done:         [13, 0,  6],
-  error:        [13, 0,  6],
+  idle:         [13, 0,  6.5],
+  recording:    [13, 0,  6.5],
+  uploading:    [13, 0,  6.5],
+  transcribing: [11, 0,  6.5],  // at the left desk, working
+  summarizing:  [13, 0,  6.5],
+  done:         [13, 0,  6.5],
+  error:        [13, 0,  6.5],
 };
 const AI_POS: Record<OfficeStage, [number, number, number]> = {
-  idle:         [21, 0,  6],
-  recording:    [21, 0,  6],
-  uploading:    [21, 0,  6],
-  transcribing: [21, 0,  6],
-  summarizing:  [21, 0,  3.5],
-  done:         [17, 0, 17],
-  error:        [21, 0,  6],
+  idle:         [22, 0,  7.5],
+  recording:    [22, 0,  7.5],
+  uploading:    [22, 0,  7.5],
+  transcribing: [22, 0,  7.5],
+  summarizing:  [22, 0,  7.5],
+  done:         [22, 0,  7.5],  // overridden by tahlilchiTarget during delivery
+  error:        [22, 0,  7.5],
 };
 const DEVON_POS: Record<OfficeStage, [number, number, number]> = {
-  idle:         [29, 0,  6],
-  recording:    [29, 0,  6],
-  uploading:    [29, 0,  6],
-  transcribing: [29, 0,  6],
-  summarizing:  [29, 0,  6],
-  done:         [29, 0,  4],
-  error:        [29, 0,  6],
+  idle:         [29, 0,  6.5],
+  recording:    [29, 0,  6.5],
+  uploading:    [29, 0,  6.5],
+  transcribing: [29, 0,  6.5],
+  summarizing:  [29, 0,  6.5],
+  done:         [29, 0,  6.5],  // overridden by devonTarget during delivery
+  error:        [29, 0,  6.5],
 };
 
 // Character scale
 const CHAR_SCALE = 1.3;
+
+// ─── Collision + navigation ───────────────────────────────────────────────────
+//
+// Characters must not phase through desks, walls, glass dividers or cubicle
+// partitions. Two layers:
+//   1. A* over a coarse nav grid (cell 0.5) → routes around furniture, through
+//      corridor + cubicle door gaps. Recomputed only when a target changes.
+//   2. Per-frame circle/AABB push-out as a safety net against residual overlap.
+//
+// All boxes are world-space xz footprints {x0,x1,z0,z1}. Chairs are intentionally
+// NOT obstacles (characters sit ON them); desks ARE.
+
+const CHAR_RADIUS = 0.45;
+const GRID_CELL = 0.5;
+const GRID_INFLATE = 0.5; // expand obstacles by ~radius so paths keep clearance
+
+function buildObstacleBoxes(deputySlots: Array<[number, number, number]>, wingBackZ: number) {
+  const B: Array<{ x0: number; x1: number; z0: number; z1: number }> = [];
+  const c = (cx: number, cz: number, w: number, d: number) =>
+    B.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 });
+  const box = (x0: number, x1: number, z0: number, z1: number) => B.push({ x0, x1, z0, z1 });
+
+  // Desks (width × 1.3 depth)
+  c(4, 5, 2.6, 1.3);
+  c(11, 5, 2.6, 1.3); c(15, 5, 2.6, 1.3);
+  c(22, 6, 2.6, 1.3); c(19, 6, 2.6, 1.3);
+  c(29, 4.5, 2.6, 1.3); c(32.5, 4.5, 2.6, 1.3);
+  // Server racks
+  c(19, 1.2, 0.9, 0.7); c(21, 1.2, 0.9, 0.7); c(23, 1.2, 0.9, 0.7);
+  // Filing cabinets
+  c(7.2, 2, 0.78, 0.6); c(8.1, 2, 0.78, 0.6); c(9.5, 1.5, 0.78, 0.6);
+  // Bookshelves
+  c(1.3, 0.85, 2.0, 0.46); c(17.4, 1.2, 2.0, 0.46); c(35.2, 7, 2.0, 0.46);
+  // Reception (moved off the cubicle doors — see ReceptionDesk placement), table, coolers
+  c(14.5, 14, 3.4, 1.4);
+  c(31, 9.5, 4.0, 2.1);
+  c(10, 14, 0.44, 0.44); c(26, 14, 0.44, 0.44);
+  // Leadership desks (Desk width 2.4 × 1.3)
+  deputySlots.forEach((s) => c(s[0], s[2], 2.4, 1.3));
+  // Perimeter walls (front rooms)
+  box(-0.35, 0.11, -1, 15);
+  box(35.89, 36.35, -1, 15);
+  box(-0.5, 36.5, -0.1, 0.32);
+  // Wing walls
+  box(-0.35, 0.11, 15, wingBackZ + 0.2);
+  box(35.89, 36.35, 15, wingBackZ + 0.2);
+  box(-0.5, 36.5, wingBackZ - 0.2, wingBackZ + 0.2);
+  // Glass dividers (shortened to z 1–12 — see GlassDivider) at room boundaries
+  [9, 18, 27].forEach((x) => box(x - 0.25, x + 0.25, 1, 12));
+  // Wing vertical column dividers
+  [7.5, 14.5, 21.5, 28.5].forEach((x) => box(x - 0.25, x + 0.25, 15.5, wingBackZ));
+  // Wing front partition at z 15.5 with door gaps aligned to columns
+  {
+    const doorXs = [3.75, 11, 18, 25, 32];
+    const dw = 2.2;
+    const gaps = doorXs.map((dx) => [dx - dw / 2, dx + dw / 2] as const).sort((a, b) => a[0] - b[0]);
+    let cur = 0;
+    for (const [a, b] of gaps) {
+      if (a > cur) box(cur, a, 15.3, 15.7);
+      cur = Math.max(cur, b);
+    }
+    if (cur < 36) box(cur, 36, 15.3, 15.7);
+  }
+  return B;
+}
+
+type Box = { x0: number; x1: number; z0: number; z1: number };
+
+function buildNavGrid(boxes: Box[], wingBackZ: number) {
+  const X0 = -1.5, Z0 = -2.5, X1 = 37.5, Z1 = wingBackZ + 2;
+  const nx = Math.ceil((X1 - X0) / GRID_CELL);
+  const nz = Math.ceil((Z1 - Z0) / GRID_CELL);
+  const blocked = new Uint8Array(nx * nz);
+  for (const b of boxes) {
+    const ix0 = Math.max(0, Math.floor((b.x0 - GRID_INFLATE - X0) / GRID_CELL));
+    const ix1 = Math.min(nx - 1, Math.floor((b.x1 + GRID_INFLATE - X0) / GRID_CELL));
+    const iz0 = Math.max(0, Math.floor((b.z0 - GRID_INFLATE - Z0) / GRID_CELL));
+    const iz1 = Math.min(nz - 1, Math.floor((b.z1 + GRID_INFLATE - Z0) / GRID_CELL));
+    for (let ix = ix0; ix <= ix1; ix++)
+      for (let iz = iz0; iz <= iz1; iz++) blocked[ix * nz + iz] = 1;
+  }
+  return { X0, Z0, nx, nz, blocked };
+}
+
+type Pt = [number, number, number];
+
+function makeFindPath(grid: ReturnType<typeof buildNavGrid>) {
+  const { X0, Z0, nx, nz, blocked } = grid;
+  const cx = (ix: number) => X0 + (ix + 0.5) * GRID_CELL;
+  const cz = (iz: number) => Z0 + (iz + 0.5) * GRID_CELL;
+  const toI = (x: number, o: number) => Math.round((x - o) / GRID_CELL - 0.5);
+  const isFree = (ix: number, iz: number) =>
+    ix >= 0 && ix < nx && iz >= 0 && iz < nz && !blocked[ix * nz + iz];
+  const nearestFree = (ix: number, iz: number): [number, number] | null => {
+    if (isFree(ix, iz)) return [ix, iz];
+    for (let r = 1; r < 16; r++)
+      for (let dx = -r; dx <= r; dx++)
+        for (let dz = -r; dz <= r; dz++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          if (isFree(ix + dx, iz + dz)) return [ix + dx, iz + dz];
+        }
+    return null;
+  };
+
+  return function findPath(from: Pt, to: Pt): Pt[] {
+    const s = nearestFree(toI(from[0], X0), toI(from[2], Z0));
+    const g = nearestFree(toI(to[0], X0), toI(to[2], Z0));
+    if (!s || !g) return [to];
+    const start = s[0] * nz + s[1];
+    const goal = g[0] * nz + g[1];
+    if (start === goal) return [to];
+
+    const came = new Int32Array(nx * nz).fill(-1);
+    const gScore = new Float32Array(nx * nz).fill(Infinity);
+    gScore[start] = 0;
+    const heap: Array<[number, number]> = [];
+    const hpush = (n: number, f: number) => {
+      heap.push([f, n]);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][0] <= heap[i][0]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const hpop = (): [number, number] => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = 2 * i + 2;
+          let m = i;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i], heap[m]];
+          i = m;
+        }
+      }
+      return top;
+    };
+    const h = (ix: number, iz: number) => Math.hypot(ix - g[0], iz - g[1]);
+    hpush(start, h(s[0], s[1]));
+    const dirs = [
+      [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+      [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414],
+    ];
+    let found = false;
+    while (heap.length) {
+      const cur = hpop()[1];
+      if (cur === goal) { found = true; break; }
+      const cix = (cur / nz) | 0, ciz = cur % nz;
+      for (const [dx, dz, w] of dirs) {
+        const ax = cix + dx, az = ciz + dz;
+        if (!isFree(ax, az)) continue;
+        if (dx !== 0 && dz !== 0 && (!isFree(cix + dx, ciz) || !isFree(cix, ciz + dz))) continue;
+        const ni = ax * nz + az;
+        const ng = gScore[cur] + w;
+        if (ng < gScore[ni]) {
+          gScore[ni] = ng;
+          came[ni] = cur;
+          hpush(ni, ng + h(ax, az));
+        }
+      }
+    }
+    if (!found) return [to];
+
+    const cells: number[] = [];
+    for (let c = goal; c !== -1; c = came[c]) {
+      cells.push(c);
+      if (c === start) break;
+    }
+    cells.reverse();
+    const raw: Pt[] = cells.map((ci) => [cx((ci / nz) | 0), 0, cz(ci % nz)]);
+    raw.push(to);
+    // Drop collinear waypoints so the follower walks smooth diagonals
+    const out: Pt[] = [raw[0]];
+    for (let i = 1; i < raw.length - 1; i++) {
+      const a = out[out.length - 1], b = raw[i], n = raw[i + 1];
+      const v1x = b[0] - a[0], v1z = b[2] - a[2], v2x = n[0] - b[0], v2z = n[2] - b[2];
+      if (Math.abs(v1x * v2z - v1z * v2x) > 1e-3) out.push(b);
+    }
+    out.push(to);
+    return out;
+  };
+}
+
+function resolvePush(pos: THREE.Vector3, boxes: Box[], r: number) {
+  for (let it = 0; it < 2; it++)
+    for (const b of boxes) {
+      if (pos.x > b.x0 - r && pos.x < b.x1 + r && pos.z > b.z0 - r && pos.z < b.z1 + r) {
+        const dxL = pos.x - (b.x0 - r), dxR = (b.x1 + r) - pos.x;
+        const dzD = pos.z - (b.z0 - r), dzU = (b.z1 + r) - pos.z;
+        const m = Math.min(dxL, dxR, dzD, dzU);
+        if (m === dxL) pos.x = b.x0 - r;
+        else if (m === dxR) pos.x = b.x1 + r;
+        else if (m === dzD) pos.z = b.z0 - r;
+        else pos.z = b.z1 + r;
+      }
+    }
+}
 
 // ─── Ceiling/Pendant light ────────────────────────────────────────────────────
 
@@ -262,11 +469,14 @@ function Carpet({ position, width, depth, color }: { position: [number, number, 
 
 // ─── Chair (executive style) ─────────────────────────────────────────────────
 
-function Chair({ position, color = "#1A2540" }: { position: [number, number, number]; color?: string }) {
+function Chair({ position, color = "#1A2540", rotation = 0 }: { position: [number, number, number]; color?: string; rotation?: number }) {
+  // Local geometry: backrest at -z, seat opening toward +z ⇒ the occupant faces
+  // +z. `rotation` (radians about Y) turns the whole chair so the occupant faces
+  // their desk. Callers pass π when the desk is on the chair's −z side.
   const seatMat = mat({ color, roughness: 0.55, metalness: 0.05 });
   const metalMat = mat({ color: COLORS.darkMetal, metalness: 0.7, roughness: 0.3 });
   return (
-    <group position={position}>
+    <group position={position} rotation={[0, rotation, 0]}>
       <mesh position={[0, 0.48, 0]} castShadow geometry={boxGeo(0.78, 0.12, 0.78)} material={seatMat} />
       <mesh position={[0, 1.0, -0.33]} castShadow geometry={boxGeo(0.78, 0.95, 0.1)} material={seatMat} />
       <mesh position={[-0.42, 0.7, 0]} geometry={boxGeo(0.07, 0.07, 0.58)} material={metalMat} />
@@ -378,8 +588,10 @@ function ServerRack({ position }: { position: [number, number, number] }) {
 
 function Bookshelf({ position, height = 2.4 }: { position: [number, number, number]; height?: number }) {
   const bookColors = ["#1E40AF", "#7C2D12", "#065F46", "#92400E", "#831843", "#0F172A", "#1E3A8A"];
+  // Inner geometry is centered on the group origin; lift by height/2 so the base
+  // rests on the floor (y=0) instead of sinking half-below it.
   return (
-    <group position={position}>
+    <group position={[position[0], position[1] + height / 2, position[2]]}>
       <mesh castShadow receiveShadow>
         <boxGeometry args={[2.0, height, 0.46]} />
         <meshStandardMaterial color={COLORS.walnutDark} roughness={0.65} />
@@ -485,8 +697,9 @@ function WaterCooler({ position }: { position: [number, number, number] }) {
 // ─── Filing Cabinet ───────────────────────────────────────────────────────────
 
 function FilingCabinet({ position }: { position: [number, number, number] }) {
+  // Body is 1.4 tall, centered on the group origin → lift by 0.7 to sit on floor.
   return (
-    <group position={position}>
+    <group position={[position[0], position[1] + 0.7, position[2]]}>
       <mesh castShadow receiveShadow>
         <boxGeometry args={[0.78, 1.4, 0.6]} />
         <meshStandardMaterial color={COLORS.walnutMid} roughness={0.55} metalness={0.05} />
@@ -660,19 +873,21 @@ function MicStand({ position, active }: { position: [number, number, number]; ac
 
 // ─── Glass Divider ────────────────────────────────────────────────────────────
 
+// Length 11 (footprint z 1–12) leaves a clear corridor lane at z≈12.7 so
+// characters can pass between rooms without phasing through glass.
 function GlassDivider({ position, color }: { position: [number, number, number]; color: string }) {
   return (
     <group position={position}>
       <mesh castShadow>
-        <boxGeometry args={[0.06, 2.4, 13]} />
+        <boxGeometry args={[0.06, 2.4, 11]} />
         <meshStandardMaterial color="#E0F2FE" transparent opacity={0.18} metalness={0.4} roughness={0.05} emissive={color} emissiveIntensity={0.05} />
       </mesh>
       <mesh position={[0, 1.22, 0]}>
-        <boxGeometry args={[0.12, 0.1, 13]} />
+        <boxGeometry args={[0.12, 0.1, 11]} />
         <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
       </mesh>
       <mesh position={[0, 0.05, 0]}>
-        <boxGeometry args={[0.12, 0.1, 13]} />
+        <boxGeometry args={[0.12, 0.1, 11]} />
         <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
       </mesh>
       {[-5, -2, 1, 4].map((z, i) => (
@@ -778,6 +993,8 @@ function Character3D({
   label,
   labelColor,
   isWorking = false,
+  obstacles,
+  findPath,
 }: {
   position: [number, number, number];
   targetPosition: [number, number, number];
@@ -789,6 +1006,8 @@ function Character3D({
   label: string;
   labelColor: string;
   isWorking?: boolean;
+  obstacles?: Box[];
+  findPath?: (from: Pt, to: Pt) => Pt[];
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -800,18 +1019,56 @@ function Character3D({
   const targetVec = useRef(new THREE.Vector3());
   // Each character has a unique seed so they don't move in lockstep
   const seed = useRef(Math.random() * 10);
+  // Nav path (A* waypoints) + cursor — recomputed only when the target changes.
+  const pathRef = useRef<Pt[]>([]);
+  const pathIdx = useRef(0);
+
+  useEffect(() => {
+    if (findPath) {
+      pathRef.current = findPath([currentPos.current.x, 0, currentPos.current.z], targetPosition);
+    } else {
+      pathRef.current = [targetPosition];
+    }
+    pathIdx.current = 0;
+  }, [targetPosition[0], targetPosition[1], targetPosition[2], findPath]);
 
   useFrame((state, delta) => {
     if (!groupRef.current) return;
     const t = state.clock.elapsedTime + seed.current;
 
-    // Smooth position lerp toward target
-    const target = targetVec.current.set(targetPosition[0], targetPosition[1], targetPosition[2]);
+    // ── Navigation: steer along the A* path, advancing waypoints as reached ──
+    const path = pathRef.current;
+    let aimX = targetPosition[0], aimZ = targetPosition[2];
+    if (path && path.length) {
+      let i = pathIdx.current;
+      while (i < path.length - 1) {
+        const wp = path[i];
+        const dx = currentPos.current.x - wp[0], dz = currentPos.current.z - wp[2];
+        if (dx * dx + dz * dz < 0.36) i++; else break;
+      }
+      pathIdx.current = i;
+      aimX = path[i][0]; aimZ = path[i][2];
+    }
+
+    const prevX = currentPos.current.x, prevZ = currentPos.current.z;
+    const target = targetVec.current.set(aimX, 0, aimZ);
     currentPos.current.lerp(target, Math.min(delta * 2.5, 1));
+    // Safety net: shove out of any obstacle the lerp clipped into.
+    if (obstacles) resolvePush(currentPos.current, obstacles, CHAR_RADIUS);
     groupRef.current.position.copy(currentPos.current);
 
-    // Always-on breathing — vertical bobbing
-    groupRef.current.position.y = currentPos.current.y + Math.sin(t * 1.4) * 0.025;
+    // Always-on breathing — vertical bobbing (base sits on floor, y stays 0)
+    groupRef.current.position.y = Math.sin(t * 1.4) * 0.025;
+
+    // Turn to face direction of travel (so characters don't walk sideways)
+    const vx = currentPos.current.x - prevX, vz = currentPos.current.z - prevZ;
+    if (vx * vx + vz * vz > 1e-5) {
+      const desired = Math.atan2(vx, vz);
+      let d = desired - groupRef.current.rotation.y;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      groupRef.current.rotation.y += d * Math.min(delta * 6, 1);
+    }
 
     // Subtle body sway side-to-side
     groupRef.current.rotation.z = Math.sin(t * 0.7) * 0.015;
@@ -998,7 +1255,7 @@ function DeputyDesk({ position, deputyName, departmentName }: {
   return (
     <group position={position}>
       <Desk position={[0, 0, 0]} accentColor={COLORS.emeraldLight} width={2.4} />
-      <Chair position={[0, 0, 1.2]} color="#1F2937" />
+      <Chair position={[0, 0, 1.2]} color="#1F2937" rotation={Math.PI} />
       <Plant position={[1.5, 0, -0.2]} />
       <Html position={[0, 2.9, 0]} center distanceFactor={16} zIndexRange={[15, 15]}>
         <div style={{
@@ -1121,6 +1378,11 @@ function OfficeScene({
   const wingCenterZ = (wingFrontZ + wingBackZ) / 2;
   const wingDepth = wingBackZ - wingFrontZ;
 
+  // Collision obstacles + nav-mesh pathfinder. Rebuilt only when the member
+  // count (→ deputy desks / wing depth) changes.
+  const obstacleBoxes = useMemo(() => buildObstacleBoxes(deputySlots, wingBackZ), [deputySlots, wingBackZ]);
+  const findPath = useMemo(() => makeFindPath(buildNavGrid(obstacleBoxes, wingBackZ)), [obstacleBoxes, wingBackZ]);
+
   // Compute which leadership slots received tasks (deduped, ordered)
   const taskDeputyIndices = useMemo(() => {
     if (!recording?.tasks?.length) return [] as number[];
@@ -1162,25 +1424,28 @@ function OfficeScene({
   let devonTarget: [number, number, number] = DEVON_POS[stage];
 
   if (stage === "done") {
-    // Tahlilchi journey: AI room → corridor → Devonxona doorway → wait → return
-    if (deliveryPhase === 0)       tahlilchiTarget = [24, 0, 11];  // mid corridor between AI/Devon
-    else if (deliveryPhase === 1)  tahlilchiTarget = [28, 0, 5];   // at Devon desk handing over
-    else                            tahlilchiTarget = [22, 0, 11];  // return to corridor (rest)
+    // Tahlilchi journey: AI room → corridor lane → Devon room → wait → return.
+    // z≈12.7 is the clear corridor lane (glass dividers end at z 12); the A*
+    // router weaves around reception/coolers automatically.
+    if (deliveryPhase === 0)       tahlilchiTarget = [24, 0, 12.7]; // corridor between AI/Devon
+    else if (deliveryPhase === 1)  tahlilchiTarget = [28, 0, 6.5];  // at Devon desk handing over
+    else                            tahlilchiTarget = [22, 0, 12.7]; // return to corridor (rest)
 
     // Devon clerk:
     //  phases 0-1: at desk waiting / receiving
     //  phase 2..2+N-1: visiting each leader
     //  phase 2+N: return home
     if (deliveryPhase < 2) {
-      devonTarget = [29, 0, 5]; // at desk receiving
+      devonTarget = [29, 0, 6.5]; // at desk receiving
     } else {
       const visitIdx = deliveryPhase - 2;
       if (visitIdx < taskDeputyIndices.length) {
         const slot = deputySlots[taskDeputyIndices[visitIdx]];
-        // Stand at the front-side of the leader's desk (one tile closer to corridor)
-        devonTarget = [slot[0], 0, slot[2] + 1.6];
+        // Approach from the corridor side of the leader's desk (where the seated
+        // leader faces), not behind them. z−2 sits between partition and desk.
+        devonTarget = [slot[0], 0, slot[2] - 2.0];
       } else {
-        devonTarget = [29, 0, 5]; // home
+        devonTarget = [29, 0, 6.5]; // home
       }
     }
   }
@@ -1299,7 +1564,7 @@ function OfficeScene({
 
       {/* ── YORDAMCHI ROOM ── */}
       <Desk     position={[4,   0,  5]}   accentColor={COLORS.yordamchiCol} width={2.6} />
-      <Chair    position={[4,   0,  6.5]} color="#1E293B" />
+      <Chair    position={[4,   0,  6.5]} color="#1E293B" rotation={Math.PI} />
       <Bookshelf position={[1.3, 0, 0.85]} />
       <MicStand position={[6.0, 0,  3.5]} active={stage === "recording"} />
       <FilingCabinet position={[7.2, 0, 2]} />
@@ -1310,11 +1575,12 @@ function OfficeScene({
       {/* ── KOTIB ROOM ── */}
       <Desk     position={[11,  0,  5]}   accentColor={COLORS.kotibCol} />
       <Desk     position={[15,  0,  5]}   accentColor={COLORS.kotibCol} rotation={Math.PI} />
-      <Chair    position={[11,  0,  6.5]} color="#1E293B" />
-      <Chair    position={[15,  0,  3.5]} color="#1E293B" />
+      <Chair    position={[11,  0,  6.5]} color="#1E293B" rotation={Math.PI} />
+      <Chair    position={[15,  0,  3.5]} color="#1E293B" rotation={0} />
       <Bookshelf position={[17.4, 0, 1.2]} />
       <FilingCabinet position={[9.5, 0, 1.5]} />
-      <Printer  position={[9.5, 1.42, 2.2]} />
+      {/* Printer sits ON the filing cabinet (top at y≈1.4) */}
+      <Printer  position={[9.5, 1.61, 1.5]} />
       <Plant    position={[9.5, 0, 10.5]} />
       <Whiteboard position={[13.5, 2.3, 0.35]} />
 
@@ -1324,20 +1590,22 @@ function OfficeScene({
       <ServerRack position={[23, 1.2, 1.2]} />
       <Desk     position={[22,  0,  6]}   accentColor={COLORS.aiCol} />
       <Desk     position={[19,  0,  6]}   accentColor={COLORS.aiCol} />
-      <Chair    position={[22,  0,  7.5]} color="#1E293B" />
-      <Chair    position={[19,  0,  7.5]} color="#1E293B" />
+      <Chair    position={[22,  0,  7.5]} color="#1E293B" rotation={Math.PI} />
+      <Chair    position={[19,  0,  7.5]} color="#1E293B" rotation={Math.PI} />
       <Plant    position={[18.5, 0, 10.5]} tall />
 
       {/* ── DEVONXONA ROOM ── */}
       <Desk     position={[29,   0,  4.5]} accentColor={COLORS.devonCol} />
       <Desk     position={[32.5, 0,  4.5]} accentColor={COLORS.devonCol} />
-      <Chair    position={[29,   0,  6.0]} color="#1E293B" />
-      <Chair    position={[32.5, 0,  6.0]} color="#1E293B" />
+      <Chair    position={[29,   0,  6.0]} color="#1E293B" rotation={Math.PI} />
+      <Chair    position={[32.5, 0,  6.0]} color="#1E293B" rotation={Math.PI} />
       <MeetingTable position={[31, 0, 9.5]} />
-      <Chair    position={[28.5, 0, 9.5]} color="#1E293B" />
-      <Chair    position={[30.2, 0, 9.5]} color="#1E293B" />
-      <Chair    position={[31.8, 0, 9.5]} color="#1E293B" />
-      <Chair    position={[33.5, 0, 9.5]} color="#1E293B" />
+      {/* Meeting chairs around the table (z 8.45–10.55), tucked to the long
+          sides and facing the table center. */}
+      <Chair    position={[30,  0, 7.6]}  color="#1E293B" rotation={0} />
+      <Chair    position={[32,  0, 7.6]}  color="#1E293B" rotation={0} />
+      <Chair    position={[30,  0, 11.4]} color="#1E293B" rotation={Math.PI} />
+      <Chair    position={[32,  0, 11.4]} color="#1E293B" rotation={Math.PI} />
       <Bookshelf position={[35.2, 0, 7]} height={2.2} />
       <Plant    position={[35.3, 0, 2]} />
       {/* Document tray */}
@@ -1357,7 +1625,8 @@ function OfficeScene({
       <Plant         position={[14,  0, 14]} />
       <Plant         position={[22,  0, 14]} />
       <Plant         position={[31,  0, 14]} tall />
-      <ReceptionDesk position={[18,  0, 14]} />
+      {/* Off-center (x14.5) so it never blocks a cubicle door's vertical channel */}
+      <ReceptionDesk position={[14.5, 0, 14]} />
 
       {/* ── LEADERSHIP WING — one desk per REAL office member (no placeholders) ── */}
       {deputies.map((deputy, i) => (
@@ -1472,6 +1741,8 @@ function OfficeScene({
         label="Yordamchi"
         labelColor={COLORS.yordamchiCol}
         isWorking={isYWorking}
+        obstacles={obstacleBoxes}
+        findPath={findPath}
       />
       <Character3D
         position={KOTIB_POS.idle}
@@ -1483,6 +1754,8 @@ function OfficeScene({
         label="Kotib"
         labelColor={COLORS.kotibCol}
         isWorking={isKWorking}
+        obstacles={obstacleBoxes}
+        findPath={findPath}
       />
       <Character3D
         position={AI_POS.idle}
@@ -1494,6 +1767,8 @@ function OfficeScene({
         label="Tahlilchi"
         labelColor={COLORS.aiCol}
         isWorking={isAWorking}
+        obstacles={obstacleBoxes}
+        findPath={findPath}
       />
       <Character3D
         position={DEVON_POS.idle}
@@ -1505,6 +1780,8 @@ function OfficeScene({
         label="Devonxona"
         labelColor={COLORS.devonCol}
         isWorking={isDWorking}
+        obstacles={obstacleBoxes}
+        findPath={findPath}
       />
 
       {/* Flying documents — process pipeline */}
