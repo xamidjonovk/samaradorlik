@@ -343,6 +343,23 @@ export const createUsersApi = (api: AxiosInstance) => ({
     api.patch(`/users/${userId}/manual-fcm-permission`, {
       can_send_manual_fcm: canSend,
     }),
+
+  // Self-service profile (current user edits own image/name/age/gender/contacts).
+  updateMe: (data: {
+    full_name?: string;
+    phone?: string | null;
+    email?: string;
+    birth_date?: string | null;
+    gender?: "male" | "female" | null;
+    telegram?: string | null;
+    address_district_id?: string | null;
+    address_line?: string | null;
+  }) => api.patch("/users/me/profile", data),
+  uploadAvatar: (formData: FormData) =>
+    api.post("/users/me/avatar", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  deleteAvatar: () => api.delete("/users/me/avatar"),
 });
 
 export const createDepartmentsApi = (api: AxiosInstance) => ({

@@ -19,4 +19,5 @@ sealed interface Route {
     @Serializable data object VirtualOffice : Route
     @Serializable data object More : Route
     @Serializable data object Settings : Route
+    @Serializable data object EditProfile : Route
 }

@@ -210,6 +210,7 @@ fun HokimiyatNavHost(
                         MoreScreen(
                             modules = DynamicModules.empty(),
                             onOpen = { route -> navController.navigateTopLevel(route) },
+                            onEditProfile = { navController.navigate(Route.EditProfile) },
                             onSignOut = {
                                 navController.navigate(Route.Login) {
                                     popUpTo(navController.graph.findStartDestination().id) {
@@ -222,6 +223,11 @@ fun HokimiyatNavHost(
                     }
                     composable<Route.Settings> {
                         SettingsScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable<Route.EditProfile> {
+                        EditProfileScreen(
                             onBack = { navController.popBackStack() },
                         )
                     }

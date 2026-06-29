@@ -146,6 +146,7 @@ dependencies {
     implementation(libs.hilt.navigation.compose)
     implementation(libs.timber)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.coil.compose)
 
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)

@@ -2,12 +2,18 @@ package uz.hokimiyat.core.network.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import okhttp3.MultipartBody
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Query
 
 /**
  * Read-only directory used by the task-create form to populate the assignee
- * picker (P4.4). Mutations live in admin flows we have not ported yet.
+ * picker (P4.4), plus self-service profile mutations (accounts stay admin-only).
  */
 interface UserApi {
 
@@ -26,7 +32,36 @@ interface UserApi {
      */
     @GET("task-flow/assignable-users")
     suspend fun assignableUsers(): List<UserDto>
+
+    /** Current user's full profile (UserProfileOut; extra fields ignored). */
+    @GET("users/me")
+    suspend fun me(): AuthUser
+
+    /** Self-edit own profile. Only provided (non-null) fields are applied. */
+    @PATCH("users/me/profile")
+    suspend fun updateProfile(@Body body: UpdateProfileRequest): AuthUser
+
+    /** Upload own avatar. Multipart field name must be `file` (backend schema). */
+    @Multipart
+    @POST("users/me/avatar")
+    suspend fun uploadAvatar(@Part file: MultipartBody.Part): AuthUser
 }
+
+/**
+ * Self-service profile patch body. `explicitNulls = false` (NetworkJson) drops
+ * null fields on encode, so unset fields are simply omitted from the request.
+ */
+@Serializable
+data class UpdateProfileRequest(
+    @SerialName("full_name") val fullName: String? = null,
+    val phone: String? = null,
+    val email: String? = null,
+    @SerialName("birth_date") val birthDate: String? = null,
+    val gender: String? = null,
+    val telegram: String? = null,
+    @SerialName("address_district_id") val addressDistrictId: String? = null,
+    @SerialName("address_line") val addressLine: String? = null,
+)
 
 @Serializable
 data class UserDto(

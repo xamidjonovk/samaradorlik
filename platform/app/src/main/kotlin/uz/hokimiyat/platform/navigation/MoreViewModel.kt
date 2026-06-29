@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.data.repository.AuthRepository
+import uz.hokimiyat.core.data.repository.ProfileRepository
 import uz.hokimiyat.core.network.api.AuthUser
 
 data class MoreProfileState(
@@ -18,14 +20,24 @@ data class MoreProfileState(
 @HiltViewModel
 class MoreViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val profileRepository: ProfileRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MoreProfileState())
     val state: StateFlow<MoreProfileState> = _state.asStateFlow()
 
     init {
+        refresh()
+    }
+
+    /** Show cached user immediately, then refresh from the server (avatar, edits). */
+    fun refresh() {
         viewModelScope.launch {
             _state.value = MoreProfileState(user = authRepository.currentUser())
+            val result = profileRepository.me()
+            if (result is Result.Success) {
+                _state.value = MoreProfileState(user = result.data)
+            }
         }
     }
 

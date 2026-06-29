@@ -3,7 +3,7 @@ import string
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from app.domains.users.schemas import (
     UserCreate,
     UserFcmTokenUpdate,
     UserManualFcmPermissionUpdate,
+    ProfileSelfUpdate,
     UserOut,
     UserProfileOut,
     UserRoleUpdate,
@@ -38,6 +39,7 @@ from app.shared.audit.events import AuditEvent
 from app.shared.core.rbac import Permission, Role
 from app.shared.core.security import hash_password
 from app.shared.db.session import get_db
+from app.shared.storage import delete_object, presigned_get_url, put_object
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -77,7 +79,7 @@ async def search_users(
         .order_by(User.full_name.asc())
         .limit(limit)
     )
-    return [UserOut.model_validate(u) for u in result.scalars().all()]
+    return [UserOut.from_user(u) for u in result.scalars().all()]
 
 
 @router.get("/me", response_model=UserProfileOut)
@@ -86,6 +88,111 @@ async def get_me(
     db: AsyncSession = Depends(get_db),
 ):
     return await _build_profile(current_user, db)
+
+
+# ---------------------------------------------------------------------------
+# Self-service profile editing. Accounts are created by admins; here the user
+# may only change their own image/full_name/birth_date/gender/contacts. Role,
+# level, department, username and is_active are intentionally NOT editable here.
+# ---------------------------------------------------------------------------
+
+# Avatars are capped tighter than the generic 25MB upload limit.
+AVATAR_MAX_BYTES = 5 * 1024 * 1024
+_AVATAR_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+
+
+@router.patch("/me/profile", response_model=UserProfileOut)
+async def update_my_profile(
+    body: ProfileSelfUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.domains.districts.models import District
+
+    payload = body.model_dump(exclude_unset=True)
+
+    # Enum -> stored string value.
+    if payload.get("gender") is not None:
+        payload["gender"] = payload["gender"].value
+
+    # Uniqueness pre-checks (phone/email are unique) — give a clean 409 instead
+    # of an IntegrityError 500 on commit.
+    if payload.get("email"):
+        dup = await db.scalar(
+            select(User).where(User.email == payload["email"], User.id != current_user.id)
+        )
+        if dup:
+            raise HTTPException(status_code=409, detail="Email already registered")
+    if payload.get("phone"):
+        dup = await db.scalar(
+            select(User).where(User.phone == payload["phone"], User.id != current_user.id)
+        )
+        if dup:
+            raise HTTPException(status_code=409, detail="Phone already registered")
+
+    # Validate district FK if provided (None is allowed = clear address).
+    if payload.get("address_district_id") is not None:
+        exists = await db.scalar(
+            select(District.id).where(
+                District.id == payload["address_district_id"],
+                District.is_active.is_(True),
+            )
+        )
+        if not exists:
+            raise HTTPException(status_code=400, detail="Unknown district")
+
+    for field, value in payload.items():
+        setattr(current_user, field, value)
+    await db.commit()
+    await db.refresh(current_user)
+    return await _build_profile(current_user, db)
+
+
+@router.post("/me/avatar", response_model=UserOut)
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ext = _AVATAR_EXT.get((file.content_type or "").lower())
+    if not ext:
+        raise HTTPException(status_code=400, detail="Avatar must be JPEG, PNG or WebP")
+    data = await file.read()
+    if len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Avatar exceeds 5MB limit")
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+
+    key = f"avatars/{current_user.id}.{ext}"
+    put_object(key=key, data=data, content_type=file.content_type)
+
+    # Drop a previous avatar that used a different extension, if any.
+    if current_user.avatar_key and current_user.avatar_key != key:
+        try:
+            delete_object(current_user.avatar_key)
+        except Exception:
+            pass
+
+    current_user.avatar_key = key
+    await db.commit()
+    await db.refresh(current_user)
+    return UserOut.from_user(current_user)
+
+
+@router.delete("/me/avatar", response_model=UserOut)
+async def delete_my_avatar(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.avatar_key:
+        try:
+            delete_object(current_user.avatar_key)
+        except Exception:
+            pass
+        current_user.avatar_key = None
+        await db.commit()
+        await db.refresh(current_user)
+    return UserOut.from_user(current_user)
 
 
 @router.get("/{user_id}/profile", response_model=UserProfileOut)
@@ -128,7 +235,7 @@ async def list_users(
             | (func.lower(User.username).like(needle))
         )
     result = await db.execute(q.order_by(User.level.asc(), User.full_name.asc()))
-    return [UserOut.model_validate(u) for u in result.scalars().all()]
+    return [UserOut.from_user(u) for u in result.scalars().all()]
 
 
 @router.post("", response_model=UserOut, status_code=201)
@@ -160,7 +267,7 @@ async def create_user(
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    return UserOut.from_user(user)
 
 
 @router.patch("/{user_id}", response_model=UserOut)
@@ -184,7 +291,7 @@ async def update_user(
         setattr(user, field, value)
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    return UserOut.from_user(user)
 
 
 @router.patch("/{user_id}/active", response_model=UserOut)
@@ -216,7 +323,7 @@ async def set_user_active(
 
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    return UserOut.from_user(user)
 
 
 @router.patch("/{user_id}/role", response_model=UserOut)
@@ -233,7 +340,7 @@ async def update_role(
     user.role = body.role
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    return UserOut.from_user(user)
 
 
 @router.patch("/{user_id}/manual-fcm-permission", response_model=UserOut)
@@ -250,7 +357,7 @@ async def update_manual_fcm_permission(
     user.can_send_manual_fcm = body.can_send_manual_fcm
     await db.commit()
     await db.refresh(user)
-    return UserOut.model_validate(user)
+    return UserOut.from_user(user)
 
 
 @router.delete("/{user_id}", status_code=204)
@@ -423,7 +530,7 @@ async def leaderboard(
         .order_by(User.score.desc())
         .limit(limit)
     )
-    return [UserOut.model_validate(u) for u in result.scalars().all()]
+    return [UserOut.from_user(u) for u in result.scalars().all()]
 
 
 async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
@@ -452,7 +559,7 @@ async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
     )
 
     return UserProfileOut(
-        **UserOut.model_validate(user).model_dump(),
+        **UserOut.from_user(user).model_dump(),
         total_tasks_done=done_count or 0,
         total_tasks_overdue=overdue_count or 0,
         total_blockers_created=blocker_count or 0,

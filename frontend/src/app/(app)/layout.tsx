@@ -484,17 +484,28 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <NotificationBell />
             {user && (
               <div className="flex items-center gap-2 md:gap-3 pl-2 md:pl-3 md:border-l border-[#e6e6e6]">
-                <div className="w-8 h-8 rounded-full bg-[#154273] text-white flex items-center justify-center text-xs font-bold shrink-0">
-                  {user.full_name[0]}
-                </div>
-                <div className="hidden sm:block leading-tight min-w-0">
-                  <p className="text-xs font-semibold text-[#0a0a0a] truncate max-w-[160px]">
-                    {user.full_name}
-                  </p>
-                  <p className="text-[10px] uppercase tracking-wider text-[#535353] truncate">
-                    {user.role}
-                  </p>
-                </div>
+                <Link
+                  href="/profile"
+                  className="flex items-center gap-2 md:gap-3 hover:opacity-80"
+                  aria-label="Mening profilim"
+                >
+                  <div className="w-8 h-8 rounded-full bg-[#154273] text-white flex items-center justify-center text-xs font-bold shrink-0 overflow-hidden">
+                    {user.avatar_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={user.avatar_url} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      user.full_name[0]
+                    )}
+                  </div>
+                  <div className="hidden sm:block leading-tight min-w-0">
+                    <p className="text-xs font-semibold text-[#0a0a0a] truncate max-w-[160px]">
+                      {user.full_name}
+                    </p>
+                    <p className="text-[10px] uppercase tracking-wider text-[#535353] truncate">
+                      {user.role}
+                    </p>
+                  </div>
+                </Link>
                 <span className="hidden md:inline-flex items-center gap-1 text-xs text-[#535353] border-l border-[#e6e6e6] pl-3">
                   Ball:
                   <span className="font-bold text-[#154273]">{user.score}</span>

@@ -66,6 +66,7 @@ import uz.hokimiyat.core.i18n.R as I18nR
 fun MoreScreen(
     modules: DynamicModules,
     onOpen: (Route) -> Unit,
+    onEditProfile: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: MoreViewModel = hiltViewModel(),
@@ -135,7 +136,7 @@ fun MoreScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            item { ProfileCard(user = state.user) }
+            item { ProfileCard(user = state.user, onClick = onEditProfile) }
 
             sections.forEach { section ->
                 item {
@@ -176,8 +177,9 @@ fun MoreScreen(
 }
 
 @Composable
-private fun ProfileCard(user: AuthUser?) {
+private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
@@ -198,16 +200,22 @@ private fun ProfileCard(user: AuthUser?) {
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
+                val avatarUrl = user?.avatarUrl
                 val initials = user?.fullName?.initials()
-                if (initials != null) {
-                    Text(
+                when {
+                    avatarUrl != null -> coil.compose.AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(56.dp).clip(CircleShape),
+                    )
+                    initials != null -> Text(
                         text = initials,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
-                } else {
-                    Icon(
+                    else -> Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -239,6 +247,11 @@ private fun ProfileCard(user: AuthUser?) {
                     )
                 }
             }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

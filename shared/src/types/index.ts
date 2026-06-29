@@ -69,6 +69,28 @@ export interface User {
   locked_reason?: string | null;
   created_at?: string;
   last_login_at?: string | null;
+  // Self-service profile fields (editable by the user via /profile).
+  avatar_url?: string | null;
+  birth_date?: string | null; // ISO date (YYYY-MM-DD)
+  age?: number | null; // derived server-side from birth_date
+  gender?: Gender | null;
+  telegram?: string | null;
+  address_district_id?: string | null;
+  address_line?: string | null;
+}
+
+export type Gender = "male" | "female";
+
+// Fields a user may change about their own profile (PATCH /users/me/profile).
+export interface ProfileSelfUpdate {
+  full_name?: string;
+  phone?: string | null;
+  email?: string;
+  birth_date?: string | null;
+  gender?: Gender | null;
+  telegram?: string | null;
+  address_district_id?: string | null;
+  address_line?: string | null;
 }
 
 export interface Department {

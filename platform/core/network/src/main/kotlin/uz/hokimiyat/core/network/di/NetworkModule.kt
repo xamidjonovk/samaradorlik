@@ -16,6 +16,7 @@ import retrofit2.create
 import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.DepartmentApi
 import uz.hokimiyat.core.network.api.DeviceApi
+import uz.hokimiyat.core.network.api.DistrictApi
 import uz.hokimiyat.core.network.api.HolidayApi
 import uz.hokimiyat.core.network.api.KanbanViewApi
 import uz.hokimiyat.core.network.api.NotificationApi
@@ -126,6 +127,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideVirtualOfficeApi(retrofit: Retrofit): VirtualOfficeApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideDistrictApi(retrofit: Retrofit): DistrictApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

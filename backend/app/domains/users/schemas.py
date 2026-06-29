@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from enum import Enum
 from typing import Optional
 from uuid import UUID
 
@@ -9,6 +10,11 @@ from app.shared.core.rbac import Role
 # Username = login credential. Lowercase ASCII letters/digits/_./-, 3..64
 # chars. Email is contact-only and validated separately.
 USERNAME_PATTERN = r"^[a-z0-9._-]{3,64}$"
+
+
+class Gender(str, Enum):
+    MALE = "male"
+    FEMALE = "female"
 
 
 class UserCreate(BaseModel):
@@ -76,6 +82,23 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class ProfileSelfUpdate(BaseModel):
+    """Fields a user may edit about themselves (PATCH /users/me/profile).
+
+    Deliberately excludes role/level/department/username/is_active so a user
+    can never escalate or move themselves. Avatar is set via a separate upload
+    endpoint. All fields optional — only provided keys are applied.
+    """
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    email: Optional[EmailStr] = None
+    birth_date: Optional[date] = None
+    gender: Optional[Gender] = None
+    telegram: Optional[str] = Field(default=None, max_length=64)
+    address_district_id: Optional[UUID] = None
+    address_line: Optional[str] = Field(default=None, max_length=255)
+
+
 class UserOut(BaseModel):
     id: UUID
     username: str
@@ -97,7 +120,33 @@ class UserOut(BaseModel):
     created_at: datetime
     last_login_at: Optional[datetime] = None
 
+    # Self-service profile fields. birth_date/gender/telegram/address_* map
+    # straight from the ORM row; avatar_url and age are computed in from_user().
+    birth_date: Optional[date] = None
+    age: Optional[int] = None
+    gender: Optional[str] = None
+    telegram: Optional[str] = None
+    address_district_id: Optional[UUID] = None
+    address_line: Optional[str] = None
+    avatar_url: Optional[str] = None
+
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def from_user(cls, user) -> "UserOut":
+        """Build from an ORM User, computing avatar_url (presigned) and age."""
+        from app.shared.storage import presigned_get_url
+
+        out = cls.model_validate(user)
+        if getattr(user, "avatar_key", None):
+            out.avatar_url = presigned_get_url(user.avatar_key)
+        if getattr(user, "birth_date", None):
+            today = datetime.utcnow().date()
+            bd = user.birth_date
+            out.age = today.year - bd.year - (
+                (today.month, today.day) < (bd.month, bd.day)
+            )
+        return out
 
 
 class UserProfileOut(UserOut):
