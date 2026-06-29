@@ -45,8 +45,14 @@ export function NotificationBell() {
         <div className="flex items-center justify-between px-4 py-3 border-b">
           <h3 className="text-sm font-semibold">Bildirishnomalar</h3>
           {unread > 0 && (
-            <Button variant="link" size="sm" className="h-auto p-0" onClick={() => markAll.mutate()}>
-              Barchasini o'qildi deb belgilash
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              title="Barchasini o'qildi deb belgilash"
+              onClick={() => markAll.mutate()}
+            >
+              <MSIcon name="done_all" className="h-4 w-4" />
             </Button>
           )}
         </div>
