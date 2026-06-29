@@ -74,6 +74,9 @@ class Permission(str, Enum):
     DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
     DASHBOARD_PRICE_TICKER = "dashboard:price_ticker"  # auto-scrolling narx (price) ticker board on the dashboard
 
+    # Org tree (tashkiliy daraxt — bo'lim → xodim → joriy ish hajmi)
+    ORG_TREE_VIEW = "org_tree:view"  # view the org/department employee tree; default admin-only
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"

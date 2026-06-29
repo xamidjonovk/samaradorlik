@@ -160,6 +160,15 @@ const NAV: NavItem[] = [
       { href: "/virtual-office/history", label: "Tarix", icon: "history", roles: null, permissionKey: "virtual_office:view" },
     ],
   },
+  {
+    href: "/org-tree",
+    label: "Tashkiliy daraxt",
+    icon: "account_tree",
+    roles: null,
+    // Default — faqat admin (super_admin). Boshqa rollarga admin paneldan
+    // beriladi. Sidebar org_tree:view ruxsati bo'lmasa yashirin.
+    permissionKey: "org_tree:view",
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 

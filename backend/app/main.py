@@ -18,6 +18,7 @@ from app.domains.calendar import api as calendar
 from app.domains.deadline_requests import api as deadline_requests
 from app.domains.departments import api as departments
 from app.domains.notifications import api as notifications
+from app.domains.org_tree import api as org_tree
 from app.domains.recurrences import api as recurrences
 from app.domains.region_analytics import api as region_analytics
 from app.domains.virtual_office import api as virtual_office
@@ -89,6 +90,7 @@ api_router.include_router(tasks.removal_router)
 api_router.include_router(blockers.router)
 api_router.include_router(users.router)
 api_router.include_router(departments.router)
+api_router.include_router(org_tree.router)
 api_router.include_router(notifications.router)
 api_router.include_router(admin.router)
 api_router.include_router(deadline_requests.task_router)
