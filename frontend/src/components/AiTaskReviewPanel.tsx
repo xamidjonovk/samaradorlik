@@ -226,7 +226,7 @@ function CandidateCard({
         <Button
           size="sm"
           variant="default"
-          disabled={busy}
+          loading={busy}
           onClick={handleApprove}
         >
           {busy ? "Saqlanmoqda…" : "Tasdiqlash"}
@@ -251,7 +251,8 @@ function CandidateCard({
             <Button
               size="sm"
               variant="destructive"
-              disabled={busy || !reject.reason.trim()}
+              loading={busy}
+              disabled={!reject.reason.trim()}
               onClick={handleReject}
             >
               Tasdiqlash (rad)
@@ -334,7 +335,7 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
             </span>
           )}
         </h2>
-        <Button size="sm" variant="ghost" onClick={fetch} disabled={loading}>
+        <Button size="sm" variant="ghost" onClick={fetch} loading={loading}>
           {loading ? "Yuklanmoqda…" : "Yangilash"}
         </Button>
       </div>

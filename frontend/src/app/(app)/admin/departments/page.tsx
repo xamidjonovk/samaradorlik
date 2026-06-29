@@ -414,7 +414,8 @@ function CreateDepartmentDialog({
             Bekor qilish
           </Button>
           <Button
-            disabled={!name.trim() || create.isPending}
+            loading={create.isPending}
+            disabled={!name.trim()}
             onClick={() => create.mutate()}
           >
             {create.isPending ? "Yaratilmoqda…" : "Yaratish"}
@@ -528,7 +529,8 @@ function EditDepartmentDialog({
             Bekor qilish
           </Button>
           <Button
-            disabled={!name.trim() || update.isPending}
+            loading={update.isPending}
+            disabled={!name.trim()}
             onClick={() => update.mutate()}
           >
             {update.isPending ? "Saqlanmoqda…" : "Saqlash"}
@@ -591,7 +593,7 @@ function DeleteDepartmentDialog({
           </Button>
           <Button
             variant="destructive"
-            disabled={remove.isPending}
+            loading={remove.isPending}
             onClick={() => remove.mutate()}
           >
             {remove.isPending ? "O'chirilmoqda…" : "O'chirish"}

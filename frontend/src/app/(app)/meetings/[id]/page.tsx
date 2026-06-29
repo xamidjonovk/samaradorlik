@@ -247,7 +247,8 @@ export default function SessionPlaybackPage() {
             variant="outline"
             size="sm"
             onClick={() => void handleDownload()}
-            disabled={downloading || !!audioError}
+            loading={downloading}
+            disabled={!!audioError}
           >
             {downloading ? "Yuklanmoqda…" : "Yuklab olish"}
           </Button>

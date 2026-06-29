@@ -402,7 +402,8 @@ export function KanbanViewBar({ config, onConfigChange, activeViewId, onActiveVi
               Bekor qilish
             </Button>
             <Button
-              disabled={!saveName.trim() || createMutation.isPending}
+              loading={createMutation.isPending}
+              disabled={!saveName.trim()}
               onClick={() => createMutation.mutate(saveName.trim())}
             >
               Saqlash

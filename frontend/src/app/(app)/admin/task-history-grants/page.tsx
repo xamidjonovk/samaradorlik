@@ -206,7 +206,8 @@ export default function AdminTaskHistoryGrantsPage() {
             </Button>
             <Button
               type="button"
-              disabled={!granteeId || create.isPending}
+              loading={create.isPending}
+              disabled={!granteeId}
               onClick={() => create.mutate()}
             >
               Saqlash
@@ -279,7 +280,7 @@ export default function AdminTaskHistoryGrantsPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Bekor qilish"
-                  disabled={revoke.isPending}
+                  loading={revoke.isPending}
                   onClick={() => revoke.mutate(g.id)}
                 >
                   <MSIcon name="delete" className="h-4 w-4 text-destructive" />

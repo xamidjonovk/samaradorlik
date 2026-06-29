@@ -241,7 +241,7 @@ export default function ReportsPage() {
             KPI ko'rsatkichlari va YoY taqqoslash (TZ §9)
           </p>
         </div>
-        <Button onClick={onExport} disabled={exporting || !report || isFetching}>
+        <Button onClick={onExport} loading={exporting} disabled={!report || isFetching}>
           {exporting ? (
             <>
               <MSIcon name="table_chart" className="h-4 w-4 mr-2 animate-pulse" />

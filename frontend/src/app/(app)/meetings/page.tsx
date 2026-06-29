@@ -76,7 +76,7 @@ function SessionList({ sessions, loading, onRefresh }: SessionListProps) {
     <div className="rounded-xl border bg-card shadow-sm">
       <div className="flex items-center justify-between px-4 py-3 border-b">
         <span className="font-medium text-sm">O'tgan sessiyalar</span>
-        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={loading}>
+        <Button variant="ghost" size="sm" onClick={onRefresh} loading={loading}>
           {loading ? "Yuklanmoqda…" : "Yangilash"}
         </Button>
       </div>

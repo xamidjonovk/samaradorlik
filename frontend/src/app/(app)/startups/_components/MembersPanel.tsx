@@ -217,7 +217,7 @@ function AddMemberDialog({
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={saving}>
+          <Button onClick={handleSubmit} loading={saving}>
             {saving ? "Qo'shilmoqda..." : "Qo'shish"}
           </Button>
         </DialogFooter>
@@ -291,7 +291,7 @@ function EditMemberDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={saving}>
+          <Button onClick={handleSubmit} loading={saving}>
             {saving ? "Saqlanmoqda..." : "Saqlash"}
           </Button>
         </DialogFooter>

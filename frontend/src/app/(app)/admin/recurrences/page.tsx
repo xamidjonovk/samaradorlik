@@ -272,7 +272,7 @@ export default function RecurrencesPage() {
                           variant="ghost"
                           size="icon"
                           aria-label="Hozir bajarish"
-                          disabled={runMut.isPending}
+                          loading={runMut.isPending}
                           onClick={() => runMut.mutate(r.id)}
                         >
                           <MSIcon name="play_arrow" className="h-4 w-4" />
@@ -462,7 +462,7 @@ export default function RecurrencesPage() {
             </Button>
             <Button
               onClick={submit}
-              disabled={createMut.isPending || updateMut.isPending}
+              loading={createMut.isPending || updateMut.isPending}
             >
               Saqlash
             </Button>

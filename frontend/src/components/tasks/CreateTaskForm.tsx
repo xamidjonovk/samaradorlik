@@ -380,7 +380,7 @@ export function CreateTaskForm({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || mutation.isPending || isPreflighting}
+              loading={isSubmitting || mutation.isPending || isPreflighting}
             >
               {mutation.isPending || isPreflighting
                 ? "Yaratilmoqda..."
@@ -468,7 +468,7 @@ export function CreateTaskForm({
             <Button
               type="button"
               onClick={confirmProceed}
-              disabled={mutation.isPending}
+              loading={mutation.isPending}
             >
               {mutation.isPending ? "Yaratilmoqda..." : "Davom etish"}
             </Button>

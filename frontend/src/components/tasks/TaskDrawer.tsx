@@ -1193,7 +1193,7 @@ export function TaskDrawer({
                         variant="outline"
                         size="sm"
                         className="gap-1"
-                        disabled={responseUploading}
+                        loading={responseUploading}
                         onClick={() => responseFileInput.current?.click()}
                       >
                         <MSIcon name="attach_file" className="h-3.5 w-3.5" />
@@ -1246,11 +1246,8 @@ export function TaskDrawer({
                     <Button
                       variant="default"
                       className="w-full"
-                      disabled={
-                        responseUploading ||
-                        responseMutation.isPending ||
-                        (!responseComment.trim() && responseFiles.length === 0)
-                      }
+                      loading={responseUploading || responseMutation.isPending}
+                      disabled={!responseComment.trim() && responseFiles.length === 0}
                       onClick={submitResponse}
                     >
                       Yuborish
@@ -1356,13 +1353,13 @@ export function TaskDrawer({
                             : "default"
                         }
                         className="flex-1"
-                        disabled={
-                          reasonText.trim().length < 3 ||
+                        loading={
                           cancelMutation.isPending ||
                           rejectMutation.isPending ||
                           removalMutation.isPending ||
                           statusMutation.isPending
                         }
+                        disabled={reasonText.trim().length < 3}
                         onClick={submitPromptedReason}
                       >
                         Tasdiqlash
@@ -1381,7 +1378,7 @@ export function TaskDrawer({
                           <Button
                             key={s}
                             variant="outline"
-                            disabled={statusMutation.isPending}
+                            loading={statusMutation.isPending}
                             onClick={() => onTransitionClick(s)}
                             className={cn(
                               "gap-1 min-h-11 flex-1 sm:flex-none",
@@ -1400,7 +1397,7 @@ export function TaskDrawer({
                         <Button
                           variant="default"
                           className="flex-1 gap-1 bg-emerald-600 hover:bg-emerald-700"
-                          disabled={approveMutation.isPending}
+                          loading={approveMutation.isPending}
                           onClick={() => approveMutation.mutate(undefined)}
                         >
                           <MSIcon name="check" className="h-4 w-4" />

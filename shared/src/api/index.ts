@@ -1,11 +1,22 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
 
+export interface RefreshMeta {
+  /** Seconds until the new access token expires (from `expires_in`). */
+  expiresIn?: number;
+  /** User payload returned by the refresh endpoint, if any. */
+  user?: unknown;
+}
+
 export interface TokenAdapter {
   getBaseURL(): string;
   getAccessToken(): Promise<string | null> | string | null;
   getRefreshToken(): Promise<string | null> | string | null;
-  setTokens(access: string, refresh: string): Promise<void> | void;
+  setTokens(
+    access: string,
+    refresh: string,
+    meta?: RefreshMeta,
+  ): Promise<void> | void;
   clearTokens(): Promise<void> | void;
   onUnauthorized?(): void;
 }
@@ -34,7 +45,13 @@ export function createApiClient(adapter: TokenAdapter): AxiosInstance {
   });
 
   let refreshing = false;
-  let refreshQueue: Array<(token: string) => void> = [];
+  // Queue holds both resolve + reject so waiters retry on success AND fail
+  // fast on refresh error (previously they hung forever, stranding the UI on
+  // a perpetual loader after the session had actually died).
+  let refreshQueue: Array<{
+    resolve: (token: string) => void;
+    reject: (err: unknown) => void;
+  }> = [];
 
   api.interceptors.response.use(
     (res) => res,
@@ -50,10 +67,13 @@ export function createApiClient(adapter: TokenAdapter): AxiosInstance {
         original._retry = true;
 
         if (refreshing) {
-          return new Promise((resolve) => {
-            refreshQueue.push((token: string) => {
-              original.headers.Authorization = `Bearer ${token}`;
-              resolve(api(original));
+          return new Promise((resolve, reject) => {
+            refreshQueue.push({
+              resolve: (token: string) => {
+                original.headers.Authorization = `Bearer ${token}`;
+                resolve(api(original));
+              },
+              reject,
             });
           });
         }
@@ -63,6 +83,7 @@ export function createApiClient(adapter: TokenAdapter): AxiosInstance {
 
         if (!refreshToken) {
           refreshing = false;
+          await adapter.clearTokens();
           adapter.onUnauthorized?.();
           return Promise.reject(error);
         }
@@ -72,14 +93,21 @@ export function createApiClient(adapter: TokenAdapter): AxiosInstance {
             `${adapter.getBaseURL()}/auth/refresh`,
             { refresh_token: refreshToken },
           );
-          await adapter.setTokens(data.access_token, data.refresh_token);
+          await adapter.setTokens(data.access_token, data.refresh_token, {
+            expiresIn: data.expires_in,
+            user: data.user,
+          });
 
-          refreshQueue.forEach((cb) => cb(data.access_token));
+          refreshQueue.forEach((cb) => cb.resolve(data.access_token));
           refreshQueue = [];
 
           original.headers.Authorization = `Bearer ${data.access_token}`;
           return api(original);
-        } catch {
+        } catch (refreshErr) {
+          // Refresh token revoked/expired/rotated — session is dead. Drain the
+          // queue with a rejection so no caller hangs, then force re-login.
+          refreshQueue.forEach((cb) => cb.reject(refreshErr));
+          refreshQueue = [];
           await adapter.clearTokens();
           adapter.onUnauthorized?.();
           return Promise.reject(error);
@@ -541,17 +569,48 @@ const webAdapter: TokenAdapter = {
   getBaseURL: () => WEB_BASE,
   getAccessToken: () => Cookies.get("access_token") ?? null,
   getRefreshToken: () => Cookies.get("refresh_token") ?? null,
-  setTokens: (access, refresh) => {
+  setTokens: (access, refresh, meta) => {
     Cookies.set("access_token", access, { expires: 1 / 24 });
     Cookies.set("refresh_token", refresh, { expires: 30 });
+    // Persist the refreshed user + re-arm the proactive refresh timer.
+    // The reactive (axios) refresh used to update only the cookies, leaving
+    // authStore.accessExpiresAt null — so the proactive timer and the
+    // visibility-refresh hook never fired and the session silently died on
+    // the next 401. Broadcasting here lets the frontend re-arm both.
+    if (typeof window !== "undefined") {
+      if (meta?.user) {
+        try {
+          Cookies.set("user_id", (meta.user as { id: string }).id, {
+            expires: 30,
+          });
+          localStorage.setItem("user", JSON.stringify(meta.user));
+        } catch {
+          // non-fatal: user payload missing id / storage unavailable
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent("auth:refreshed", {
+          detail: { expiresIn: meta?.expiresIn },
+        }),
+      );
+    }
   },
   clearTokens: () => {
     Cookies.remove("access_token");
     Cookies.remove("refresh_token");
+    Cookies.remove("user_id");
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("user");
+      } catch {
+        // storage unavailable — ignore
+      }
+      window.dispatchEvent(new CustomEvent("auth:logout"));
+    }
   },
   onUnauthorized: () => {
     if (typeof window !== "undefined") {
-      window.location.href = "/login";
+      window.location.href = "/login?reason=expired";
     }
   },
 };

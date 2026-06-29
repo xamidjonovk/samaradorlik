@@ -189,7 +189,7 @@ export default function RecordingMonitorPage() {
             variant="outline"
             size="sm"
             onClick={() => void fetchSessions()}
-            disabled={loading}
+            loading={loading}
           >
             <MSIcon name="refresh" className="h-4 w-4 mr-1" />
             Yangilash

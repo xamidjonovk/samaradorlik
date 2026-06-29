@@ -22,6 +22,10 @@ export default function LoginPage() {
   const setUser = useAuthStore((s) => s.setUser);
   const [need2fa, setNeed2fa] = useState(false);
   const [serverError, setServerError] = useState("");
+  // Stays true from a successful auth through the route transition. react-hook-form's
+  // isSubmitting drops the instant onSubmit returns, but the dashboard can take a
+  // few seconds to render — without this the button would look idle ("stuck").
+  const [redirecting, setRedirecting] = useState(false);
 
   const {
     register,
@@ -55,6 +59,7 @@ export default function LoginPage() {
       if ("setup_2fa_required" in payload && payload.setup_2fa_required) {
         sessionStorage.setItem("bootstrap_token", payload.bootstrap_token);
         sessionStorage.setItem("bootstrap_user", JSON.stringify(payload.user));
+        setRedirecting(true);
         router.push("/setup-2fa");
         return;
       }
@@ -68,6 +73,7 @@ export default function LoginPage() {
           "password_change_user",
           JSON.stringify(payload.user),
         );
+        setRedirecting(true);
         router.push("/change-password");
         return;
       }
@@ -76,6 +82,7 @@ export default function LoginPage() {
       setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
       setUser(tokens.user);
       useAuthStore.getState().scheduleRefresh(tokens.expires_in);
+      setRedirecting(true);
       router.push("/dashboard");
     } catch (err: unknown) {
       const status = (
@@ -197,14 +204,16 @@ export default function LoginPage() {
 
             <Button
               type="submit"
-              disabled={isSubmitting}
+              loading={isSubmitting || redirecting}
               className="w-full min-h-11 rounded-none bg-[#154273] hover:bg-[#0d2e51] text-white font-semibold tracking-wide uppercase text-sm"
             >
               {isSubmitting
                 ? "Tekshirilmoqda..."
-                : need2fa
-                  ? "Tasdiqlash"
-                  : "Kirish"}
+                : redirecting
+                  ? "Yo'naltirilmoqda..."
+                  : need2fa
+                    ? "Tasdiqlash"
+                    : "Kirish"}
             </Button>
           </form>
 

@@ -576,7 +576,8 @@ function ResetPasswordDialog({
                 Bekor qilish
               </Button>
               <Button
-                disabled={!canSubmit}
+                loading={reset.isPending}
+                disabled={!!issuedPw || (mode !== "generate" && manualPw.length < 8)}
                 onClick={() => reset.mutate()}
               >
                 {reset.isPending ? "Tiklanmoqda…" : "Parolni tiklash"}
@@ -809,7 +810,11 @@ function CreateUserDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Bekor qilish
           </Button>
-          <Button disabled={!canSubmit} onClick={() => create.mutate()}>
+          <Button
+            loading={create.isPending}
+            disabled={!(form.full_name.trim() && /^[a-z0-9._-]{3,64}$/.test(form.username.trim().toLowerCase()) && form.email.trim() && form.password.length >= 8)}
+            onClick={() => create.mutate()}
+          >
             {create.isPending ? "Yaratilmoqda…" : "Yaratish"}
           </Button>
         </DialogFooter>
@@ -975,7 +980,8 @@ function EditUserDialog({
             Bekor qilish
           </Button>
           <Button
-            disabled={!form.full_name.trim() || update.isPending}
+            loading={update.isPending}
+            disabled={!form.full_name.trim()}
             onClick={() => update.mutate()}
           >
             {update.isPending ? "Saqlanmoqda…" : "Saqlash"}
@@ -1016,7 +1022,7 @@ function DeleteUserDialog({
           <Button
             variant="destructive"
             onClick={onConfirm}
-            disabled={isPending}
+            loading={isPending}
           >
             {isPending ? "O'chirilmoqda…" : "O'chirish"}
           </Button>

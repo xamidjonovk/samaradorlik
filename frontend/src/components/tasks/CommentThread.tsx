@@ -352,9 +352,8 @@ export function CommentThread({
                         type="button"
                         size="sm"
                         onClick={() => submitEdit(c)}
-                        disabled={
-                          !editDraft.trim() || editMutation.isPending
-                        }
+                        loading={editMutation.isPending}
+                        disabled={!editDraft.trim()}
                       >
                         Saqlash
                       </Button>
@@ -417,7 +416,8 @@ export function CommentThread({
           <Button
             type="button"
             size="sm"
-            disabled={!draft.trim() || createMutation.isPending}
+            loading={createMutation.isPending}
+            disabled={!draft.trim()}
             onClick={onSubmit}
           >
             Yuborish

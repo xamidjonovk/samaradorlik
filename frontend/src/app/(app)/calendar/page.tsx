@@ -377,7 +377,7 @@ export default function CalendarPage() {
               <Button
                 variant="destructive"
                 onClick={() => deleteHolidayMut.mutate(holidayDialog.existing!.id)}
-                disabled={deleteHolidayMut.isPending}
+                loading={deleteHolidayMut.isPending}
               >
                 <MSIcon name="delete" className="h-4 w-4 mr-1" />
                 O&apos;chirish
@@ -396,7 +396,8 @@ export default function CalendarPage() {
                       is_recurring: holidayDialog.is_recurring,
                     });
                   }}
-                  disabled={!holidayDialog?.name.trim() || createHolidayMut.isPending}
+                  loading={createHolidayMut.isPending}
+                  disabled={!holidayDialog?.name.trim()}
                 >
                   <MSIcon name="add" className="h-4 w-4 mr-1" />
                   Qo&apos;shish
@@ -536,7 +537,7 @@ function WorkConfigDialog({
           <Button variant="outline" onClick={onClose}>
             Bekor qilish
           </Button>
-          <Button onClick={() => saveMut.mutate(form)} disabled={saveMut.isPending}>
+          <Button onClick={() => saveMut.mutate(form)} loading={saveMut.isPending}>
             Saqlash
           </Button>
         </DialogFooter>

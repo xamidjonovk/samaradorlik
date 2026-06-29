@@ -141,7 +141,8 @@ export function RoleMatrixTab() {
         </p>
         <Button
           size="sm"
-          disabled={!hasDirty || saveRole.isPending}
+          loading={saveRole.isPending}
+          disabled={!hasDirty}
           onClick={() => {
             for (const role of dirtyRoles) {
               saveRole.mutate(role);

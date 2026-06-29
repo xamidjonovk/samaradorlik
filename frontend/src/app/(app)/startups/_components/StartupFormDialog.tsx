@@ -209,7 +209,7 @@ export function StartupFormDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={submitDisabled}>
+          <Button onClick={handleSubmit} loading={saving} disabled={!isEdit && !districtId}>
             {saving ? "Saqlanmoqda..." : isEdit ? "Saqlash" : "Yaratish"}
           </Button>
         </DialogFooter>

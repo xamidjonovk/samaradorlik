@@ -329,7 +329,8 @@ export default function MessagingPage() {
           </p>
         </div>
         <Button
-          disabled={!canSubmit}
+          loading={mutation.isPending}
+          disabled={!(title.trim().length > 0 && body.trim().length > 0 && totalRecipients > 0)}
           onClick={() => mutation.mutate()}
           className="sm:w-auto"
         >

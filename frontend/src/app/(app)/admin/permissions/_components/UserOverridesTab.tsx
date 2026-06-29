@@ -347,7 +347,7 @@ export function UserOverridesTab() {
 
           <div className="flex justify-end">
             <Button
-              disabled={saveOverrides.isPending}
+              loading={saveOverrides.isPending}
               onClick={() => saveOverrides.mutate()}
             >
               {saveOverrides.isPending ? "Saqlanmoqda..." : "Saqlash"}

@@ -13,6 +13,7 @@ import { clearTokens } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
 import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
+import { useAuthSync } from "@/hooks/use-auth-sync";
 import { usePermissions } from "@/hooks/use-permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { Button } from "@/components/ui/button";
@@ -348,6 +349,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   // Proactively refresh the access token when returning to a backgrounded tab.
   useVisibilityRefresh();
+  // Re-arm the proactive refresh timer / sync logout after reactive (axios)
+  // refreshes so an expired token self-heals instead of stranding the user.
+  useAuthSync();
   // Effective permission set (drives permission-managed menu items).
   const { data: permSet } = usePermissions();
   const [mobileOpen, setMobileOpen] = useState(false);

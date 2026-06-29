@@ -21,6 +21,7 @@ export default function Setup2FAPage() {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -60,7 +61,9 @@ export default function Setup2FAPage() {
       setTokens(payload.access_token, payload.refresh_token, payload.user);
       setUser(payload.user);
       useAuthStore.getState().scheduleRefresh(payload.expires_in);
+      setRedirecting(true);
       router.push("/dashboard");
+      return;
     } catch (err: unknown) {
       const status = (err as { response?: { status: number } })?.response?.status;
       if (status === 400) {
@@ -147,11 +150,15 @@ export default function Setup2FAPage() {
               )}
 
               <div className="flex gap-2 pt-1">
-                <Button type="button" variant="secondary" onClick={cancel} className="flex-1">
+                <Button type="button" variant="secondary" onClick={cancel} disabled={verifying || redirecting} className="flex-1">
                   Bekor
                 </Button>
-                <Button type="submit" disabled={verifying || code.length !== 6} className="flex-1">
-                  {verifying ? "Tekshirilmoqda..." : "Tasdiqlash"}
+                <Button type="submit" loading={verifying || redirecting} disabled={code.length !== 6} className="flex-1">
+                  {redirecting
+                    ? "Yo'naltirilmoqda..."
+                    : verifying
+                      ? "Tekshirilmoqda..."
+                      : "Tasdiqlash"}
                 </Button>
               </div>
             </form>
