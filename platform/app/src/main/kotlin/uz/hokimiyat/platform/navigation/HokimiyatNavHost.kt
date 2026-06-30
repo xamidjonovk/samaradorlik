@@ -264,6 +264,7 @@ fun HokimiyatNavHost(
                     composable<Route.More> {
                         MoreScreen(
                             modules = DynamicModules.empty(),
+                            permissions = permissions,
                             onOpen = { route -> navController.navigateTopLevel(route) },
                             onEditProfile = { navController.navigate(Route.EditProfile) },
                             onSignOut = {

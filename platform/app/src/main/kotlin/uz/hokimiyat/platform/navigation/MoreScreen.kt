@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import uz.hokimiyat.core.common.permission.canViewInitiative
 import uz.hokimiyat.core.network.api.AuthUser
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -69,10 +71,11 @@ fun MoreScreen(
     onEditProfile: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    permissions: Set<String> = emptySet(),
     viewModel: MoreViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sections = remember(modules) { buildSections(modules) }
+    val sections = remember(modules, permissions) { buildSections(modules, permissions) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmOpen by remember { mutableStateOf(false) }
 
@@ -328,14 +331,22 @@ data class DynamicModules(
     }
 }
 
-private fun buildSections(modules: DynamicModules): List<MoreSection> {
+private fun buildSections(
+    modules: DynamicModules,
+    permissions: Set<String>,
+): List<MoreSection> {
     // Tab-reachable destinations (Dashboard, Tasks, Calendar, Notifications)
     // are excluded — they live in the floating tab bar / center FAB.
-    val core = listOf(
-        MoreEntry(I18nR.string.more_kanban, Icons.Outlined.ViewKanban, Route.Kanban),
-        MoreEntry(I18nR.string.more_reports, Icons.Outlined.BarChart, Route.Reports),
-        MoreEntry(I18nR.string.more_settings, Icons.Outlined.Settings, Route.Settings),
-    )
+    // Initiative is also tab-reachable but surfaced here too on request;
+    // gated on INITIATIVE_VIEW so ungranted users never see the row.
+    val core = buildList {
+        add(MoreEntry(I18nR.string.more_kanban, Icons.Outlined.ViewKanban, Route.Kanban))
+        if (permissions.canViewInitiative()) {
+            add(MoreEntry(I18nR.string.more_initiative, Icons.Outlined.Lightbulb, Route.Initiative))
+        }
+        add(MoreEntry(I18nR.string.more_reports, Icons.Outlined.BarChart, Route.Reports))
+        add(MoreEntry(I18nR.string.more_settings, Icons.Outlined.Settings, Route.Settings))
+    }
     val admin = buildList {
         if (modules.manualMessagesEnabled) {
             add(
