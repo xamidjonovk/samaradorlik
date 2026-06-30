@@ -11,10 +11,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,17 +47,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -90,6 +105,42 @@ fun VoiceCaptureOverlay(
 ) {
     if (state.voiceStage == VoiceStage.Idle) return
 
+    // Minimize/maximize: while the long-running upload/processing is in flight the
+    // user can shrink the full-screen overlay to a small floating pill and keep
+    // working. The upload coroutine lives in VirtualOfficeViewModel.viewModelScope,
+    // so it keeps running regardless of overlay visibility. Minimize is pure UI
+    // presentation state — it does not touch the capture lifecycle.
+    var minimized by remember { mutableStateOf(false) }
+
+    // Drag offset of the minimized pill, in pixels, relative to its BottomEnd
+    // anchor. Hoisted here (not inside MinimizedPill) so a dragged position
+    // survives an expand → minimize round-trip within the same capture session.
+    var pillOffset by remember { mutableStateOf(Offset.Zero) }
+
+    // Only Uploading/Processing are minimizable — Recording needs the live stop
+    // control, and terminal stages (Done/Background/Error) must be acknowledged.
+    val minimizable = state.voiceStage in setOf(
+        VoiceStage.Uploading,
+        VoiceStage.Processing,
+    )
+
+    // Auto-restore on terminal stages so a minimized user is shown the result
+    // (generated tasks / background notice / error) instead of a stale pill.
+    LaunchedEffect(state.voiceStage) {
+        if (state.voiceStage !in setOf(VoiceStage.Uploading, VoiceStage.Processing)) {
+            minimized = false
+        }
+    }
+
+    if (minimized && minimizable) {
+        MinimizedPill(
+            offset = pillOffset,
+            onDrag = { delta -> pillOffset += delta },
+            onExpand = { minimized = false },
+        )
+        return
+    }
+
     // BUG-7 fix: back-press must not silently no-op during active stages.
     // Set dismissOnBackPress = false while capture is in flight so the system
     // does not swallow the back event without calling onDismissRequest (which
@@ -122,20 +173,38 @@ fun VoiceCaptureOverlay(
                 .fillMaxSize()
                 .background(OVERLAY_BG.copy(alpha = 0.96f)),
         ) {
-            // Close button — hidden while capture is in flight
-            if (!captureInFlight) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(I18nR.string.common_go_back),
-                        tint = Color.White,
-                    )
+            // Top-end action — minimize while upload/processing is in flight,
+            // close otherwise. Recording stays modal (no minimize, no close).
+            when {
+                minimizable -> {
+                    IconButton(
+                        onClick = { minimized = true },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Remove,
+                            contentDescription = stringResource(I18nR.string.vo_minimize),
+                            tint = Color.White,
+                        )
+                    }
+                }
+                !captureInFlight -> {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(I18nR.string.common_go_back),
+                            tint = Color.White,
+                        )
+                    }
                 }
             }
 
@@ -167,6 +236,95 @@ fun VoiceCaptureOverlay(
                         onDismiss = onDismiss,
                     )
                     VoiceStage.Idle -> {} // never reached; guarded by early-return above
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Minimized pill — shown when the user shrinks the in-flight overlay. Icon-only:
+// a live spinner signals work-in-progress and the expand glyph hints it is
+// tappable to restore the full overlay.
+//
+// Rendered in a Popup (NOT a Dialog): a Dialog adds a modal scrim window that
+// captures every touch across the screen — that is what blocked the UI behind
+// the minimized state. A Popup with focusable=false adds no scrim and lets all
+// touches outside the pill bounds pass straight through to the host screen, so
+// the user can keep working while the upload runs. alignment = BottomEnd anchors
+// it to the screen corner so it is always reachable; padding clears the nav bar.
+//
+// Draggable across the WHOLE screen: the Popup hosts a full-size Box so the pill
+// has the entire canvas to roam — earlier the Popup wrapped the pill content, so
+// the window was tiny and the pill could only shuffle around the bottom-end
+// corner near the nav bar. [offset] is the drag delta in px from the BottomEnd
+// anchor; the drag handler clamps it to the measured Box bounds so the pill can
+// be moved anywhere on screen yet never dragged off the edge. Tap still expands.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun MinimizedPill(
+    offset: Offset,
+    onDrag: (Offset) -> Unit,
+    onExpand: () -> Unit,
+) {
+    Popup(
+        // No alignment here — the inner Box owns the full screen and positions
+        // the pill, so the Popup window must cover everything.
+        properties = PopupProperties(focusable = false),
+    ) {
+        var boxSize by remember { mutableStateOf(IntOffset.Zero) }
+        var pillSize by remember { mutableStateOf(IntOffset.Zero) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { boxSize = IntOffset(it.width, it.height) },
+        ) {
+            Surface(
+                onClick = onExpand,
+                shape = CircleShape,
+                color = OVERLAY_BG,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .onSizeChanged { pillSize = IntOffset(it.width, it.height) }
+                    .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
+                    .pointerInput(boxSize, pillSize) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            // BottomEnd anchor: negative X = left, negative Y = up.
+                            // Clamp so the pill stays fully on-screen.
+                            val minX = -(boxSize.x - pillSize.x).toFloat().coerceAtLeast(0f)
+                            val minY = -(boxSize.y - pillSize.y).toFloat().coerceAtLeast(0f)
+                            val next = offset + dragAmount
+                            onDrag(
+                                Offset(
+                                    next.x.coerceIn(minX, 0f) - offset.x,
+                                    next.y.coerceIn(minY, 0f) - offset.y,
+                                ),
+                            )
+                        }
+                    }
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = INDIGO_500,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Mic,
+                        contentDescription = stringResource(I18nR.string.vo_expand),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

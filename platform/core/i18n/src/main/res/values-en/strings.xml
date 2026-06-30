@@ -396,5 +396,7 @@
     <string name="vo_no_tasks_generated">No tasks were generated</string>
     <string name="vo_background_title">Processing in background</string>
     <string name="vo_background_hint">Your task is likely being created. Refresh the task list in a moment.</string>
+    <string name="vo_minimize">Minimize</string>
+    <string name="vo_expand">Expand</string>
 
 </resources>

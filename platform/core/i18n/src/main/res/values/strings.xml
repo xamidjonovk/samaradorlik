@@ -403,5 +403,7 @@
     <string name="vo_no_tasks_generated">Topshiriqlar yaratilmadi</string>
     <string name="vo_background_title">Fonda ishlanmoqda</string>
     <string name="vo_background_hint">Topshiriq yaratilmoqda. Bir daqiqadan so\'ng topshiriqlar ro\'yxatini yangilang.</string>
+    <string name="vo_minimize">Kichraytirish</string>
+    <string name="vo_expand">Kengaytirish</string>
 
 </resources>
