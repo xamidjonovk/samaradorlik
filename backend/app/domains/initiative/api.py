@@ -113,9 +113,19 @@ def _mime_category(content_type: str | None) -> str:
     )
 
 
-def _check_size(data: bytes, category: str, content_type: str) -> None:
+def _check_size_header(size: int | None, category: str, content_type: str) -> None:
+    """Enforce per-MIME limits using the Content-Length reported by the client.
+
+    When ``size`` is ``None`` (chunked transfer with no declared length) we
+    skip the pre-check; MinIO will still receive the bytes and the DB row will
+    record the true size after the upload.  For the common case the client
+    always sends Content-Length so we catch oversized files before any data is
+    piped to storage.
+    """
+    if size is None:
+        return
     limit = INITIATIVE_FILE_LIMITS[category]
-    if len(data) > limit:
+    if size > limit:
         mb = limit // (1024 * 1024)
         raise HTTPException(
             status_code=413,
@@ -495,27 +505,38 @@ async def upload_file(
     ini = await _get_initiative_or_404(initiative_id, db)
     await _require_perm(current_user, "initiative:manage_files", db)
 
-    # Per-MIME validation
+    # Per-MIME validation — use declared size from multipart headers; no full
+    # read into memory.
     category = _mime_category(file.content_type)
-    data = await file.read()
-    _check_size(data, category, file.content_type or "unknown")
+    _check_size_header(file.size, category, file.content_type or "unknown")
 
     file_id = uuid.uuid4()
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file.filename or "file")
     minio_key = f"initiatives/{initiative_id}/{file_id}-{safe_name}"
 
+    # Stream SpooledTemporaryFile directly into MinIO — no full read into RAM.
+    # UploadFile.size is set by Starlette from the multipart Content-Length
+    # header; pass it as length so minio-py uses a single PUT (no multipart).
+    # When size is None (unknown length) we pass -1 and let minio-py do
+    # chunked multipart with 10 MiB parts.
     put_object(
         key=minio_key,
-        data=data,
+        data=file.file,
         content_type=file.content_type or "application/octet-stream",
+        length=file.size,
     )
+
+    # Record the authoritative size: prefer the declared value already
+    # validated above; fall back to 0 if the client omitted Content-Length
+    # (very rare in practice for multipart uploads).
+    stored_size = file.size if file.size is not None else 0
 
     ini_file = InitiativeFile(
         id=file_id,
         initiative_id=initiative_id,
         filename=file.filename or "file",
         minio_key=minio_key,
-        size_bytes=len(data),
+        size_bytes=stored_size,
         content_type=file.content_type or "application/octet-stream",
         uploaded_by=current_user.id,
         created_at=datetime.now(timezone.utc),

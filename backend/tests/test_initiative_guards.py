@@ -608,7 +608,7 @@ class TestMimeSizeLimits:
         creator = actors["creator"]
         ini_id = await _make_initiative(creator)
         # Stub storage so we don't need real MinIO
-        monkeypatch.setattr(initiative_api, "put_object", lambda key, data, content_type: None)
+        monkeypatch.setattr(initiative_api, "put_object", lambda key, data, content_type, **kw: None)
         # Build payload just over 20 MB
         over_limit_data = b"x" * (INITIATIVE_FILE_LIMITS["image"] + 1)
         client = _client_for(creator)
