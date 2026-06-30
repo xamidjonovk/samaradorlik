@@ -389,6 +389,7 @@
     <string name="vo_stop_recording">Yozishni to\'xtatish</string>
     <string name="vo_generated_tasks">Yaratilgan topshiriqlar</string>
     <string name="vo_permission_denied">Mikrofon ruxsati rad etildi</string>
+    <string name="vo_view_only_notice">Sizda faqat ko\'rish huquqi bor — topshiriq yaratish uchun ruxsat yo\'q</string>
     <string name="vo_recording">Yozilmoqda…</string>
     <string name="vo_processing">Qayta ishlanmoqda…</string>
 

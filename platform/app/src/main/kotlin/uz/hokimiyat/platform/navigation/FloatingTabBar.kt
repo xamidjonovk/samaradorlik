@@ -50,6 +50,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import uz.hokimiyat.core.common.permission.Permissions
 import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.i18n.R
 import uz.hokimiyat.feature.notifications.ui.NotificationsBellViewModel
@@ -70,13 +71,25 @@ private enum class Tab(
     val route: Route,
     @StringRes val labelRes: Int,
     val icon: ImageVector,
+    // Permission key required to show this tab, or null when always visible.
+    // Gates the nav dynamically against /me/permissions so an ungranted user
+    // never sees the destination.
+    val requiredPermission: String? = null,
 ) {
     Tasks(Route.Tasks, R.string.nav_tasks, Icons.Outlined.FormatListBulleted),
     Calendar(Route.Calendar, R.string.nav_calendar, Icons.Outlined.CalendarMonth),
-    VirtualOffice(Route.VirtualOffice, R.string.nav_virtual_office, Icons.Outlined.Mic),
+    VirtualOffice(
+        Route.VirtualOffice,
+        R.string.nav_virtual_office,
+        Icons.Outlined.Mic,
+        requiredPermission = Permissions.VIRTUAL_OFFICE_VIEW,
+    ),
     Notifications(Route.Notifications, R.string.nav_notifications, Icons.Outlined.Notifications),
     More(Route.More, R.string.nav_more, Icons.Outlined.MoreHoriz),
 }
+
+private fun Tab.isVisible(permissions: Set<String>): Boolean =
+    requiredPermission == null || requiredPermission in permissions
 
 fun shouldShowFloatingTabBar(destination: NavDestination?): Boolean {
     if (destination == null) return false
@@ -101,11 +114,13 @@ private fun Tab.isActive(destination: NavDestination?): Boolean = when (this) {
 fun FloatingTabBar(
     destination: NavDestination?,
     canCreateTask: Boolean,
+    permissions: Set<String>,
     onNavigate: (Route) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (!shouldShowFloatingTabBar(destination)) return
 
+    val tabs = remember(permissions) { Tab.entries.filter { it.isVisible(permissions) } }
     val unread = rememberUnreadCount()
 
     // Outer Box hosts both the tab bar Surface and, when the role permits, a
@@ -141,7 +156,7 @@ fun FloatingTabBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Tab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     val badge = if (tab == Tab.Notifications) unread else 0
                     TabButton(
                         tab = tab,

@@ -82,6 +82,7 @@ private val AGENT_TEXT_COLOR   = Palette.Slate900
 @Composable
 fun VirtualOfficeScreen(
     state: VirtualOfficeUiState,
+    canManage: Boolean,
     onBack: () -> Unit,
     onChatDraftChanged: (String) -> Unit,
     onSendChat: () -> Unit,
@@ -172,13 +173,38 @@ fun VirtualOfficeScreen(
         }
 
         // ─── Bottom input row ────────────────────────────────────────────────
-        BottomInputRow(
-            draft = state.chatDraft,
-            isSending = state.isSending,
-            isRecording = state.isRecording,
-            onDraftChanged = onChatDraftChanged,
-            onSend = onSendChat,
-            onMicClick = if (state.isRecording) onStopRecording else onStartRecording,
+        // `virtual_office:manage` gates task creation. View-only callers get a
+        // read-only notice instead of the mic/chat composer, matching the
+        // backend, which 403s the audio/chat session endpoints without it.
+        if (canManage) {
+            BottomInputRow(
+                draft = state.chatDraft,
+                isSending = state.isSending,
+                isRecording = state.isRecording,
+                onDraftChanged = onChatDraftChanged,
+                onSend = onSendChat,
+                onMicClick = if (state.isRecording) onStopRecording else onStartRecording,
+            )
+        } else {
+            ViewOnlyNotice()
+        }
+    }
+}
+
+@Composable
+private fun ViewOnlyNotice(modifier: Modifier = Modifier) {
+    Surface(
+        tonalElevation = 3.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(bottom = 84.dp),
+    ) {
+        Text(
+            text = stringResource(I18nR.string.vo_view_only_notice),
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.InkMuted,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
 }

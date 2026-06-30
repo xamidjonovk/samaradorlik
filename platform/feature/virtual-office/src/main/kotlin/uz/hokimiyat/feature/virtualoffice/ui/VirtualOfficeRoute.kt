@@ -23,9 +23,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  *  2. If granted → starts/stops recording directly.
  *  3. If not granted → launches the system permission dialog; recording
  *     starts automatically if the user grants it.
+ *
+ * @param canManage whether the caller holds `virtual_office:manage`. When
+ *   false the screen is read-only: the mic + chat send controls are disabled,
+ *   matching the backend, which gates the audio/chat session endpoints on the
+ *   same permission. Browsing the office stays available with `view` alone.
  */
 @Composable
 fun VirtualOfficeRoute(
+    canManage: Boolean,
     onBack: () -> Unit,
     viewModel: VirtualOfficeViewModel = hiltViewModel(),
 ) {
@@ -55,6 +61,7 @@ fun VirtualOfficeRoute(
 
     VirtualOfficeScreen(
         state = state,
+        canManage = canManage,
         onBack = onBack,
         onChatDraftChanged = viewModel::onChatDraftChanged,
         onSendChat = viewModel::sendChat,

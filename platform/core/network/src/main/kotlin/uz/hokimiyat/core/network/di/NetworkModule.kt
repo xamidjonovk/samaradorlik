@@ -20,6 +20,7 @@ import uz.hokimiyat.core.network.api.DistrictApi
 import uz.hokimiyat.core.network.api.HolidayApi
 import uz.hokimiyat.core.network.api.KanbanViewApi
 import uz.hokimiyat.core.network.api.NotificationApi
+import uz.hokimiyat.core.network.api.PermissionsApi
 import uz.hokimiyat.core.network.api.RefreshApi
 import uz.hokimiyat.core.network.api.ReportApi
 import uz.hokimiyat.core.network.api.TaskApi
@@ -131,6 +132,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideDistrictApi(retrofit: Retrofit): DistrictApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun providePermissionsApi(retrofit: Retrofit): PermissionsApi = retrofit.create()
 
     private fun String.ensureTrailingSlash(): String =
         if (endsWith("/")) this else "$this/"

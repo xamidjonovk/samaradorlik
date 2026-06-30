@@ -13,17 +13,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import timber.log.Timber
+import uz.hokimiyat.core.common.result.getOrNull
+import uz.hokimiyat.core.data.repository.PermissionsRepository
 import uz.hokimiyat.core.datastore.tokens.TokenStore
 import uz.hokimiyat.core.network.api.AuthUser
 
 sealed interface BootState {
     data object Loading : BootState
-    data class Ready(val authenticated: Boolean, val userRole: String?) : BootState
+    data class Ready(
+        val authenticated: Boolean,
+        val userRole: String?,
+        // Effective permission keys from /me/permissions. Drives the dynamic
+        // tab bar + virtual-office gating. Fails closed: empty when the user is
+        // unauthenticated or the fetch fails (offline / network blip), so an
+        // ungranted user never sees the virtual office.
+        val permissions: Set<String> = emptySet(),
+    ) : BootState
 }
 
 @HiltViewModel
 class BootBridgeViewModel @Inject constructor(
     private val tokenStore: TokenStore,
+    private val permissionsRepository: PermissionsRepository,
     private val json: Json,
 ) : ViewModel() {
 
@@ -47,7 +58,11 @@ class BootBridgeViewModel @Inject constructor(
                     _state.value = if (userId.isNullOrBlank()) {
                         BootState.Ready(authenticated = false, userRole = null)
                     } else {
-                        BootState.Ready(authenticated = true, userRole = parseRole(tokenStore.userJson()))
+                        BootState.Ready(
+                            authenticated = true,
+                            userRole = parseRole(tokenStore.userJson()),
+                            permissions = fetchPermissions(),
+                        )
                     }
                 }
         }
@@ -57,8 +72,18 @@ class BootBridgeViewModel @Inject constructor(
         val userId = tokenStore.userId()
         if (userId.isNullOrBlank()) return BootState.Ready(authenticated = false, userRole = null)
         val role = parseRole(tokenStore.userJson())
-        return BootState.Ready(authenticated = true, userRole = role)
+        return BootState.Ready(
+            authenticated = true,
+            userRole = role,
+            permissions = fetchPermissions(),
+        )
     }
+
+    // Fail closed: an offline boot or transient network error returns an empty
+    // set, hiding the virtual office until a successful fetch — never grants
+    // access on failure.
+    private suspend fun fetchPermissions(): Set<String> =
+        permissionsRepository.fetch().getOrNull() ?: emptySet()
 
     private fun parseRole(userJson: String?): String? {
         if (userJson.isNullOrBlank()) return null

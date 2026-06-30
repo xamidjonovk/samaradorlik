@@ -382,6 +382,7 @@
     <string name="vo_stop_recording">Stop recording</string>
     <string name="vo_generated_tasks">Generated tasks</string>
     <string name="vo_permission_denied">Microphone permission denied</string>
+    <string name="vo_view_only_notice">You have view-only access — no permission to create tasks</string>
     <string name="vo_recording">Recording…</string>
     <string name="vo_processing">Processing…</string>
 

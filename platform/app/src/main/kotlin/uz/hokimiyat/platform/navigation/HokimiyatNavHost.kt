@@ -29,6 +29,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.MutableStateFlow
+import uz.hokimiyat.core.common.permission.canManageVirtualOffice
+import uz.hokimiyat.core.common.permission.canViewVirtualOffice
 import uz.hokimiyat.core.datastore.preferences.ThemeMode
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.changepassword.ChangePasswordRoute
@@ -46,6 +48,7 @@ import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeRoute
 fun HokimiyatNavHost(
     startDestination: Route = Route.Login,
     userRole: String? = null,
+    permissions: Set<String> = emptySet(),
     navController: NavHostController = rememberNavController(),
     pendingDeepLink: MutableStateFlow<Route?> = remember { MutableStateFlow(null) },
 ) {
@@ -202,9 +205,20 @@ fun HokimiyatNavHost(
                         )
                     }
                     composable<Route.VirtualOffice> {
-                        VirtualOfficeRoute(
-                            onBack = { navController.popBackStack() },
-                        )
+                        // Defend the destination directly: a deep link or stale
+                        // back-stack entry could reach it even though the tab is
+                        // hidden for ungranted users. Without `view`, bounce to
+                        // Tasks instead of rendering the office.
+                        if (permissions.canViewVirtualOffice()) {
+                            VirtualOfficeRoute(
+                                canManage = permissions.canManageVirtualOffice(),
+                                onBack = { navController.popBackStack() },
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                navController.navigateTopLevel(Route.Tasks)
+                            }
+                        }
                     }
                     composable<Route.More> {
                         MoreScreen(
@@ -236,6 +250,7 @@ fun HokimiyatNavHost(
                 FloatingTabBar(
                     destination = destination,
                     canCreateTask = canCreateTask(userRole),
+                    permissions = permissions,
                     onNavigate = { route -> navController.navigateTopLevel(route) },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
