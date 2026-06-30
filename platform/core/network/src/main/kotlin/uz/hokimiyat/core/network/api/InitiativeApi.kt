@@ -31,7 +31,7 @@ interface InitiativeApi {
      * Callers pass page-based params; [InitiativeRepository.list] converts them
      * via `offset = (page - 1) * pageSize` before calling this method.
      */
-    @GET("initiative")
+    @GET("initiative/")
     suspend fun list(
         @Query("limit") limit: Int = DEFAULT_PAGE_SIZE,
         @Query("offset") offset: Int = 0,
@@ -40,7 +40,7 @@ interface InitiativeApi {
     ): InitiativeListDto
 
     /** Create a new initiative in `draft` status. Gated on `initiative:create`. */
-    @POST("initiative")
+    @POST("initiative/")
     suspend fun create(@Body body: InitiativeCreateBody): InitiativeDto
 
     /** `draft → new` — creator submits to their department head. */

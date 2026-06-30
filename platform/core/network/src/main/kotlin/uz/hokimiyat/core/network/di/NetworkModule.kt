@@ -31,6 +31,7 @@ import uz.hokimiyat.core.network.api.WorkConfigApi
 import uz.hokimiyat.core.network.auth.AuthInterceptor
 import uz.hokimiyat.core.network.auth.TokenAuthenticator
 import uz.hokimiyat.core.network.config.NetworkConfig
+import uz.hokimiyat.core.network.interceptor.HttpsRedirectInterceptor
 import uz.hokimiyat.core.network.serialization.NetworkJson
 
 @Module
@@ -65,6 +66,7 @@ object NetworkModule {
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .addInterceptor(HttpsRedirectInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(loggingInterceptor)
         .authenticator(tokenAuthenticator)
