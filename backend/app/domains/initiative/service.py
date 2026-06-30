@@ -2,15 +2,26 @@
 
 Status machine (locked decisions):
   draft  → new            : creator only
-  new    → approved|rejected : dept-head of creator's dept, or initiative:approve perm, or super_admin
+  new    → approved|rejected : resolved approver, or initiative:approve perm, or super_admin
   rejected → draft        : creator (revise & resubmit)
   super_admin bypass: may move to any state (for corrections)
 
-Dept-head resolution:
-  approver allowed if:
-    (user.role == BOLIM_BOSHLIGHI AND user.department_id == initiative.department_id)
-    OR user has initiative:approve perm
-    OR user.role == SUPER_ADMIN
+Approver resolution (org-tree walk via resolve_approver_dept):
+  1. Start at initiative.department_id.
+  2. If the CREATOR is the head of that dept (creator is BOLIM_BOSHLIGHI AND
+     dept.head_id == initiative.creator_user_id), skip one level up to parent.
+  3. Walk parent_id chain upward: first dept with a non-null head_id → that
+     head_id is the approver. Depts with null head_id are skipped.
+  4. At root (parent_id is null):
+       - root has head_id → root head approves (expected to be RAHBAR).
+       - root head_id is null → any active RAHBAR may approve.
+
+  decide permission: current_user.id == resolved_approver_id
+                     (or in the rahbar-fallback set)
+                     OR has initiative:approve perm
+                     OR super_admin.
+
+RAHBAR role: approve-only. Creating initiatives as RAHBAR → 403.
 """
 import uuid
 from datetime import datetime, timezone
@@ -29,6 +40,7 @@ from app.domains.initiative.models import (
 )
 from app.domains.users.models import User
 from app.shared.core.rbac import Role
+from app.shared.identity import find_active_rahbar_ids, walk_department_chain
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +71,69 @@ async def _has_approve_perm(user: User, db: AsyncSession) -> bool:
         return await perm_service.has_permission(user, "initiative:approve", db=db, redis=redis)
     finally:
         await redis.aclose()
+
+
+async def resolve_approver_dept(
+    db: AsyncSession,
+    initiative: Initiative,
+) -> tuple[UUID | None, bool]:
+    """Resolve which user may approve *initiative* via the org-tree walk.
+
+    Returns (approver_user_id, is_rahbar_fallback):
+      - approver_user_id is set when a specific user is resolved.
+      - is_rahbar_fallback is True when the root has no head and ANY active
+        RAHBAR is allowed; in that case approver_user_id is None.
+
+    Algorithm:
+      1. Start at initiative.department_id.
+      2. If creator IS the head of that dept (creator_user_id == dept.head_id),
+         skip one level up to parent (creator should not self-approve).
+      3. Walk parent_id chain: first dept with non-null head_id is the approver.
+         Skip departments with null head_id.
+      4. At root (parent_id is null):
+           - has head_id → that user approves.
+           - no head_id  → any active RAHBAR approves (rahbar_fallback=True).
+    """
+    if initiative.department_id is None:
+        # No department attached; fall back to rahbar set
+        rahbar_ids = await find_active_rahbar_ids(db)
+        if rahbar_ids:
+            return None, True
+        return None, False
+
+    chain = await walk_department_chain(db, initiative.department_id)
+    if not chain:
+        rahbar_ids = await find_active_rahbar_ids(db)
+        if rahbar_ids:
+            return None, True
+        return None, False
+
+    # Step 2: check if the creator is the head of the initiative's own dept.
+    # If so, start from the next node (skip index 0).
+    start_index = 0
+    own_dept = chain[0]
+    if (
+        own_dept.head_id is not None
+        and own_dept.head_id == initiative.creator_user_id
+    ):
+        start_index = 1  # skip own dept; creator is its head
+
+    # Step 3 & 4: walk up from start_index
+    for node in chain[start_index:]:
+        if node.head_id is not None:
+            return node.head_id, False
+        # If this is the root (parent_id is null) and head_id is null → rahbar fallback
+        if node.parent_id is None:
+            rahbar_ids = await find_active_rahbar_ids(db)
+            if rahbar_ids:
+                return None, True
+            return None, False
+
+    # Exhausted chain without finding a headed dept → rahbar fallback
+    rahbar_ids = await find_active_rahbar_ids(db)
+    if rahbar_ids:
+        return None, True
+    return None, False
 
 
 def validate_transition(

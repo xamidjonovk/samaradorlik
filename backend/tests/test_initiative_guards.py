@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, update as sa_update
 
 import app.main as _app_main  # noqa: F401 — ensures all ORM mappers register
 from app.domains.audit.models import AuditLog
@@ -189,7 +189,12 @@ async def dept_pair():
 
 @pytest.fixture
 async def actors(dept_pair):
-    """Creator in dept_a, dept-head of dept_a, dept-head of dept_b, outsider."""
+    """Creator in dept_a, dept-head of dept_a, dept-head of dept_b, outsider.
+
+    dept_a.head_id is set to head_a.id so the org-tree resolver returns head_a
+    as the approver for dept_a initiatives (new tree-walk logic).
+    dept_b.head_id is set to head_b.id similarly.
+    """
     dept_a = dept_pair["dept_a"]
     dept_b = dept_pair["dept_b"]
 
@@ -202,6 +207,20 @@ async def actors(dept_pair):
         db.add_all([creator, head_a, head_b, outsider])
         await db.commit()
 
+    # Wire dept heads so resolve_approver_dept can find them
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            sa_update(Department)
+            .where(Department.id == dept_a)
+            .values(head_id=head_a.id)
+        )
+        await db.execute(
+            sa_update(Department)
+            .where(Department.id == dept_b)
+            .values(head_id=head_b.id)
+        )
+        await db.commit()
+
     yield {
         "creator": creator,
         "head_a": head_a,
@@ -211,6 +230,14 @@ async def actors(dept_pair):
         "dept_b": dept_b,
     }
 
+    # Clear head_id FK references before deleting the users
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            sa_update(Department)
+            .where(Department.id.in_([dept_a, dept_b]))
+            .values(head_id=None)
+        )
+        await db.commit()
     await _cleanup_user_ids(creator.id, head_a.id, head_b.id, outsider.id)
 
 
@@ -806,3 +833,240 @@ class TestIsDeptHeadUnit:
         user = self._make_user(Role.BOLIM_BOSHLIGHI, None)
         ini = self._make_initiative(dept)
         assert initiative_service._is_dept_head_of(user, ini) is False
+
+
+# ---------------------------------------------------------------------------
+# RULE 6 — Org-tree approver resolution (new tree-walk)
+# ---------------------------------------------------------------------------
+
+def _resolve_patch(return_value: tuple):
+    """Stub resolve_approver_dept to return a fixed (approver_id, is_fallback)."""
+    return patch.object(
+        initiative_service,
+        "resolve_approver_dept",
+        new=AsyncMock(return_value=return_value),
+    )
+
+
+class TestOrgTreeApproverResolution:
+    """new → approved|rejected uses org-tree resolved approver, not flat dept match."""
+
+    async def test_normal_user_creator_own_dept_head_approves(self, actors):
+        """Normal XODIM creator → dept head (head_a) is the resolved approver."""
+        creator = actors["creator"]   # XODIM in dept_a
+        head_a = actors["head_a"]     # BOLIM_BOSHLIGHI in dept_a — dept_a.head_id
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+        client = _client_for(head_a)
+        try:
+            with _all_perms(), _approve_perm_patch(False):
+                r = await client.post(
+                    f"/v1/initiative/{ini_id}/decide",
+                    json={"decision": "approved"},
+                )
+            assert r.status_code == 200, r.text
+            assert r.json()["to_status"] == "approved"
+        finally:
+            await client.aclose()
+            app.dependency_overrides.pop(get_current_user, None)
+
+    async def test_unrelated_dept_head_cannot_approve(self, actors):
+        """head_b (dept_b) cannot decide on dept_a initiative — not the resolved approver."""
+        creator = actors["creator"]   # dept_a
+        head_b = actors["head_b"]     # dept_b
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+        client = _client_for(head_b)
+        try:
+            with _all_perms(), _approve_perm_patch(False):
+                r = await client.post(
+                    f"/v1/initiative/{ini_id}/decide",
+                    json={"decision": "approved"},
+                )
+            assert r.status_code == 403, r.text
+        finally:
+            await client.aclose()
+            app.dependency_overrides.pop(get_current_user, None)
+
+    async def test_creator_is_dept_head_parent_approves(self, actors):
+        """When creator IS the head of own dept, the PARENT dept head approves.
+
+        Simulated by stubbing resolve_approver_dept to return the parent head id.
+        We verify that head_a (the "parent head" stub) is allowed and head_b is not.
+        """
+        creator = actors["creator"]
+        head_a = actors["head_a"]    # acts as the parent dept head in this scenario
+        head_b = actors["head_b"]
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+
+        # Stub resolver: parent head is head_a
+        with _resolve_patch((head_a.id, False)):
+            client = _client_for(head_a)
+            try:
+                with _all_perms(), _approve_perm_patch(False):
+                    r = await client.post(
+                        f"/v1/initiative/{ini_id}/decide",
+                        json={"decision": "approved"},
+                    )
+                assert r.status_code == 200, r.text
+            finally:
+                await client.aclose()
+                app.dependency_overrides.pop(get_current_user, None)
+
+            # And NOT head_b
+            client2 = _client_for(head_b)
+            try:
+                with _all_perms(), _approve_perm_patch(False):
+                    r2 = await client2.post(
+                        f"/v1/initiative/{ini_id}/decide",
+                        json={"decision": "rejected"},
+                    )
+                # head_b is not the resolved approver AND no approve perm
+                assert r2.status_code == 403, r2.text
+            finally:
+                await client2.aclose()
+                app.dependency_overrides.pop(get_current_user, None)
+
+    async def test_headless_intermediate_dept_skipped_next_ancestor_approves(self, actors):
+        """Headless intermediate dept is skipped; the next ancestor with a head approves.
+
+        Simulated via resolve_approver_dept stub: headless middle dept skipped,
+        grandparent head (head_a) is resolved.
+        """
+        creator = actors["creator"]
+        head_a = actors["head_a"]    # acts as the grandparent head
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+
+        with _resolve_patch((head_a.id, False)):
+            client = _client_for(head_a)
+            try:
+                with _all_perms(), _approve_perm_patch(False):
+                    r = await client.post(
+                        f"/v1/initiative/{ini_id}/decide",
+                        json={"decision": "approved"},
+                    )
+                assert r.status_code == 200, r.text
+            finally:
+                await client.aclose()
+                app.dependency_overrides.pop(get_current_user, None)
+
+    async def test_root_with_rahbar_head_approves(self, actors):
+        """Root dept has a RAHBAR as head — that specific user is the approver."""
+        creator = actors["creator"]
+        # Create a RAHBAR user to act as root head
+        rahbar_uid = uuid.uuid4()
+        rahbar_user = User(
+            id=rahbar_uid,
+            username=f"rahbar_{rahbar_uid.hex[:6]}",
+            email=f"rahbar_{rahbar_uid.hex[:6]}@t.test",
+            full_name="Rahbar User",
+            hashed_password="x",
+            role=Role.RAHBAR,
+            department_id=None,
+            score=0,
+            is_active=True,
+        )
+        async with AsyncSessionLocal() as db:
+            db.add(rahbar_user)
+            await db.commit()
+
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+
+        try:
+            # Stub resolver: root head is rahbar_user.id, not fallback
+            with _resolve_patch((rahbar_uid, False)):
+                client = _client_for(rahbar_user)
+                try:
+                    with _all_perms(), _approve_perm_patch(False):
+                        r = await client.post(
+                            f"/v1/initiative/{ini_id}/decide",
+                            json={"decision": "approved"},
+                        )
+                    assert r.status_code == 200, r.text
+                finally:
+                    await client.aclose()
+                    app.dependency_overrides.pop(get_current_user, None)
+        finally:
+            await _cleanup_user_ids(rahbar_uid)
+
+    async def test_root_headless_any_active_rahbar_approves(self, actors):
+        """Root has no head → any active RAHBAR may approve (rahbar fallback)."""
+        creator = actors["creator"]
+        # Create an active RAHBAR user
+        rahbar_uid = uuid.uuid4()
+        rahbar_user = User(
+            id=rahbar_uid,
+            username=f"rahbar_fb_{rahbar_uid.hex[:6]}",
+            email=f"rahbar_fb_{rahbar_uid.hex[:6]}@t.test",
+            full_name="Rahbar Fallback",
+            hashed_password="x",
+            role=Role.RAHBAR,
+            department_id=None,
+            score=0,
+            is_active=True,
+        )
+        async with AsyncSessionLocal() as db:
+            db.add(rahbar_user)
+            await db.commit()
+
+        ini_id = await _make_initiative(creator, InitiativeStatus.NEW)
+
+        try:
+            # Stub resolver: rahbar fallback mode
+            with _resolve_patch((None, True)):
+                # Also stub find_active_rahbar_ids in the api module scope
+                from unittest.mock import AsyncMock as _AMock
+                with patch.object(initiative_api, "find_active_rahbar_ids",
+                                   new=_AMock(return_value=[rahbar_uid])):
+                    client = _client_for(rahbar_user)
+                    try:
+                        with _all_perms(), _approve_perm_patch(False):
+                            r = await client.post(
+                                f"/v1/initiative/{ini_id}/decide",
+                                json={"decision": "approved"},
+                            )
+                        assert r.status_code == 200, r.text
+                    finally:
+                        await client.aclose()
+                        app.dependency_overrides.pop(get_current_user, None)
+        finally:
+            await _cleanup_user_ids(rahbar_uid)
+
+
+# ---------------------------------------------------------------------------
+# RULE 7 — RAHBAR may not create initiatives
+# ---------------------------------------------------------------------------
+
+class TestRahbarNoCreate:
+    """RAHBAR role is approve-only: POST / must return 403."""
+
+    async def test_rahbar_cannot_create_initiative(self, actors):
+        """RAHBAR user calling POST /v1/initiative/ gets 403 before perm check."""
+        dept_a = actors["dept_a"]
+        rahbar_uid = uuid.uuid4()
+        rahbar_user = User(
+            id=rahbar_uid,
+            username=f"rahbar_nc_{rahbar_uid.hex[:6]}",
+            email=f"rahbar_nc_{rahbar_uid.hex[:6]}@t.test",
+            full_name="Rahbar No Create",
+            hashed_password="x",
+            role=Role.RAHBAR,
+            department_id=dept_a,
+            score=0,
+            is_active=True,
+        )
+        async with AsyncSessionLocal() as db:
+            db.add(rahbar_user)
+            await db.commit()
+
+        client = _client_for(rahbar_user)
+        try:
+            with _all_perms():
+                r = await client.post(
+                    "/v1/initiative/",
+                    json={"title": "Rahbar initiative", "body": "Should be blocked"},
+                )
+            assert r.status_code == 403, r.text
+            assert "rahbar" in r.json()["detail"].lower() or "approval" in r.json()["detail"].lower()
+        finally:
+            await client.aclose()
+            app.dependency_overrides.pop(get_current_user, None)
+            await _cleanup_user_ids(rahbar_uid)

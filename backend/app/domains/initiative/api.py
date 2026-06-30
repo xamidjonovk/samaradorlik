@@ -58,6 +58,7 @@ from app.domains.users.models import User
 from app.shared.core.config import settings
 from app.shared.core.rbac import Role
 from app.shared.db.session import get_db
+from app.shared.identity import find_active_rahbar_ids
 from app.shared.storage import (
     delete_object,
     get_object_stream,
@@ -187,6 +188,12 @@ async def create_initiative(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> InitiativeOut:
+    # RAHBAR is an approve-only role — creation is explicitly blocked
+    if current_user.role == Role.RAHBAR:
+        raise HTTPException(
+            status_code=403,
+            detail="Rahbar may not create initiatives; approval-only role",
+        )
     await _require_perm(current_user, "initiative:create", db)
     now = datetime.now(timezone.utc)
     ini = Initiative(
@@ -381,15 +388,24 @@ async def decide_initiative(
             detail="decision must be 'approved' or 'rejected'",
         )
 
-    # Check actor: dept-head match, approve perm, or super_admin
+    # Check actor: org-tree resolved approver, approve perm, or super_admin
     is_super = current_user.role == Role.SUPER_ADMIN
-    is_dept_head = service._is_dept_head_of(current_user, ini)
     has_perm = await service._has_approve_perm(current_user, db)
 
-    if not (is_super or is_dept_head or has_perm):
+    is_resolved_approver = False
+    if not is_super and not has_perm:
+        approver_id, is_rahbar_fallback = await service.resolve_approver_dept(db, ini)
+        if is_rahbar_fallback:
+            # Any active RAHBAR may approve when root has no head
+            rahbar_ids = await find_active_rahbar_ids(db)
+            is_resolved_approver = current_user.id in rahbar_ids
+        elif approver_id is not None:
+            is_resolved_approver = current_user.id == approver_id
+
+    if not (is_super or is_resolved_approver or has_perm):
         raise HTTPException(
             status_code=403,
-            detail="Only the department head, an approver, or super_admin may decide",
+            detail="Only the resolved approver (org-tree), an approver, or super_admin may decide",
         )
 
     allowed, reason = service.validate_transition(
