@@ -159,7 +159,22 @@ const CHAR_RADIUS = 0.45;
 const GRID_CELL = 0.5;
 const GRID_INFLATE = 0.5; // expand obstacles by ~radius so paths keep clearance
 
-function buildObstacleBoxes(deputySlots: Array<[number, number, number]>, wingBackZ: number) {
+// ─── Door gaps ─────────────────────────────────────────────────────────────────
+// Single source of truth for every bypass door. The obstacle builder leaves these
+// z-ranges OPEN, and the matching divider meshes render flanking panels + an
+// animated sliding door at the same coordinates. Keep them in sync.
+// Gaps are ≥2.6 wide so that after GRID_INFLATE (0.5 each side) at least 3 free
+// cells remain — A* reliably threads a CHAR_RADIUS (0.45) walker through.
+const FRONT_DOOR = { z0: 8.2, z1: 10.8 };   // between front rooms (glass dividers x=9,18,27)
+const WING_DOOR_HALF = 1.3;                 // half-width of every wing office door (→ 2.6 wide)
+
+// Wing grid geometry. Column/row constants (WING_COLS, WING_FRONT_Z, WING_ROW_GAP)
+// are defined with the leadership layout further below; these derive from them.
+// Functions here run at render time, after those consts initialize.
+const WING_VDIV_X = [7.5, 14.5, 21.5, 28.5];      // vertical divider x (midway between columns)
+const WING_HDIV_Z = (r: number) => WING_FRONT_Z + r * WING_ROW_GAP + WING_ROW_GAP / 2; // divider after row r
+
+function buildObstacleBoxes(deputySlots: Array<[number, number, number]>, wingBackZ: number, wingRows: number) {
   const B: Array<{ x0: number; x1: number; z0: number; z1: number }> = [];
   const c = (cx: number, cz: number, w: number, d: number) =>
     B.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 });
@@ -190,10 +205,53 @@ function buildObstacleBoxes(deputySlots: Array<[number, number, number]>, wingBa
   box(-0.35, 0.11, 15, wingBackZ + 0.2);
   box(35.89, 36.35, 15, wingBackZ + 0.2);
   box(-0.5, 36.5, wingBackZ - 0.2, wingBackZ + 0.2);
-  // Glass dividers (shortened to z 1–12 — see GlassDivider) at room boundaries
-  [9, 18, 27].forEach((x) => box(x - 0.25, x + 0.25, 1, 12));
-  // Wing vertical column dividers
-  [7.5, 14.5, 21.5, 28.5].forEach((x) => box(x - 0.25, x + 0.25, 15.5, wingBackZ));
+  // Glass dividers (z 1–12 — see GlassDivider) at room boundaries, but with a
+  // DOOR GAP at z 8.5–10.5 so characters pass room→room directly instead of
+  // detouring to the far corridor (z>12). Two wall segments flank the gap.
+  [9, 18, 27].forEach((x) => {
+    box(x - 0.25, x + 0.25, 1, FRONT_DOOR.z0);          // window-side segment
+    box(x - 0.25, x + 0.25, FRONT_DOOR.z1, 12);         // corridor-side segment
+  });
+  // ── Wing office grid walls, with a door on EVERY shared wall ──────────────
+  // Each office (column × row) connects to its 4 neighbours: lateral doors in
+  // the vertical dividers (one per row band) and front/back doors in the
+  // horizontal dividers (one per column). A wall is emitted as solid segments
+  // between consecutive door gaps via `wallWithGaps`.
+  const wallWithGaps = (
+    along: number, axis: "x" | "z", start: number, end: number, gaps: Array<[number, number]>,
+  ) => {
+    const sorted = gaps.slice().sort((a, b) => a[0] - b[0]);
+    let cur = start;
+    for (const [a, b] of sorted) {
+      const ga = Math.max(start, a), gb = Math.min(end, b);
+      if (ga > cur) {
+        if (axis === "z") box(along - 0.25, along + 0.25, cur, ga); // vertical divider (runs in z)
+        else box(cur, ga, along - 0.25, along + 0.25);             // horizontal divider (runs in x)
+      }
+      cur = Math.max(cur, gb);
+    }
+    if (cur < end) {
+      if (axis === "z") box(along - 0.25, along + 0.25, cur, end);
+      else box(cur, end, along - 0.25, along + 0.25);
+    }
+  };
+  // Vertical dividers — one lateral door per row band (centered on each row's z).
+  WING_VDIV_X.forEach((x) => {
+    const gaps: Array<[number, number]> = [];
+    for (let r = 0; r < wingRows; r++) {
+      const z = WING_FRONT_Z + r * WING_ROW_GAP;
+      gaps.push([z - WING_DOOR_HALF, z + WING_DOOR_HALF]);
+    }
+    wallWithGaps(x, "z", 15.5, wingBackZ, gaps);
+  });
+  // Horizontal dividers — one front/back door per column (centered on each col's x).
+  for (let r = 0; r < wingRows - 1; r++) {
+    const z = WING_HDIV_Z(r);
+    const gaps: Array<[number, number]> = WING_COLS.map(
+      (cx) => [cx - WING_DOOR_HALF, cx + WING_DOOR_HALF] as [number, number],
+    );
+    wallWithGaps(z, "x", 0, 36, gaps);
+  }
   // Wing front partition at z 15.5 with door gaps aligned to columns
   {
     const doorXs = [3.75, 11, 18, 25, 32];
@@ -871,31 +929,174 @@ function MicStand({ position, active }: { position: [number, number, number]; ac
   );
 }
 
-// ─── Glass Divider ────────────────────────────────────────────────────────────
+// ─── Sliding Door ──────────────────────────────────────────────────────────────
+// Reusable automatic glass door for a divider gap. Slides open when a character
+// is near the gap (proximity-triggered), eases shut otherwise. `axis` = "z" for
+// the front-room dividers (door slides along world z), "x" for wing dividers.
+//
+// `gapCenter` is the world-space midpoint of the opening so the door can measure
+// distance to the nearest character without threading positions through props.
+function SlidingDoor({
+  width, gap, color, axis, gapCenter, charPositions,
+}: {
+  width: number;                          // panel thickness across the divider
+  gap: number;                            // opening size along the slide axis
+  color: string;
+  axis: "x" | "z";
+  gapCenter: THREE.Vector3;
+  charPositions?: React.MutableRefObject<THREE.Vector3[]>;
+}) {
+  const doorRef = useRef<THREE.Group>(null);
+  const open = useRef(0); // 0 shut … 1 fully open
 
-// Length 11 (footprint z 1–12) leaves a clear corridor lane at z≈12.7 so
-// characters can pass between rooms without phasing through glass.
-function GlassDivider({ position, color }: { position: [number, number, number]; color: string }) {
+  useFrame((_, delta) => {
+    if (!doorRef.current) return;
+    // Nearest character distance to the gap (xz plane).
+    let near = Infinity;
+    const cps = charPositions?.current;
+    if (cps) for (const p of cps) {
+      const dx = p.x - gapCenter.x, dz = p.z - gapCenter.z;
+      const d = dx * dx + dz * dz;
+      if (d < near) near = d;
+    }
+    const want = near < 9 ? 1 : 0; // open within 3 units of the gap
+    // Critically-damped ease toward target — clean, no overshoot.
+    open.current = THREE.MathUtils.damp(open.current, want, 6, delta);
+    const slide = open.current * (gap * 0.5 + 0.05);
+    // Two leaves part from the center of the gap.
+    const a = doorRef.current.children[0] as THREE.Mesh;
+    const b = doorRef.current.children[1] as THREE.Mesh;
+    if (axis === "z") { a.position.z = -slide; b.position.z = slide; }
+    else              { a.position.x = -slide; b.position.x = slide; }
+  });
+
+  const leafLen = gap / 2;
+  const leafArgs: [number, number, number] = axis === "z"
+    ? [width + 0.02, 2.3, leafLen]
+    : [leafLen, 2.3, width + 0.02];
+  const doorMat = (
+    <meshStandardMaterial color="#CFE8FF" transparent opacity={0.42} metalness={0.5} roughness={0.04} emissive={color} emissiveIntensity={0.12} />
+  );
+  return (
+    <group ref={doorRef} position={[0, 1.18, 0]}>
+      <mesh position={axis === "z" ? [0, 0, -leafLen / 2] : [-leafLen / 2, 0, 0]} castShadow>
+        <boxGeometry args={leafArgs} />
+        {doorMat}
+      </mesh>
+      <mesh position={axis === "z" ? [0, 0, leafLen / 2] : [leafLen / 2, 0, 0]} castShadow>
+        <boxGeometry args={leafArgs} />
+        {doorMat}
+      </mesh>
+    </group>
+  );
+}
+
+// ─── Wing Divider Wall ──────────────────────────────────────────────────────────
+// A glass office-partition wall running along one world axis, with a door gap at
+// `gapCenters`/`doorHalf` describe the nav door openings (kept open in the
+// obstacle grid). Visually this matches the front-row partition exactly: ONE
+// continuous glass panel + overhead trim. The glass is left whole (not split)
+// so the wall reads clean/glassy; doors are passable via the nav grid, not a
+// carved hole.
+function WingDividerWall({
+  runAxis, along, start, end,
+}: {
+  runAxis: "x" | "z";          // axis the wall runs along
+  along: number;               // fixed world coord on the other axis
+  start: number;               // run-axis world start
+  end: number;                 // run-axis world end
+  gapCenters?: number[];       // (nav metadata — unused visually)
+  doorHalf?: number;
+}) {
+  const wallLen = end - start;
+  // Box dims for the three layers, oriented to the run axis (thin glass 0.06,
+  // thin overhead trim height 0.1, short walnut base height 0.36) — identical
+  // to the original solid divider so the texture/look matches the front row.
+  const glass: [number, number, number] = runAxis === "z" ? [0.06, 2.4, wallLen] : [wallLen, 2.4, 0.06];
+  const trim:  [number, number, number] = runAxis === "z" ? [0.12, 0.1, wallLen] : [wallLen, 0.1, 0.12];
+  const base:  [number, number, number] = runAxis === "z" ? [0.12, 0.36, wallLen] : [wallLen, 0.36, 0.12];
+  return (
+    <group position={runAxis === "z" ? [along, 0, (start + end) / 2] : [(start + end) / 2, 0, along]}>
+      {/* Glass panel */}
+      <mesh position={[0, 1.3, 0]} castShadow>
+        <boxGeometry args={glass} />
+        <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
+      </mesh>
+      {/* Top walnut trim */}
+      <mesh position={[0, 2.55, 0]}>
+        <boxGeometry args={trim} />
+        <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
+      </mesh>
+      {/* Bottom walnut base */}
+      <mesh position={[0, 0.18, 0]}>
+        <boxGeometry args={base} />
+        <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
+      </mesh>
+    </group>
+  );
+}
+
+// Footprint z 1–12 with a DOOR GAP at FRONT_DOOR (z 8.5–10.5). Two glass panels
+// flank the opening; an automatic sliding door fills the gap. Characters pass
+// room→room through the door instead of detouring to the far corridor.
+function GlassDivider({ position, color, charPositions }: {
+  position: [number, number, number];
+  color: string;
+  charPositions?: React.MutableRefObject<THREE.Vector3[]>;
+}) {
+  // Local z is centered on the group origin (world z = position[2] = 6.5). The
+  // footprint spans world z 1–12, i.e. local z −5.5…+5.5.
+  const z0 = 1, z1 = 12, c = position[2];               // world
+  const gz0 = FRONT_DOOR.z0 - c, gz1 = FRONT_DOOR.z1 - c; // local gap edges
+  const segA = { from: z0 - c, to: gz0 };              // window-side panel
+  const segB = { from: gz1, to: z1 - c };              // corridor-side panel
+  const panel = (s: { from: number; to: number }, key: string) => {
+    const len = s.to - s.from, mid = (s.from + s.to) / 2;
+    return (
+      <group key={key} position={[0, 0, mid]}>
+        <mesh castShadow>
+          <boxGeometry args={[0.06, 2.4, len]} />
+          <meshStandardMaterial color="#E0F2FE" transparent opacity={0.18} metalness={0.4} roughness={0.05} emissive={color} emissiveIntensity={0.05} />
+        </mesh>
+        <mesh position={[0, 1.22, 0]}>
+          <boxGeometry args={[0.12, 0.1, len]} />
+          <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
+        </mesh>
+        <mesh position={[0, 0.05, 0]}>
+          <boxGeometry args={[0.12, 0.1, len]} />
+          <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
+        </mesh>
+      </group>
+    );
+  };
+  const gapCenter = useMemo(
+    () => new THREE.Vector3(position[0], 0, (FRONT_DOOR.z0 + FRONT_DOOR.z1) / 2),
+    [position[0]],
+  );
   return (
     <group position={position}>
-      <mesh castShadow>
-        <boxGeometry args={[0.06, 2.4, 11]} />
-        <meshStandardMaterial color="#E0F2FE" transparent opacity={0.18} metalness={0.4} roughness={0.05} emissive={color} emissiveIntensity={0.05} />
-      </mesh>
-      <mesh position={[0, 1.22, 0]}>
-        <boxGeometry args={[0.12, 0.1, 11]} />
-        <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
-      </mesh>
-      <mesh position={[0, 0.05, 0]}>
-        <boxGeometry args={[0.12, 0.1, 11]} />
-        <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.9} roughness={0.15} />
-      </mesh>
-      {[-5, -2, 1, 4].map((z, i) => (
-        <mesh key={i} position={[0, 1.2, z]}>
-          <boxGeometry args={[0.07, 2.35, 0.05]} />
-          <meshStandardMaterial color={COLORS.chromeSilver} metalness={0.8} roughness={0.2} />
+      {panel(segA, "a")}
+      {panel(segB, "b")}
+      {/* Door frame mullions either side of the opening */}
+      {[gz0, gz1].map((z, i) => (
+        <mesh key={`fr-${i}`} position={[0, 1.2, z]}>
+          <boxGeometry args={[0.14, 2.4, 0.08]} />
+          <meshStandardMaterial color={COLORS.brassGold} metalness={0.85} roughness={0.25} />
         </mesh>
       ))}
+      <SlidingDoor
+        width={0.06}
+        gap={FRONT_DOOR.z1 - FRONT_DOOR.z0}
+        color={color}
+        axis="z"
+        gapCenter={gapCenter}
+        charPositions={charPositions}
+      />
+      {/* Lintel above the door */}
+      <mesh position={[0, 2.42, (gz0 + gz1) / 2]}>
+        <boxGeometry args={[0.16, 0.16, FRONT_DOOR.z1 - FRONT_DOOR.z0 + 0.1]} />
+        <meshStandardMaterial color={COLORS.walnutDark} metalness={0.3} roughness={0.5} />
+      </mesh>
     </group>
   );
 }
@@ -995,6 +1196,7 @@ function Character3D({
   isWorking = false,
   obstacles,
   findPath,
+  posSlot,
 }: {
   position: [number, number, number];
   targetPosition: [number, number, number];
@@ -1008,6 +1210,7 @@ function Character3D({
   isWorking?: boolean;
   obstacles?: Box[];
   findPath?: (from: Pt, to: Pt) => Pt[];
+  posSlot?: THREE.Vector3; // shared vector the doors read for proximity
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -1056,6 +1259,8 @@ function Character3D({
     // Safety net: shove out of any obstacle the lerp clipped into.
     if (obstacles) resolvePush(currentPos.current, obstacles, CHAR_RADIUS);
     groupRef.current.position.copy(currentPos.current);
+    // Publish world position so nearby automatic doors can sense us.
+    if (posSlot) posSlot.copy(currentPos.current);
 
     // Always-on breathing — vertical bobbing (base sits on floor, y stays 0)
     groupRef.current.position.y = Math.sin(t * 1.4) * 0.025;
@@ -1380,8 +1585,18 @@ function OfficeScene({
 
   // Collision obstacles + nav-mesh pathfinder. Rebuilt only when the member
   // count (→ deputy desks / wing depth) changes.
-  const obstacleBoxes = useMemo(() => buildObstacleBoxes(deputySlots, wingBackZ), [deputySlots, wingBackZ]);
+  const obstacleBoxes = useMemo(() => buildObstacleBoxes(deputySlots, wingBackZ, wingRows), [deputySlots, wingBackZ, wingRows]);
   const findPath = useMemo(() => makeFindPath(buildNavGrid(obstacleBoxes, wingBackZ)), [obstacleBoxes, wingBackZ]);
+
+  // Shared live positions of the 4 characters — written each frame by each
+  // Character3D, read by automatic sliding doors for proximity sensing. Index
+  // order: 0 Yordamchi · 1 Kotib · 2 Tahlilchi · 3 Devon.
+  const charPositions = useRef<THREE.Vector3[]>([
+    new THREE.Vector3(...YORDAMCHI_POS.idle),
+    new THREE.Vector3(...KOTIB_POS.idle),
+    new THREE.Vector3(...AI_POS.idle),
+    new THREE.Vector3(...DEVON_POS.idle),
+  ]);
 
   // Compute which leadership slots received tasks (deduped, ordered)
   const taskDeputyIndices = useMemo(() => {
@@ -1551,10 +1766,10 @@ function OfficeScene({
         <meshStandardMaterial color={COLORS.wallWarm} roughness={0.85} />
       </mesh>
 
-      {/* Glass dividers */}
-      <GlassDivider position={[9,  1.22, 6.5]} color={COLORS.yordamchiCol} />
-      <GlassDivider position={[18, 1.22, 6.5]} color={COLORS.kotibCol} />
-      <GlassDivider position={[27, 1.22, 6.5]} color={COLORS.aiCol} />
+      {/* Glass dividers — with automatic sliding bypass doors */}
+      <GlassDivider position={[9,  1.22, 6.5]} color={COLORS.yordamchiCol} charPositions={charPositions} />
+      <GlassDivider position={[18, 1.22, 6.5]} color={COLORS.kotibCol}     charPositions={charPositions} />
+      <GlassDivider position={[27, 1.22, 6.5]} color={COLORS.aiCol}        charPositions={charPositions} />
 
       {/* Room labels — BIG */}
       <RoomLabel position={[4.5,  3.6, 6]} text="YORDAMCHI" color={COLORS.yordamchiCol} />
@@ -1650,43 +1865,33 @@ function OfficeScene({
          executive office. Heights ~2.6 — modern open-office partition.
       ─────────────────────────────────────────────────────────────────── */}
 
-      {/* Vertical dividers (between adjacent desk columns) — span full wing depth */}
-      {[7.5, 14.5, 21.5, 28.5].map((x) => (
-        <group key={`v-${x}`} position={[x, 0, wingCenterZ]}>
-          {/* Glass panel */}
-          <mesh position={[0, 1.3, 0]} castShadow>
-            <boxGeometry args={[0.06, 2.4, wingDepth]} />
-            <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
-          </mesh>
-          {/* Top walnut trim */}
-          <mesh position={[0, 2.55, 0]}>
-            <boxGeometry args={[0.12, 0.1, wingDepth]} />
-            <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
-          </mesh>
-          {/* Bottom walnut base */}
-          <mesh position={[0, 0.18, 0]}>
-            <boxGeometry args={[0.12, 0.36, wingDepth]} />
-            <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
-          </mesh>
-        </group>
+      {/* Vertical dividers (between adjacent desk columns) — a door per ROW band
+          (centered on each row's desk z) so any office reaches its lateral
+          neighbour, not just the front-row ones. */}
+      {WING_VDIV_X.map((x) => (
+        <WingDividerWall
+          key={`v-${x}`}
+          runAxis="z"
+          along={x}
+          start={wingFrontZ}
+          end={wingBackZ}
+          gapCenters={Array.from({ length: wingRows }, (_, r) => WING_FRONT_Z + r * WING_ROW_GAP)}
+          doorHalf={WING_DOOR_HALF}
+        />
       ))}
 
-      {/* Horizontal dividers — one per inter-row boundary */}
+      {/* Horizontal dividers (between rows) — a door per COLUMN (centered on each
+          column's desk x) so any office reaches its front/back neighbour. */}
       {Array.from({ length: wingRows - 1 }, (_, r) => (
-        <group key={`h-${r}`} position={[18, 0, WING_FRONT_Z + r * WING_ROW_GAP + WING_ROW_GAP / 2]}>
-          <mesh position={[0, 1.3, 0]} castShadow>
-            <boxGeometry args={[36, 2.4, 0.06]} />
-            <meshStandardMaterial color="#DCE9F5" transparent opacity={0.25} metalness={0.3} roughness={0.08} />
-          </mesh>
-          <mesh position={[0, 2.55, 0]}>
-            <boxGeometry args={[36, 0.1, 0.12]} />
-            <meshStandardMaterial color={COLORS.walnutDark} metalness={0.4} roughness={0.4} />
-          </mesh>
-          <mesh position={[0, 0.18, 0]}>
-            <boxGeometry args={[36, 0.36, 0.12]} />
-            <meshStandardMaterial color={COLORS.walnutDark} roughness={0.55} />
-          </mesh>
-        </group>
+        <WingDividerWall
+          key={`h-${r}`}
+          runAxis="x"
+          along={WING_HDIV_Z(r)}
+          start={0}
+          end={36}
+          gapCenters={WING_COLS}
+          doorHalf={WING_DOOR_HALF}
+        />
       ))}
 
       {/* Front-of-wing partition (between corridor and row 1, z = 15.5) */}
@@ -1743,6 +1948,7 @@ function OfficeScene({
         isWorking={isYWorking}
         obstacles={obstacleBoxes}
         findPath={findPath}
+        posSlot={charPositions.current[0]}
       />
       <Character3D
         position={KOTIB_POS.idle}
@@ -1756,6 +1962,7 @@ function OfficeScene({
         isWorking={isKWorking}
         obstacles={obstacleBoxes}
         findPath={findPath}
+        posSlot={charPositions.current[1]}
       />
       <Character3D
         position={AI_POS.idle}
@@ -1769,6 +1976,7 @@ function OfficeScene({
         isWorking={isAWorking}
         obstacles={obstacleBoxes}
         findPath={findPath}
+        posSlot={charPositions.current[2]}
       />
       <Character3D
         position={DEVON_POS.idle}
@@ -1782,6 +1990,7 @@ function OfficeScene({
         isWorking={isDWorking}
         obstacles={obstacleBoxes}
         findPath={findPath}
+        posSlot={charPositions.current[3]}
       />
 
       {/* Flying documents — process pipeline */}
