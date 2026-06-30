@@ -26,11 +26,15 @@ interface InitiativeApi {
      * Paginated list of initiatives visible to the caller.
      * [scope] controls breadth: `mine` = own + shared-with-me (default),
      * `all` = unrestricted (admin). [status] narrows by lifecycle state.
+     *
+     * Backend contract: `limit` + `offset` (not `page`/`page_size`).
+     * Callers pass page-based params; [InitiativeRepository.list] converts them
+     * via `offset = (page - 1) * pageSize` before calling this method.
      */
     @GET("initiative")
     suspend fun list(
-        @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = DEFAULT_PAGE_SIZE,
+        @Query("limit") limit: Int = DEFAULT_PAGE_SIZE,
+        @Query("offset") offset: Int = 0,
         @Query("scope") scope: String = "mine",
         @Query("status") status: String? = null,
     ): InitiativeListDto

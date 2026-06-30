@@ -9,9 +9,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
-import okhttp3.RequestBody.Companion.toRequestBody
+import uz.hokimiyat.core.network.util.InputStreamRequestBody
 import uz.hokimiyat.core.common.result.Result
 import uz.hokimiyat.core.common.result.resultOf
 import uz.hokimiyat.core.network.api.InitiativeApi
@@ -45,6 +46,9 @@ class InitiativeRepository @Inject constructor(
      * Paginated list of initiatives visible to the caller.
      * [scope]: `mine` (own + shared-with-me, default) or `all` (admin).
      * [status]: optional wire-string filter (`draft`, `new`, `approved`, `rejected`).
+     *
+     * Converts page-based params to the backend's `limit`/`offset` contract:
+     * `limit = pageSize`, `offset = (page - 1) * pageSize`.
      */
     suspend fun list(
         page: Int = 1,
@@ -52,7 +56,12 @@ class InitiativeRepository @Inject constructor(
         scope: String = "mine",
         status: String? = null,
     ): Result<InitiativeListDto> = resultOf {
-        api.list(page = page, pageSize = pageSize, scope = scope, status = status)
+        api.list(
+            limit = pageSize,
+            offset = (page - 1) * pageSize,
+            scope = scope,
+            status = status,
+        )
     }
 
     // ─── Create ───────────────────────────────────────────────────────────────
@@ -98,30 +107,25 @@ class InitiativeRepository @Inject constructor(
     // ─── Files ────────────────────────────────────────────────────────────────
 
     /**
-     * Multipart upload of one attachment to an initiative. Resolves bytes from
-     * [ContentResolver] on IO dispatcher to stay off the main thread.
+     * Multipart upload of one attachment to an initiative. Streams bytes from
+     * [ContentResolver] in 64 KB chunks via [InputStreamRequestBody] so heap
+     * usage stays flat regardless of file size — safe for 500 MB video uploads.
      *
      * Per-type size limits enforced client-side before calling this:
      *   PDF  ≤ 100 MB, image ≤ 20 MB, video ≤ 500 MB
      * (Backend enforces the same gates; client-side check gives fast inline errors.)
-     *
-     * For large video files the caller should stream bytes in chunks — the
-     * current implementation loads the whole file into a ByteArray and is only
-     * safe below ~100 MB. A streaming RequestBody extension is the correct fix
-     * for the 500 MB video path (tracked separately per the spec's open risk).
      */
     suspend fun uploadFile(
         initiativeId: String,
         fileUri: Uri,
     ): Result<InitiativeFileDto> = resultOf {
-        val (name, contentType, bytes) = withContext(Dispatchers.IO) {
+        val (name, requestBody) = withContext(Dispatchers.IO) {
             resolveFile(fileUri)
         }
-        val mediaType = contentType?.toMediaTypeOrNull()
         val part = MultipartBody.Part.createFormData(
             name = "file",
             filename = name,
-            body = bytes.toRequestBody(mediaType),
+            body = requestBody,
         )
         api.uploadFile(id = initiativeId, file = part)
     }
@@ -160,22 +164,36 @@ class InitiativeRepository @Inject constructor(
     // ─── Internal helpers ─────────────────────────────────────────────────────
 
     /**
-     * Resolve display name, content-type, and raw bytes from [uri] via
+     * Resolve display name and a streaming [InputStreamRequestBody] from [uri] via
      * [ContentResolver]. Must be called on a background dispatcher.
+     *
+     * The returned [RequestBody] reads from [ContentResolver.openInputStream] in
+     * 64 KB chunks so heap usage stays flat for 500 MB video files.
+     * [OpenableColumns.SIZE] is used for `Content-Length` when available (-1 otherwise).
      */
-    private fun resolveFile(uri: Uri): Triple<String, String?, ByteArray> {
+    private fun resolveFile(uri: Uri): Pair<String, InputStreamRequestBody> {
         val resolver = context.contentResolver
         var name: String? = null
+        var size: Long = -1L
         resolver.query(uri, null, null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && !cursor.isNull(idx)) name = cursor.getString(idx)
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) name = cursor.getString(nameIdx)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
             }
         }
         val safeName = name ?: uri.lastPathSegment ?: "file"
-        val contentType = resolver.getType(uri)
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-        return Triple(safeName, contentType, bytes)
+        val mediaType: MediaType? = resolver.getType(uri)?.toMediaTypeOrNull()
+        val requestBody = InputStreamRequestBody(
+            mediaType = mediaType,
+            contentLength = size,
+            streamProvider = {
+                resolver.openInputStream(uri)
+                    ?: error("ContentResolver returned null stream for $uri")
+            },
+        )
+        return Pair(safeName, requestBody)
     }
 
     private companion object {
