@@ -24,6 +24,7 @@ from app.domains.region_analytics import api as region_analytics
 from app.domains.virtual_office import api as virtual_office
 from app.domains.reports import api as reports
 from app.domains.saved_views import api as saved_views
+from app.domains.initiative import api as initiative
 from app.domains.startups import api as startups
 from app.domains.taskflow import api as taskflow
 from app.domains.tasks import api as tasks
@@ -101,6 +102,7 @@ api_router.include_router(recurrences.router)
 api_router.include_router(reports.router)
 api_router.include_router(audit.router)
 api_router.include_router(audio.router)
+api_router.include_router(initiative.router)
 api_router.include_router(startups.router)
 api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
