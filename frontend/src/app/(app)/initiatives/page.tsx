@@ -26,7 +26,6 @@ import { InitiativeFormDialog } from "./_components/InitiativeFormDialog";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { useDebounce } from "@/hooks/use-debounce";
 import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
-import { useAuthStore } from "@/store/authStore";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -48,7 +47,6 @@ type TabValue = "mine" | "shared";
 export default function InitiativesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useAuthStore();
 
   const [tab, setTab] = useState<TabValue>(
     (searchParams.get("tab") as TabValue | null) ?? "mine",
@@ -100,6 +98,8 @@ export default function InitiativesPage() {
   const queryParams: Record<string, unknown> = {
     limit: pageSize,
     offset: page * pageSize,
+    // Scope is server-side so pagination counts match the rendered tab.
+    scope: tab, // "mine" | "shared"
   };
   if (q) queryParams.q = q;
   if (statusFilter !== "all") queryParams.status = statusFilter;
@@ -113,17 +113,10 @@ export default function InitiativesPage() {
     placeholderData: (prev) => prev,
   });
 
-  // Client-side tab split: mine vs shared
-  const allItems: InitiativeListItem[] = data?.items ?? [];
+  // Tab split (mine vs shared) is applied server-side via `scope`, so the
+  // returned page and `total` already match the active tab — no client filter.
+  const items: InitiativeListItem[] = data?.items ?? [];
   const total = data?.total ?? 0;
-
-  const items = allItems.filter((item) => {
-    if (tab === "mine") {
-      return !item.is_shared && item.creator_user_id === user?.id;
-    }
-    // shared: received via share and not the creator
-    return !!item.is_shared || item.creator_user_id !== user?.id;
-  });
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 

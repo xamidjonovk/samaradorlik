@@ -9,11 +9,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uz.hokimiyat.core.common.error.toAppError
 import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
 import uz.hokimiyat.core.data.repository.VirtualOfficeRepository
@@ -32,6 +34,9 @@ class VirtualOfficeViewModel @Inject constructor(
 
     private var mediaRecorder: MediaRecorder? = null
     private var recordingFile: File? = null
+    // Tracks the in-flight upload coroutine so dismissVoiceOverlay can cancel
+    // it and prevent a late applySession from re-opening the overlay.
+    private var uploadJob: Job? = null
 
     // ─────────────────────────────────────────────────────────────────────────
     // Text chat
@@ -106,12 +111,19 @@ class VirtualOfficeViewModel @Inject constructor(
         }
 
         mediaRecorder = recorder
-        _state.update { it.copy(isRecording = true, error = null) }
+        _state.update { it.copy(isRecording = true, error = null, voiceStage = VoiceStage.Recording) }
     }
 
     /**
      * Stop recording, then immediately upload the captured bytes.
      * Cleans up the temp file regardless of upload outcome.
+     *
+     * Stage transitions:
+     *   Recording → Uploading (this function)
+     *   Uploading → Processing (once bytes are in flight)
+     *   Processing → Done (on success)
+     *   Processing → Background (on [AppError.Timeout] — server still likely working)
+     *   Processing → Error (on genuine 4xx/5xx or other non-timeout failure)
      */
     fun stopRecording() {
         val recorder = mediaRecorder ?: return
@@ -126,7 +138,7 @@ class VirtualOfficeViewModel @Inject constructor(
             mediaRecorder = null
             recordingFile = null
             file.delete()
-            _state.update { it.copy(isRecording = false) }
+            _state.update { it.copy(isRecording = false, voiceStage = VoiceStage.Idle) }
             return
         }
 
@@ -134,27 +146,93 @@ class VirtualOfficeViewModel @Inject constructor(
         mediaRecorder = null
         recordingFile = null
 
-        _state.update { it.copy(isRecording = false, isSending = true, error = null) }
-
-        viewModelScope.launch {
-            val bytes = try {
-                file.readBytes()
-            } finally {
-                file.delete()
-            }
-
-            repository.uploadAudio(
-                fileName = file.name,
-                contentType = "audio/mp4",
-                bytes = bytes,
+        _state.update {
+            it.copy(
+                isRecording = false,
+                isSending = true,
+                error = null,
+                voiceStage = VoiceStage.Uploading,
             )
-                .onSuccess { session ->
-                    applySession(session)
-                }
-                .onFailure { err ->
-                    _state.update { it.copy(isSending = false, error = err) }
-                }
         }
+
+        // BUG-2 fix: store the Job so dismissVoiceOverlay can cancel it and
+        // prevent a late applySession from re-opening the overlay after dismiss.
+        uploadJob = viewModelScope.launch {
+            try {
+                // BUG-1 fix: file.readBytes() and any other pre-network work is
+                // inside this try/catch so an IOException (e.g. temp file already
+                // deleted by the OS, out of storage) never leaves the coroutine
+                // with isSending=true / voiceStage=Uploading locked forever.
+                // The MediaRecorder and recordingFile references were already
+                // cleared above (before the launch) so there is no leak here.
+                val bytes = try {
+                    file.readBytes()
+                } finally {
+                    // Delete the temp file regardless of readBytes outcome.
+                    file.delete()
+                }
+
+                // Advance to Processing once bytes are ready for the network call.
+                _state.update { it.copy(voiceStage = VoiceStage.Processing) }
+
+                repository.uploadAudio(
+                    fileName = file.name,
+                    contentType = "audio/mp4",
+                    bytes = bytes,
+                )
+                    .onSuccess { session ->
+                        applySession(session)
+                        // voiceStage is set to Done inside applySession for audio sessions.
+                    }
+                    .onFailure { err ->
+                        // Timeout means the server is still running the Gemini STT + LLM
+                        // pipeline — it did NOT fail, it just took longer than our 120 s
+                        // extended client timeout.  Surface an optimistic "background" state
+                        // instead of a hard error so the user is not alarmed.  Any genuine
+                        // 4xx/5xx or unexpected exception falls through to Error.
+                        val nextStage = if (err is uz.hokimiyat.core.common.error.AppError.Timeout) {
+                            VoiceStage.Background
+                        } else {
+                            VoiceStage.Error
+                        }
+                        _state.update {
+                            it.copy(
+                                isSending = false,
+                                error = if (nextStage == VoiceStage.Error) err else null,
+                                voiceStage = nextStage,
+                            )
+                        }
+                    }
+            } catch (e: Exception) {
+                // CancellationException is re-thrown by the coroutine machinery
+                // automatically; we only reach here for genuine errors (IOException
+                // from readBytes, etc.). Map to AppError.Unknown and surface Error
+                // stage so the overlay is dismissable, not frozen.
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _state.update {
+                    it.copy(
+                        isSending = false,
+                        voiceStage = VoiceStage.Error,
+                        error = e.toAppError(),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Dismiss the voice-capture overlay and reset [voiceStage] back to [VoiceStage.Idle].
+     * Call this when the user taps the close/done button on the overlay.
+     *
+     * BUG-2 fix: cancels any in-flight upload coroutine before resetting state so
+     * a late [applySession] callback cannot re-open the overlay on a screen the
+     * user already left. The [resultOf] wrapper inside [uploadAudio] re-throws
+     * [kotlinx.coroutines.CancellationException] so cancellation propagates cleanly.
+     */
+    fun dismissVoiceOverlay() {
+        uploadJob?.cancel()
+        uploadJob = null
+        _state.update { it.copy(voiceStage = VoiceStage.Idle, isSending = false, error = null) }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -184,6 +262,10 @@ class VirtualOfficeViewModel @Inject constructor(
                 transcript = session.transcript,
                 isSending = false,
                 error = null,
+                // Audio sessions drive the overlay feedback loop — mark Done so
+                // the overlay shows the generated task cards. Text sessions use
+                // the main chat thread, so keep voiceStage at Idle.
+                voiceStage = if (isAudio) VoiceStage.Done else current.voiceStage,
             )
         }
     }

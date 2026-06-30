@@ -170,7 +170,7 @@ def _assert_draft(initiative: Initiative) -> None:
         )
 
 
-def _to_list_item(ini: Initiative) -> InitiativeListItem:
+def _to_list_item(ini: Initiative, *, is_shared: bool = False) -> InitiativeListItem:
     return InitiativeListItem(
         id=ini.id,
         title=ini.title,
@@ -181,6 +181,7 @@ def _to_list_item(ini: Initiative) -> InitiativeListItem:
         file_count=len(ini.files or []),
         created_at=ini.created_at,
         updated_at=ini.updated_at,
+        is_shared=is_shared,
     )
 
 
@@ -237,6 +238,8 @@ async def create_initiative(
 @router.get("/", response_model=InitiativeListResponse)
 async def list_initiatives(
     status_filter: Optional[InitiativeStatus] = Query(None, alias="status"),
+    scope: str = Query("all", pattern="^(all|mine|shared)$"),
+    q: Optional[str] = Query(None, max_length=200),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -244,8 +247,8 @@ async def list_initiatives(
 ) -> InitiativeListResponse:
     await _require_perm(current_user, "initiative:view", db)
 
-    # "Mine" = creator_user_id == me
-    # "Shared with me" = InitiativeShare row where target_user_id == me OR target_department_id == my dept
+    # "Shared with me" = InitiativeShare row where target_user_id == me OR
+    # target_department_id == my dept.
     shared_sub = (
         select(InitiativeShare.initiative_id)
         .where(
@@ -255,23 +258,44 @@ async def list_initiatives(
             )
         )
     )
-    base_where = [
-        Initiative.deleted_at.is_(None),
-        or_(
+
+    # Visibility predicate the user is allowed to see at all.
+    if current_user.role == Role.SUPER_ADMIN:
+        visible = None  # everything
+    elif current_user.role == Role.BOLIM_BOSHLIGHI:
+        visible = or_(
             Initiative.creator_user_id == current_user.id,
             Initiative.id.in_(shared_sub),
-            # dept-head sees all initiatives in their dept
-            Initiative.department_id == current_user.department_id
-            if current_user.role == Role.BOLIM_BOSHLIGHI
-            else False,
-        ),
-    ]
-    # super_admin sees all
-    if current_user.role == Role.SUPER_ADMIN:
-        base_where = [Initiative.deleted_at.is_(None)]
+            Initiative.department_id == current_user.department_id,
+        )
+    else:
+        visible = or_(
+            Initiative.creator_user_id == current_user.id,
+            Initiative.id.in_(shared_sub),
+        )
+
+    base_where = [Initiative.deleted_at.is_(None)]
+    if visible is not None:
+        base_where.append(visible)
+
+    # Scope narrows the visible set into the requested tab. Server-side so
+    # pagination counts match what the tab actually renders.
+    #   mine   → authored by me
+    #   shared → surfaced via a share / dept, but NOT authored by me
+    #   all    → both (visibility predicate above)
+    if scope == "mine":
+        base_where.append(Initiative.creator_user_id == current_user.id)
+    elif scope == "shared":
+        base_where.append(Initiative.creator_user_id != current_user.id)
 
     if status_filter is not None:
         base_where.append(Initiative.status == status_filter)
+
+    if q:
+        pattern = f"%{q.strip()}%"
+        base_where.append(
+            or_(Initiative.title.ilike(pattern), Initiative.body.ilike(pattern))
+        )
 
     count_stmt = select(func.count()).select_from(Initiative).where(*base_where)
     total = (await db.execute(count_stmt)).scalar_one()
@@ -291,7 +315,10 @@ async def list_initiatives(
     initiatives = result.scalars().all()
 
     return InitiativeListResponse(
-        items=[_to_list_item(i) for i in initiatives],
+        items=[
+            _to_list_item(i, is_shared=i.creator_user_id != current_user.id)
+            for i in initiatives
+        ],
         total=total,
         limit=limit,
         offset=offset,

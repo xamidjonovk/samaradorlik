@@ -24,6 +24,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  *  3. If not granted → launches the system permission dialog; recording
  *     starts automatically if the user grants it.
  *
+ * [VoiceCaptureOverlay] is also hosted here so it shares the same
+ * [VirtualOfficeViewModel] instance — recording controls and stage updates
+ * flow through the same state without duplicating any MediaRecorder logic.
+ *
  * @param canManage whether the caller holds `virtual_office:manage`. When
  *   false the screen is read-only: the mic + chat send controls are disabled,
  *   matching the backend, which gates the audio/chat session endpoints on the
@@ -67,5 +71,14 @@ fun VirtualOfficeRoute(
         onSendChat = viewModel::sendChat,
         onStartRecording = onMicClick,
         onStopRecording = onMicClick,
+    )
+
+    // The voice-capture overlay sits on top of the screen, driven by voiceStage.
+    // It is always present in the composition when VirtualOfficeRoute is active;
+    // VoiceCaptureOverlay itself guards the Idle → no-op case.
+    VoiceCaptureOverlay(
+        state = state,
+        onStopRecording = viewModel::stopRecording,
+        onDismiss = viewModel::dismissVoiceOverlay,
     )
 }

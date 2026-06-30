@@ -23,6 +23,9 @@ data class InitiativeDetailUiState(
     val showSharePanel: Boolean = false,
     val shareDepartmentIds: List<String> = emptyList(),
     val shareUserIds: List<String> = emptyList(),
+    // ─── File upload (initiative:manage_files) ────────────────────────────────
+    val isUploadingFile: Boolean = false,
+    val uploadError: AppError? = null,
     // ─── File download ────────────────────────────────────────────────────────
     val downloadingFileId: String? = null,
     val openFilePath: String? = null,
@@ -48,4 +51,6 @@ data class InitiativeDetailModel(
     val canDecide: Boolean,
     /** Caller has `initiative:share` and status is `approved` → can share. */
     val canShare: Boolean,
+    /** Caller has `initiative:manage_files` → can upload files. */
+    val canUpload: Boolean,
 )

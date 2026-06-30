@@ -1,12 +1,12 @@
 package uz.hokimiyat.platform.navigation
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import android.app.Activity
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +45,8 @@ import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.create.TaskNewRoute
 import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeRoute
+import uz.hokimiyat.feature.virtualoffice.ui.VoiceCaptureOverlay
+import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeViewModel
 import uz.hokimiyat.feature.initiative.ui.list.InitiativeListRoute
 import uz.hokimiyat.feature.initiative.ui.detail.InitiativeDetailRoute
 import uz.hokimiyat.feature.initiative.ui.create.InitiativeCreateRoute
@@ -64,6 +66,19 @@ fun HokimiyatNavHost(
         ThemeMode.Dark -> true
         ThemeMode.System -> isSystemInDarkTheme()
     }
+
+    // VirtualOfficeViewModel is hoisted to NavHost scope so the VoiceCaptureOverlay
+    // is available from the center button on ANY tab — not just the VirtualOffice
+    // destination. The same instance is forwarded into VirtualOfficeRoute below
+    // so recording state is shared between the overlay and the full chat screen.
+    //
+    // BUG-3 fix: the NavHost no longer owns a RECORD_AUDIO permission launcher.
+    // Permission is checked and requested exclusively inside CenterButton
+    // (FloatingTabBar.kt), which calls voiceViewModel.startRecording() only after
+    // the grant is confirmed. startRecording() is therefore never reached without
+    // permission, and there is a single permission-check site.
+    val voiceViewModel: VirtualOfficeViewModel = hiltViewModel()
+    val voiceState by voiceViewModel.state.collectAsStateWithLifecycle()
 
     HokimiyatTheme(darkTheme = darkTheme) {
         ApplySystemBarsAppearance(darkTheme = darkTheme)
@@ -163,7 +178,10 @@ fun HokimiyatNavHost(
                             onCreateTask = {
                                 navController.navigate(Route.TaskNew())
                             },
-                            canCreateTask = canCreateTask(userRole),
+                            // Task creation is now exclusively via the center nav button.
+                            // Passing false here suppresses the task-list screen's own
+                            // create FAB/button so it is never visible to any user.
+                            canCreateTask = false,
                         )
                     }
                     composable<Route.TaskDetail> {
@@ -214,10 +232,15 @@ fun HokimiyatNavHost(
                         // back-stack entry could reach it even though the tab is
                         // hidden for ungranted users. Without `view`, bounce to
                         // Tasks instead of rendering the office.
+                        //
+                        // The shared voiceViewModel is passed in so the full chat
+                        // screen and the nav-bar overlay share the same recording
+                        // state — no duplicate MediaRecorder instances.
                         if (permissions.canViewVirtualOffice()) {
                             VirtualOfficeRoute(
                                 canManage = permissions.canManageVirtualOffice(),
                                 onBack = { navController.popBackStack() },
+                                viewModel = voiceViewModel,
                             )
                         } else {
                             LaunchedEffect(Unit) {
@@ -294,7 +317,19 @@ fun HokimiyatNavHost(
                     canCreateTask = canCreateTask(userRole),
                     permissions = permissions,
                     onNavigate = { route -> navController.navigateTopLevel(route) },
+                    // CenterButton owns the RECORD_AUDIO permission gate; it calls
+                    // startRecording only after the grant is confirmed.
+                    onStartVoiceRecording = voiceViewModel::startRecording,
                     modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
+                // Voice-capture overlay — floats over the current screen from
+                // any tab when the user long-presses the center button.
+                // Driven by voiceState.voiceStage; renders nothing when Idle.
+                VoiceCaptureOverlay(
+                    state = voiceState,
+                    onStopRecording = voiceViewModel::stopRecording,
+                    onDismiss = voiceViewModel::dismissVoiceOverlay,
                 )
             }
         }

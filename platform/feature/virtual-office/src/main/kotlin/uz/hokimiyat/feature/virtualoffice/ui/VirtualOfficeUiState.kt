@@ -3,11 +3,57 @@ package uz.hokimiyat.feature.virtualoffice.ui
 import uz.hokimiyat.core.common.error.AppError
 
 /**
+ * Stages of the voice-capture overlay progress feedback loop.
+ *
+ * Transitions:
+ *   Idle → Recording (on startRecording)
+ *   Recording → Uploading (on stopRecording, before network call)
+ *   Uploading → Processing (once bytes are handed to the repository)
+ *   Processing → Done (on success)
+ *   Processing → Background (on SocketTimeoutException — server likely still processing)
+ *   Processing → Error (on genuine 4xx/5xx or other non-timeout failures)
+ *   Done/Background/Error → Idle (on overlay dismiss)
+ */
+enum class VoiceStage {
+    /** No capture in progress — overlay is hidden. */
+    Idle,
+    /** MediaRecorder is actively capturing microphone input. */
+    Recording,
+    /** Audio bytes are being streamed to the server. */
+    Uploading,
+    /** Server is running STT + LLM task extraction (may take >30 s). */
+    Processing,
+    /** Session finished; [VirtualOfficeUiState.tasks] contains the results. */
+    Done,
+    /**
+     * The audio upload timed out client-side ([AppError.Timeout]).
+     *
+     * The server endpoint runs Gemini STT + LLM inline and often exceeds the
+     * per-call 120 s extended timeout.  When a SocketTimeoutException fires on
+     * the client the server has usually already created the tasks — it just did
+     * not reply in time. We surface an optimistic "processing in background"
+     * message instead of a hard error so the user is not alarmed.
+     *
+     * NOTE: A proper reconcile would need a "GET session by id" or
+     * "list my recent sessions" endpoint. The current API only exposes
+     * GET virtual-office/me (profile), so for now we tell the user to
+     * refresh the task list manually after a few seconds.
+     */
+    Background,
+    /** A genuine server error (4xx/5xx) or unexpected client-side failure. */
+    Error,
+}
+
+/**
  * Immutable screen state for [VirtualOfficeScreen].
  *
  * The conversation is rendered as a list of [ChatMessage] items.
  * After a session completes, [tasks] contains any tasks that were
  * created as a result of the voice/text input.
+ *
+ * [voiceStage] drives the [VoiceCaptureOverlay] progress feedback loop and is
+ * set additively — the existing chat/send state is unchanged so the full
+ * [VirtualOfficeScreen] remains functional alongside the overlay path.
  */
 data class VirtualOfficeUiState(
     /** All messages visible in the chat thread. */
@@ -24,6 +70,12 @@ data class VirtualOfficeUiState(
     val isRecording: Boolean = false,
     /** Non-null when the last send/upload operation failed. */
     val error: AppError? = null,
+    /**
+     * Stage of the voice-capture overlay feedback loop. Driven by
+     * [VirtualOfficeViewModel] as recording progresses. [VoiceStage.Idle]
+     * means the overlay is not showing.
+     */
+    val voiceStage: VoiceStage = VoiceStage.Idle,
 )
 
 /**

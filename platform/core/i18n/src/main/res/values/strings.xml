@@ -394,5 +394,14 @@
     <string name="vo_view_only_notice">Sizda faqat ko\'rish huquqi bor — topshiriq yaratish uchun ruxsat yo\'q</string>
     <string name="vo_recording">Yozilmoqda…</string>
     <string name="vo_processing">Qayta ishlanmoqda…</string>
+    <!-- Voice capture overlay stages -->
+    <string name="vo_recording_hint">Gapiring. Tugatish uchun to\'xtating.</string>
+    <string name="vo_tap_to_stop">To\'xtatish uchun bosing</string>
+    <string name="vo_uploading">Yuklanmoqda…</string>
+    <string name="vo_processing_ai">AI topshiriqlarni tahlil qilmoqda…</string>
+    <string name="vo_done_title">Bajarildi!</string>
+    <string name="vo_no_tasks_generated">Topshiriqlar yaratilmadi</string>
+    <string name="vo_background_title">Fonda ishlanmoqda</string>
+    <string name="vo_background_hint">Topshiriq yaratilmoqda. Bir daqiqadan so\'ng topshiriqlar ro\'yxatini yangilang.</string>
 
 </resources>

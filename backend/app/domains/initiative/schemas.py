@@ -104,6 +104,8 @@ class InitiativeListItem(BaseModel):
     file_count: int
     created_at: datetime
     updated_at: datetime
+    # True when surfaced via a share (recipient/dept) rather than authored by me.
+    is_shared: bool = False
 
     model_config = {"from_attributes": True}
 

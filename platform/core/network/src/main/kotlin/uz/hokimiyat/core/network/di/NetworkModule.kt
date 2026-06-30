@@ -31,6 +31,7 @@ import uz.hokimiyat.core.network.api.WorkConfigApi
 import uz.hokimiyat.core.network.auth.AuthInterceptor
 import uz.hokimiyat.core.network.auth.TokenAuthenticator
 import uz.hokimiyat.core.network.config.NetworkConfig
+import uz.hokimiyat.core.network.interceptor.AudioTimeoutInterceptor
 import uz.hokimiyat.core.network.interceptor.HttpsRedirectInterceptor
 import uz.hokimiyat.core.network.serialization.NetworkJson
 
@@ -67,6 +68,11 @@ object NetworkModule {
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor(HttpsRedirectInterceptor)
+        // AudioTimeoutInterceptor must run BEFORE the auth/logging interceptors
+        // so the per-call timeout override applies to the full request lifecycle.
+        // It is a no-op for requests without [AudioTimeoutTag], so it is safe
+        // to add to the shared client without affecting any other endpoint.
+        .addInterceptor(AudioTimeoutInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(loggingInterceptor)
         .authenticator(tokenAuthenticator)

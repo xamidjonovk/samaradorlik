@@ -387,5 +387,14 @@
     <string name="vo_view_only_notice">You have view-only access — no permission to create tasks</string>
     <string name="vo_recording">Recording…</string>
     <string name="vo_processing">Processing…</string>
+    <!-- Voice capture overlay stages -->
+    <string name="vo_recording_hint">Speak now. Tap stop when done.</string>
+    <string name="vo_tap_to_stop">Tap to stop</string>
+    <string name="vo_uploading">Uploading…</string>
+    <string name="vo_processing_ai">AI is analysing your voice…</string>
+    <string name="vo_done_title">Done!</string>
+    <string name="vo_no_tasks_generated">No tasks were generated</string>
+    <string name="vo_background_title">Processing in background</string>
+    <string name="vo_background_hint">Your task is likely being created. Refresh the task list in a moment.</string>
 
 </resources>

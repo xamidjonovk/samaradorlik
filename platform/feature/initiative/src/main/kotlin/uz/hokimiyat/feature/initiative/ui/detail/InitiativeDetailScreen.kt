@@ -60,6 +60,7 @@ fun InitiativeDetailScreen(
     onShowSharePanel: (Boolean) -> Unit,
     onSubmitShare: () -> Unit,
     onDownloadFile: (fileId: String, fileName: String) -> Unit,
+    onPickFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -123,6 +124,30 @@ fun InitiativeDetailScreen(
                                         downloadingFileId = state.downloadingFileId,
                                         onDownload = onDownloadFile,
                                     )
+                                }
+                                // File upload (initiative:manage_files)
+                                if (item.canUpload) {
+                                    OutlinedButton(
+                                        onClick = onPickFile,
+                                        enabled = !state.isUploadingFile,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        if (state.isUploadingFile) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Text("Fayl yuklash")
+                                        }
+                                    }
+                                    if (state.uploadError != null) {
+                                        Text(
+                                            text = state.uploadError.toString(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = HokimiyatColors.semantic.danger,
+                                        )
+                                    }
                                 }
                                 // Creator action: Submit
                                 if (item.canSubmit) {

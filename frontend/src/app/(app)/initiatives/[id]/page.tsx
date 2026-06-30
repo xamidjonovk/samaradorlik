@@ -116,8 +116,11 @@ export default function InitiativeDetailPage() {
   const canDecide = canApprove && isNew;
   // Can share: share permission, status=approved
   const canShowSharePanel = canShare && isApproved;
-  // Can manage files: own file management permission + creator
-  const canUploadFiles = canManageFiles && isCreator && isDraft;
+  // Upload files: backend gates POST /files on `manage_files` alone — no
+  // owner/draft requirement. Mirror that exactly so perm-holders get the UI.
+  const canUploadFiles = canManageFiles;
+  // Delete files: backend gates DELETE /files on owner + draft (no perm).
+  const canDeleteFiles = isCreator && isDraft;
 
   return (
     <div className="max-w-4xl mx-auto px-6 py-6 space-y-8">
@@ -222,7 +225,8 @@ export default function InitiativeDetailPage() {
         <FileUploadZone
           initiativeId={initiative.id}
           existingFiles={initiative.files}
-          canEdit={canUploadFiles}
+          canUpload={canUploadFiles}
+          canDelete={canDeleteFiles}
         />
       </section>
 

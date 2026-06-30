@@ -10,13 +10,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import uz.hokimiyat.core.common.permission.Permissions
 import uz.hokimiyat.core.common.permission.canApproveInitiative
+import uz.hokimiyat.core.common.permission.canManageInitiativeFiles
 import uz.hokimiyat.core.common.permission.canShareInitiative
 import uz.hokimiyat.core.common.result.onFailure
 import uz.hokimiyat.core.common.result.onSuccess
 import uz.hokimiyat.core.data.repository.AuthRepository
 import uz.hokimiyat.core.data.repository.InitiativeRepository
+import uz.hokimiyat.core.data.repository.PermissionsRepository
 import uz.hokimiyat.core.network.api.InitiativeDto
 import uz.hokimiyat.feature.initiative.domain.InitiativeStatus
 import uz.hokimiyat.feature.initiative.domain.InitiativeTransitionsUseCase
@@ -27,6 +28,7 @@ class InitiativeDetailViewModel @Inject constructor(
     private val repository: InitiativeRepository,
     private val transitions: InitiativeTransitionsUseCase,
     private val authRepository: AuthRepository,
+    private val permissionsRepository: PermissionsRepository,
 ) : ViewModel() {
 
     private val initiativeId: String = checkNotNull(savedStateHandle[ARG_ID]) {
@@ -46,10 +48,12 @@ class InitiativeDetailViewModel @Inject constructor(
         viewModelScope.launch {
             val user = authRepository.currentUser()
             viewerId = user?.id
-            // Permissions are loaded separately from the user profile; fall back
-            // to the cached grants stored in PermissionsRepository if available.
-            // For simplicity we resolve them via the auth user's raw role grants;
-            // a future task can wire PermissionsRepository directly.
+            // Resolve effective grants (role + per-user overrides) before gating
+            // decide/share/upload — backend is the source of truth via /me/permissions.
+            permissionsRepository.fetch().onSuccess { perms -> viewerPermissions = perms }
+            // (Re)build the model now that perms are known. If load() already ran
+            // and set an initiative, re-derive its capability flags.
+            _state.value.initiative?.let { rederiveCapabilities() }
         }
         load()
     }
@@ -131,6 +135,23 @@ class InitiativeDetailViewModel @Inject constructor(
         }
     }
 
+    // ─── File upload (initiative:manage_files) ─────────────────────────────────
+
+    fun uploadFile(uri: android.net.Uri) {
+        if (_state.value.isUploadingFile) return
+        _state.update { it.copy(isUploadingFile = true, uploadError = null) }
+        viewModelScope.launch {
+            repository.uploadFile(initiativeId = initiativeId, fileUri = uri)
+                .onSuccess {
+                    _state.update { it.copy(isUploadingFile = false) }
+                    refresh()
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isUploadingFile = false, uploadError = err) }
+                }
+        }
+    }
+
     // ─── File download ────────────────────────────────────────────────────────
 
     fun onDownloadFile(fileId: String, fileName: String) {
@@ -207,11 +228,16 @@ class InitiativeDetailViewModel @Inject constructor(
             createdAt = dto.createdAt,
             updatedAt = dto.updatedAt,
             canSubmit = isCreator && transitions.canCreatorSubmit(status),
-            // Dept-head capability is gated on the permission set; ViewModels
-            // receive permissions from the NavHost via the HiltViewModel scope.
-            // For now we surface the transition gate and let the screen decide.
-            canDecide = transitions.canDeptHeadDecide(status),
-            canShare = transitions.canShare(status),
+            // Decide/share require both the RBAC grant AND a valid status
+            // transition — mirrors the backend `initiative:approve` / `:share`
+            // guards. Status alone is not enough; a plain viewer must not see them.
+            canDecide = viewerPermissions.canApproveInitiative() &&
+                transitions.canDeptHeadDecide(status),
+            canShare = viewerPermissions.canShareInitiative() &&
+                transitions.canShare(status),
+            // Upload gates on `manage_files` alone (backend POST /files has no
+            // owner/draft requirement).
+            canUpload = viewerPermissions.canManageInitiativeFiles(),
         )
         _state.update {
             it.copy(
@@ -220,6 +246,25 @@ class InitiativeDetailViewModel @Inject constructor(
                 isRefreshing = false,
                 isActioning = false,
                 error = null,
+            )
+        }
+    }
+
+    /** Re-derive capability flags on the loaded initiative after perms arrive. */
+    private fun rederiveCapabilities() {
+        val current = _state.value.initiative ?: return
+        val status = current.status
+        val isCreator = viewerId != null && viewerId == current.creatorUserId
+        _state.update {
+            it.copy(
+                initiative = current.copy(
+                    canSubmit = isCreator && transitions.canCreatorSubmit(status),
+                    canDecide = viewerPermissions.canApproveInitiative() &&
+                        transitions.canDeptHeadDecide(status),
+                    canShare = viewerPermissions.canShareInitiative() &&
+                        transitions.canShare(status),
+                    canUpload = viewerPermissions.canManageInitiativeFiles(),
+                ),
             )
         }
     }

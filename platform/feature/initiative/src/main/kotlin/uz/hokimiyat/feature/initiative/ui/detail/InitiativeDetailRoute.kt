@@ -1,6 +1,8 @@
 package uz.hokimiyat.feature.initiative.ui.detail
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +23,12 @@ fun InitiativeDetailRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    // File picker for initiative:manage_files upload. GetContent returns a
+    // content:// Uri; the repository streams it to MinIO via multipart.
+    val pickFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri -> uri?.let(viewModel::uploadFile) }
 
     // Consume open-file event and launch viewer intent.
     LaunchedEffect(state.openFilePath) {
@@ -51,5 +59,6 @@ fun InitiativeDetailRoute(
         onShowSharePanel = viewModel::onShowSharePanel,
         onSubmitShare = viewModel::submitShare,
         onDownloadFile = viewModel::onDownloadFile,
+        onPickFile = { pickFile.launch("*/*") },
     )
 }

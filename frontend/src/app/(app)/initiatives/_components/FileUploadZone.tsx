@@ -47,7 +47,10 @@ function formatBytes(b: number): string {
 interface FileUploadZoneProps {
   initiativeId: string;
   existingFiles: InitiativeFile[];
-  canEdit: boolean;
+  /** `initiative:manage_files` — backend gate for POST /files. */
+  canUpload: boolean;
+  /** owner + draft — backend gate for DELETE /files/{id}. */
+  canDelete: boolean;
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -55,7 +58,8 @@ interface FileUploadZoneProps {
 export function FileUploadZone({
   initiativeId,
   existingFiles,
-  canEdit,
+  canUpload,
+  canDelete,
 }: FileUploadZoneProps) {
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -158,7 +162,7 @@ export function FileUploadZone({
               >
                 <MSIcon name="download" className="h-3.5 w-3.5" />
               </Button>
-              {canEdit && (
+              {canDelete && (
                 <ConfirmDeleteButton
                   size="xs"
                   label={`${f.filename}ni o'chirish?`}
@@ -171,7 +175,7 @@ export function FileUploadZone({
       )}
 
       {/* Upload zone */}
-      {canEdit && (
+      {canUpload && (
         <>
           <div
             onDragOver={(e) => {

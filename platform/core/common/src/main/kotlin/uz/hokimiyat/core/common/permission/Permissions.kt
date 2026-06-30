@@ -61,3 +61,7 @@ fun Set<String>.canApproveInitiative(): Boolean =
 /** True when the caller may share an approved initiative read-only with others. */
 fun Set<String>.canShareInitiative(): Boolean =
     contains(Permissions.INITIATIVE_SHARE)
+
+/** True when the caller may upload files on an initiative (backend gates POST /files on this alone). */
+fun Set<String>.canManageInitiativeFiles(): Boolean =
+    contains(Permissions.INITIATIVE_MANAGE_FILES)
