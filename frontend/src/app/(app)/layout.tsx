@@ -131,6 +131,13 @@ const NAV: NavItem[] = [
     roles: null,
   },
   {
+    href: "/initiatives",
+    label: "Tashabbuslar",
+    icon: "lightbulb",
+    roles: null,
+    permissionKey: "initiative:view",
+  },
+  {
     href: "/region",
     label: "Hududiy tahlil",
     icon: "insights",

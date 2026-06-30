@@ -661,6 +661,51 @@ export const createRegionApi = (api: AxiosInstance) => ({
   aiQuery: (text: string) => api.post("/region/ai/query", { text }),
 });
 
+export const createInitiativesApi = (api: AxiosInstance) => ({
+  list: (params?: Record<string, unknown>) =>
+    api.get("/initiative/", { params }),
+  get: (id: string) =>
+    api.get(`/initiative/${id}`),
+  create: (body: unknown) =>
+    api.post("/initiative/", body),
+  update: (id: string, body: unknown) =>
+    api.patch(`/initiative/${id}`, body),
+  remove: (id: string) =>
+    api.delete(`/initiative/${id}`),
+
+  // Status transitions
+  submit: (id: string) =>
+    api.post(`/initiative/${id}/submit`),
+  decide: (id: string, body: { decision: "approved" | "rejected"; reason?: string | null }) =>
+    api.post(`/initiative/${id}/decide`, body),
+  share: (id: string, body: { department_ids?: string[]; user_ids?: string[] }) =>
+    api.post(`/initiative/${id}/share`, body),
+
+  // Files — per-type size limits enforced on the backend too
+  // PDF ≤ 100 MB / image ≤ 20 MB / video ≤ 500 MB
+  uploadFile: (
+    id: string,
+    formData: FormData,
+    onProgress?: (pct: number) => void,
+  ) =>
+    api.post(`/initiative/${id}/files`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+      onUploadProgress: onProgress
+        ? (e) => {
+            if (e.total) onProgress(Math.round((e.loaded * 100) / e.total));
+          }
+        : undefined,
+    }),
+  downloadFile: (id: string, fileId: string) =>
+    api.get(`/initiative/${id}/files/${fileId}`, { responseType: "blob" }),
+  deleteFile: (id: string, fileId: string) =>
+    api.delete(`/initiative/${id}/files/${fileId}`),
+
+  // KPI for profile widget
+  kpi: (userId: string) =>
+    api.get(`/initiative/kpi/${userId}`),
+});
+
 export const createStartupsApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/startups/", { params }),
@@ -747,3 +792,4 @@ export const auditApi = createAuditApi(api);
 export const districtsApi = createDistrictsApi(api);
 export const startupsApi = createStartupsApi(api);
 export const regionApi = createRegionApi(api);
+export const initiativesApi = createInitiativesApi(api);

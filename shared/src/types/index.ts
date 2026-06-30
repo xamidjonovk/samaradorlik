@@ -645,6 +645,121 @@ export interface StartupMemberUpdateBody {
   bio?: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// Initiative module types
+// ---------------------------------------------------------------------------
+
+export type InitiativeStatus = "draft" | "new" | "approved" | "rejected";
+
+export interface InitiativeFile {
+  id: string;
+  initiative_id: string;
+  filename: string;
+  size_bytes: number;
+  content_type: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface InitiativeShare {
+  id: string;
+  initiative_id: string;
+  target_department_id: string | null;
+  target_user_id: string | null;
+  shared_by: string;
+  shared_at: string;
+}
+
+export interface InitiativeStatusChange {
+  id: string;
+  initiative_id: string;
+  from_status: InitiativeStatus | null;
+  to_status: InitiativeStatus;
+  actor_user_id: string;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface InitiativeCreator {
+  id: string;
+  full_name: string;
+  role: string;
+  department_id: string | null;
+}
+
+export interface Initiative {
+  id: string;
+  title: string;
+  body: string;
+  status: InitiativeStatus;
+  creator_user_id: string;
+  department_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  creator?: InitiativeCreator;
+  files: InitiativeFile[];
+  shares: InitiativeShare[];
+  status_changes: InitiativeStatusChange[];
+}
+
+export interface InitiativeListItem {
+  id: string;
+  title: string;
+  body_preview: string;
+  status: InitiativeStatus;
+  creator_user_id: string;
+  creator_name?: string;
+  department_id: string | null;
+  file_count: number;
+  created_at: string;
+  updated_at: string;
+  /** true if current user received this via share (vs. being the creator) */
+  is_shared?: boolean;
+}
+
+export interface InitiativeListResponse {
+  items: InitiativeListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface InitiativeCreateBody {
+  title: string;
+  body: string;
+}
+
+export interface InitiativeUpdateBody {
+  title?: string;
+  body?: string;
+}
+
+export interface InitiativeDecideBody {
+  decision: "approved" | "rejected";
+  reason?: string | null;
+}
+
+export interface InitiativeShareBody {
+  department_ids?: string[];
+  user_ids?: string[];
+}
+
+export interface InitiativeKpiMonth {
+  month: string; // "YYYY-MM"
+  count: number;
+}
+
+export interface InitiativeKpi {
+  total: number;
+  draft: number;
+  new: number;
+  approved: number;
+  rejected: number;
+  approval_rate: number; // 0.0–1.0
+  trend: InitiativeKpiMonth[];
+}
+
 export type KanbanSort = "deadline" | "priority" | "created_at";
 
 export interface KanbanViewConfig {

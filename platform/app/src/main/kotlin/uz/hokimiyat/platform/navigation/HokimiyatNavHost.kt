@@ -31,6 +31,8 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.flow.MutableStateFlow
 import uz.hokimiyat.core.common.permission.canManageVirtualOffice
 import uz.hokimiyat.core.common.permission.canViewVirtualOffice
+import uz.hokimiyat.core.common.permission.canViewInitiative
+import uz.hokimiyat.core.common.permission.canCreateInitiative
 import uz.hokimiyat.core.datastore.preferences.ThemeMode
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.feature.auth.ui.changepassword.ChangePasswordRoute
@@ -43,6 +45,9 @@ import uz.hokimiyat.feature.reports.ui.ReportsRoute
 import uz.hokimiyat.feature.tasks.ui.detail.TaskDetailRoute
 import uz.hokimiyat.feature.tasks.ui.create.TaskNewRoute
 import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeRoute
+import uz.hokimiyat.feature.initiative.ui.list.InitiativeListRoute
+import uz.hokimiyat.feature.initiative.ui.detail.InitiativeDetailRoute
+import uz.hokimiyat.feature.initiative.ui.create.InitiativeCreateRoute
 
 @Composable
 fun HokimiyatNavHost(
@@ -220,6 +225,42 @@ fun HokimiyatNavHost(
                             }
                         }
                     }
+                    composable<Route.Initiative> {
+                        // Guard directly: a deep link or stale back-stack entry
+                        // could reach this even though the tab is hidden for
+                        // ungranted users. Mirrors the VirtualOffice pattern.
+                        if (permissions.canViewInitiative()) {
+                            InitiativeListRoute(
+                                onItemClick = { id ->
+                                    navController.navigate(Route.InitiativeDetail(id = id))
+                                },
+                                onCreate = {
+                                    navController.navigate(Route.InitiativeCreate)
+                                },
+                                canCreate = permissions.canCreateInitiative(),
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                navController.navigateTopLevel(Route.Tasks)
+                            }
+                        }
+                    }
+                    composable<Route.InitiativeDetail> {
+                        InitiativeDetailRoute(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable<Route.InitiativeCreate> {
+                        InitiativeCreateRoute(
+                            onBack = { navController.popBackStack() },
+                            onCreated = { id ->
+                                navController.navigate(Route.InitiativeDetail(id = id)) {
+                                    popUpTo<Route.InitiativeCreate> { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                     composable<Route.More> {
                         MoreScreen(
                             modules = DynamicModules.empty(),
@@ -315,6 +356,6 @@ private fun NavDestination.isPastAuth(): Boolean =
 private fun Route.isTopLevel(): Boolean = when (this) {
     Route.Tasks, Route.Kanban, Route.Calendar,
     Route.Reports, Route.Notifications, Route.VirtualOffice,
-    Route.More, Route.Settings -> true
+    Route.Initiative, Route.More, Route.Settings -> true
     else -> false
 }

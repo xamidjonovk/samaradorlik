@@ -134,6 +134,7 @@ dependencies {
     implementation(project(":feature:reports"))
     implementation(project(":feature:notifications"))
     implementation(project(":feature:virtual-office"))
+    implementation(project(":feature:initiative"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

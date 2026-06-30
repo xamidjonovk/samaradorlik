@@ -26,6 +26,7 @@
     <string name="nav_quick_action">Quick board</string>
     <string name="nav_notifications">Notifications</string>
     <string name="nav_virtual_office">Virtual office</string>
+    <string name="nav_initiative">Initiatives</string>
     <string name="nav_more">More</string>
     <string name="more_title">More</string>
     <string name="more_section_modules">Modules</string>

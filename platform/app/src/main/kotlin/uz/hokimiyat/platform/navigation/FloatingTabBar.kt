@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Notifications
@@ -84,6 +85,12 @@ private enum class Tab(
         Icons.Outlined.Mic,
         requiredPermission = Permissions.VIRTUAL_OFFICE_VIEW,
     ),
+    Initiative(
+        Route.Initiative,
+        R.string.nav_initiative,
+        Icons.Outlined.Lightbulb,
+        requiredPermission = Permissions.INITIATIVE_VIEW,
+    ),
     Notifications(Route.Notifications, R.string.nav_notifications, Icons.Outlined.Notifications),
     More(Route.More, R.string.nav_more, Icons.Outlined.MoreHoriz),
 }
@@ -98,6 +105,8 @@ fun shouldShowFloatingTabBar(destination: NavDestination?): Boolean {
         destination.hasRoute<Route.Setup2fa>() -> false
         destination.hasRoute<Route.TaskNew>() -> false
         destination.hasRoute<Route.TaskDetail>() -> false
+        destination.hasRoute<Route.InitiativeCreate>() -> false
+        destination.hasRoute<Route.InitiativeDetail>() -> false
         else -> true
     }
 }
@@ -106,6 +115,7 @@ private fun Tab.isActive(destination: NavDestination?): Boolean = when (this) {
     Tab.Tasks -> destination?.hasRoute<Route.Tasks>() == true
     Tab.Calendar -> destination?.hasRoute<Route.Calendar>() == true
     Tab.VirtualOffice -> destination?.hasRoute<Route.VirtualOffice>() == true
+    Tab.Initiative -> destination?.hasRoute<Route.Initiative>() == true
     Tab.Notifications -> destination?.hasRoute<Route.Notifications>() == true
     Tab.More -> destination?.hasRoute<Route.More>() == true
 }

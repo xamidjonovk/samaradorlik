@@ -17,6 +17,9 @@ sealed interface Route {
     @Serializable data object Reports : Route
     @Serializable data object Notifications : Route
     @Serializable data object VirtualOffice : Route
+    @Serializable data object Initiative : Route
+    @Serializable data class InitiativeDetail(val id: String) : Route
+    @Serializable data object InitiativeCreate : Route
     @Serializable data object More : Route
     @Serializable data object Settings : Route
     @Serializable data object EditProfile : Route

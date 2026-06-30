@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import PerformanceTab from "./PerformanceTab";
+import { InitiativeKpiWidget } from "./InitiativeKpiWidget";
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super admin",
@@ -365,8 +366,9 @@ export default function ProfilePage() {
       </div>
         </TabsContent>
 
-        <TabsContent value="performance">
+        <TabsContent value="performance" className="space-y-6">
           <PerformanceTab />
+          {me.id && <InitiativeKpiWidget userId={me.id} />}
         </TabsContent>
       </Tabs>
     </div>
