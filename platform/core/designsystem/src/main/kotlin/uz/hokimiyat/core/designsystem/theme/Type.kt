@@ -4,6 +4,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import uz.hokimiyat.core.designsystem.R // generated from res/font/plus_jakarta_sans_variable.ttf
@@ -35,15 +36,30 @@ import uz.hokimiyat.core.designsystem.R // generated from res/font/plus_jakarta_
  * tracking on titles matches the design's tight, heavy headings.
  */
 
+/**
+ * A [Font] for one weight of the Plus Jakarta Sans *variable* file. The `weight`
+ * param only tells Compose which registered font to *match* for a requested
+ * weight — it does NOT drive the file's `wght` axis. Without the explicit
+ * [FontVariation.Settings] below, every entry would render the file's default
+ * instance (400), so Thin/Bold/ExtraBold would look identical. The variation
+ * settings actually pin the axis, so each weight renders distinctly.
+ */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun jakartaFont(weight: FontWeight): Font = Font(
+    resId = R.font.plus_jakarta_sans_variable,
+    weight = weight,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
+)
+
 /** Plus Jakarta Sans variable font, from res/font/plus_jakarta_sans_variable.ttf. */
 private val Jakarta = FontFamily(
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.W200),     // 200 — Thin
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.Light),    // 300
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.Normal),   // 400
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.Medium),   // 500
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.SemiBold), // 600
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.Bold),     // 700
-    Font(resId = R.font.plus_jakarta_sans_variable, weight = FontWeight.W800),     // 800 — Extra Bold
+    jakartaFont(FontWeight.W200),     // 200 — Thin
+    jakartaFont(FontWeight.Light),    // 300
+    jakartaFont(FontWeight.Normal),   // 400
+    jakartaFont(FontWeight.Medium),   // 500
+    jakartaFont(FontWeight.SemiBold), // 600
+    jakartaFont(FontWeight.Bold),     // 700
+    jakartaFont(FontWeight.W800),     // 800 — Extra Bold
 )
 
 /** Public font-family handle for call sites that set weights explicitly. */
