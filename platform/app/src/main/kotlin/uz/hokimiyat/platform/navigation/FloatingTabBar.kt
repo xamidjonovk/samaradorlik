@@ -13,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -64,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import uz.hokimiyat.core.common.permission.canManageVirtualOffice
+import uz.hokimiyat.core.designsystem.theme.LocalUiCustomization
 import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.designsystem.theme.TabBarShape
 import uz.hokimiyat.core.designsystem.theme.VoicelyBrush
@@ -78,7 +80,6 @@ import uz.hokimiyat.feature.notifications.ui.NotificationsBellViewModel
 //   active → icon #B58BFF on a #7C5CFC→#9D6DFF pill; inactive icon #6A6390
 private val BAR_SURFACE = Palette.DarkCard.copy(alpha = 0.92f) // #1A1730 @ ~.9
 private val BAR_BORDER = Palette.DarkBorder                    // #2A2542
-private val ICON_ACTIVE = Palette.AccentLight                  // #B58BFF
 private val ICON_IDLE = Palette.DarkIconIdle                   // #6A6390
 private val DANGER_500 = Palette.StatBlok                      // #FB7185
 
@@ -181,7 +182,11 @@ fun FloatingTabBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            // Top padding reserves the 24dp the center button is raised by, so
+            // the raised FAB is never clipped by this Box or the screen edge.
+            // Bottom keeps the original 12dp gap above the nav bar.
+            .padding(top = CENTER_RAISE_DP + 12.dp, bottom = 12.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
@@ -202,7 +207,11 @@ fun FloatingTabBar(
             ) {
                 if (showCenterButton) {
                     // 5-slot layout: [Tasks] [Calendar] [center] [Notifications] [More]
-                    // Split the four tabs around the center button.
+                    // Split the four tabs around the center slot. The raised
+                    // center button is NOT drawn here (it would be clipped by the
+                    // Surface's rounded shape) — it is overlaid outside the
+                    // Surface below. This empty weighted slot only reserves its
+                    // horizontal space so the four tabs stay evenly split.
                     val leftTabs = listOf(Tab.Tasks, Tab.Calendar)
                     val rightTabs = listOf(Tab.Notifications, Tab.More)
 
@@ -217,20 +226,7 @@ fun FloatingTabBar(
                         )
                     }
 
-                    // Center button slot — raised 24dp above the bar per design
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .offset(y = (-24).dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CenterButton(
-                            canCreateTask = canCreateTask,
-                            canManageVoice = canManageVoice,
-                            onTap = { if (canCreateTask) onNavigate(Route.TaskNew()) },
-                            onLongPress = if (canManageVoice) onStartVoiceRecording else null,
-                        )
-                    }
+                    Box(modifier = Modifier.weight(1f))
 
                     rightTabs.forEach { tab ->
                         val badge = if (tab == Tab.Notifications) unread else 0
@@ -257,8 +253,40 @@ fun FloatingTabBar(
                 }
             }
         }
+
+        // Raised center button, overlaid OUTSIDE the clipped Surface so its top
+        // half is never sliced. Horizontally centered over the bar (which lines
+        // up with the empty center slot), vertically lifted CENTER_RAISE_DP above
+        // the bar's vertical center.
+        if (showCenterButton) {
+            // The button (BottomCenter-aligned) has its center at
+            // (boxBottom − BUTTON_SIZE/2). We want it at the bar's vertical
+            // center (boxBottom − BAR_HEIGHT/2) raised CENTER_RAISE_DP more, so
+            // shift up by (BAR_HEIGHT/2 − BUTTON_SIZE/2 + CENTER_RAISE_DP).
+            val lift = BAR_HEIGHT_DP / 2 - CENTER_BUTTON_DP / 2 + CENTER_RAISE_DP
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = -lift),
+                contentAlignment = Alignment.Center,
+            ) {
+                CenterButton(
+                    canCreateTask = canCreateTask,
+                    canManageVoice = canManageVoice,
+                    onTap = { if (canCreateTask) onNavigate(Route.TaskNew()) },
+                    onLongPress = if (canManageVoice) onStartVoiceRecording else null,
+                )
+            }
+        }
     }
 }
+
+/** Tab bar Row height — the raised center button is centered against this. */
+private val BAR_HEIGHT_DP = 66.dp
+/** Center button diameter (see [CenterButton]'s size). */
+private val CENTER_BUTTON_DP = 56.dp
+/** How far the center button is raised above the tab bar's vertical center. */
+private val CENTER_RAISE_DP = 24.dp
 
 /**
  * Center slot button: raised indigo circle that sits inside the tab bar Row.
@@ -309,6 +337,10 @@ private fun CenterButton(
         stringResource(R.string.vo_start_recording)
     }
 
+    // Shadow tint tracks the active accent so the glow matches the FAB gradient
+    // (VoicelyBrush.accent()) instead of a fixed purple.
+    val accentTint = LocalUiCustomization.current.accentSolidFor(isSystemInDarkTheme())
+
     Box(
         modifier = modifier
             .size(56.dp)
@@ -316,8 +348,8 @@ private fun CenterButton(
             .shadow(
                 elevation = 18.dp,
                 shape = CircleShape,
-                ambientColor = Palette.Accent,
-                spotColor = Palette.Accent,
+                ambientColor = accentTint,
+                spotColor = accentTint,
             )
             .clip(CircleShape)
             .background(VoicelyBrush.accent())
@@ -375,10 +407,14 @@ private fun TabButton(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tabPressScale",
     )
-    // Voicely bottom nav: active icon lifts to accent-light #B58BFF, inactive
-    // sits at idle #6A6390. No filled pill — the design tints the icon only.
+    // Voicely bottom nav: active icon lifts to the user's chosen accent-light
+    // tone (falls back to stock #B58BFF), inactive sits at idle #6A6390. No
+    // filled pill — the design tints the icon only. Reading the live
+    // customization here is what makes the Settings accent reach the tab bar.
+    val dark = isSystemInDarkTheme()
+    val activeTint = LocalUiCustomization.current.accentLightFor(dark)
     val tint by animateColorAsState(
-        targetValue = if (active) ICON_ACTIVE else ICON_IDLE,
+        targetValue = if (active) activeTint else ICON_IDLE,
         animationSpec = tween(durationMillis = 180),
         label = "tabTint",
     )
