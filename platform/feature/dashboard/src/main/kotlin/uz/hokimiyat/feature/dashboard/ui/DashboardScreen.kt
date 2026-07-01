@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,6 +45,8 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
 import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.component.DeadlineLabel
+import uz.hokimiyat.core.designsystem.component.DeadlineUnit
 import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.ui.state.LoadingState
@@ -426,12 +429,13 @@ private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                text = stringResource(I18nR.string.dashboard_minutes_left)
-                    .replace("{mins}", minutesUntil(now, task.deadline).toString()),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = biasedWeight(FontWeight.SemiBold),
+            val (timeLeft, unit) = formatTimeLeft(now, task.deadline)
+            DeadlineLabel(
+                text = timeLeft,
+                unit = unit,
                 color = Palette.Indigo700,
+                textStyle = MaterialTheme.typography.labelMedium,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }
@@ -551,9 +555,30 @@ private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-private fun minutesUntil(now: Instant, deadline: Instant): Long {
-    val mins = Duration.between(now, deadline).toMinutes()
-    return if (mins < 0) 0 else mins
+/**
+ * Time remaining until [deadline], rolled up to the largest natural unit
+ * (days ≥ 1d, else hours ≥ 1h, else minutes) and rendered as a pluralized word
+ * ("2 hours", "45 minutes"). Clamped at 0 so a just-passed deadline reads
+ * "0 minutes" rather than a negative value. Pairs with the unit for icon choice.
+ */
+@Composable
+private fun formatTimeLeft(now: Instant, deadline: Instant): Pair<String, DeadlineUnit> {
+    val diff = Duration.between(now, deadline)
+    val abs = if (diff.isNegative) Duration.ZERO else diff
+    return when {
+        abs.toDays() >= 1 -> {
+            val days = abs.toDays().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_day, days, days) to DeadlineUnit.Days
+        }
+        abs.toHours() >= 1 -> {
+            val hours = abs.toHours().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_hour, hours, hours) to DeadlineUnit.Hours
+        }
+        else -> {
+            val mins = abs.toMinutes().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_min, mins, mins) to DeadlineUnit.Minutes
+        }
+    }
 }
 
 private val DATE_FMT: DateTimeFormatter =

@@ -94,6 +94,18 @@
     <string name="common_unit_day">d</string>
     <string name="common_unit_hour">h</string>
     <string name="common_unit_min">m</string>
+    <plurals name="common_dur_day">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="common_dur_hour">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="common_dur_min">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
     <string name="common_just_now">Just now</string>
     <string name="common_load_error">Failed to load</string>
     <string name="common_retry">Retry</string>

@@ -75,6 +75,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,6 +92,8 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.VoicelyBrush
 import uz.hokimiyat.core.designsystem.theme.customBorder
+import uz.hokimiyat.core.designsystem.component.DeadlineLabel
+import uz.hokimiyat.core.designsystem.component.DeadlineUnit
 import uz.hokimiyat.core.designsystem.theme.roleWeight
 import uz.hokimiyat.core.designsystem.theme.scaledRadius
 import uz.hokimiyat.core.designsystem.theme.WeightRole
@@ -724,11 +727,12 @@ private fun DirectionMarker(direction: TaskDirection) {
 private fun DeadlineLabel(deadline: Instant?, isOverdue: Boolean) {
     val color = if (isOverdue) HokimiyatColors.semantic.danger
     else MaterialTheme.colorScheme.onSurfaceVariant
-    val prefix = if (isOverdue) "⚠ " else ""
-    Text(
-        text = prefix + formatDeadline(deadline),
-        style = MaterialTheme.typography.labelSmall,
+    val (text, unit) = formatDeadline(deadline)
+    DeadlineLabel(
+        text = if (isOverdue) "⚠ $text" else text,
+        unit = unit,
         color = color,
+        textStyle = MaterialTheme.typography.labelSmall,
         fontWeight = roleWeight(WeightRole.Times),
     )
 }
@@ -893,18 +897,23 @@ private fun TaskListItem.isOverdue(): Boolean {
 }
 
 @Composable
-private fun formatDeadline(deadline: Instant?): String {
-    if (deadline == null) return stringResource(I18nR.string.common_dash)
+private fun formatDeadline(deadline: Instant?): Pair<String, DeadlineUnit> {
+    if (deadline == null) {
+        return stringResource(I18nR.string.common_dash) to DeadlineUnit.Date
+    }
     val now = Instant.now()
     val diff = Duration.between(now, deadline)
     val absDays = kotlin.math.abs(diff.toDays())
     return when {
         absDays < 1 -> {
-            val hours = kotlin.math.abs(diff.toHours())
-            "${hours}${stringResource(I18nR.string.common_unit_hour)}"
+            val hours = kotlin.math.abs(diff.toHours()).toInt()
+            pluralStringResource(I18nR.plurals.common_dur_hour, hours, hours) to DeadlineUnit.Hours
         }
-        absDays < 7 -> "${diff.toDays()}${stringResource(I18nR.string.common_unit_day)}"
-        else -> deadline.atZone(ZoneId.systemDefault()).format(DATE_FMT)
+        absDays < 7 -> {
+            val days = diff.toDays().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_day, days, days) to DeadlineUnit.Days
+        }
+        else -> deadline.atZone(ZoneId.systemDefault()).format(DATE_FMT) to DeadlineUnit.Date
     }
 }
 

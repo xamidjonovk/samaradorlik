@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +68,8 @@ import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.customBorder
 import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.component.DeadlineLabel
+import uz.hokimiyat.core.designsystem.component.DeadlineUnit
 import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
@@ -870,15 +873,16 @@ private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (deadline != null) {
-                val countdown = formatCountdown(deadline)
+                val (countdown, unit) = formatCountdown(deadline)
                 val template = if (isOverdue) {
                     stringResource(I18nR.string.tasks_detail_countdown_past)
                 } else {
                     stringResource(I18nR.string.tasks_detail_countdown_left)
                 }
-                Text(
+                DeadlineLabel(
                     text = template.replace("{value}", countdown),
-                    style = MaterialTheme.typography.bodySmall,
+                    unit = unit,
+                    textStyle = MaterialTheme.typography.bodySmall,
                     fontWeight = biasedWeight(FontWeight.Medium),
                 )
             }
@@ -1535,13 +1539,23 @@ private fun TaskDetailModel.isOverdue(): Boolean {
 private fun formatLongDateTime(instant: Instant): String =
     instant.atZone(ZoneId.systemDefault()).format(LONG_DT_FMT)
 
-private fun formatCountdown(deadline: Instant): String {
+@Composable
+private fun formatCountdown(deadline: Instant): Pair<String, DeadlineUnit> {
     val diff = Duration.between(Instant.now(), deadline)
     val abs = diff.abs()
     return when {
-        abs.toDays() >= 1 -> "${abs.toDays()}d"
-        abs.toHours() >= 1 -> "${abs.toHours()}h"
-        else -> "${abs.toMinutes()}m"
+        abs.toDays() >= 1 -> {
+            val days = abs.toDays().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_day, days, days) to DeadlineUnit.Days
+        }
+        abs.toHours() >= 1 -> {
+            val hours = abs.toHours().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_hour, hours, hours) to DeadlineUnit.Hours
+        }
+        else -> {
+            val mins = abs.toMinutes().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_min, mins, mins) to DeadlineUnit.Minutes
+        }
     }
 }
 

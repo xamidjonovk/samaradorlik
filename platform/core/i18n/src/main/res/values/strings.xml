@@ -96,6 +96,15 @@
     <string name="common_unit_day">k</string>
     <string name="common_unit_hour">s</string>
     <string name="common_unit_min">d</string>
+    <plurals name="common_dur_day">
+        <item quantity="other">%d kun</item>
+    </plurals>
+    <plurals name="common_dur_hour">
+        <item quantity="other">%d soat</item>
+    </plurals>
+    <plurals name="common_dur_min">
+        <item quantity="other">%d daqiqa</item>
+    </plurals>
     <string name="common_just_now">Hozirgina</string>
     <string name="common_load_error">Yuklashda xatolik</string>
     <string name="common_retry">Qayta urinish</string>
