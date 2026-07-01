@@ -61,6 +61,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -153,7 +155,7 @@ fun VirtualOfficeScreen(
                     Text(
                         text = stringResource(I18nR.string.vo_generated_tasks),
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     Spacer(Modifier.height(4.dp))
@@ -259,7 +261,7 @@ private fun MessageBubble(message: ChatMessage) {
 @Composable
 private fun GeneratedTaskCard(task: GeneratedTask) {
     Card(
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -268,7 +270,7 @@ private fun GeneratedTaskCard(task: GeneratedTask) {
             Text(
                 text = task.title,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -312,7 +314,7 @@ private fun PriorityChip(priority: String) {
         else     -> Palette.Emerald100 to Palette.Emerald700
     }
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = scaledRadius(6.dp),
         color = bg,
     ) {
         Text(
@@ -380,7 +382,7 @@ private fun BottomInputRow(
                     imeAction = ImeAction.Send,
                 ),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
-                shape = RoundedCornerShape(20.dp),
+                shape = scaledRadius(20.dp),
             )
 
             // Send button
@@ -520,7 +522,7 @@ private fun TypingIndicator() {
 @Composable
 private fun ErrorBanner(message: String) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         color = Palette.Rose100,
         modifier = Modifier
             .fillMaxWidth()

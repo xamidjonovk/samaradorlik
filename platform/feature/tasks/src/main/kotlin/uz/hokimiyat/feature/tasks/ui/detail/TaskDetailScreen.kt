@@ -62,8 +62,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import uz.hokimiyat.core.designsystem.theme.CardShape
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.customBorder
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
@@ -279,7 +283,7 @@ private fun DetailBody(
                 Surface(
                     color = sem.dangerContainer,
                     contentColor = sem.danger,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = scaledRadius(8.dp),
                 ) {
                     Text(
                         text = task.overdueReason,
@@ -589,7 +593,7 @@ private fun CommentThreadBlock(
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(8.dp),
+                shape = scaledRadius(8.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -600,7 +604,7 @@ private fun CommentThreadBlock(
                     Text(
                         text = "Eskilarni ko'rish (${commentTotal - comments.size})",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -650,7 +654,7 @@ private fun CommentBubble(comment: TaskCommentModel, isMine: Boolean) {
             else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer
             else MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .alpha(if (isPending) 0.6f else 1f),
@@ -663,7 +667,7 @@ private fun CommentBubble(comment: TaskCommentModel, isMine: Boolean) {
                     Text(
                         text = comment.authorFullName,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -700,7 +704,7 @@ private fun CommentAvatar(initial: String, isMine: Boolean) {
         Text(
             text = initial,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = biasedWeight(FontWeight.Bold),
             color = if (isMine) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -719,7 +723,7 @@ private fun CommentComposer(
             value = draft.content,
             onValueChange = onChange,
             placeholder = { Text("Izoh yozing…") },
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             minLines = 2,
             modifier = Modifier
                 .fillMaxWidth()
@@ -734,7 +738,7 @@ private fun CommentComposer(
             else MaterialTheme.colorScheme.primaryContainer,
             contentColor = if (canSubmit) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
@@ -751,7 +755,7 @@ private fun CommentComposer(
                     Text(
                         text = "Yuborish",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -762,7 +766,19 @@ private fun CommentComposer(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeaderCard(task: TaskDetailModel) {
-    Card {
+    // Signature 20dp task card — stripe fused to the clipped left edge.
+    val cardShape = scaledRadius(20.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = cardShape,
+        shadowElevation = 6.dp,
+        tonalElevation = 0.dp,
+        border = customBorder(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .clip(cardShape),
+    ) {
         Row {
             Box(
                 modifier = Modifier
@@ -807,7 +823,7 @@ private fun HeaderCard(task: TaskDetailModel) {
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -831,7 +847,7 @@ private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
     Surface(
         color = container,
         contentColor = foreground,
-        shape = RoundedCornerShape(16.dp),
+        shape = scaledRadius(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -844,7 +860,7 @@ private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
             Text(
                 text = stringResource(I18nR.string.tasks_detail_tile_deadline),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
@@ -863,7 +879,7 @@ private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
                 Text(
                     text = template.replace("{value}", countdown),
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                 )
             }
         }
@@ -881,7 +897,7 @@ private fun CreateSubtaskCard(onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.primary,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -896,7 +912,7 @@ private fun CreateSubtaskCard(onClick: () -> Unit) {
             Text(
                 text = stringResource(I18nR.string.tasks_detail_create_subtask),
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }
@@ -912,7 +928,7 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             content()
@@ -922,10 +938,14 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun Card(content: @Composable () -> Unit) {
+    // Voicely panel — 16dp radius, borderless with a soft shadow (design uses a
+    // flat elevated card, not a hairline outline).
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = scaledRadius(16.dp),
+        shadowElevation = 4.dp,
+        tonalElevation = 0.dp,
+        border = customBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
@@ -954,7 +974,7 @@ private fun AssigneeRow(assignee: TaskDetailAssignee) {
             Text(
                 text = assignee.initial,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = biasedWeight(FontWeight.Bold),
                 color = if (assignee.isResponsible) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -963,7 +983,7 @@ private fun AssigneeRow(assignee: TaskDetailAssignee) {
             Text(
                 text = assignee.fullName,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = biasedWeight(FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1002,7 +1022,7 @@ private fun TransitionRow(
             Surface(
                 color = colors.background,
                 contentColor = colors.foreground,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(14.dp),
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .clickable(enabled = !isSubmitting) { onClick(status) },
@@ -1014,7 +1034,7 @@ private fun TransitionRow(
                     Text(
                         text = "→ ${statusLabel(status)}",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -1042,14 +1062,14 @@ private fun ReasonForm(
         Text(
             text = stringResource(I18nR.string.tasks_detail_overdue_reason_required),
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         OutlinedTextField(
             value = transition.reason,
             onValueChange = onReasonChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_detail_overdue_reason_placeholder)) },
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             minLines = 3,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1062,7 +1082,7 @@ private fun ReasonForm(
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(14.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
                     .weight(1f)
@@ -1073,7 +1093,7 @@ private fun ReasonForm(
                     Text(
                         text = stringResource(I18nR.string.common_cancel),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -1083,7 +1103,7 @@ private fun ReasonForm(
             Surface(
                 color = confirmBg,
                 contentColor = confirmFg,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(14.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -1100,7 +1120,7 @@ private fun ReasonForm(
                         Text(
                             text = stringResource(I18nR.string.common_confirm),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = biasedWeight(FontWeight.SemiBold),
                         )
                     }
                 }
@@ -1137,7 +1157,7 @@ private fun ResponseComposer(
             value = draft.comment,
             onValueChange = onCommentChanged,
             placeholder = { Text("Bajarilgan ish bo'yicha izoh (ixtiyoriy)") },
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             minLines = 3,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1147,7 +1167,7 @@ private fun ResponseComposer(
         Surface(
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
@@ -1161,7 +1181,7 @@ private fun ResponseComposer(
                 Text(
                     text = "Fayl qo'shish",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
         }
@@ -1194,7 +1214,7 @@ private fun ResponseComposer(
         Surface(
             color = confirmBg,
             contentColor = confirmFg,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
@@ -1211,7 +1231,7 @@ private fun ResponseComposer(
                     Text(
                         text = "Yuborish",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -1232,7 +1252,7 @@ private fun DescendantResponseGroupCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1251,7 +1271,7 @@ private fun DescendantResponseGroupCard(
                 Text(
                     text = group.subTaskTitle,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -1264,7 +1284,7 @@ private fun DescendantResponseGroupCard(
                 Text(
                     text = group.items.size.toString(),
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
             if (open) {
@@ -1298,7 +1318,7 @@ private fun ResponseRow(
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(14.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1312,7 +1332,7 @@ private fun ResponseRow(
                 Text(
                     text = authorLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -1351,7 +1371,7 @@ private fun AttachmentRow(
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -1368,7 +1388,7 @@ private fun AttachmentRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1388,7 +1408,7 @@ private fun AttachmentRow(
             if (onRemove != null) {
                 Surface(
                     color = Color.Transparent,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = scaledRadius(6.dp),
                     modifier = Modifier
                         .heightIn(min = 28.dp)
                         .clickable(onClick = onRemove),
@@ -1396,7 +1416,7 @@ private fun AttachmentRow(
                     Text(
                         text = "✕",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
@@ -1446,7 +1466,7 @@ private fun Pill(text: String, background: Color, foreground: Color) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -1461,7 +1481,7 @@ private fun ErrorBanner(message: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp),
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(14.dp),
     ) {
         Text(
             text = message,
@@ -1491,7 +1511,7 @@ private fun NotFoundOrError(message: String, onRetry: () -> Unit) {
             Surface(
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(14.dp),
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .clickable(onClick = onRetry),
@@ -1499,7 +1519,7 @@ private fun NotFoundOrError(message: String, onRetry: () -> Unit) {
                 Text(
                     text = stringResource(I18nR.string.common_retry),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
             }

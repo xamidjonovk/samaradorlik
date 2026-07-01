@@ -7,11 +7,12 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -45,7 +45,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -63,16 +65,22 @@ import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import uz.hokimiyat.core.common.permission.canManageVirtualOffice
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.TabBarShape
+import uz.hokimiyat.core.designsystem.theme.VoicelyBrush
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.i18n.R
 import uz.hokimiyat.feature.notifications.ui.NotificationsBellViewModel
 
-// Bar surface is intentionally dark in both light and dark modes so the
-// FAB + active pill keep the same visual weight regardless of theme. Uses
-// fixed Palette swatches rather than colorScheme tokens.
-private val SLATE_900 = Palette.Slate900
-private val SLATE_300 = Palette.Slate300
-private val INDIGO_500 = Palette.Indigo500
-private val DANGER_500 = Palette.Rose500
+// Voicely floating tab bar. The bar is intentionally dark in both light and
+// dark modes so the FAB + active pill keep the same visual weight regardless
+// of theme. Fixed Palette swatches, not colorScheme tokens.
+//   bar    → rgba(26,23,48,.86) blur surface, 34dp radius, #2A2542 hairline
+//   active → icon #B58BFF on a #7C5CFC→#9D6DFF pill; inactive icon #6A6390
+private val BAR_SURFACE = Palette.DarkCard.copy(alpha = 0.92f) // #1A1730 @ ~.9
+private val BAR_BORDER = Palette.DarkBorder                    // #2A2542
+private val ICON_ACTIVE = Palette.AccentLight                  // #B58BFF
+private val ICON_IDLE = Palette.DarkIconIdle                   // #6A6390
+private val DANGER_500 = Palette.StatBlok                      // #FB7185
 
 private val TASK_CREATE_ROLES = setOf("super_admin", "rahbar", "bolim_boshlighi")
 
@@ -110,6 +118,7 @@ fun shouldShowFloatingTabBar(destination: NavDestination?): Boolean {
         destination.hasRoute<Route.InitiativeCreate>() -> false
         destination.hasRoute<Route.InitiativeDetail>() -> false
         // More-reachable destinations — hide the tab bar while these are shown.
+        destination.hasRoute<Route.Dashboard>() -> false
         destination.hasRoute<Route.Kanban>() -> false
         destination.hasRoute<Route.Reports>() -> false
         destination.hasRoute<Route.Settings>() -> false
@@ -176,16 +185,17 @@ fun FloatingTabBar(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = SLATE_900,
+            shape = TabBarShape,
+            color = BAR_SURFACE,
             tonalElevation = 0.dp,
-            shadowElevation = 12.dp,
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.dp, BAR_BORDER),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(66.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -207,9 +217,11 @@ fun FloatingTabBar(
                         )
                     }
 
-                    // Center button slot — slightly raised (offset upward)
+                    // Center button slot — raised 24dp above the bar per design
                     Box(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .offset(y = (-24).dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CenterButton(
@@ -301,6 +313,14 @@ private fun CenterButton(
         modifier = modifier
             .size(56.dp)
             .scale(scale)
+            .shadow(
+                elevation = 18.dp,
+                shape = CircleShape,
+                ambientColor = Palette.Accent,
+                spotColor = Palette.Accent,
+            )
+            .clip(CircleShape)
+            .background(VoicelyBrush.accent())
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = false),
@@ -321,19 +341,11 @@ private fun CenterButton(
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        // Indigo background circle — reuses the CenterFab indigo styling.
-        Surface(
-            shape = CircleShape,
-            color = INDIGO_500,
-            shadowElevation = 8.dp,
-            modifier = Modifier.matchParentSize(),
-        ) {}
-
         Icon(
             imageVector = icon,
             contentDescription = iconDescription,
             tint = Color.White,
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(30.dp),
         )
     }
 }
@@ -363,20 +375,12 @@ private fun TabButton(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tabPressScale",
     )
+    // Voicely bottom nav: active icon lifts to accent-light #B58BFF, inactive
+    // sits at idle #6A6390. No filled pill — the design tints the icon only.
     val tint by animateColorAsState(
-        targetValue = if (active) Color.White else SLATE_300,
+        targetValue = if (active) ICON_ACTIVE else ICON_IDLE,
         animationSpec = tween(durationMillis = 180),
         label = "tabTint",
-    )
-    val pillColor by animateColorAsState(
-        targetValue = if (active) INDIGO_500 else Color.Transparent,
-        animationSpec = tween(durationMillis = 220),
-        label = "tabPill",
-    )
-    val pillSize by animateDpAsState(
-        targetValue = if (active) 40.dp else 36.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tabPillSize",
     )
 
     Surface(
@@ -395,11 +399,6 @@ private fun TabButton(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                color = pillColor,
-                shape = CircleShape,
-                modifier = Modifier.size(pillSize),
-            ) {}
             Box(
                 modifier = Modifier.scale(pressScale),
                 contentAlignment = Alignment.Center,
@@ -408,7 +407,7 @@ private fun TabButton(
                     imageVector = tab.icon,
                     contentDescription = label,
                     tint = tint,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(26.dp),
                 )
                 if (badge > 0) {
                     UnreadBadge(
@@ -440,7 +439,7 @@ private fun UnreadBadge(count: Int, modifier: Modifier = Modifier) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
+                fontWeight = biasedWeight(FontWeight.Bold),
             )
         }
     }

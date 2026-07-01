@@ -13,7 +13,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -54,11 +54,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,14 +68,26 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.i18n.R as I18nR
 
-// Fixed swatches — overlay matches the dark tab bar and mic button palette.
-private val OVERLAY_BG = Palette.Slate900
-private val INDIGO_500 = Palette.Indigo500
-private val ROSE_500 = Palette.Rose500
+// Voicely voice overlay swatches. The capture screen (M3) uses a radial purple
+// night backdrop, a gradient mic bloom, and a rose stop control.
+private val OVERLAY_BG = Palette.DarkBg     // #0D0B1F — spinner/terminal panels
+private val ACCENT = Palette.Accent         // #7C5CFC — spinner, links
+private val ACCENT_LIGHT = Palette.AccentLight // #B58BFF — "TINGLAYAPMAN" label
+private val ROSE_500 = Palette.StatBlok     // #FB7185 — errors
+private val STOP_ROSE = Palette.Rose600     // #FB4E6D — stop button
+
+// Radial-gradient stops for the recording backdrop (design: 2A1F55 → 140F30 →
+// 0B0820, centered ~30% down).
+private val RADIAL_INNER = Color(0xFF2A1F55)
+private val RADIAL_MID   = Color(0xFF140F30)
+private val RADIAL_OUTER = Color(0xFF0B0820)
 
 /**
  * Full-bleed Dialog overlay that appears when the user long-presses the center
@@ -268,64 +280,65 @@ private fun MinimizedPill(
     onDrag: (Offset) -> Unit,
     onExpand: () -> Unit,
 ) {
+    // The Popup content is sized to WRAP the pill only — the popup window itself
+    // stays pill-sized so touches anywhere else on screen reach the host app
+    // (a full-screen popup window swallowed every touch, freezing the UI). Full
+    // drag range is achieved by moving the window via a custom position provider
+    // rather than by an offset inside a full-screen box.
+    val positionProvider = remember(offset) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: androidx.compose.ui.unit.IntRect,
+                windowSize: androidx.compose.ui.unit.IntSize,
+                layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+                popupContentSize: androidx.compose.ui.unit.IntSize,
+            ): IntOffset {
+                // Home = bottom-end corner; drag offset shifts from there and is
+                // clamped so the pill never leaves the screen.
+                val baseX = windowSize.width - popupContentSize.width
+                val baseY = windowSize.height - popupContentSize.height
+                val x = (baseX + offset.x.roundToInt()).coerceIn(0, baseX.coerceAtLeast(0))
+                val y = (baseY + offset.y.roundToInt()).coerceIn(0, baseY.coerceAtLeast(0))
+                return IntOffset(x, y)
+            }
+        }
+    }
+
     Popup(
-        // No alignment here — the inner Box owns the full screen and positions
-        // the pill, so the Popup window must cover everything.
+        popupPositionProvider = positionProvider,
         properties = PopupProperties(focusable = false),
     ) {
-        var boxSize by remember { mutableStateOf(IntOffset.Zero) }
-        var pillSize by remember { mutableStateOf(IntOffset.Zero) }
-
-        Box(
+        Surface(
+            onClick = onExpand,
+            shape = CircleShape,
+            color = OVERLAY_BG,
+            shadowElevation = 6.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { boxSize = IntOffset(it.width, it.height) },
-        ) {
-            Surface(
-                onClick = onExpand,
-                shape = CircleShape,
-                color = OVERLAY_BG,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .onSizeChanged { pillSize = IntOffset(it.width, it.height) }
-                    .offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }
-                    .pointerInput(boxSize, pillSize) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            // BottomEnd anchor: negative X = left, negative Y = up.
-                            // Clamp so the pill stays fully on-screen.
-                            val minX = -(boxSize.x - pillSize.x).toFloat().coerceAtLeast(0f)
-                            val minY = -(boxSize.y - pillSize.y).toFloat().coerceAtLeast(0f)
-                            val next = offset + dragAmount
-                            onDrag(
-                                Offset(
-                                    next.x.coerceIn(minX, 0f) - offset.x,
-                                    next.y.coerceIn(minY, 0f) - offset.y,
-                                ),
-                            )
-                        }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount)
                     }
-                    .navigationBarsPadding()
-                    .padding(16.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    CircularProgressIndicator(
-                        color = INDIGO_500,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = stringResource(I18nR.string.vo_expand),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
+                .navigationBarsPadding()
+                .padding(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = ACCENT,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = stringResource(I18nR.string.vo_expand),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -337,89 +350,198 @@ private fun MinimizedPill(
 
 @Composable
 private fun RecordingContent(onStop: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(600),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseScale",
-    )
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    // Voicely M3: radial purple night backdrop, a 150dp gradient mic that emits
+    // an expanding pulse ring (design's `micpulse` box-shadow), an animated
+    // waveform, live transcript, and a close/stop/expand control row.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    0.0f to RADIAL_INNER,
+                    0.55f to RADIAL_MID,
+                    1.0f to RADIAL_OUTER,
+                    center = Offset(0.5f, 0.3f) * 2000f,
+                    radius = 1400f,
+                ),
+            ),
     ) {
-        // Pulsing mic circle
-        Box(
+        Column(
             modifier = Modifier
-                .size(120.dp)
-                .scale(pulseScale)
-                .background(ROSE_500.copy(alpha = 0.18f), CircleShape),
-            contentAlignment = Alignment.Center,
+                .fillMaxSize()
+                .padding(horizontal = 26.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Surface(
-                shape = CircleShape,
-                color = ROSE_500,
-                modifier = Modifier.size(80.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp),
+            // ── Status header: pulsing rose dot + label + timer ──────────────
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(ROSE_500, CircleShape),
+                    )
+                    Text(
+                        text = stringResource(I18nR.string.vo_recording).uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ACCENT_LIGHT,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                     )
                 }
             }
-        }
 
-        Spacer(Modifier.height(24.dp))
-
-        Text(
-            text = stringResource(I18nR.string.vo_recording),
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
-            fontWeight = FontWeight.SemiBold,
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = stringResource(I18nR.string.vo_recording_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = Palette.Slate300,
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(Modifier.height(40.dp))
-
-        // Stop button
-        Surface(
-            onClick = onStop,
-            shape = CircleShape,
-            color = Palette.Slate700,
-            modifier = Modifier.size(56.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Outlined.Stop,
-                    contentDescription = stringResource(I18nR.string.vo_stop_recording),
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp),
+            // ── Mic bloom + waveform + transcript ─────────────────────────────
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                MicBloom()
+                Spacer(Modifier.height(34.dp))
+                Waveform()
+                Spacer(Modifier.height(30.dp))
+                Text(
+                    text = stringResource(I18nR.string.vo_recording_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFD6CFF5),
+                    textAlign = TextAlign.Center,
                 )
             }
+
+            // ── Controls: close · stop · expand ───────────────────────────────
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(26.dp),
+            ) {
+                GhostControl(icon = Icons.Outlined.Close, description = null)
+                // Primary stop — rose, 76dp, with a soft rose halo.
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .background(STOP_ROSE.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        onClick = onStop,
+                        shape = CircleShape,
+                        color = STOP_ROSE,
+                        modifier = Modifier.size(72.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Stop,
+                                contentDescription = stringResource(I18nR.string.vo_stop_recording),
+                                tint = Color.White,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    }
+                }
+                GhostControl(icon = Icons.Outlined.Mic, description = null)
+            }
         }
+    }
+}
 
-        Spacer(Modifier.height(8.dp))
+/**
+ * 150dp gradient mic disc with an expanding pulse ring, reproducing the design's
+ * `micpulse` keyframe (a box-shadow that grows to 26px and fades over 2s).
+ */
+@Composable
+private fun MicBloom() {
+    val transition = rememberInfiniteTransition(label = "micPulse")
+    val ringProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(2000)),
+        label = "ringProgress",
+    )
+    Box(contentAlignment = Alignment.Center) {
+        // Expanding, fading ring (0 → 26dp beyond the 150dp disc).
+        Box(
+            modifier = Modifier
+                .size(150.dp + (52.dp * ringProgress))
+                .background(
+                    ACCENT.copy(alpha = 0.5f * (1f - ringProgress)),
+                    CircleShape,
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .size(150.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Palette.AccentLight, Palette.Accent, Palette.DeepIndigo),
+                        center = Offset(0.4f, 0.35f) * 150f,
+                        radius = 150f,
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Mic,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(64.dp),
+            )
+        }
+    }
+}
 
-        Text(
-            text = stringResource(I18nR.string.vo_tap_to_stop),
-            style = MaterialTheme.typography.labelSmall,
-            color = Palette.Slate400,
+/** Animated 10-bar waveform, matching the design's purple bar cluster. */
+@Composable
+private fun Waveform() {
+    val transition = rememberInfiniteTransition(label = "waveform")
+    // Base heights (fraction of 40dp) from the design's 10 bars.
+    val bases = listOf(.30f, .65f, .95f, .50f, .80f, .38f, .70f, .55f, .88f, .42f)
+    val tints = listOf(
+        Color(0xFF8B7BE0), Palette.AccentLight, Palette.AccentSoft, Palette.AccentLight,
+        Palette.AccentSoft, Color(0xFF8B7BE0), Palette.AccentLight, Palette.AccentSoft,
+        Palette.AccentLight, Color(0xFF8B7BE0),
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.height(40.dp),
+    ) {
+        bases.forEachIndexed { i, base ->
+            val h by transition.animateFloat(
+                initialValue = base,
+                targetValue = (base * 0.55f).coerceAtLeast(0.15f),
+                animationSpec = infiniteRepeatable(
+                    animation = tween(420 + i * 40),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "bar$i",
+            )
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(40.dp * h)
+                    .clip(scaledRadius(4.dp))
+                    .background(tints[i]),
+            )
+        }
+    }
+}
+
+/** 56dp translucent circular control (close / expand) flanking the stop button. */
+@Composable
+private fun GhostControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String?,
+) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .background(Color.White.copy(alpha = 0.08f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = Palette.DarkTextMid,
+            modifier = Modifier.size(26.dp),
         )
     }
 }
@@ -436,7 +558,7 @@ private fun SpinnerContent(
         verticalArrangement = Arrangement.Center,
     ) {
         CircularProgressIndicator(
-            color = INDIGO_500,
+            color = ACCENT,
             strokeWidth = 3.dp,
             modifier = Modifier.size(56.dp),
         )
@@ -478,7 +600,7 @@ private fun DoneContent(tasks: List<GeneratedTask>, onDismiss: () -> Unit) {
             text = stringResource(I18nR.string.vo_done_title),
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
         )
 
         if (tasks.isNotEmpty()) {
@@ -517,8 +639,8 @@ private fun DoneContent(tasks: List<GeneratedTask>, onDismiss: () -> Unit) {
         TextButton(onClick = onDismiss) {
             Text(
                 text = stringResource(I18nR.string.common_confirm),
-                color = INDIGO_500,
-                fontWeight = FontWeight.SemiBold,
+                color = ACCENT,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
 
@@ -546,7 +668,7 @@ private fun BackgroundContent(onDismiss: () -> Unit) {
             text = stringResource(I18nR.string.vo_background_title),
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             textAlign = TextAlign.Center,
         )
 
@@ -564,8 +686,8 @@ private fun BackgroundContent(onDismiss: () -> Unit) {
         TextButton(onClick = onDismiss) {
             Text(
                 text = stringResource(I18nR.string.common_confirm),
-                color = INDIGO_500,
-                fontWeight = FontWeight.SemiBold,
+                color = ACCENT,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }
@@ -591,7 +713,7 @@ private fun ErrorContent(message: String, onDismiss: () -> Unit) {
             text = stringResource(I18nR.string.common_error),
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
         )
 
         Spacer(Modifier.height(8.dp))
@@ -608,8 +730,8 @@ private fun ErrorContent(message: String, onDismiss: () -> Unit) {
         TextButton(onClick = onDismiss) {
             Text(
                 text = stringResource(I18nR.string.common_confirm),
-                color = INDIGO_500,
-                fontWeight = FontWeight.SemiBold,
+                color = ACCENT,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }
@@ -624,7 +746,7 @@ private fun ErrorContent(message: String, onDismiss: () -> Unit) {
 @Composable
 private fun OverlayTaskCard(task: GeneratedTask) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         color = Palette.Slate800,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -632,7 +754,7 @@ private fun OverlayTaskCard(task: GeneratedTask) {
             Text(
                 text = task.title,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = Color.White,
                 maxLines = 2,
             )
@@ -667,7 +789,7 @@ private fun OverlayPriorityChip(priority: String) {
         else     -> Palette.Emerald700 to Color.White
     }
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = scaledRadius(6.dp),
         color = bg,
     ) {
         Text(

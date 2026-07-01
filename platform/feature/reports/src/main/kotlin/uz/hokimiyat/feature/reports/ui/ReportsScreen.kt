@@ -39,6 +39,8 @@ import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.ui.state.ErrorState
 import uz.hokimiyat.core.ui.state.LoadingState
@@ -147,7 +149,7 @@ private fun Header() {
         Text(
             text = stringResource(I18nR.string.reports_title),
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
+            fontWeight = biasedWeight(FontWeight.Bold),
         )
         Spacer(Modifier.height(2.dp))
         Text(
@@ -166,17 +168,17 @@ private fun FilterCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, scaledRadius(12.dp)),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = stringResource(I18nR.string.reports_range).uppercase(),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
@@ -202,7 +204,7 @@ private fun FilterCard(
                 Text(
                     text = stringResource(I18nR.string.reports_department).uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -236,15 +238,15 @@ private fun PillChip(label: String, active: Boolean, onClick: () -> Unit) {
         if (active) Palette.Indigo600 else MaterialTheme.colorScheme.outlineVariant
     Surface(
         color = bg,
-        shape = RoundedCornerShape(999.dp),
+        shape = scaledRadius(999.dp),
         modifier = Modifier
-            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .border(1.dp, borderColor, scaledRadius(999.dp))
             .clickable(onClick = onClick),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = fg,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
@@ -257,7 +259,7 @@ private fun ExportButton(isExporting: Boolean, enabled: Boolean, onClick: () -> 
     val bg = if (active) Palette.Indigo600 else Palette.Indigo400
     Surface(
         color = bg,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -271,7 +273,7 @@ private fun ExportButton(isExporting: Boolean, enabled: Boolean, onClick: () -> 
                     else I18nR.string.reports_export_xlsx
                 ),
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = Color.White,
             )
         }
@@ -283,7 +285,7 @@ private fun ErrorBanner(message: String) {
     val danger = HokimiyatColors.semantic.danger
     Surface(
         color = HokimiyatColors.semantic.dangerContainer,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -382,11 +384,11 @@ private data class KpiCardSpec(
 private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = modifier.border(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant,
-            RoundedCornerShape(12.dp),
+            scaledRadius(12.dp),
         ),
     ) {
         Row(modifier = Modifier.fillMaxHeight()) {
@@ -397,7 +399,7 @@ private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
                 Text(
                     text = spec.label.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -406,7 +408,7 @@ private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
                 Text(
                     text = spec.value,
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = biasedWeight(FontWeight.Bold),
                 )
                 if (spec.sub != null) {
                     Spacer(Modifier.height(2.dp))
@@ -429,7 +431,7 @@ private fun TopPerformersCard(rows: List<KpiRow>) {
         Text(
             text = stringResource(I18nR.string.reports_top_performers).uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
@@ -453,7 +455,7 @@ private fun EmployeeListCard(rows: List<KpiRow>, yoyById: Map<String, KpiRow>) {
         Text(
             text = stringResource(I18nR.string.reports_by_employee).uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
@@ -472,16 +474,16 @@ private fun EmployeeRow(row: KpiRow, yoy: KpiRow?) {
         // light/dark mode — warm paper in light, deep ink in dark — instead of
         // staying clinical white when dark mode is active.
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, scaledRadius(10.dp)),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = row.fullName,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -561,13 +563,13 @@ private fun Stat(label: String, value: String) {
         Text(
             text = label.uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
         )
     }
 }
@@ -576,11 +578,11 @@ private fun Stat(label: String, value: String) {
 private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, scaledRadius(12.dp)),
     ) {
         Column(modifier = Modifier.padding(12.dp), content = content)
     }

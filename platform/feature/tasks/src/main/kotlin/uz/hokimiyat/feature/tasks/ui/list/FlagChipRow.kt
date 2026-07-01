@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
 
 /**
  * Sub-state flag chip row per TASK_FLOW.md §2.2 — non-blocking pills
@@ -38,7 +39,7 @@ fun FlagChipRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.foreground,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(scaledRadius(6.dp))
                     .background(colors.background)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )

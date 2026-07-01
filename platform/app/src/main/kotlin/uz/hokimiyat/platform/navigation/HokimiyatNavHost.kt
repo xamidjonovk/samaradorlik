@@ -39,6 +39,7 @@ import uz.hokimiyat.feature.auth.ui.changepassword.ChangePasswordRoute
 import uz.hokimiyat.feature.auth.ui.login.LoginRoute
 import uz.hokimiyat.feature.auth.ui.setup2fa.Setup2faRoute
 import uz.hokimiyat.feature.calendar.ui.CalendarRoute
+import uz.hokimiyat.feature.dashboard.ui.DashboardRoute
 import uz.hokimiyat.feature.kanban.ui.KanbanRoute
 import uz.hokimiyat.feature.notifications.ui.NotificationsRoute
 import uz.hokimiyat.feature.reports.ui.ReportsRoute
@@ -61,6 +62,7 @@ fun HokimiyatNavHost(
 ) {
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
+    val uiCustomization by settingsViewModel.uiCustomization.collectAsStateWithLifecycle()
     val darkTheme = when (themeMode) {
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
@@ -80,7 +82,7 @@ fun HokimiyatNavHost(
     val voiceViewModel: VirtualOfficeViewModel = hiltViewModel()
     val voiceState by voiceViewModel.state.collectAsStateWithLifecycle()
 
-    HokimiyatTheme(darkTheme = darkTheme) {
+    HokimiyatTheme(darkTheme = darkTheme, customization = uiCustomization) {
         ApplySystemBarsAppearance(darkTheme = darkTheme)
         Surface(modifier = Modifier.fillMaxSize()) {
             val backStackEntry by navController.currentBackStackEntryAsState()
@@ -184,6 +186,16 @@ fun HokimiyatNavHost(
                             canCreateTask = false,
                         )
                     }
+                    composable<Route.Dashboard> {
+                        // Dashboard moved out of the Tasks home pager into its own
+                        // route, reached from the More hub. Renders as a sub-page
+                        // (floating tab bar hidden via shouldShowFloatingTabBar).
+                        DashboardRoute(
+                            onTaskClick = { id ->
+                                navController.navigate(Route.TaskDetail(id = id))
+                            },
+                        )
+                    }
                     composable<Route.TaskDetail> {
                         TaskDetailRoute(
                             onBack = { navController.popBackStack() },
@@ -224,7 +236,7 @@ fun HokimiyatNavHost(
                                 navController.navigate(Route.TaskDetail(id = id))
                             },
                             onOpenReports = { navController.navigateTopLevel(Route.Reports) },
-                            onOpenDashboard = { navController.navigateTopLevel(Route.Tasks) },
+                            onOpenDashboard = { navController.navigateTopLevel(Route.Dashboard) },
                         )
                     }
                     composable<Route.VirtualOffice> {
@@ -390,7 +402,7 @@ private fun NavDestination.isPastAuth(): Boolean =
         !hasRoute<Route.ChangePassword>()
 
 private fun Route.isTopLevel(): Boolean = when (this) {
-    Route.Tasks, Route.Kanban, Route.Calendar,
+    Route.Tasks, Route.Dashboard, Route.Kanban, Route.Calendar,
     Route.Reports, Route.Notifications, Route.VirtualOffice,
     Route.Initiative, Route.More, Route.Settings -> true
     else -> false

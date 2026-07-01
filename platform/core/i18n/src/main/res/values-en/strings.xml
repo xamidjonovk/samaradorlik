@@ -52,6 +52,31 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_language">Language</string>
+    <string name="settings_ui_section">Appearance &amp; theme</string>
+    <string name="settings_ui_reset">Reset</string>
+    <string name="settings_ui_font_size">Font size</string>
+    <string name="settings_ui_font_weight">Font weight</string>
+    <string name="settings_ui_radius">Corner radius</string>
+    <string name="settings_ui_accent">Accent color</string>
+    <string name="settings_ui_surface">Surface &amp; text</string>
+    <string name="settings_ui_border_width">Border width</string>
+    <string name="settings_ui_border_color">Border color</string>
+    <string name="settings_ui_border_none">None</string>
+    <string name="settings_ui_border_hairline">Hairline</string>
+    <string name="settings_ui_border_accent">Accent</string>
+    <string name="settings_ui_border_strong">Strong</string>
+    <string name="settings_ui_weight_light">Light</string>
+    <string name="settings_ui_weight_regular">Regular</string>
+    <string name="settings_ui_weight_bold">Bold</string>
+    <string name="settings_ui_weight_bolder">Bolder</string>
+    <string name="settings_ui_weight_thin">Thin</string>
+    <string name="settings_ui_weight_normal">Normal</string>
+    <string name="settings_ui_weight_extrabold">Extra Bold</string>
+    <string name="settings_ui_role_headers">Headers</string>
+    <string name="settings_ui_role_titles">Titles</string>
+    <string name="settings_ui_role_context">Context</string>
+    <string name="settings_ui_role_badges">Badges</string>
+    <string name="settings_ui_role_times">Times</string>
     <string name="settings_language_system">System default</string>
     <string name="settings_language_uzbek">O\'zbekcha</string>
     <string name="settings_language_english">English</string>
@@ -82,6 +107,7 @@
     <!-- ===== Auth — Login ===== -->
     <string name="auth_login_title">Sign in</string>
     <string name="auth_login_subtitle">Hokimiyat Efficiency System</string>
+    <string name="auth_login_2fa_note">2FA is required for managers and admins</string>
     <string name="auth_login_username">Username</string>
     <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Password</string>
@@ -287,6 +313,8 @@
     <!-- ===== Tasks — List ===== -->
     <string name="tasks_list_summary">Total: {total} · shown: {shown}</string>
     <string name="tasks_list_search">Search...</string>
+    <string name="tasks_list_greeting">Hello, {name} 👋</string>
+    <string name="tasks_list_greeting_generic">Hello 👋</string>
     <string name="tasks_list_all_statuses">All</string>
     <string name="tasks_list_clear_priority">Clear</string>
     <string name="tasks_list_empty">No tasks found</string>

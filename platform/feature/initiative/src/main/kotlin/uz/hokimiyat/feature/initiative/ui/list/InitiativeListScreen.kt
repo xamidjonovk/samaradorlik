@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.feature.initiative.domain.InitiativeStatus
 
 /**
@@ -149,7 +151,7 @@ fun InitiativeListScreen(
                     text = {
                         Text(
                             text = "Yangi tashabbus",
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = biasedWeight(FontWeight.SemiBold),
                         )
                     },
                     modifier = Modifier
@@ -237,7 +239,7 @@ private fun StatusFilterChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -248,7 +250,7 @@ private fun InitiativeRow(item: InitiativeListItem, onClick: () -> Unit) {
     val statusColors = initiativeStatusChipColors(item.status)
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -261,7 +263,7 @@ private fun InitiativeRow(item: InitiativeListItem, onClick: () -> Unit) {
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -288,7 +290,7 @@ private fun InitiativeRow(item: InitiativeListItem, onClick: () -> Unit) {
                     Text(
                         text = initiativeStatusLabel(item.status),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }

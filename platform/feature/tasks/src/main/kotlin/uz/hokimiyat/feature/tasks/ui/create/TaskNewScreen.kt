@@ -53,6 +53,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.ui.list.priorityChipColors
@@ -193,7 +195,7 @@ private fun TitleCard(value: String, error: TitleError?, onChanged: (String) -> 
             onValueChange = onChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_title_placeholder)) },
             singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp),
@@ -211,7 +213,7 @@ private fun DescriptionCard(value: String, onChanged: (String) -> Unit) {
             value = value,
             onValueChange = onChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_description_placeholder)) },
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             minLines = 3,
             modifier = Modifier
                 .fillMaxWidth()
@@ -293,7 +295,7 @@ private fun AssigneesCard(
             onValueChange = onSearchChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_assignees_search)) },
             singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp),
@@ -328,7 +330,7 @@ private fun AssigneesCard(
             else -> {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = scaledRadius(10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -381,7 +383,7 @@ private fun AssigneeRow(
             Box(
                 modifier = Modifier
                     .size(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(scaledRadius(4.dp))
                     .background(
                         if (checked) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surface,
@@ -392,7 +394,7 @@ private fun AssigneeRow(
                     Text(
                         text = "✓",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
@@ -401,7 +403,7 @@ private fun AssigneeRow(
                 Text(
                     text = item.fullName,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -437,7 +439,7 @@ private fun SectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
@@ -474,7 +476,7 @@ private fun Chip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -503,7 +505,7 @@ private fun SubmitFooter(
             OutlinedButton(
                 onClick = onBack,
                 enabled = !isSubmitting,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp),
@@ -511,13 +513,13 @@ private fun SubmitFooter(
                 Text(
                     text = stringResource(I18nR.string.common_cancel),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
             Button(
                 onClick = onSubmit,
                 enabled = !isSubmitting,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp),
@@ -532,7 +534,7 @@ private fun SubmitFooter(
                     Text(
                         text = stringResource(I18nR.string.tasks_new_submit),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -572,13 +574,13 @@ private fun ForbiddenPanel(onBack: () -> Unit) {
             )
             Button(
                 onClick = onBack,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Text(
                     text = stringResource(I18nR.string.common_cancel),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
         }
@@ -592,7 +594,7 @@ private fun ErrorBanner(message: String) {
         color = sem.dangerContainer,
         contentColor = sem.danger,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(10.dp),
     ) {
         Text(
             text = message,
@@ -608,7 +610,7 @@ private fun ErrorBannerInline(message: String, onRetry: () -> Unit) {
     Surface(
         color = sem.dangerContainer,
         contentColor = sem.danger,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(10.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onRetry),
@@ -625,7 +627,7 @@ private fun ErrorBannerInline(message: String, onRetry: () -> Unit) {
             Text(
                 text = stringResource(I18nR.string.common_retry),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -41,6 +42,21 @@ class TaskListViewModel @Inject constructor(
     // inbound/outgoing relative to the viewer.
     private val currentUserId: StateFlow<String?> = authRepository.userIdFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    // Voicely M1 greeting header source. Resolved once from the cached session;
+    // first name for "Salom, {name} 👋" + a 1–2 char monogram for the avatar.
+    private val profile: StateFlow<Profile> = flow {
+        val user = authRepository.currentUser()
+        val full = user?.fullName?.trim().orEmpty()
+        val parts = full.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val first = parts.firstOrNull().orEmpty()
+        val initial = when {
+            parts.size >= 2 -> "${parts[0].first()}${parts[1].first()}".uppercase()
+            first.isNotEmpty() -> first.first().uppercase()
+            else -> ""
+        }
+        emit(Profile(name = first, initial = initial))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, Profile())
 
     private val _statusFilter = MutableStateFlow<TaskStatus?>(null)
     private val _priorityFilter = MutableStateFlow<TaskPriority?>(null)
@@ -77,19 +93,26 @@ class TaskListViewModel @Inject constructor(
         cachedAggregate,
         _statusFilter,
         _priorityFilter,
-        _searchQueryRaw.debounce(SEARCH_DEBOUNCE_MS),
-        combine(_isRefreshing, _error, currentUserId, seenAt) { refreshing, err, uid, seen ->
-            FilterMeta(refreshing, err, uid, seen)
+        // Emit BOTH the raw (immediate) query and a debounced copy. The text
+        // field is bound to the raw value so typing/deleting is never lagged or
+        // corrupted; only the *filtering* uses the debounced value. Binding the
+        // field to the debounced stream made edits (esp. fast deletes) misbehave.
+        combine(_searchQueryRaw, _searchQueryRaw.debounce(SEARCH_DEBOUNCE_MS)) { rawQ, debQ ->
+            rawQ to debQ
+        },
+        combine(_isRefreshing, _error, currentUserId, seenAt, profile) { refreshing, err, uid, seen, prof ->
+            FilterMeta(refreshing, err, uid, seen, prof)
         },
     ) { aggregate, status, priority, search, meta ->
+        val (rawQuery, debouncedQuery) = search
         val raw = aggregate.orEmpty()
         val items = raw
             .filter { withAssignees ->
                 val task = withAssignees.task
                 val statusOk = status == null || task.status == status.wire
                 val priorityOk = priority == null || task.priority == priority.wire
-                val searchOk = search.isBlank() ||
-                    task.title.contains(search.trim(), ignoreCase = true)
+                val searchOk = debouncedQuery.isBlank() ||
+                    task.title.contains(debouncedQuery.trim(), ignoreCase = true)
                 statusOk && priorityOk && searchOk
             }
             .map { it.toListItem(meta.viewerId) }
@@ -108,11 +131,13 @@ class TaskListViewModel @Inject constructor(
             total = raw.size,
             statusFilter = status,
             priorityFilter = priority,
-            searchQuery = search,
+            searchQuery = rawQuery,
             isLoading = aggregate == null && meta.error == null,
             isRefreshing = meta.refreshing,
             error = meta.error,
             unreadCommentTaskIds = unread,
+            greetingName = meta.profile.name,
+            avatarInitial = meta.profile.initial,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -154,6 +179,12 @@ class TaskListViewModel @Inject constructor(
         val error: AppError?,
         val viewerId: String?,
         val seen: Map<String, String>,
+        val profile: Profile,
+    )
+
+    private data class Profile(
+        val name: String = "",
+        val initial: String = "",
     )
 
     private companion object {

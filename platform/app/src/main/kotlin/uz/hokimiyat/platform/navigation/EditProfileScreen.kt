@@ -56,6 +56,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 
 /**
  * Self-service profile editor. The user edits only image, full name, birth date
@@ -107,7 +108,7 @@ fun EditProfileScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Mening profilim", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Mening profilim", fontWeight = biasedWeight(FontWeight.SemiBold)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Orqaga")

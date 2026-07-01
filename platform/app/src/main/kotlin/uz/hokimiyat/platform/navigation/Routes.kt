@@ -10,6 +10,7 @@ sealed interface Route {
         val expiresInSeconds: Long,
     ) : Route
     @Serializable data object Tasks : Route
+    @Serializable data object Dashboard : Route
     @Serializable data class TaskDetail(val id: String) : Route
     @Serializable data class TaskNew(val parentTaskId: String? = null) : Route
     @Serializable data object Kanban : Route

@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.network.api.InitiativeFileDto
 import uz.hokimiyat.feature.initiative.ui.list.initiativeStatusChipColors
 import uz.hokimiyat.feature.initiative.ui.list.initiativeStatusLabel
@@ -69,7 +71,7 @@ fun InitiativeDetailScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
-                title = { Text("Tashabbus", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Tashabbus", fontWeight = biasedWeight(FontWeight.SemiBold)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Orqaga")
@@ -265,7 +267,7 @@ private fun InitiativeHeader(item: InitiativeDetailModel) {
         Text(
             text = item.title,
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = biasedWeight(FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface,
         )
         Row(
@@ -281,7 +283,7 @@ private fun InitiativeHeader(item: InitiativeDetailModel) {
                 Text(
                     text = initiativeStatusLabel(item.status),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -306,12 +308,12 @@ private fun FilesSection(
         Text(
             text = "Fayllar (${files.size})",
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
         )
         files.forEach { file ->
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(8.dp),
+                shape = scaledRadius(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {

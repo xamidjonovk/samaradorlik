@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -54,6 +55,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uz.hokimiyat.core.common.permission.canViewInitiative
 import uz.hokimiyat.core.network.api.AuthUser
 import uz.hokimiyat.core.i18n.R as I18nR
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 
 /**
  * "More" hub. Profile header, then non-tab modules (Kanban, Reports, Settings)
@@ -87,7 +90,7 @@ fun MoreScreen(
                 title = {
                     Text(
                         text = stringResource(I18nR.string.more_title),
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 },
                 actions = {
@@ -147,7 +150,7 @@ fun MoreScreen(
                         text = stringResource(section.titleRes),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                     )
                 }
                 items(section.items, key = { it.route.hashCode() }) { entry ->
@@ -183,7 +186,7 @@ fun MoreScreen(
 private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = scaledRadius(20.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
@@ -215,7 +218,7 @@ private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
                     initials != null -> Text(
                         text = initials,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                     else -> Icon(
@@ -232,7 +235,7 @@ private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
                 Text(
                     text = user?.fullName ?: stringResource(I18nR.string.more_profile_unknown),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
                 user?.let { u ->
                     Text(
@@ -246,7 +249,7 @@ private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
                         text = stringResource(roleLabel(it)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                     )
                 }
             }
@@ -263,7 +266,7 @@ private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
 private fun MoreRow(entry: MoreEntry, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = scaledRadius(16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
@@ -293,7 +296,7 @@ private fun MoreRow(entry: MoreEntry, onClick: () -> Unit) {
             Text(
                 text = stringResource(entry.titleRes),
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                fontWeight = biasedWeight(FontWeight.Medium),
                 modifier = Modifier.weight(1f),
             )
             Icon(
@@ -340,6 +343,7 @@ private fun buildSections(
     // Initiative is also tab-reachable but surfaced here too on request;
     // gated on INITIATIVE_VIEW so ungranted users never see the row.
     val core = buildList {
+        add(MoreEntry(I18nR.string.more_dashboard, Icons.Outlined.SpaceDashboard, Route.Dashboard))
         add(MoreEntry(I18nR.string.more_kanban, Icons.Outlined.ViewKanban, Route.Kanban))
         if (permissions.canViewInitiative()) {
             add(MoreEntry(I18nR.string.more_initiative, Icons.Outlined.Lightbulb, Route.Initiative))

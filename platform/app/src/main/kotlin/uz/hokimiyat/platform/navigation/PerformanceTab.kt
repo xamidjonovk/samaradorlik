@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.network.api.PerformanceDto
 
 /**
@@ -161,7 +163,7 @@ private fun PerformanceBody(perf: PerformanceDto, modifier: Modifier) {
 @Composable
 private fun KpiCard(label: String, value: String, sub: String, accent: androidx.compose.ui.graphics.Color, modifier: Modifier) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = scaledRadius(16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
@@ -171,7 +173,7 @@ private fun KpiCard(label: String, value: String, sub: String, accent: androidx.
             Box(Modifier.width(4.dp).height(72.dp).background(accent))
             Column(Modifier.padding(12.dp)) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(value, fontSize = 22.sp, fontWeight = biasedWeight(FontWeight.SemiBold))
                 Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -182,21 +184,21 @@ private fun KpiCard(label: String, value: String, sub: String, accent: androidx.
 private fun StatBlock(label: String, value: String) {
     Column {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = biasedWeight(FontWeight.SemiBold))
     }
 }
 
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = scaledRadius(20.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = biasedWeight(FontWeight.SemiBold))
             content()
         }
     }
@@ -231,7 +233,7 @@ private fun MilestoneRow(m: Milestone, earned: Boolean) {
             Text(
                 m.label,
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = biasedWeight(FontWeight.Medium),
                 color = if (earned) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )

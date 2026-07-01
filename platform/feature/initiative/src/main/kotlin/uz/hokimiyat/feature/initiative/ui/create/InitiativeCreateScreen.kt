@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 
 /**
  * Stateless Initiative create form.
@@ -60,7 +62,7 @@ fun InitiativeCreateScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             TopAppBar(
-                title = { Text("Yangi tashabbus", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Yangi tashabbus", fontWeight = biasedWeight(FontWeight.SemiBold)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Outlined.ArrowBack, contentDescription = "Orqaga")
@@ -104,7 +106,7 @@ fun InitiativeCreateScreen(
                     Text(
                         text = "Fayllar",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = onPickFiles) {
@@ -126,7 +128,7 @@ fun InitiativeCreateScreen(
                 state.pendingFiles.forEach { file ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = scaledRadius(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -195,7 +197,7 @@ fun InitiativeCreateScreen(
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
-                        Text("Yaratish", fontWeight = FontWeight.SemiBold)
+                        Text("Yaratish", fontWeight = biasedWeight(FontWeight.SemiBold))
                     }
                 }
             }

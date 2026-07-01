@@ -50,6 +50,8 @@ import java.time.Instant
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -120,7 +122,7 @@ private fun HeaderBar(
             Text(
                 text = stringResource(I18nR.string.notif_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
             Spacer(Modifier.size(8.dp))
             if (unread > 0) {
@@ -133,7 +135,7 @@ private fun HeaderBar(
                     Text(
                         text = if (unread > 99) "99+" else unread.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
@@ -163,7 +165,7 @@ private fun HeaderBar(
                         Text(
                             text = stringResource(I18nR.string.notif_mark_all_read),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = biasedWeight(FontWeight.SemiBold),
                         )
                     }
                 }
@@ -219,7 +221,7 @@ private fun NotificationRow(
     }
     Surface(
         color = rowBg,
-        shape = RoundedCornerShape(14.dp),
+        shape = scaledRadius(14.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -229,7 +231,7 @@ private fun NotificationRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(scaledRadius(12.dp))
                     .background(meta.background),
                 contentAlignment = Alignment.Center,
             ) {
@@ -283,7 +285,7 @@ private fun NotificationRow(
                         Text(
                             text = stringResource(meta.labelRes),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = biasedWeight(FontWeight.Medium),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }

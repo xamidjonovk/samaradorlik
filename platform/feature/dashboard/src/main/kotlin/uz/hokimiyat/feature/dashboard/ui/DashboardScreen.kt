@@ -43,6 +43,8 @@ import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.ui.state.LoadingState
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
@@ -114,7 +116,7 @@ private fun Header(greetingName: String?) {
         Text(
             text = stringResource(I18nR.string.dashboard_title),
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
+            fontWeight = biasedWeight(FontWeight.Bold),
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (greetingName != null) {
@@ -134,7 +136,7 @@ private fun ErrorBanner(message: String) {
     val danger = HokimiyatColors.semantic.danger
     Surface(
         color = HokimiyatColors.semantic.dangerContainer,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -227,11 +229,11 @@ private data class KpiCardSpec(
 private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = modifier.border(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant,
-            shape = RoundedCornerShape(12.dp),
+            shape = scaledRadius(12.dp),
         ),
     ) {
         Row(modifier = Modifier.fillMaxHeight()) {
@@ -246,7 +248,7 @@ private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
                 Text(
                     text = spec.label.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -255,7 +257,7 @@ private fun KpiCard(spec: KpiCardSpec, modifier: Modifier = Modifier) {
                 Text(
                     text = spec.value.toString(),
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = biasedWeight(FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (spec.sub != null) {
@@ -279,7 +281,7 @@ private fun DonutCard(summary: DashboardSummary) {
         Text(
             text = stringResource(I18nR.string.dashboard_status_distribution).uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
@@ -361,7 +363,7 @@ private fun UrgentCard(
         Text(
             text = stringResource(I18nR.string.dashboard_urgent_24h).uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
@@ -392,10 +394,10 @@ private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
     val accent = Palette.Indigo600
     Surface(
         color = Palette.Indigo50,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Palette.Indigo200, RoundedCornerShape(8.dp))
+            .border(1.dp, Palette.Indigo200, scaledRadius(8.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -413,7 +415,7 @@ private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -428,7 +430,7 @@ private fun UrgentRow(task: UrgentTask, now: Instant, onClick: () -> Unit) {
                 text = stringResource(I18nR.string.dashboard_minutes_left)
                     .replace("{mins}", minutesUntil(now, task.deadline).toString()),
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = Palette.Indigo700,
             )
         }
@@ -440,17 +442,17 @@ private fun OverdueCard(items: List<OverdueTask>, onTaskClick: (String) -> Unit)
     val danger = HokimiyatColors.semantic.danger
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .border(1.dp, Palette.Rose200, RoundedCornerShape(12.dp)),
+            .border(1.dp, Palette.Rose200, scaledRadius(12.dp)),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = stringResource(I18nR.string.dashboard_overdue_title).uppercase(),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = danger,
             )
             Spacer(Modifier.height(8.dp))
@@ -467,10 +469,10 @@ private fun OverdueCard(items: List<OverdueTask>, onTaskClick: (String) -> Unit)
 private fun OverdueRow(item: OverdueTask, onClick: () -> Unit) {
     Surface(
         color = Palette.Rose50,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, Palette.Rose200, RoundedCornerShape(8.dp))
+            .border(1.dp, Palette.Rose200, scaledRadius(8.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -482,7 +484,7 @@ private fun OverdueRow(item: OverdueTask, onClick: () -> Unit) {
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -500,7 +502,7 @@ private fun OverdueRow(item: OverdueTask, onClick: () -> Unit) {
                 Text(
                     text = DATE_FMT.format(item.deadline.atZone(ZoneId.systemDefault())),
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = Palette.Rose700,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -521,7 +523,7 @@ private fun PriorityChip(priority: TaskPriority) {
         TaskPriority.Medium -> sem.warningContainer to sem.warning
         TaskPriority.Low -> sem.successContainer to sem.success
     }
-    Surface(color = bg, shape = RoundedCornerShape(8.dp)) {
+    Surface(color = bg, shape = scaledRadius(8.dp)) {
         Text(
             text = priorityLabel(priority),
             style = MaterialTheme.typography.labelSmall,
@@ -535,14 +537,14 @@ private fun PriorityChip(priority: TaskPriority) {
 private fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .border(
                 1.dp,
                 MaterialTheme.colorScheme.outlineVariant,
-                RoundedCornerShape(12.dp),
+                scaledRadius(12.dp),
             ),
     ) {
         Column(modifier = Modifier.padding(12.dp), content = content)

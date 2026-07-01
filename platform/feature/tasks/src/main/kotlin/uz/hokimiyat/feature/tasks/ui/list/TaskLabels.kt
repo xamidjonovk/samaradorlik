@@ -46,10 +46,21 @@ internal fun priorityChipColors(priority: TaskPriority): ChipColors {
     }
 }
 
-fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
-    TaskPriority.High -> Palette.Rose500
-    TaskPriority.Medium -> Palette.Amber500
-    TaskPriority.Low -> Palette.Emerald500
+/**
+ * Card left-edge priority stripe. Theme-aware to match the Voicely design:
+ * dark mode uses the bright ramp (rose #FB7185 / amber #FBBF24 / green #4ADE80),
+ * light mode the deep ramp (#BE123C / #D97706 / #059669). Driven off the
+ * semantic role colors so it always tracks the active theme.
+ */
+@Composable
+@ReadOnlyComposable
+fun priorityStripeColor(priority: TaskPriority): Color {
+    val sem = HokimiyatColors.semantic
+    return when (priority) {
+        TaskPriority.High -> sem.danger
+        TaskPriority.Medium -> sem.warning
+        TaskPriority.Low -> sem.success
+    }
 }
 
 @Composable

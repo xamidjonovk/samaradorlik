@@ -8,116 +8,120 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 /**
- * Light color scheme — Notion Analysis spec.
+ * Light color scheme — Voicely (day).
  *
- * Discipline:
- *  - background = canvas-soft (#f6f5f4) — warm paper, never clinical white
- *  - surface     = white (#ffffff) — cards and panels sit above the canvas
- *  - primary     = NotionBlue (#0075de) — the SINGLE structural accent
- *  - secondary   = DeepIndigo (#213183) — hero band only, not repeated fills
- *  - outline / outlineVariant = hairline (#e6e6e6) — hairline elevation
- *  - Sticker accents (AccentSky/Purple/Pink/Orange/Teal/Green) are NOT wired
- *    into primary/secondary/tertiary — they are decorative only.
+ *  - background = light bg (#F4F3FB) — soft lilac-tinted page
+ *  - surface    = white (#FFFFFF) — cards / panels sit above the bg
+ *  - primary    = accent (#7C5CFC) — the single structural accent
+ *  - outline    = light hairline (#E9E5F5)
  */
 private val LightColorScheme = lightColorScheme(
-    primary             = Palette.NotionBlue,
-    onPrimary           = Palette.White,
-    primaryContainer    = Palette.Indigo100,         // soft blue tint for containers
-    onPrimaryContainer  = Palette.NotionBlueActive,
+    primary              = Palette.Accent,
+    onPrimary            = Palette.White,
+    primaryContainer     = Palette.StatInProgressContLight, // #EEEDFF
+    onPrimaryContainer   = Palette.AccentPressed,
 
-    secondary           = Palette.DeepIndigo,
-    onSecondary         = Palette.White,
-    secondaryContainer  = Palette.Indigo50,
-    onSecondaryContainer = Palette.DeepIndigo,
+    secondary            = Palette.AccentLight,
+    onSecondary          = Palette.White,
+    secondaryContainer   = Palette.StatReviewContLight,     // #F3ECFF
+    onSecondaryContainer = Palette.StatReviewLight,
 
-    tertiary            = Palette.NotionBlueActive,
-    onTertiary          = Palette.White,
-    tertiaryContainer   = Palette.Indigo100,
-    onTertiaryContainer = Palette.DeepIndigo,
+    tertiary             = Palette.AccentPressed,
+    onTertiary           = Palette.White,
+    tertiaryContainer    = Palette.StatInProgressContLight,
+    onTertiaryContainer  = Palette.AccentPressed,
 
-    error               = Palette.Rose700,
-    onError             = Palette.White,
-    errorContainer      = Palette.Rose100,
-    onErrorContainer    = Palette.Rose700,
+    error                = Palette.StatBlokLight,
+    onError              = Palette.White,
+    errorContainer       = Palette.StatBlokContLight,
+    onErrorContainer     = Palette.StatBlokLight,
 
-    background          = Palette.CanvasSoft,        // warm paper canvas
-    onBackground        = Palette.Ink,
+    background           = Palette.LightBg,
+    onBackground         = Palette.LightTextHi,
 
-    surface             = Palette.Canvas,            // white card / panel surface
-    onSurface           = Palette.Ink,
-    surfaceVariant      = Palette.CanvasSoft,
-    onSurfaceVariant    = Palette.InkMuted,
-    surfaceTint         = Palette.NotionBlue,
+    surface              = Palette.LightCard,
+    onSurface            = Palette.LightTextHi,
+    surfaceVariant       = Palette.LightBg,
+    onSurfaceVariant     = Palette.LightTextMuted,
+    surfaceTint          = Palette.Accent,
 
-    outline             = Palette.Hairline,          // hairline borders
-    outlineVariant      = Palette.Hairline,
-    scrim               = Palette.Black,
-    inverseSurface      = Palette.InkSecondary,
-    inverseOnSurface    = Palette.CanvasSoft,
-    inversePrimary      = Palette.AccentSky,
+    outline              = Palette.LightBorder,
+    outlineVariant       = Palette.LightBorder,
+    scrim                = Palette.Black,
+    inverseSurface       = Palette.DarkCard,
+    inverseOnSurface     = Palette.DarkTextHi,
+    inversePrimary       = Palette.AccentLight,
 )
 
 /**
- * Dark color scheme — mirrors Notion's night-mode sensibility.
- * The warm-canvas discipline inverts: deep ink backgrounds, lighter type,
- * and the same single structural blue for actions.
+ * Dark color scheme — Voicely (night). The primary, dark-first mode.
+ * Deep #0D0B1F backgrounds, #1A1730 cards, purple accent that reads as
+ * the lighter #B58BFF where it must sit on dark chrome.
  */
 private val DarkColorScheme = darkColorScheme(
-    primary             = Palette.AccentSky,         // lighter blue legible on dark
-    onPrimary           = Palette.Ink,
-    primaryContainer    = Palette.NotionBlueActive,
-    onPrimaryContainer  = Palette.Indigo100,
+    primary              = Palette.Accent,       // #7C5CFC — gradient CTAs / FAB
+    onPrimary            = Palette.White,
+    primaryContainer     = Palette.AccentPressed,
+    onPrimaryContainer   = Palette.AccentSoft,
 
-    secondary           = Palette.Indigo400,         // softened indigo on dark
-    onSecondary         = Palette.Ink,
-    secondaryContainer  = Palette.DeepIndigo,
-    onSecondaryContainer = Palette.Indigo100,
+    secondary            = Palette.AccentLight,  // #B58BFF — active tab / emphasis
+    onSecondary          = Palette.DarkBg,
+    secondaryContainer   = Palette.StatReviewContDark,
+    onSecondaryContainer = Palette.AccentSoft,
 
-    tertiary            = Palette.AccentSky,
-    onTertiary          = Palette.Ink,
-    tertiaryContainer   = Palette.NotionBlueActive,
-    onTertiaryContainer = Palette.Indigo100,
+    tertiary             = Palette.AccentLight,
+    onTertiary           = Palette.DarkBg,
+    tertiaryContainer    = Palette.AccentPressed,
+    onTertiaryContainer  = Palette.AccentSoft,
 
-    error               = Palette.Rose500,
-    onError             = Palette.Slate950,
-    errorContainer      = Palette.Rose700,
-    onErrorContainer    = Palette.Rose100,
+    error                = Palette.StatBlok,
+    onError              = Palette.DarkBg,
+    errorContainer       = Palette.StatBlokContDark,
+    onErrorContainer     = Palette.StatBlok,
 
-    background          = Palette.Slate950,
-    onBackground        = Palette.Slate100,
+    background           = Palette.DarkBg,
+    onBackground         = Palette.DarkTextHi,
 
-    surface             = Palette.Slate900,
-    onSurface           = Palette.Slate100,
-    surfaceVariant      = Palette.Slate800,
-    onSurfaceVariant    = Palette.Slate300,
-    surfaceTint         = Palette.AccentSky,
+    surface              = Palette.DarkCard,
+    onSurface            = Palette.DarkTextHi,
+    surfaceVariant       = Palette.DarkCardAlt,
+    onSurfaceVariant     = Palette.DarkTextMid,
+    surfaceTint          = Palette.AccentLight,
 
-    outline             = Palette.Slate600,
-    outlineVariant      = Palette.Slate700,
-    scrim               = Palette.Black,
-    inverseSurface      = Palette.Slate100,
-    inverseOnSurface    = Palette.Slate900,
-    inversePrimary      = Palette.NotionBlueActive,
+    outline              = Palette.DarkBorder,
+    outlineVariant       = Palette.DarkBorder,
+    scrim                = Palette.Black,
+    inverseSurface       = Palette.LightCard,
+    inverseOnSurface     = Palette.LightTextHi,
+    inversePrimary       = Palette.AccentPressed,
 )
 
 /**
  * Root theme. Wrap the activity content and every preview in this. Dynamic
- * color (Material You) is intentionally disabled — gov branding requires the
- * Notion Analysis palette regardless of device wallpaper.
+ * color (Material You) is intentionally disabled — Voicely branding is fixed
+ * regardless of device wallpaper. The app is dark-first by design.
  */
 @Composable
 fun HokimiyatTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    customization: UiCustomization = UiCustomization.Default,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val c = customization.sanitized()
+    val baseScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = baseScheme.customized(c, dark = darkTheme)
     val semantic    = if (darkTheme) DarkSemanticColors else LightSemanticColors
+    val typography  = HokimiyatTypography.customized(c)
+    val shapes      = HokimiyatShapes.customized(c)
 
-    CompositionLocalProvider(LocalSemanticColors provides semantic) {
+    CompositionLocalProvider(
+        LocalSemanticColors provides semantic,
+        LocalUiCustomization provides c,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography  = HokimiyatTypography,
-            shapes      = HokimiyatShapes,
+            typography  = typography,
+            shapes      = shapes,
             content     = content,
         )
     }

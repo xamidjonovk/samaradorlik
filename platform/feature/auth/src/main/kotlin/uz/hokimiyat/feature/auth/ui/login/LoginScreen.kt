@@ -1,6 +1,6 @@
 package uz.hokimiyat.feature.auth.ui.login
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,10 +41,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -55,9 +58,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import uz.hokimiyat.core.designsystem.R as DsR
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.VoicelyBrush
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
@@ -99,13 +105,18 @@ fun LoginScreen(
                     // TextField's built-in BringIntoViewRequester can scroll
                     // it into the visible (post-IME) viewport.
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 32.dp),
-                verticalArrangement = Arrangement.Center,
+                    .verticalScroll(rememberScrollState()),
             ) {
+                // Voicely M6: radial purple hero band, rounded at the bottom,
+                // with the gradient logo tile + welcome copy. Edge-to-edge.
                 BrandHeader()
 
-                Spacer(Modifier.height(32.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 26.dp),
+                ) {
+                Spacer(Modifier.height(26.dp))
 
                 UsernameField(
                     value = state.username,
@@ -155,6 +166,19 @@ fun LoginScreen(
                     isConfirmStep = state.needsTotp,
                     onClick = onSubmit,
                 )
+
+                Spacer(Modifier.height(18.dp))
+
+                Text(
+                    text = stringResource(I18nR.string.auth_login_2fa_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(24.dp))
+                } // fields column
             }
 
             LocaleSwitcher(
@@ -228,29 +252,56 @@ private fun LocaleSwitcher(
 
 @Composable
 private fun BrandHeader() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth(),
+    // Radial purple hero band, rounded at the bottom (30dp), edge-to-edge.
+    // Reproduces the design's `radial-gradient(120% 90% at 50% 0%, ...)`.
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 30.dp, bottomEnd = 30.dp))
+            .background(
+                Brush.radialGradient(
+                    0.0f to Color(0xFF2A1F55),
+                    0.6f to Color(0xFF16123A),
+                    1.0f to Color(0xFF0D0B1F),
+                    center = Offset(0.5f, 0f) * 1400f,
+                    radius = 1300f,
+                ),
+            )
+            .statusBarsPadding()
+            .padding(start = 26.dp, end = 26.dp, top = 40.dp, bottom = 34.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painterResource(DsR.drawable.ic_logo),
-            contentDescription = null,
-            modifier = Modifier.height(72.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(I18nR.string.auth_login_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(I18nR.string.auth_login_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Gradient logo tile — 64dp, 20dp radius, white "S".
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(scaledRadius(20.dp))
+                    .background(VoicelyBrush.accent()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "S",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = biasedWeight(FontWeight.W800),
+                    color = Color.White,
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = stringResource(I18nR.string.auth_login_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = biasedWeight(FontWeight.W800),
+                color = Palette.DarkTextHi,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(I18nR.string.auth_login_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.DarkTextMuted,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -369,7 +420,7 @@ private fun ServerErrorBanner(error: ServerError) {
     val container = HokimiyatColors.semantic.dangerContainer
     Surface(
         color = container,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(
@@ -388,27 +439,41 @@ private fun SubmitButton(
     isConfirmStep: Boolean,
     onClick: () -> Unit,
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
+    // Voicely gradient CTA — 56dp, 16dp radius, purple gradient fill with a soft
+    // accent glow. Disabled state dims via alpha so the gradient stays on-brand.
+    val alpha = if (enabled || isSubmitting) 1f else 0.5f
+    Surface(
+        onClick = { if (enabled && !isSubmitting) onClick() },
+        enabled = enabled && !isSubmitting,
+        shape = scaledRadius(16.dp),
+        color = Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .height(56.dp),
     ) {
-        if (isSubmitting) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(20.dp),
-            )
-        } else {
-            Text(
-                text = stringResource(
-                    if (isConfirmStep) I18nR.string.common_confirm
-                    else I18nR.string.auth_login_submit,
-                ),
-                style = MaterialTheme.typography.labelLarge,
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(VoicelyBrush.accent(), scaledRadius(16.dp))
+                .graphicsLayer { this.alpha = alpha },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isSubmitting) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        if (isConfirmStep) I18nR.string.common_confirm
+                        else I18nR.string.auth_login_submit,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+            }
         }
     }
 }

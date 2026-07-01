@@ -25,15 +25,15 @@ data class SemanticColors(
 )
 
 internal val LightSemanticColors = SemanticColors(
-    success = Palette.Emerald600,
+    success = Palette.StatDoneLight,              // #059669
     onSuccess = Palette.White,
-    successContainer = Palette.Emerald100,
-    warning = Palette.Amber600,
+    successContainer = Palette.StatDoneContLight, // #D1FAE5
+    warning = Palette.StatDelayedLight,           // #D97706
     onWarning = Palette.White,
-    warningContainer = Palette.Amber100,
-    danger = Palette.Rose700,
+    warningContainer = Palette.StatDelayedContLight, // #FEF3C7
+    danger = Palette.StatBlokLight,               // #BE123C
     onDanger = Palette.White,
-    dangerContainer = Palette.Rose100,
+    dangerContainer = Palette.StatBlokContLight,  // #FFE4E6
 )
 
 // Dark-mode semantic ramp. Each role pairs a BRIGHT foreground (legible both as
@@ -43,15 +43,15 @@ internal val LightSemanticColors = SemanticColors(
 // on a green container), which collapsed to unreadable in dark mode. `on*` stays
 // dark for the inverse case — a bright role color used as a filled button fill.
 internal val DarkSemanticColors = SemanticColors(
-    success = Color(0xFF4ADE80),          // bright green — chip/button text
+    success = Palette.StatDone,               // #4ADE80 — chip/button text
     onSuccess = Palette.Slate950,
-    successContainer = Color(0xFF14331F), // deep green — chip/banner background
-    warning = Color(0xFFFBBF24),          // bright amber
+    successContainer = Palette.StatDoneContDark, // rgba(74,222,128,.14)
+    warning = Palette.StatDelayed,            // #FBBF24
     onWarning = Palette.Slate950,
-    warningContainer = Color(0xFF3D2D08), // deep amber
-    danger = Color(0xFFFB7185),           // bright rose
+    warningContainer = Palette.StatDelayedContDark, // rgba(251,191,36,.16)
+    danger = Palette.StatBlok,                // #FB7185
     onDanger = Palette.Slate950,
-    dangerContainer = Color(0xFF4A1421),  // deep rose
+    dangerContainer = Palette.StatBlokContDark,  // rgba(251,113,133,.16)
 )
 
 internal val LocalSemanticColors = compositionLocalOf<SemanticColors> {

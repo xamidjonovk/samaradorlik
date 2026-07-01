@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -40,6 +41,22 @@ class AppPreferences @Inject constructor(
 
     /** `null` / unknown ⇒ system. Otherwise `light` or `dark`. */
     val themeMode: Flow<ThemeMode> = store.data.map { ThemeMode.fromTag(it[KEY_THEME]) }
+
+    // ─── UI / theme customization (see core:designsystem UiCustomization) ──────
+    // Stored as primitives here so this module keeps zero UI dependencies; the
+    // app-layer SettingsViewModel assembles them into a UiCustomization.
+    val uiFontScale: Flow<Float> = store.data.map { it[KEY_UI_FONT_SCALE] ?: 1f }
+    val uiRadiusScale: Flow<Float> = store.data.map { it[KEY_UI_RADIUS_SCALE] ?: 1f }
+    // Per-role weight tags (null ⇒ role default).
+    val uiWeightHeaders: Flow<String?> = store.data.map { it[KEY_UI_W_HEADERS] }
+    val uiWeightTitles: Flow<String?> = store.data.map { it[KEY_UI_W_TITLES] }
+    val uiWeightContext: Flow<String?> = store.data.map { it[KEY_UI_W_CONTEXT] }
+    val uiWeightBadges: Flow<String?> = store.data.map { it[KEY_UI_W_BADGES] }
+    val uiWeightTimes: Flow<String?> = store.data.map { it[KEY_UI_W_TIMES] }
+    val uiAccent: Flow<String?> = store.data.map { it[KEY_UI_ACCENT] }
+    val uiSurface: Flow<String?> = store.data.map { it[KEY_UI_SURFACE] }
+    val uiBorderScale: Flow<Float> = store.data.map { it[KEY_UI_BORDER_SCALE] ?: 1f }
+    val uiBorder: Flow<String?> = store.data.map { it[KEY_UI_BORDER] }
 
     /**
      * projects-raq5: per-task last-seen comment timestamp. Stored as a flat
@@ -95,6 +112,59 @@ class AppPreferences @Inject constructor(
         store.edit { it.remove(KEY_TASK_COMMENT_SEEN) }
     }
 
+    suspend fun setUiFontScale(scale: Float) {
+        store.edit { it[KEY_UI_FONT_SCALE] = scale }
+    }
+
+    suspend fun setUiWeight(role: String, tag: String) {
+        val key = when (role) {
+            "headers" -> KEY_UI_W_HEADERS
+            "titles" -> KEY_UI_W_TITLES
+            "context" -> KEY_UI_W_CONTEXT
+            "badges" -> KEY_UI_W_BADGES
+            "times" -> KEY_UI_W_TIMES
+            else -> return
+        }
+        store.edit { it[key] = tag }
+    }
+
+    suspend fun setUiRadiusScale(scale: Float) {
+        store.edit { it[KEY_UI_RADIUS_SCALE] = scale }
+    }
+
+    suspend fun setUiAccent(tag: String) {
+        store.edit { it[KEY_UI_ACCENT] = tag }
+    }
+
+    suspend fun setUiSurface(tag: String) {
+        store.edit { it[KEY_UI_SURFACE] = tag }
+    }
+
+    suspend fun setUiBorderScale(scale: Float) {
+        store.edit { it[KEY_UI_BORDER_SCALE] = scale }
+    }
+
+    suspend fun setUiBorder(tag: String) {
+        store.edit { it[KEY_UI_BORDER] = tag }
+    }
+
+    /** Reset every UI/theme customization key back to the design defaults. */
+    suspend fun resetUiCustomization() {
+        store.edit {
+            it.remove(KEY_UI_FONT_SCALE)
+            it.remove(KEY_UI_W_HEADERS)
+            it.remove(KEY_UI_W_TITLES)
+            it.remove(KEY_UI_W_CONTEXT)
+            it.remove(KEY_UI_W_BADGES)
+            it.remove(KEY_UI_W_TIMES)
+            it.remove(KEY_UI_RADIUS_SCALE)
+            it.remove(KEY_UI_ACCENT)
+            it.remove(KEY_UI_SURFACE)
+            it.remove(KEY_UI_BORDER_SCALE)
+            it.remove(KEY_UI_BORDER)
+        }
+    }
+
     private companion object {
         val KEY_BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val KEY_DEVICE_ID = stringPreferencesKey("push_device_id")
@@ -102,6 +172,17 @@ class AppPreferences @Inject constructor(
         val KEY_LOCALE = stringPreferencesKey("locale_override")
         val KEY_THEME = stringPreferencesKey("theme_mode")
         val KEY_TASK_COMMENT_SEEN = stringPreferencesKey("task_comment_seen_v1")
+        val KEY_UI_FONT_SCALE = floatPreferencesKey("ui_font_scale")
+        val KEY_UI_RADIUS_SCALE = floatPreferencesKey("ui_radius_scale")
+        val KEY_UI_W_HEADERS = stringPreferencesKey("ui_w_headers")
+        val KEY_UI_W_TITLES = stringPreferencesKey("ui_w_titles")
+        val KEY_UI_W_CONTEXT = stringPreferencesKey("ui_w_context")
+        val KEY_UI_W_BADGES = stringPreferencesKey("ui_w_badges")
+        val KEY_UI_W_TIMES = stringPreferencesKey("ui_w_times")
+        val KEY_UI_ACCENT = stringPreferencesKey("ui_accent")
+        val KEY_UI_SURFACE = stringPreferencesKey("ui_surface")
+        val KEY_UI_BORDER_SCALE = floatPreferencesKey("ui_border_scale")
+        val KEY_UI_BORDER = stringPreferencesKey("ui_border")
     }
 }
 

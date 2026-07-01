@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -83,13 +84,13 @@ fun StatusDonut(
             Text(
                 text = total.toString(),
                 style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = biasedWeight(FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = stringResource(I18nR.string.dashboard_total_label).uppercase(),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

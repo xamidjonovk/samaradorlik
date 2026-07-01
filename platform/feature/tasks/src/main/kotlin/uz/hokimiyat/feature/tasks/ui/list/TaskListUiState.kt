@@ -29,6 +29,13 @@ data class TaskListUiState(
      * — backend has no read-tracking table.
      */
     val unreadCommentTaskIds: Set<String> = emptySet(),
+    /**
+     * Voicely M1 greeting header. [greetingName] is the signed-in user's first
+     * name ("Salom, {name} 👋"); [avatarInitial] the 1–2 char monogram for the
+     * top-right gradient avatar. Both blank until the profile resolves.
+     */
+    val greetingName: String = "",
+    val avatarInitial: String = "",
 )
 
 /**

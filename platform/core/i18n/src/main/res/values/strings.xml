@@ -54,6 +54,31 @@
     <string name="settings_theme_light">Yorqin</string>
     <string name="settings_theme_dark">Qorong\'i</string>
     <string name="settings_language">Til</string>
+    <string name="settings_ui_section">Ko\'rinish va mavzu</string>
+    <string name="settings_ui_reset">Tiklash</string>
+    <string name="settings_ui_font_size">Shrift o\'lchami</string>
+    <string name="settings_ui_font_weight">Shrift qalinligi</string>
+    <string name="settings_ui_radius">Burchak radiusi</string>
+    <string name="settings_ui_accent">Asosiy rang</string>
+    <string name="settings_ui_surface">Fon va matn</string>
+    <string name="settings_ui_border_width">Chegara qalinligi</string>
+    <string name="settings_ui_border_color">Chegara rangi</string>
+    <string name="settings_ui_border_none">Yo\'q</string>
+    <string name="settings_ui_border_hairline">Ingichka</string>
+    <string name="settings_ui_border_accent">Aksent</string>
+    <string name="settings_ui_border_strong">Quyuq</string>
+    <string name="settings_ui_weight_light">Yengil</string>
+    <string name="settings_ui_weight_regular">Oddiy</string>
+    <string name="settings_ui_weight_bold">Qalin</string>
+    <string name="settings_ui_weight_bolder">Juda qalin</string>
+    <string name="settings_ui_weight_thin">Yupqa</string>
+    <string name="settings_ui_weight_normal">Oddiy</string>
+    <string name="settings_ui_weight_extrabold">Juda qalin</string>
+    <string name="settings_ui_role_headers">Sarlavhalar</string>
+    <string name="settings_ui_role_titles">Nomlar</string>
+    <string name="settings_ui_role_context">Matn</string>
+    <string name="settings_ui_role_badges">Belgilar</string>
+    <string name="settings_ui_role_times">Vaqtlar</string>
     <string name="settings_language_system">Tizim bo\'yicha</string>
     <string name="settings_language_uzbek">O\'zbekcha</string>
     <string name="settings_language_english">English</string>
@@ -84,6 +109,7 @@
     <!-- ===== Auth — Login ===== -->
     <string name="auth_login_title">Tizimga kirish</string>
     <string name="auth_login_subtitle">Hokimiyat Samaradorlik Tizimi</string>
+    <string name="auth_login_2fa_note">2FA rahbar va admin uchun majburiy</string>
     <string name="auth_login_username">Foydalanuvchi nomi</string>
     <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Parol</string>
@@ -289,6 +315,8 @@
     <!-- ===== Tasks — List ===== -->
     <string name="tasks_list_summary">Jami: {total} · ko\'rsatildi: {shown}</string>
     <string name="tasks_list_search">Qidiruv...</string>
+    <string name="tasks_list_greeting">Salom, {name} 👋</string>
+    <string name="tasks_list_greeting_generic">Salom 👋</string>
     <string name="tasks_list_all_statuses">Barchasi</string>
     <string name="tasks_list_clear_priority">Tozalash</string>
     <string name="tasks_list_empty">Topshiriq topilmadi</string>
