@@ -157,3 +157,8 @@ pixel-audited; the rest inherit the theme but are **not** yet 1:1 (Dashboard,
 Calendar, Kanban, Notifications, Reports, VirtualOffice chat, TaskNew, More,
 Settings). Orphaned `inter_variable.ttf` can be
 deleted. See bd epic `samaradorlik-k7f` for open follow-ups.
+
+## Related
+
+- [[overview/Platform]] — Android app source layout, capabilities, API surface
+- [[Task Flow — Assignment Rules]] — task-creation assignment gate (same `feature/tasks` module)
