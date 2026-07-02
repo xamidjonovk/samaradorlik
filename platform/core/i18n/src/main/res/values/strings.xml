@@ -359,7 +359,7 @@
     <string name="tasks_detail_tab_chat">Suhbat</string>
     <string name="tasks_detail_chat_coming_soon">Suhbat tez orada</string>
     <string name="tasks_detail_chat_coming_soon_hint">Topshiriq bo\'yicha izohlar va xabarlar yaqinda mavjud bo\'ladi</string>
-    <string name="tasks_detail_tile_deadline">Deadline</string>
+    <string name="tasks_detail_tile_deadline">Muddat</string>
     <string name="tasks_detail_tile_no_deadline">Belgilanmagan</string>
     <string name="tasks_detail_tile_people">Ijrochilar</string>
     <string name="tasks_detail_tile_people_empty">Tayinlanmagan</string>
@@ -398,6 +398,14 @@
     <string name="tasks_detail_descendant_response_depth">L{depth}</string>
     <string name="tasks_detail_tab_task">Vazifa</string>
     <string name="tasks_detail_tab_comments">Izohlar ({count})</string>
+    <string name="tasks_detail_send_review">Ko\'rikka yuborish</string>
+    <string name="tasks_detail_comments">Izohlar</string>
+    <string name="tasks_detail_deadline_paused">Muddat to\'xtatilgan</string>
+    <string name="tasks_detail_comment_placeholder">Izoh yozing…</string>
+    <string name="tasks_detail_refresh">Yangilash</string>
+    <string name="tasks_detail_tile_priority">Ustuvorlik</string>
+    <string name="common_time_min_ago">{value} daqiqa oldin</string>
+    <string name="common_time_hour_ago">{value} soat oldin</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>

@@ -1,5 +1,6 @@
 package uz.hokimiyat.feature.tasks.ui.list
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
@@ -22,13 +23,20 @@ data class ChipColors(val background: Color, val foreground: Color)
 @ReadOnlyComposable
 fun statusChipColors(status: TaskStatus): ChipColors {
     val sem = HokimiyatColors.semantic
+    // Voicely status ramp (Mobile.dc.html M1/M2): Jarayonda = blue, Ko'rikda =
+    // purple — theme-aware pairs from Palette.Stat*, not the semantic roles.
+    val dark = isSystemInDarkTheme()
     return when (status) {
         TaskStatus.Created -> ChipColors(SlateContainer, SlateOn)
         TaskStatus.Locked -> ChipColors(SlateContainer, SlateOn)
         TaskStatus.Assigned -> ChipColors(IndigoContainer, IndigoOn)
-        TaskStatus.InProgress -> ChipColors(sem.warningContainer, sem.warning)
+        TaskStatus.InProgress ->
+            if (dark) ChipColors(Palette.StatInProgressContDark, Palette.StatInProgress)
+            else ChipColors(Palette.StatInProgressContLight, Palette.StatInProgressLight)
         TaskStatus.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskStatus.InReview -> ChipColors(IndigoContainer, IndigoOn)
+        TaskStatus.InReview ->
+            if (dark) ChipColors(Palette.StatReviewContDark, Palette.StatReview)
+            else ChipColors(Palette.StatReviewContLight, Palette.StatReviewLight)
         TaskStatus.Completed -> ChipColors(sem.successContainer, sem.success)
         TaskStatus.Cancelled -> ChipColors(sem.dangerContainer, sem.danger)
         TaskStatus.Archived -> ChipColors(SlateContainer, SlateOn)

@@ -394,6 +394,14 @@
     <string name="tasks_detail_descendant_response_depth">L{depth}</string>
     <string name="tasks_detail_tab_task">Task</string>
     <string name="tasks_detail_tab_comments">Comments ({count})</string>
+    <string name="tasks_detail_send_review">Send for review</string>
+    <string name="tasks_detail_comments">Comments</string>
+    <string name="tasks_detail_deadline_paused">Deadline paused</string>
+    <string name="tasks_detail_comment_placeholder">Write a comment…</string>
+    <string name="tasks_detail_refresh">Refresh</string>
+    <string name="tasks_detail_tile_priority">Priority</string>
+    <string name="common_time_min_ago">{value} min ago</string>
+    <string name="common_time_hour_ago">{value} h ago</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>

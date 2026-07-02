@@ -3,15 +3,19 @@ package uz.hokimiyat.feature.tasks.ui.detail
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,61 +26,73 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import uz.hokimiyat.core.designsystem.theme.CardShape
-import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
-import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
-import uz.hokimiyat.core.designsystem.theme.customBorder
-import uz.hokimiyat.core.designsystem.theme.scaledRadius
 import uz.hokimiyat.core.designsystem.component.DeadlineLabel
 import uz.hokimiyat.core.designsystem.component.DeadlineUnit
+import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.VoicelyBrush
+import uz.hokimiyat.core.designsystem.theme.WeightRole
 import uz.hokimiyat.core.designsystem.theme.biasedWeight
+import uz.hokimiyat.core.designsystem.theme.customBorder
+import uz.hokimiyat.core.designsystem.theme.roleWeight
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
-import uz.hokimiyat.feature.tasks.ui.list.FlagChipRow
-import uz.hokimiyat.feature.tasks.ui.list.priorityChipColors
+import uz.hokimiyat.feature.tasks.ui.list.flagChipColors
+import uz.hokimiyat.feature.tasks.ui.list.flagLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityStripeColor
 import uz.hokimiyat.feature.tasks.ui.list.statusChipColors
@@ -84,14 +100,18 @@ import uz.hokimiyat.feature.tasks.ui.list.statusLabel
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
- * Stateless task detail. Mirrors the read-only scope of
- * `mobile/app/tasks/[id].tsx`: header card, deadline tile, description,
- * assignees list, status-transition row. Status changes that require a
- * reason (cancellation per §12) inline-replace the chip row with a reason
- * field + cancel/confirm buttons — no modal sheet, same layout shift as the
- * RN client so users don't lose context.
+ * Stateless task detail — Voicely M2 (`Mobile.dc.html#m-detail-dark`) 1:1.
+ * Single scroll surface, no app bar / tabs: ghost back + overflow icons,
+ * status-pill row, 22sp title, "Muddat to'xtatilgan" gradient blocker card,
+ * Muddat/Ustuvorlik tile pair, TAVSIF + IJROCHILAR sections, gradient
+ * send-for-review CTA with the square block (cancel) action, then an inline
+ * IZOHLAR thread whose composer reveals a slide-down submit on focus.
+ *
+ * Everything the previous tabbed screen did is retained and restyled:
+ * rejection banner, ancestor chain, sub-task tree + create CTA, tags,
+ * overdue reason, executor responses (+ descendant groups + composer),
+ * reason-gated transitions, attachments, comment paging, timestamps.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskDetailScreen(
     state: TaskDetailUiState,
@@ -113,31 +133,21 @@ fun TaskDetailScreen(
     onCommentsTabActivated: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    // Comments render inline now (no Izohlar tab) — the thread is visible the
+    // moment the body is, so mark it seen whenever the newest timestamp moves.
+    LaunchedEffect(state.lastCommentAt, state.task?.id) {
+        if (state.task != null) onCommentsTabActivated()
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopAppBar(
-                title = { Text(stringResource(I18nR.string.tasks_detail_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(I18nR.string.common_go_back),
-                        )
-                    }
-                },
-                actions = {
-                    if (state.isRefreshing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier
-                                .padding(end = 16.dp)
-                                .size(18.dp),
-                        )
-                    }
-                },
+            TopIconRow(
+                isRefreshing = state.isRefreshing,
+                onBack = onBack,
+                onRefresh = onRefresh,
             )
 
             when {
@@ -153,7 +163,7 @@ fun TaskDetailScreen(
                         onRetry = onRefresh,
                     )
                 }
-                else -> DetailTabs(
+                else -> DetailBody(
                     state = state,
                     onAttachmentClicked = onAttachmentClicked,
                     onTransitionRequested = onTransitionRequested,
@@ -168,8 +178,62 @@ fun TaskDetailScreen(
                     onCommentDraftChanged = onCommentDraftChanged,
                     onCommentSubmit = onCommentSubmit,
                     onLoadOlderComments = onLoadOlderComments,
-                    onCommentsTabActivated = onCommentsTabActivated,
                 )
+            }
+        }
+    }
+}
+
+/** M2 top row — ghost back arrow left, overflow (refresh menu) right. */
+@Composable
+private fun TopIconRow(
+    isRefreshing: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = stringResource(I18nR.string.common_go_back),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isRefreshing) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .size(18.dp),
+                )
+            }
+            Box {
+                var menuOpen by remember { mutableStateOf(false) }
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreHoriz,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(I18nR.string.tasks_detail_refresh)) },
+                        onClick = {
+                            menuOpen = false
+                            onRefresh()
+                        },
+                    )
+                }
             }
         }
     }
@@ -178,252 +242,6 @@ fun TaskDetailScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailBody(
-    task: TaskDetailModel,
-    softError: uz.hokimiyat.core.common.error.AppError?,
-    transition: PendingTransition?,
-    transitionError: uz.hokimiyat.core.common.error.AppError?,
-    ancestors: List<TaskAncestorModel>,
-    children: List<TaskChildModel>,
-    lastRejection: TaskRejectionModel?,
-    canCreateSubtask: Boolean,
-    responses: List<TaskResponseModel>,
-    responseDraft: ResponseDraft,
-    canSubmitResponse: Boolean,
-    descendantResponseGroups: List<DescendantResponseGroup>,
-    downloadingAttachmentKey: String?,
-    onAttachmentClicked: (TaskResponseFileModel) -> Unit,
-    onTransitionRequested: (TaskStatus) -> Unit,
-    onReasonChanged: (String) -> Unit,
-    onTransitionCancel: () -> Unit,
-    onTransitionSubmit: () -> Unit,
-    onResponseCommentChanged: (String) -> Unit,
-    onResponseFilesPicked: (List<Uri>) -> Unit,
-    onResponseFileRemoved: (String) -> Unit,
-    onResponseSubmit: () -> Unit,
-    onCreateSubtask: () -> Unit,
-) {
-    val scroll = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(scroll)
-            .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (softError != null) {
-            val fallback = stringResource(I18nR.string.common_unexpected_error)
-            ErrorBanner(message = softError.userMessage() ?: fallback)
-        }
-
-        HeaderCard(task = task)
-
-        if (lastRejection != null) {
-            // projects-l350: persistent rejection banner so creator + every
-            // assignee in the chain can see why the task was sent back, even
-            // after status drops to in_progress for the resubmit cycle.
-            val approverName = task.assignees
-                .firstOrNull { it.userId == lastRejection.approverId }
-                ?.fullName
-                ?: lastRejection.approverId.take(8)
-            SectionCard(title = "Rad etildi (R${lastRejection.round})") {
-                Text(
-                    text = approverName,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (!lastRejection.reason.isNullOrBlank()) {
-                    Text(
-                        text = lastRejection.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-
-        if (ancestors.isNotEmpty()) {
-            SectionCard(title = "Ota topshiriq zanjiri") {
-                ancestors.forEachIndexed { idx, anc ->
-                    Text(
-                        text = "${idx + 1}. ${anc.title} · ${anc.status.wire}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        }
-
-        DeadlineCard(deadline = task.deadline, isOverdue = task.isOverdue())
-
-        if (canCreateSubtask) {
-            CreateSubtaskCard(onClick = onCreateSubtask)
-        }
-
-        if (children.isNotEmpty()) {
-            SectionCard(title = "Sub-topshiriqlar (${children.size})") {
-                children.forEach { c ->
-                    val prefix = if (c.depth == 0) "•" else "└"
-                    Text(
-                        text = "$prefix ${c.title} · ${c.status.wire}",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = (c.depth * 16).dp),
-                    )
-                }
-            }
-        }
-
-        if (task.description != null) {
-            SectionCard(title = stringResource(I18nR.string.tasks_detail_description)) {
-                Text(
-                    text = task.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-
-        if (task.overdueReason != null) {
-            SectionCard(title = stringResource(I18nR.string.tasks_detail_overdue_reason)) {
-                val sem = HokimiyatColors.semantic
-                Surface(
-                    color = sem.dangerContainer,
-                    contentColor = sem.danger,
-                    shape = scaledRadius(8.dp),
-                ) {
-                    Text(
-                        text = task.overdueReason,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
-            }
-        }
-
-        if (task.tags.isNotEmpty()) {
-            SectionCard(title = stringResource(I18nR.string.tasks_detail_tags)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    task.tags.forEach { tag ->
-                        Pill(
-                            text = tag,
-                            background = MaterialTheme.colorScheme.surfaceVariant,
-                            foreground = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        SectionCard(
-            title = stringResource(I18nR.string.tasks_detail_assignees)
-                .replace("{count}", task.assignees.size.toString()),
-        ) {
-            if (task.assignees.isEmpty()) {
-                Text(
-                    text = stringResource(I18nR.string.tasks_detail_tile_people_empty),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                task.assignees.forEach { a -> AssigneeRow(assignee = a) }
-            }
-        }
-
-        // projects-q7t9.3: chronological list of executor responses on this
-        // task. Visible to anyone reading the task; composer below is gated.
-        if (responses.isNotEmpty()) {
-            SectionCard(title = "Ijro javoblari (${responses.size})") {
-                responses.forEach { r ->
-                    ResponseRow(
-                        response = r,
-                        authorLabel = r.authorFullName,
-                        onAttachmentClicked = onAttachmentClicked,
-                        downloadingAttachmentKey = downloadingAttachmentKey,
-                    )
-                }
-            }
-        }
-
-        // projects-xehn: aggregated TaskResponses from descendant sub-tasks,
-        // grouped per sub-task so the creator-chain reviewer scans them
-        // without drilling per node. Backend gates to the chain; section is
-        // hidden when caller is outside it (server returns 403, ViewModel
-        // leaves the list empty).
-        if (descendantResponseGroups.isNotEmpty()) {
-            val totalCount = descendantResponseGroups.sumOf { it.items.size }
-            SectionCard(
-                title = stringResource(I18nR.string.tasks_detail_descendant_responses)
-                    .replace("{count}", totalCount.toString()),
-            ) {
-                descendantResponseGroups.forEach { group ->
-                    DescendantResponseGroupCard(
-                        group = group,
-                        onAttachmentClicked = onAttachmentClicked,
-                        downloadingAttachmentKey = downloadingAttachmentKey,
-                    )
-                }
-            }
-        }
-
-        if (canSubmitResponse) {
-            SectionCard(title = "Javob qo'shish") {
-                ResponseComposer(
-                    draft = responseDraft,
-                    onCommentChanged = onResponseCommentChanged,
-                    onFilesPicked = onResponseFilesPicked,
-                    onFileRemoved = onResponseFileRemoved,
-                    onSubmit = onResponseSubmit,
-                )
-                if (responseDraft.error != null) {
-                    val fallback = stringResource(I18nR.string.common_unexpected_error)
-                    Spacer(Modifier.height(8.dp))
-                    ErrorBanner(message = responseDraft.error.userMessage() ?: fallback)
-                }
-            }
-        }
-
-        if (task.allowedTransitions.isNotEmpty()) {
-            SectionCard(title = stringResource(I18nR.string.tasks_detail_change_status)) {
-                if (transition?.needsReason == true) {
-                    ReasonForm(
-                        transition = transition,
-                        onReasonChanged = onReasonChanged,
-                        onCancel = onTransitionCancel,
-                        onSubmit = onTransitionSubmit,
-                    )
-                } else {
-                    TransitionRow(
-                        statuses = task.allowedTransitions,
-                        isSubmitting = transition?.isSubmitting == true,
-                        onClick = onTransitionRequested,
-                    )
-                }
-                if (transitionError != null) {
-                    val fallback = stringResource(I18nR.string.common_unexpected_error)
-                    Spacer(Modifier.height(8.dp))
-                    ErrorBanner(message = transitionError.userMessage() ?: fallback)
-                }
-            }
-        }
-
-        // projects-vn02: comment thread moved to its own tab — see CommentsTabBody.
-
-        TimestampFooter(task = task)
-        Spacer(Modifier.height(72.dp)) // breathing room above the floating tab bar
-    }
-}
-
-/**
- * projects-vn02: tabbed shell over the existing detail body — splits "Vazifa"
- * (status, deadline, description, sub-tasks, responses, transitions) from
- * "Izohlar" (the comment thread + composer) so mobile users don't scroll past
- * the entire detail to read or post a comment. Selection is `rememberSaveable`
- * so config changes / process-death restoration land back on the same pane.
- * The Izohlar tab carries a count + an unread dot — the dot clears when the
- * tab activates (see [onCommentsTabActivated]).
- */
-@Composable
-private fun DetailTabs(
     state: TaskDetailUiState,
     onAttachmentClicked: (TaskResponseFileModel) -> Unit,
     onTransitionRequested: (TaskStatus) -> Unit,
@@ -438,395 +256,435 @@ private fun DetailTabs(
     onCommentDraftChanged: (String) -> Unit,
     onCommentSubmit: () -> Unit,
     onLoadOlderComments: () -> Unit,
-    onCommentsTabActivated: () -> Unit,
 ) {
     val task = state.task ?: return
-    var selected by rememberSaveable { mutableStateOf(0) }
-
-    LaunchedEffect(selected, state.lastCommentAt) {
-        if (selected == 1) onCommentsTabActivated()
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selected) {
-            Tab(
-                selected = selected == 0,
-                onClick = { selected = 0 },
-                text = { Text(stringResource(I18nR.string.tasks_detail_tab_task)) },
-            )
-            Tab(
-                selected = selected == 1,
-                onClick = { selected = 1 },
-                text = {
-                    Box {
-                        Text(
-                            text = stringResource(I18nR.string.tasks_detail_tab_comments)
-                                .replace("{count}", state.commentTotal.toString()),
-                        )
-                        if (state.hasUnreadComments && selected != 1) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(8.dp)
-                                    .background(
-                                        HokimiyatColors.semantic.danger,
-                                        CircleShape,
-                                    ),
-                            )
-                        }
-                    }
-                },
-            )
-        }
-
-        when (selected) {
-            0 -> DetailBody(
-                task = task,
-                softError = state.error,
-                transition = state.transition,
-                transitionError = state.transitionError,
-                ancestors = state.ancestors,
-                children = state.children,
-                lastRejection = state.lastRejection,
-                canCreateSubtask = state.canCreateSubtask,
-                responses = state.responses,
-                responseDraft = state.responseDraft,
-                canSubmitResponse = state.canSubmitResponse,
-                descendantResponseGroups = state.descendantResponseGroups,
-                downloadingAttachmentKey = state.downloadingAttachmentKey,
-                onAttachmentClicked = onAttachmentClicked,
-                onTransitionRequested = onTransitionRequested,
-                onReasonChanged = onReasonChanged,
-                onTransitionCancel = onTransitionCancel,
-                onTransitionSubmit = onTransitionSubmit,
-                onResponseCommentChanged = onResponseCommentChanged,
-                onResponseFilesPicked = onResponseFilesPicked,
-                onResponseFileRemoved = onResponseFileRemoved,
-                onResponseSubmit = onResponseSubmit,
-                onCreateSubtask = onCreateSubtask,
-            )
-            else -> CommentsTabBody(
-                comments = state.comments,
-                commentTotal = state.commentTotal,
-                viewerId = state.viewerId,
-                canPostComment = state.canPostComment,
-                commentDraft = state.commentDraft,
-                commentsError = state.commentsError,
-                onLoadOlderComments = onLoadOlderComments,
-                onCommentDraftChanged = onCommentDraftChanged,
-                onCommentSubmit = onCommentSubmit,
-            )
-        }
-    }
-}
-
-/**
- * projects-vn02: comment-thread pane. Same content as the prior inline
- * SectionCard, lifted into its own scrollable so the composer's keyboard
- * doesn't fight with the rest of the detail body.
- */
-@Composable
-private fun CommentsTabBody(
-    comments: List<TaskCommentModel>,
-    commentTotal: Int,
-    viewerId: String?,
-    canPostComment: Boolean,
-    commentDraft: CommentDraft,
-    commentsError: uz.hokimiyat.core.common.error.AppError?,
-    onLoadOlderComments: () -> Unit,
-    onCommentDraftChanged: (String) -> Unit,
-    onCommentSubmit: () -> Unit,
-) {
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
             .verticalScroll(scroll)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 22.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (canPostComment || comments.isNotEmpty()) {
-            SectionCard(title = "Izohlar (${commentTotal})") {
-                CommentThreadBlock(
-                    comments = comments,
-                    commentTotal = commentTotal,
-                    viewerId = viewerId,
-                    canPost = canPostComment,
-                    draft = commentDraft,
-                    error = commentsError,
-                    onLoadOlder = onLoadOlderComments,
-                    onDraftChanged = onCommentDraftChanged,
-                    onSubmit = onCommentSubmit,
+        if (state.error != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            ErrorBanner(message = state.error.userMessage() ?: fallback)
+        }
+
+        // Status + sub-state pills — M2 leaves priority to the Ustuvorlik tile.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val statusColors = statusChipColors(task.status)
+            Pill(
+                text = statusLabel(task.status),
+                background = statusColors.background,
+                foreground = statusColors.foreground,
+            )
+            task.flags.forEach { flag ->
+                val colors = flagChipColors(flag)
+                Pill(text = flagLabel(flag), background = colors.background, foreground = colors.foreground)
+            }
+            if (task.activeBlockerCount > 0 && TaskFlag.Blocked !in task.flags) {
+                val sem = HokimiyatColors.semantic
+                Pill(
+                    text = stringResource(I18nR.string.tasks_detail_blocker_count)
+                        .replace("{count}", task.activeBlockerCount.toString()),
+                    background = sem.dangerContainer,
+                    foreground = sem.danger,
                 )
             }
-        } else {
+        }
+
+        Text(
+            text = task.title,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+                letterSpacing = (-0.6).sp,
+            ),
+            fontWeight = roleWeight(WeightRole.Headers),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        if (state.lastRejection != null) {
+            // projects-l350: persistent rejection banner so creator + every
+            // assignee in the chain can see why the task was sent back, even
+            // after status drops to in_progress for the resubmit cycle.
+            RejectionCard(rejection = state.lastRejection, task = task)
+        }
+
+        if (task.activeBlockerCount > 0 || TaskFlag.Blocked in task.flags) {
+            BlockerPauseCard(blockerCount = task.activeBlockerCount)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f)) { DeadlineTile(deadline = task.deadline, isOverdue = task.isOverdue()) }
+            Box(Modifier.weight(1f)) { PriorityTile(priority = task.priority) }
+        }
+
+        if (state.ancestors.isNotEmpty()) {
+            SectionHeader(title = "Ota topshiriq zanjiri")
+            PanelCard {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.ancestors.forEachIndexed { idx, anc ->
+                        Text(
+                            text = "${idx + 1}. ${anc.title} · ${anc.status.wire}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (task.description != null) {
+            SectionHeader(title = stringResource(I18nR.string.tasks_detail_description))
             Text(
-                text = "Izoh mavjud emas",
-                style = MaterialTheme.typography.bodyMedium,
+                text = task.description,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 21.sp),
+                fontWeight = roleWeight(WeightRole.Context),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
-        Spacer(Modifier.height(72.dp))
-    }
-}
 
-/**
- * projects-2jnn.5 — append-only thread renderer + composer. Mirrors
- * frontend/src/components/tasks/CommentThread.tsx scope: asc list, "Eskilarni
- * ko'rish" pager, optimistic-friendly bubbles (own messages right-aligned),
- * and a Send button gated on a non-blank trimmed body.
- */
-@Composable
-private fun CommentThreadBlock(
-    comments: List<TaskCommentModel>,
-    commentTotal: Int,
-    viewerId: String?,
-    canPost: Boolean,
-    draft: CommentDraft,
-    error: uz.hokimiyat.core.common.error.AppError?,
-    onLoadOlder: () -> Unit,
-    onDraftChanged: (String) -> Unit,
-    onSubmit: () -> Unit,
-) {
-    val hasOlder = comments.size < commentTotal
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (hasOlder) {
+        if (task.overdueReason != null) {
+            SectionHeader(title = stringResource(I18nR.string.tasks_detail_overdue_reason))
+            val sem = HokimiyatColors.semantic
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary,
-                shape = scaledRadius(8.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 36.dp)
-                    .clickable(onClick = onLoadOlder),
+                color = sem.dangerContainer,
+                contentColor = sem.danger,
+                shape = scaledRadius(14.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = "Eskilarni ko'rish (${commentTotal - comments.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = biasedWeight(FontWeight.SemiBold),
+                Text(
+                    text = task.overdueReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        if (task.tags.isNotEmpty()) {
+            SectionHeader(title = stringResource(I18nR.string.tasks_detail_tags))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                task.tags.forEach { tag ->
+                    Pill(
+                        text = tag,
+                        background = MaterialTheme.colorScheme.surfaceVariant,
+                        foreground = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
-        if (error != null) {
-            val fallback = stringResource(I18nR.string.common_unexpected_error)
-            ErrorBanner(message = error.userMessage() ?: fallback)
+
+        if (state.children.isNotEmpty()) {
+            SectionHeader(title = "Sub-topshiriqlar (${state.children.size})")
+            PanelCard {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.children.forEach { c ->
+                        val prefix = if (c.depth == 0) "•" else "└"
+                        Text(
+                            text = "$prefix ${c.title} · ${c.status.wire}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = (c.depth * 16).dp),
+                        )
+                    }
+                }
+            }
         }
-        if (comments.isEmpty()) {
+
+        if (state.canCreateSubtask) {
+            CreateSubtaskCard(onClick = onCreateSubtask)
+        }
+
+        SectionHeader(
+            title = stringResource(I18nR.string.tasks_detail_assignees)
+                .replace("{count}", task.assignees.size.toString()),
+        )
+        if (task.assignees.isEmpty()) {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_tile_people_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                task.assignees.forEach { a -> AssigneeRow(assignee = a) }
+            }
+        }
+
+        // projects-q7t9.3: chronological list of executor responses on this
+        // task. Visible to anyone reading the task; composer below is gated.
+        if (state.responses.isNotEmpty()) {
+            SectionHeader(title = "Ijro javoblari (${state.responses.size})")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.responses.forEach { r ->
+                    ResponseRow(
+                        response = r,
+                        authorLabel = r.authorFullName,
+                        onAttachmentClicked = onAttachmentClicked,
+                        downloadingAttachmentKey = state.downloadingAttachmentKey,
+                    )
+                }
+            }
+        }
+
+        // projects-xehn: aggregated TaskResponses from descendant sub-tasks,
+        // grouped per sub-task so the creator-chain reviewer scans them
+        // without drilling per node. Hidden when caller is outside the chain.
+        if (state.descendantResponseGroups.isNotEmpty()) {
+            val totalCount = state.descendantResponseGroups.sumOf { it.items.size }
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_descendant_responses)
+                    .replace("{count}", totalCount.toString()),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.descendantResponseGroups.forEach { group ->
+                    DescendantResponseGroupCard(
+                        group = group,
+                        onAttachmentClicked = onAttachmentClicked,
+                        downloadingAttachmentKey = state.downloadingAttachmentKey,
+                    )
+                }
+            }
+        }
+
+        if (state.canSubmitResponse) {
+            SectionHeader(title = "Javob qo'shish")
+            ResponseComposer(
+                draft = state.responseDraft,
+                onCommentChanged = onResponseCommentChanged,
+                onFilesPicked = onResponseFilesPicked,
+                onFileRemoved = onResponseFileRemoved,
+                onSubmit = onResponseSubmit,
+            )
+            if (state.responseDraft.error != null) {
+                val fallback = stringResource(I18nR.string.common_unexpected_error)
+                ErrorBanner(message = state.responseDraft.error.userMessage() ?: fallback)
+            }
+        }
+
+        if (task.allowedTransitions.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            if (state.transition?.needsReason == true) {
+                ReasonForm(
+                    transition = state.transition,
+                    onReasonChanged = onReasonChanged,
+                    onCancel = onTransitionCancel,
+                    onSubmit = onTransitionSubmit,
+                )
+            } else {
+                TransitionActions(
+                    statuses = task.allowedTransitions,
+                    isSubmitting = state.transition?.isSubmitting == true,
+                    onClick = onTransitionRequested,
+                )
+            }
+            if (state.transitionError != null) {
+                val fallback = stringResource(I18nR.string.common_unexpected_error)
+                ErrorBanner(message = state.transitionError.userMessage() ?: fallback)
+            }
+        }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant,
+            thickness = 1.dp,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+
+        // ───────────────────────── IZOHLAR (inline thread) ─────────────────────
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            SectionHeader(title = stringResource(I18nR.string.tasks_detail_comments), topPadding = 0.dp)
+            CountBadge(count = state.commentTotal)
+        }
+
+        if (state.canPostComment) {
+            CommentComposerM2(
+                draft = state.commentDraft,
+                viewerInitial = task.assignees
+                    .firstOrNull { it.userId == state.viewerId }
+                    ?.initial ?: "•",
+                viewerSeed = state.viewerId ?: "viewer",
+                onChange = onCommentDraftChanged,
+                onSubmit = onCommentSubmit,
+            )
+        }
+
+        if (state.commentsError != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            ErrorBanner(message = state.commentsError.userMessage() ?: fallback)
+        }
+
+        if (state.comments.size < state.commentTotal) {
+            LoadOlderButton(
+                remaining = state.commentTotal - state.comments.size,
+                onClick = onLoadOlderComments,
+            )
+        }
+
+        if (state.comments.isEmpty()) {
             Text(
                 text = "Izohlar yo'q. Birinchi bo'lib yozing.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                modifier = Modifier.padding(vertical = 6.dp),
             )
-        }
-        comments.forEach { c ->
-            CommentBubble(comment = c, isMine = viewerId != null && c.authorId == viewerId)
-        }
-        if (canPost) {
-            CommentComposer(
-                draft = draft,
-                onChange = onDraftChanged,
-                onSubmit = onSubmit,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CommentBubble(comment: TaskCommentModel, isMine: Boolean) {
-    val isPending = comment.id.startsWith("tmp-")
-    val initial = comment.authorFullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top,
-    ) {
-        if (!isMine) {
-            CommentAvatar(initial = initial, isMine = false)
-            Spacer(Modifier.width(8.dp))
-        }
-        Surface(
-            color = if (isMine) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = if (isMine) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = scaledRadius(14.dp),
-            modifier = Modifier
-                .widthIn(max = 280.dp)
-                .alpha(if (isPending) 0.6f else 1f),
-        ) {
+        } else {
             Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(top = 4.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = comment.authorFullName,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = biasedWeight(FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = formatLongDateTime(comment.createdAt),
-                        style = MaterialTheme.typography.labelSmall,
+                state.comments.forEach { c ->
+                    CommentBubble(
+                        comment = c,
+                        isMine = state.viewerId != null && c.authorId == state.viewerId,
                     )
                 }
-                Text(
-                    text = comment.content,
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
-        if (isMine) {
-            Spacer(Modifier.width(8.dp))
-            CommentAvatar(initial = initial, isMine = true)
-        }
+
+        TimestampFooter(task = task)
+        Spacer(Modifier.height(84.dp))
     }
 }
 
+/**
+ * M2 uppercase section label — 12sp/700, faint ink, slight tracking
+ * (`TAVSIF`, `IJROCHILAR`, `IZOHLAR`).
+ */
 @Composable
-private fun CommentAvatar(initial: String, isMine: Boolean) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(
-                if (isMine) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceVariant,
-            ),
-        contentAlignment = Alignment.Center,
+private fun SectionHeader(title: String, topPadding: androidx.compose.ui.unit.Dp = 10.dp) {
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.3.sp),
+        fontWeight = roleWeight(WeightRole.Titles),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = topPadding),
+    )
+}
+
+/** Purple count badge next to the IZOHLAR header. */
+@Composable
+private fun CountBadge(count: Int) {
+    val dark = isSystemInDarkTheme()
+    Surface(
+        color = if (dark) Color(0x297C5CFC) else Palette.Indigo100,
+        contentColor = if (dark) Palette.AccentLight else Palette.Accent,
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.padding(top = 8.dp),
     ) {
         Text(
-            text = initial,
+            text = count.toString(),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = biasedWeight(FontWeight.Bold),
-            color = if (isMine) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = roleWeight(WeightRole.Badges),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
         )
     }
 }
 
+/**
+ * M2 "Muddat to'xtatilgan" card — 135° dark-violet gradient panel with a
+ * pause-icon tile. The design's pause metadata (blocker kind + elapsed pause)
+ * isn't exposed by the API, so the subline carries the active blocker count.
+ */
 @Composable
-private fun CommentComposer(
-    draft: CommentDraft,
-    onChange: (String) -> Unit,
-    onSubmit: () -> Unit,
-) {
-    val canSubmit = draft.content.trim().isNotEmpty() && !draft.isSubmitting
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(
-            value = draft.content,
-            onValueChange = onChange,
-            placeholder = { Text("Izoh yozing…") },
-            shape = scaledRadius(14.dp),
-            minLines = 2,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 72.dp),
-        )
-        if (draft.error != null) {
-            val fallback = stringResource(I18nR.string.common_unexpected_error)
-            ErrorBanner(message = draft.error.userMessage() ?: fallback)
-        }
-        Surface(
-            color = if (canSubmit) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.primaryContainer,
-            contentColor = if (canSubmit) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = scaledRadius(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clickable(enabled = canSubmit, onClick = onSubmit),
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                if (draft.isSubmitting) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text(
-                        text = "Yuborish",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = biasedWeight(FontWeight.SemiBold),
-                    )
-                }
-            }
-        }
+private fun BlockerPauseCard(blockerCount: Int) {
+    val dark = isSystemInDarkTheme()
+    val gradient = if (dark) {
+        Brush.linearGradient(listOf(Color(0xFF2A2140), Color(0xFF1E1A38)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFFF3ECFF), Color(0xFFFFFFFF)))
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HeaderCard(task: TaskDetailModel) {
-    // Signature 20dp task card — stripe fused to the clipped left edge.
-    val cardShape = scaledRadius(20.dp)
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = cardShape,
-        shadowElevation = 6.dp,
-        tonalElevation = 0.dp,
-        border = customBorder(),
+    val borderColor = if (dark) Color(0xFF3A2E5A) else Palette.Indigo200
+    val tileBg = if (dark) Color(0x33A78BFA) else Palette.Violet100
+    val iconTint = if (dark) Palette.AccentSoft else Palette.Accent
+    val shape = scaledRadius(18.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(cardShape),
+            .clip(shape)
+            .background(gradient)
+            .border(1.dp, borderColor, shape)
+            .padding(16.dp),
     ) {
-        Row {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .heightIn(min = 96.dp)
-                    .background(priorityStripeColor(task.priority)),
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(scaledRadius(14.dp))
+                .background(tileBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PauseCircleOutline,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(26.dp),
             )
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val statusColors = statusChipColors(task.status)
-                    Pill(
-                        text = statusLabel(task.status),
-                        background = statusColors.background,
-                        foreground = statusColors.foreground,
-                    )
-                    val priorityColors = priorityChipColors(task.priority)
-                    Pill(
-                        text = priorityLabel(task.priority),
-                        background = priorityColors.background,
-                        foreground = priorityColors.foreground,
-                    )
-                    if (task.activeBlockerCount > 0) {
-                        val sem = HokimiyatColors.semantic
-                        Pill(
-                            text = stringResource(I18nR.string.tasks_detail_blocker_count)
-                                .replace("{count}", task.activeBlockerCount.toString()),
-                            background = sem.dangerContainer,
-                            foreground = sem.danger,
-                        )
-                    }
-                }
-                FlagChipRow(flags = task.flags)
+        }
+        Column {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_deadline_paused),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                fontWeight = roleWeight(WeightRole.Titles),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_blocker_count)
+                    .replace("{count}", blockerCount.toString()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
 
+/** projects-l350 rejection banner, restyled to the M2 panel language. */
+@Composable
+private fun RejectionCard(rejection: TaskRejectionModel, task: TaskDetailModel) {
+    val sem = HokimiyatColors.semantic
+    val approverName = task.assignees
+        .firstOrNull { it.userId == rejection.approverId }
+        ?.fullName
+        ?: rejection.approverId.take(8)
+    Surface(
+        color = sem.dangerContainer,
+        shape = scaledRadius(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Rad etildi (R${rejection.round}) · $approverName",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = roleWeight(WeightRole.Titles),
+                color = sem.danger,
+            )
+            if (!rejection.reason.isNullOrBlank()) {
                 Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = biasedWeight(FontWeight.SemiBold),
+                    text = rejection.reason,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -834,78 +692,416 @@ private fun HeaderCard(task: TaskDetailModel) {
     }
 }
 
+/** M2 info tile — flat card, 11sp label over a 14sp/700 value. */
 @Composable
-private fun DeadlineCard(deadline: Instant?, isOverdue: Boolean) {
-    val sem = HokimiyatColors.semantic
-    val container = when {
-        deadline == null -> MaterialTheme.colorScheme.surface
-        isOverdue -> sem.dangerContainer
-        else -> sem.successContainer
-    }
-    val foreground = when {
-        deadline == null -> MaterialTheme.colorScheme.onSurfaceVariant
-        isOverdue -> sem.danger
-        else -> sem.success
-    }
+private fun InfoTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    extra: (@Composable () -> Unit)? = null,
+) {
     Surface(
-        color = container,
-        contentColor = foreground,
+        color = MaterialTheme.colorScheme.surface,
         shape = scaledRadius(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+        shadowElevation = 2.dp,
+        tonalElevation = 0.dp,
+        border = customBorder(),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = stringResource(I18nR.string.tasks_detail_tile_deadline),
+                text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = deadline?.let(::formatLongDateTime)
-                    ?: stringResource(I18nR.string.tasks_detail_tile_no_deadline),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                fontWeight = roleWeight(WeightRole.Titles),
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
             )
-            if (deadline != null) {
+            extra?.invoke()
+        }
+    }
+}
+
+@Composable
+private fun DeadlineTile(deadline: Instant?, isOverdue: Boolean) {
+    val sem = HokimiyatColors.semantic
+    val dueSoon = deadline != null &&
+        !isOverdue &&
+        Duration.between(Instant.now(), deadline) < Duration.ofHours(24)
+    val valueColor = when {
+        deadline == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        isOverdue || dueSoon -> sem.danger
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    InfoTile(
+        label = stringResource(I18nR.string.tasks_detail_tile_deadline),
+        value = deadline?.let { formatDeadlineShort(it) }
+            ?: stringResource(I18nR.string.tasks_detail_tile_no_deadline),
+        valueColor = valueColor,
+        extra = if (deadline != null) {
+            {
                 val (countdown, unit) = formatCountdown(deadline)
                 val template = if (isOverdue) {
                     stringResource(I18nR.string.tasks_detail_countdown_past)
                 } else {
                     stringResource(I18nR.string.tasks_detail_countdown_left)
                 }
+                Spacer(Modifier.height(4.dp))
                 DeadlineLabel(
                     text = template.replace("{value}", countdown),
                     unit = unit,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    fontWeight = biasedWeight(FontWeight.Medium),
+                    textStyle = MaterialTheme.typography.labelSmall,
+                    fontWeight = roleWeight(WeightRole.Times),
                 )
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun PriorityTile(priority: TaskPriority) {
+    InfoTile(
+        label = stringResource(I18nR.string.tasks_detail_tile_priority),
+        value = priorityLabel(priority),
+        valueColor = priorityStripeColor(priority),
+    )
+}
+
+/**
+ * M2 action row — gradient primary CTA (first forward transition; "Ko'rikka
+ * yuborish" for review) + the 52dp square block button when cancellation is
+ * allowed. Any further transitions render as chips beneath so no state move
+ * is lost relative to the old TransitionRow.
+ */
+@Composable
+private fun TransitionActions(
+    statuses: List<TaskStatus>,
+    isSubmitting: Boolean,
+    onClick: (TaskStatus) -> Unit,
+) {
+    val primary = statuses.firstOrNull { it != TaskStatus.Cancelled }
+    val canCancel = TaskStatus.Cancelled in statuses
+    val extras = statuses.filter { it != primary && it != TaskStatus.Cancelled }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (primary != null) {
+                val label = if (primary == TaskStatus.InReview) {
+                    stringResource(I18nR.string.tasks_detail_send_review)
+                } else {
+                    "→ ${statusLabel(primary)}"
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clip(scaledRadius(16.dp))
+                        .background(VoicelyBrush.accent())
+                        .clickable(enabled = !isSubmitting) { onClick(primary) },
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                            fontWeight = roleWeight(WeightRole.Titles),
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+            if (canCancel) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = scaledRadius(16.dp),
+                    border = customBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(scaledRadius(16.dp))
+                        .clickable(enabled = !isSubmitting) { onClick(TaskStatus.Cancelled) },
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Outlined.Block,
+                            contentDescription = statusLabel(TaskStatus.Cancelled),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+        if (extras.isNotEmpty()) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                extras.forEach { status ->
+                    val colors = statusChipColors(status)
+                    Surface(
+                        color = colors.background,
+                        contentColor = colors.foreground,
+                        shape = scaledRadius(14.dp),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clickable(enabled = !isSubmitting) { onClick(status) },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "→ ${statusLabel(status)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = biasedWeight(FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 /**
+ * M2 comment composer — viewer avatar + rounded field; a gradient
+ * send-button slides down from beneath the field while it's focused or
+ * holds text (mirrors the design's padding-bottom + opacity transition).
+ */
+@Composable
+private fun CommentComposerM2(
+    draft: CommentDraft,
+    viewerInitial: String,
+    viewerSeed: String,
+    onChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val expanded = focused || draft.content.isNotBlank()
+    val revealPad by animateDpAsState(
+        targetValue = if (expanded) 56.dp else 0.dp,
+        animationSpec = tween(durationMillis = 340),
+        label = "commentReveal",
+    )
+    val btnAlpha by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(durationMillis = 280),
+        label = "commentSubmitAlpha",
+    )
+    val canSubmit = draft.content.trim().isNotEmpty() && !draft.isSubmitting
+
+    Column {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GradientAvatar(seed = viewerSeed, initial = viewerInitial, size = 34.dp)
+            Box(modifier = Modifier.weight(1f)) {
+                Column {
+                    OutlinedTextField(
+                        value = draft.content,
+                        onValueChange = onChange,
+                        placeholder = {
+                            Text(
+                                text = stringResource(I18nR.string.tasks_detail_comment_placeholder),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                        shape = scaledRadius(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused },
+                    )
+                    Spacer(Modifier.height(revealPad))
+                }
+                if (btnAlpha > 0.01f) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .alpha(btnAlpha)
+                            .clip(scaledRadius(14.dp))
+                            .background(VoicelyBrush.accent())
+                            .clickable(enabled = canSubmit, onClick = onSubmit),
+                    ) {
+                        if (draft.isSubmitting) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(I18nR.string.common_submit),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                    fontWeight = roleWeight(WeightRole.Titles),
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (draft.error != null) {
+            val fallback = stringResource(I18nR.string.common_unexpected_error)
+            Spacer(Modifier.height(8.dp))
+            ErrorBanner(message = draft.error.userMessage() ?: fallback)
+        }
+    }
+}
+
+@Composable
+private fun LoadOlderButton(remaining: Int, onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shape = scaledRadius(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = "Eskilarni ko'rish ($remaining)",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
+            )
+        }
+    }
+}
+
+/**
+ * M2 comment row — gradient avatar + speech bubble (sharp top-left corner),
+ * author/relative-time header, 13sp body. Own messages keep a purple-tinted
+ * bubble so the viewer still spots them (function preserved from the tabbed
+ * thread, all rows left-aligned per the design).
+ */
+@Composable
+private fun CommentBubble(comment: TaskCommentModel, isMine: Boolean) {
+    val isPending = comment.id.startsWith("tmp-")
+    val initial = comment.authorFullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val dark = isSystemInDarkTheme()
+    val bubbleColor = when {
+        isMine && dark -> Color(0x297C5CFC)
+        isMine -> Palette.Indigo100
+        else -> MaterialTheme.colorScheme.surface
+    }
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isPending) 0.6f else 1f),
+    ) {
+        GradientAvatar(seed = comment.authorId, initial = initial, size = 34.dp)
+        Surface(
+            color = bubbleColor,
+            shape = scaledRadius(topStart = 6.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = comment.authorFullName,
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                        fontWeight = roleWeight(WeightRole.Titles),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = formatRelativeTime(comment.createdAt),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        fontWeight = roleWeight(WeightRole.Times),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                Text(
+                    text = comment.content,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 5.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Deterministic Voicely gradient avatar (same seed → same gradient everywhere). */
+@Composable
+private fun GradientAvatar(seed: String, initial: String, size: androidx.compose.ui.unit.Dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(VoicelyBrush.avatar(seed)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initial,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = roleWeight(WeightRole.Badges),
+            color = Color.White,
+        )
+    }
+}
+
+/**
  * projects-l34g — entry point to spawn a sub-task under the current task.
- * Mirrors frontend's `Sub-topshiriq yaratish` outline button. Visible only
- * when [TaskDetailUiState.canCreateSubtask] is true (creator or assignee on
- * a non-terminal task).
+ * Visible only when [TaskDetailUiState.canCreateSubtask] is true.
  */
 @Composable
 private fun CreateSubtaskCard(onClick: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.primary,
-        shape = scaledRadius(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = scaledRadius(14.dp),
+        border = customBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
             .heightIn(min = 44.dp)
             .clickable(onClick = onClick),
     ) {
@@ -922,134 +1118,67 @@ private fun CreateSubtaskCard(onClick: () -> Unit) {
     }
 }
 
+/** Borderless soft-shadow panel (Voicely flat card), full width of the body. */
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Card {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = biasedWeight(FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            content()
-        }
-    }
-}
-
-@Composable
-private fun Card(content: @Composable () -> Unit) {
-    // Voicely panel — 16dp radius, borderless with a soft shadow (design uses a
-    // flat elevated card, not a hairline outline).
+private fun PanelCard(content: @Composable () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = scaledRadius(16.dp),
-        shadowElevation = 4.dp,
+        shadowElevation = 2.dp,
         tonalElevation = 0.dp,
         border = customBorder(),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         content()
     }
 }
 
+/**
+ * M2 assignee row — flat card, 32dp gradient avatar, 13sp/700 name with the
+ * responsible marker as an accent "· Mas'ul" suffix, email as the meta line.
+ */
 @Composable
 private fun AssigneeRow(assignee: TaskDetailAssignee) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = scaledRadius(14.dp),
+        shadowElevation = 2.dp,
+        tonalElevation = 0.dp,
+        border = customBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(
-                    if (assignee.isResponsible) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            contentAlignment = Alignment.Center,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            Text(
-                text = assignee.initial,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = biasedWeight(FontWeight.Bold),
-                color = if (assignee.isResponsible) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = assignee.fullName,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = biasedWeight(FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = assignee.email,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (assignee.isResponsible) {
-            Pill(
-                text = stringResource(I18nR.string.tasks_detail_responsible),
-                background = MaterialTheme.colorScheme.primaryContainer,
-                foreground = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TransitionRow(
-    statuses: List<TaskStatus>,
-    isSubmitting: Boolean,
-    onClick: (TaskStatus) -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        statuses.forEach { status ->
-            val colors = statusChipColors(status)
-            Surface(
-                color = colors.background,
-                contentColor = colors.foreground,
-                shape = scaledRadius(14.dp),
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clickable(enabled = !isSubmitting) { onClick(status) },
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "→ ${statusLabel(status)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = biasedWeight(FontWeight.SemiBold),
-                    )
-                }
+            GradientAvatar(seed = assignee.userId, initial = assignee.initial, size = 32.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                val accent = if (isSystemInDarkTheme()) Palette.AccentLight else Palette.Accent
+                Text(
+                    text = buildAnnotatedString {
+                        append(assignee.fullName)
+                        if (assignee.isResponsible) {
+                            withStyle(SpanStyle(color = accent)) {
+                                append(" · ")
+                                append(stringResource(I18nR.string.tasks_detail_responsible))
+                            }
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    fontWeight = roleWeight(WeightRole.Titles),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = assignee.email,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        }
-        if (isSubmitting) {
-            CircularProgressIndicator(
-                strokeWidth = 2.dp,
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(20.dp),
-            )
         }
     }
 }
@@ -1211,33 +1340,34 @@ private fun ResponseComposer(
             }
         }
 
-        val confirmBg = if (canSubmit) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.primaryContainer
-        val confirmFg = if (canSubmit) MaterialTheme.colorScheme.onPrimary
-            else MaterialTheme.colorScheme.onPrimaryContainer
-        Surface(
-            color = confirmBg,
-            contentColor = confirmFg,
-            shape = scaledRadius(14.dp),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .clip(scaledRadius(14.dp))
+                .background(
+                    if (canSubmit) VoicelyBrush.accent()
+                    else VoicelyBrush.diagonal135(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                )
                 .clickable(enabled = canSubmit, onClick = onSubmit),
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                if (draft.isSubmitting) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = confirmFg,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    Text(
-                        text = "Yuborish",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = biasedWeight(FontWeight.SemiBold),
-                    )
-                }
+            if (draft.isSubmitting) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = stringResource(I18nR.string.common_submit),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
+                    color = if (canSubmit) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1440,13 +1570,14 @@ private fun formatBytes(bytes: Long): String {
 @Composable
 private fun TimestampFooter(task: TaskDetailModel) {
     Column(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = Modifier.padding(top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
             text = stringResource(I18nR.string.tasks_detail_created_at)
                 .replace("{value}", formatLongDateTime(task.createdAt)),
             style = MaterialTheme.typography.bodySmall,
+            fontWeight = roleWeight(WeightRole.Times),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (task.completedAt != null) {
@@ -1454,12 +1585,14 @@ private fun TimestampFooter(task: TaskDetailModel) {
                 text = stringResource(I18nR.string.tasks_detail_completed_at)
                     .replace("{value}", formatLongDateTime(task.completedAt)),
                 style = MaterialTheme.typography.bodySmall,
+                fontWeight = roleWeight(WeightRole.Times),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
+/** M2 pill — 11sp/700, 10×4 padding, fully rounded. */
 @Composable
 private fun Pill(text: String, background: Color, foreground: Color) {
     Surface(
@@ -1470,7 +1603,7 @@ private fun Pill(text: String, background: Color, foreground: Color) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = biasedWeight(FontWeight.Medium),
+            fontWeight = roleWeight(WeightRole.Badges),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -1482,9 +1615,7 @@ private fun ErrorBanner(message: String) {
     Surface(
         color = sem.dangerContainer,
         contentColor = sem.danger,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth(),
         shape = scaledRadius(14.dp),
     ) {
         Text(
@@ -1512,18 +1643,19 @@ private fun NotFoundOrError(message: String, onRetry: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Surface(
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = scaledRadius(14.dp),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .heightIn(min = 44.dp)
+                    .clip(scaledRadius(14.dp))
+                    .background(VoicelyBrush.accent())
                     .clickable(onClick = onRetry),
             ) {
                 Text(
                     text = stringResource(I18nR.string.common_retry),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = biasedWeight(FontWeight.SemiBold),
+                    color = Color.White,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
             }
@@ -1538,6 +1670,39 @@ private fun TaskDetailModel.isOverdue(): Boolean {
 
 private fun formatLongDateTime(instant: Instant): String =
     instant.atZone(ZoneId.systemDefault()).format(LONG_DT_FMT)
+
+/** M2 tile value — "Bugun 15:00" / "Ertaga 09:30" / "12 iyul, 15:00". */
+@Composable
+private fun formatDeadlineShort(deadline: Instant): String {
+    val zone = ZoneId.systemDefault()
+    val zoned = deadline.atZone(zone)
+    val date = zoned.toLocalDate()
+    val today = LocalDate.now(zone)
+    val time = zoned.format(TIME_FMT)
+    return when (date) {
+        today -> "${stringResource(I18nR.string.common_today)} $time"
+        today.plusDays(1) -> "${stringResource(I18nR.string.common_tomorrow)} $time"
+        else -> zoned.format(SHORT_DT_FMT)
+    }
+}
+
+/** Relative timestamps for the comment thread ("2 soat oldin", "Kecha"). */
+@Composable
+private fun formatRelativeTime(instant: Instant): String {
+    val diff = Duration.between(instant, Instant.now())
+    val zone = ZoneId.systemDefault()
+    val date = instant.atZone(zone).toLocalDate()
+    val today = LocalDate.now(zone)
+    return when {
+        diff < Duration.ofMinutes(1) -> stringResource(I18nR.string.common_just_now)
+        diff < Duration.ofHours(1) -> stringResource(I18nR.string.common_time_min_ago)
+            .replace("{value}", diff.toMinutes().toString())
+        date == today -> stringResource(I18nR.string.common_time_hour_ago)
+            .replace("{value}", diff.toHours().toString())
+        date == today.minusDays(1) -> stringResource(I18nR.string.common_yesterday)
+        else -> instant.atZone(zone).format(SHORT_DT_FMT)
+    }
+}
 
 @Composable
 private fun formatCountdown(deadline: Instant): Pair<String, DeadlineUnit> {
@@ -1562,6 +1727,12 @@ private fun formatCountdown(deadline: Instant): Pair<String, DeadlineUnit> {
 private val LONG_DT_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", Locale.getDefault())
 
+private val SHORT_DT_FMT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd MMM, HH:mm", Locale.getDefault())
+
+private val TIME_FMT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+
 private const val REASON_MIN_LEN = 3
 
 @Preview(showBackground = true)
@@ -1573,23 +1744,43 @@ private fun TaskDetailScreenPreview() {
                 isLoading = false,
                 task = TaskDetailModel(
                     id = "t1",
-                    title = "Sentyabr oyiga hisobot tayyorlash",
-                    description = "Bo'lim ish faoliyati bo'yicha hisobot. Statistik ma'lumotlar va xulosalar.",
+                    title = "Byudjet hisobotini tayyorlash",
+                    description = "2026-yil 2-chorak byudjet ijrosini tahlil qiling va bo'limlar kesimida hisobot tayyorlang.",
                     status = TaskStatus.InProgress,
                     priority = TaskPriority.High,
                     deadline = Instant.now().plus(Duration.ofHours(8)),
                     activeBlockerCount = 1,
-                    flags = listOf(TaskFlag.Delayed),
+                    flags = listOf(TaskFlag.Blocked, TaskFlag.Delayed),
                     overdueReason = null,
                     tags = listOf("hisobot", "moliya"),
                     createdAt = Instant.now().minus(Duration.ofDays(2)),
                     completedAt = null,
                     assignees = listOf(
-                        TaskDetailAssignee("u1", "Anvar Karimov", "anvar@hokimiyat.uz", true, "A"),
-                        TaskDetailAssignee("u2", "Bobur Yusupov", "bobur@hokimiyat.uz", false, "B"),
+                        TaskDetailAssignee("u1", "Sarvar Toshmatov", "sarvar@hokimiyat.uz", true, "ST"),
+                        TaskDetailAssignee("u2", "G'ayrat Aliyev", "gayrat@hokimiyat.uz", false, "GA"),
                     ),
                     allowedTransitions = listOf(
                         TaskStatus.InReview, TaskStatus.Cancelled,
+                    ),
+                ),
+                canPostComment = true,
+                commentTotal = 2,
+                comments = listOf(
+                    TaskCommentModel(
+                        id = "c1",
+                        taskId = "t1",
+                        authorId = "u1",
+                        authorFullName = "Sarvar Toshmatov",
+                        content = "Moliya bo'limidan ma'lumot kutilmoqda — shuning uchun vaqtincha bloklandi.",
+                        createdAt = Instant.now().minus(Duration.ofHours(2)),
+                    ),
+                    TaskCommentModel(
+                        id = "c2",
+                        taskId = "t1",
+                        authorId = "u2",
+                        authorFullName = "G'ayrat Aliyev",
+                        content = "Men o'z qismimni yakunladim, tasdiqlashni kutmoqda.",
+                        createdAt = Instant.now().minus(Duration.ofHours(26)),
                     ),
                 ),
             ),

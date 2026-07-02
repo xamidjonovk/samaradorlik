@@ -72,7 +72,24 @@ flowchart LR
   collapsing header (greeting+search hide on scroll-up; filters pinned), gradient
   avatars, MCP card order. Search field owns local text (immediate edits) with
   debounced filtering; focus clears when the keyboard is dismissed.
-- **TaskDetailScreen / LoginScreen / VoiceCaptureOverlay** — restyled to Voicely.
+- **LoginScreen / VoiceCaptureOverlay** — restyled to Voicely.
+- **TaskDetailScreen** — full **M2 1:1** rewrite (bd `samaradorlik-nfd`, 2026-07-02).
+  No app bar / tabs: ghost back + overflow (refresh menu) icon row, status/flag pill
+  row, 22sp/-0.6 title, "Muddat to'xtatilgan" gradient blocker card (46dp pause tile;
+  subline = active blocker count — API has no pause metadata), Muddat + Ustuvorlik
+  tile pair ("Bugun/Ertaga HH:mm", danger tint when overdue/due-in-24h), uppercase
+  section headers (TAVSIF / IJROCHILAR / IZOHLAR), gradient-avatar assignee cards
+  with accent "· Mas'ul" suffix, gradient send-for-review CTA + 52dp square Block
+  (cancel) button, hairline divider, then the **inline comment thread**: purple count
+  badge, composer whose gradient submit slides down beneath the field on focus
+  (animated Spacer + alpha), speech bubbles (sharp top-left) with relative times
+  ("2 soat oldin" / "Kecha"). Every prior function kept: rejection banner, ancestor
+  chain, sub-task tree + create CTA, tags, overdue reason, executor responses +
+  descendant groups + composer, reason-gated transitions, attachment download
+  spinners, comment paging ("Eskilarni ko'rish"), unread-seen signal (now fired on
+  load since the thread is always visible), timestamps.
+- **TaskLabels** — status pills now match the Voicely ramp both modes: Jarayonda =
+  blue (`Stat*InProgress*`), Ko'rikda = purple (`Stat*Review*`); was amber/indigo.
 - **Nav** — Dashboard moved out of the Tasks pager into `Route.Dashboard`, reached
   from **MoreScreen**; the tab bar hides on it.
 - **Sweep** — ~26 screens: raw `RoundedCornerShape(N.dp)` → `scaledRadius`, inline
@@ -88,7 +105,8 @@ flowchart LR
 
 ## Remaining
 
-Foundation + signature screens are pixel-audited; the rest inherit the theme but
-are **not** yet 1:1 (Dashboard, Calendar, Kanban, Notifications, Reports,
-VirtualOffice chat, TaskNew, More, Settings). Orphaned `inter_variable.ttf` can be
+Foundation + signature screens (incl. task list M1 + task detail M2) are
+pixel-audited; the rest inherit the theme but are **not** yet 1:1 (Dashboard,
+Calendar, Kanban, Notifications, Reports, VirtualOffice chat, TaskNew, More,
+Settings). Orphaned `inter_variable.ttf` can be
 deleted. See bd epic `samaradorlik-k7f` for open follow-ups.
