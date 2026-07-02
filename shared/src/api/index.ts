@@ -655,6 +655,7 @@ export const createRegionApi = (api: AxiosInstance) => ({
       params: { territory_id: territoryId, block_num: blockNum },
     }),
   quality: () => api.get("/region/quality"),
+  grp: () => api.get("/region/grp"),
   narxOverview: () => api.get("/region/narx/overview"),
   narxProduct: (productId: number, fc = 1) =>
     api.get(`/region/narx/product/${productId}`, { params: { fc } }),

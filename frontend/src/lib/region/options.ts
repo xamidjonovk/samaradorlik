@@ -316,3 +316,137 @@ export function miniOption(pts: any[]): any {
       symbolSize: 6, itemStyle: { color: COLORS[0] }, areaStyle: { opacity: 0.1, color: COLORS[0] }, barWidth: 26 }],
   };
 }
+
+/* ─────────────────────────────────────────────────────────────────────────
+ * ЯҲМ (Gross Regional Product) — Toshkent_region.pdf grafiklari
+ * ───────────────────────────────────────────────────────────────────────── */
+
+// GRP tarkibi: sektorlar bo'yicha 2025 vs 2026 (mlrd so'm), guruhlangan gorizontal bar
+export function grpCompositionOption(rows: any[]): any {
+  const data = rows.filter((r) => !r.child);
+  const names = data.map((r) => r.sector_lat);
+  return {
+    grid: { left: 10, right: 24, top: 40, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" },
+      valueFormatter: (v: any) => fmt(v) + " mlrd so'm" },
+    legend: { top: 6, textStyle: { color: "#475569", fontSize: 11 } },
+    xAxis: { type: "value", axisLabel: { color: "#64748b", formatter: (v: any) => fmt(v) },
+      splitLine: { lineStyle: { color: "rgba(148,163,184,.18)" } } },
+    yAxis: { type: "category", data: names, inverse: true,
+      axisLabel: { color: "#334155", fontSize: 11 }, axisLine: { lineStyle: { color: "#cbd5e1" } } },
+    series: [
+      { name: "2025", type: "bar", data: data.map((r) => r.v2025_bln), itemStyle: { color: "#94a3b8", borderRadius: [0, 4, 4, 0] } },
+      { name: "2026", type: "bar", data: data.map((r) => r.v2026_bln), itemStyle: { color: "#2563eb", borderRadius: [0, 4, 4, 0] } },
+    ],
+  };
+}
+
+// Tarmoqlarning real o'sishga qo'shgan hissasi (f.p.) — 2025 vs 2026 guruhlangan bar
+export function grpContributionOption(rows: any[]): any {
+  const names = rows.map((r) => r.sector_lat);
+  return {
+    grid: { left: 10, right: 16, top: 40, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" },
+      valueFormatter: (v: any) => v + " f.p." },
+    legend: { top: 6, textStyle: { color: "#475569", fontSize: 11 } },
+    xAxis: { type: "category", data: names, axisLabel: { color: "#334155", fontSize: 11, interval: 0, rotate: 18 },
+      axisLine: { lineStyle: { color: "#cbd5e1" } } },
+    yAxis: { type: "value", name: "f.p.", nameTextStyle: { color: "#64748b" },
+      axisLabel: { color: "#64748b" }, splitLine: { lineStyle: { color: "rgba(148,163,184,.18)" } } },
+    series: [
+      { name: "2025", type: "bar", data: rows.map((r) => r.fp_2025), itemStyle: { color: "#c7d2fe", borderRadius: [4, 4, 0, 0] } },
+      { name: "2026", type: "bar", data: rows.map((r) => r.fp_2026), itemStyle: { color: "#4f46e5", borderRadius: [4, 4, 0, 0] } },
+    ],
+  };
+}
+
+// Investitsiya vs ЯҲМ o'zgarish (bar, mln $) + 1 $ investitsiya qaytimi (line)
+export function grpInvestmentOption(series: any[]): any {
+  const years = series.map((s) => s.year);
+  return {
+    grid: { left: 10, right: 16, top: 40, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    legend: { top: 6, textStyle: { color: "#475569", fontSize: 11 } },
+    xAxis: { type: "category", data: years, axisLine: { lineStyle: { color: "#cbd5e1" } }, axisLabel: { color: "#64748b" } },
+    yAxis: [
+      { type: "value", name: "mln $", nameTextStyle: { color: "#64748b" }, axisLabel: { color: "#64748b", formatter: (v: any) => fmt(v) },
+        splitLine: { lineStyle: { color: "rgba(148,163,184,.18)" } } },
+      { type: "value", name: "qaytim", nameTextStyle: { color: "#64748b" }, axisLabel: { color: "#f59e0b", formatter: (v: any) => v + "×" }, splitLine: { show: false } },
+    ],
+    series: [
+      { name: "Investitsiya", type: "bar", data: series.map((s) => s.invest_mln_usd), itemStyle: { color: "#06b6d4", borderRadius: [4, 4, 0, 0] } },
+      { name: "ЯҲМ o'zgarishi", type: "bar", data: series.map((s) => s.grp_change_mln_usd), itemStyle: { color: "#2563eb", borderRadius: [4, 4, 0, 0] } },
+      { name: "1 $ → ЯҲМ", type: "line", yAxisIndex: 1, data: series.map((s) => s.invest_to_grp_ratio), smooth: true,
+        symbolSize: 8, lineStyle: { width: 3, color: "#f59e0b" }, itemStyle: { color: "#f59e0b" } },
+    ],
+  };
+}
+
+// Oddiy chiziqli grafik (CPI, va h.k.) — bitta seriya, yillik
+export function grpLineOption(years: any[], values: any[], name: string, unit = "%", color = "#8b5cf6"): any {
+  return {
+    ...baseAxis(years),
+    tooltip: { trigger: "axis", valueFormatter: (v: any) => fmt(v) + " " + unit },
+    series: [{
+      name, type: "line", data: values, smooth: true, symbolSize: 8,
+      itemStyle: { color }, lineStyle: { width: 3, color },
+      areaStyle: { opacity: 0.08, color },
+      label: { show: true, position: "top", color: "#475569", fontSize: 11, formatter: (p: any) => fmt(p.value) + unit },
+    }],
+  };
+}
+
+// Qishloq xo'jaligi 1 ga samaradorligi — Toshkent vs Isroil vs Misr (ming $)
+export function grpAgriOption(series: any[]): any {
+  const years = series.map((s) => s.year);
+  const mk = (key: string, name: string, color: string, dashed = false) => ({
+    name, type: "line", data: series.map((s: any) => s[key]), smooth: true, symbolSize: 7,
+    itemStyle: { color }, lineStyle: { width: 3, color, type: dashed ? "dashed" : "solid" },
+  });
+  return {
+    grid: { left: 10, right: 16, top: 40, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", valueFormatter: (v: any) => fmt(v) + " ming $" },
+    legend: { top: 6, textStyle: { color: "#475569", fontSize: 11 } },
+    xAxis: { type: "category", data: years, axisLine: { lineStyle: { color: "#cbd5e1" } }, axisLabel: { color: "#64748b" } },
+    yAxis: { type: "value", name: "ming $/ga", nameTextStyle: { color: "#64748b" }, scale: true,
+      axisLabel: { color: "#64748b", formatter: (v: any) => fmt(v) }, splitLine: { lineStyle: { color: "rgba(148,163,184,.18)" } } },
+    series: [
+      mk("tashkent_k_usd", "Toshkent", "#2563eb"),
+      mk("israel_k_usd", "Isroil (FAO)", "#10b981", true),
+      mk("egypt_k_usd", "Misr (FAO)", "#f59e0b", true),
+    ],
+  };
+}
+
+// Halqa (donut) diagramma — bandlik taркiбi / yashirin iqtisodiyot ulushi
+export function grpDonutOption(items: { name: string; value: number }[], centerLabel?: string): any {
+  return {
+    tooltip: { trigger: "item", valueFormatter: (v: any) => fmt(v) },
+    legend: { bottom: 0, textStyle: { color: "#475569", fontSize: 11 } },
+    color: COLORS,
+    series: [{
+      type: "pie", radius: ["48%", "72%"], center: ["50%", "44%"], avoidLabelOverlap: true,
+      itemStyle: { borderColor: "#fff", borderWidth: 2 },
+      label: { formatter: "{b}\n{d}%", color: "#334155", fontSize: 11 },
+      data: items,
+      ...(centerLabel ? { emphasis: { label: { show: true } } } : {}),
+    }],
+    ...(centerLabel ? { graphic: { type: "text", left: "center", top: "40%",
+      style: { text: centerLabel, textAlign: "center", fill: "#0f172a", fontSize: 13, fontWeight: 600 } } } : {}),
+  };
+}
+
+// Gorizontal bar (yashirin iqtisodiyot sektorlari, o'sish maqsadlari)
+export function grpHBarOption(items: { name: string; value: number }[], unit = "", color = "#7c3aed"): any {
+  return {
+    grid: { left: 10, right: 40, top: 16, bottom: 8, containLabel: true },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v: any) => fmt(v) + (unit ? " " + unit : "") },
+    xAxis: { type: "value", axisLabel: { color: "#64748b", formatter: (v: any) => fmt(v) }, splitLine: { lineStyle: { color: "rgba(148,163,184,.18)" } } },
+    yAxis: { type: "category", data: items.map((i) => i.name), inverse: true,
+      axisLabel: { color: "#334155", fontSize: 11 }, axisLine: { lineStyle: { color: "#cbd5e1" } } },
+    series: [{
+      type: "bar", data: items.map((i) => i.value), itemStyle: { color, borderRadius: [0, 4, 4, 0] },
+      label: { show: true, position: "right", color: "#475569", fontSize: 11, formatter: (p: any) => fmt(p.value) + (unit ? " " + unit : "") },
+    }],
+  };
+}

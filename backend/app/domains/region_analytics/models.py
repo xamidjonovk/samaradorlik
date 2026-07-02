@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     Text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.shared.db.session import Base
@@ -65,6 +66,22 @@ class RegionIndValue(Base):
     value_src: Mapped[float | None] = mapped_column(Float)  # fayldan o'qilgan asl son
     scale: Mapped[float | None] = mapped_column(Float, default=1.0)
     raw: Mapped[str | None] = mapped_column(Text)
+
+
+class RegionGrpFact(Base):
+    """Ялпи ҳудудий маҳсулот (ЯҲМ) факт-блоклари — Toshkent_region.pdf асосида.
+
+    Har bir `section` (headline / composition / contribution / investment / cpi /
+    employment / agri_efficiency / efficiency_scores / shadow / growth_targets)
+    bitta JSONB payload sifatida saqlanadi. Faqat Toshkent viloyati; milliy
+    14-hudud reytinglari va Buxoro pilot keyslari kiritilmagan.
+    """
+
+    __tablename__ = "region_grp_facts"
+
+    section: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    source: Mapped[str | None] = mapped_column(Text)
 
 
 class RegionAnomalyLog(Base):

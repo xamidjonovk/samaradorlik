@@ -16,6 +16,8 @@ import {
   forecastOption, rankOption, heatmapOption, sparkOption, miniOption,
   econComboOption, socialComboOption, priceTrendOption, priceDistrictsOption,
   moversOption, trendOption,
+  grpCompositionOption, grpContributionOption, grpInvestmentOption,
+  grpLineOption, grpAgriOption, grpDonutOption, grpHBarOption,
 } from "@/lib/region/options";
 import "./region.css";
 
@@ -36,6 +38,8 @@ const AI_CHIPS = [
   "Qibray tumanida ishsizlik holati", "Olmaliq sanoati prognozi",
   "Bo'stonliq va Parkent turizmini solishtir", "Eng ko'p investitsiya olgan hudud",
   "Angren aholisi qanday o'smoqda?",
+  "ЯҲМ qancha real o'sdi?", "Yashirin iqtisodiyot qancha?",
+  "Investitsiya qaytimi qanday?",
 ];
 
 export default function RegionAnalytics({ initialTab }: { initialTab: string }) {
@@ -225,6 +229,7 @@ export default function RegionAnalytics({ initialTab }: { initialTab: string }) 
         ) : (
           <>
             {activeTab === "overview" && <OverviewTab meta={meta} tid={tid} openIndicator={openIndicator} />}
+            {activeTab === "grp" && <GrpTab />}
             {activeTab.startsWith("block") && (
               <BlockTab key={activeTab} meta={meta} tid={tid} blockNum={Number(activeTab.slice(5))} openIndicator={openIndicator} />
             )}
@@ -296,6 +301,162 @@ function OverviewTab({ meta, tid, openIndicator }: any) {
           <EChart className="chart" option={socialComboOption(years, data.kpis)} />
         </div>
       </div>
+    </>
+  );
+}
+
+/* --------------------------- ЯҲМ (GRP) tab ------------------------------ */
+function GrpTab() {
+  const q = useQuery({
+    queryKey: ["region", "grp"],
+    queryFn: () => regionApi.grp().then((r: any) => r.data),
+    staleTime: 10 * 60_000,
+  });
+  if (q.isLoading) return <div className="loader" />;
+  if (q.isError || !q.data?.sections) {
+    return <div className="card" style={{ marginTop: 24 }}><p style={{ fontSize: 14 }}>ЯҲМ ma&apos;lumotlari topilmadi.</p></div>;
+  }
+  const s = q.data.sections;
+  const h = s.headline || {};
+  const emp = s.employment || {};
+  const sh = s.shadow || {};
+  const eff = s.efficiency_scores || {};
+
+  const kpi = (label: string, value: string, sub?: string, tone?: "up" | "down") => (
+    <div className="card kpi" style={{ cursor: "default" }}>
+      <div className="label">{label}</div>
+      <div className="value">{value}</div>
+      {sub && <div className="meta"><span className={"badge" + (tone ? " " + tone : "")}>{sub}</span></div>}
+    </div>
+  );
+
+  return (
+    <>
+      {/* Sarlavha KPI kartalari — nominal / real / deflyator / ЯИМ ulushi */}
+      <div className="kpi-grid">
+        {kpi("ЯҲМ hajmi", fmt(h.grp_2026_bln_soum) + " mlrd", `nominal ${h.nominal_growth_pct}%`)}
+        {kpi("Real o'sish indeksi", h.real_index_2026_pct + "%", `${h.real_index_2025_pct}% → ${h.real_index_2026_pct}%`, "up")}
+        {kpi("Deflyator (inflyatsiya)", h.deflator_2026_pct + "%", `narx ${h.deflator_2026_pct - 100 > 0 ? "+" : ""}${(h.deflator_2026_pct - 100).toFixed(1)}%`, "down")}
+        {kpi("ЯИМдаги ulush", h.gdp_share_2026_pct + "%", `${h.gdp_share_2025_pct}% → ${h.gdp_share_2026_pct}%`, "up")}
+        {kpi("Yalpi qo'shilgan qiymat", fmt(h.gva_bln_soum) + " mlrd", `${h.gva_share_pct}%`)}
+        {kpi("Sof soliqlar", fmt(h.net_taxes_bln_soum) + " mlrd", `${h.net_taxes_share_pct}%`)}
+      </div>
+      <div className="sub" style={{ margin: "-4px 0 12px" }}>
+        Toshkent viloyati · {h.period_label} · nominal {h.nominal_growth_pct}% ≈ real {h.real_index_2026_pct}% × deflyator {h.deflator_2026_pct}%
+      </div>
+
+      <div className="grid-2">
+        {s.composition && (
+          <div className="card chart-card">
+            <h3>ЯҲМ tarkibi — tarmoqlar bo&apos;yicha</h3>
+            <div className="sub">mlrd so&apos;m · 2025 vs 2026 (I-chorak)</div>
+            <EChart className="chart tall" option={grpCompositionOption(s.composition)} />
+          </div>
+        )}
+        {s.contribution && (
+          <div className="card chart-card">
+            <h3>Real o&apos;sishga qo&apos;shgan hissa</h3>
+            <div className="sub">foiz punkt (f.p.) · jami {s.contribution_total?.fp_2025} → {s.contribution_total?.fp_2026} f.p.</div>
+            <EChart className="chart tall" option={grpContributionOption(s.contribution)} />
+          </div>
+        )}
+      </div>
+
+      <div className="grid-2">
+        {s.investment?.series && (
+          <div className="card chart-card">
+            <h3>Investitsiya va ЯҲМ qaytimi</h3>
+            <div className="sub">{s.investment.note} · 2021–2025</div>
+            <EChart className="chart tall" option={grpInvestmentOption(s.investment.series)} />
+          </div>
+        )}
+        {s.cpi?.series && (
+          <div className="card chart-card">
+            <h3>Inflyatsiya (ИНИ)</h3>
+            <div className="sub">Istе&apos;mol narxlari indeksi · 2021–2025</div>
+            <EChart className="chart tall" option={grpLineOption(s.cpi.series.map((r: any) => r.year), s.cpi.series.map((r: any) => r.cpi_pct), "ИНИ", "%", "#ef4444")} />
+          </div>
+        )}
+      </div>
+
+      <div className="grid-2">
+        {emp.total_k != null && (
+          <div className="card chart-card">
+            <h3>Bandlik taркiбi</h3>
+            <div className="sub">2025 yil · jami {fmt(emp.total_k)} ming kishi</div>
+            <EChart className="chart tall" option={grpDonutOption([
+              { name: `Rasmiy (${emp.formal_pct}%)`, value: emp.formal_k },
+              { name: `Norasmiy (${emp.informal_pct}%)`, value: emp.informal_k },
+              { name: `Tashqi migratsiya (${emp.migration_pct}%)`, value: emp.migration_k },
+            ])} />
+            <div className="sub" style={{ marginTop: 6 }}>
+              Norasmiy {fmt(emp.informal_k)} ming kishi → {fmt(emp.informal_income_bln_soum)} mlrd so&apos;m daromad; foydalanilmagan daromad solig&apos;i ≈ {fmt(emp.unused_income_tax_bln_soum)} mlrd so&apos;m
+            </div>
+          </div>
+        )}
+        {s.agri_efficiency?.series && (
+          <div className="card chart-card">
+            <h3>Qishloq xo&apos;jaligi samaradorligi</h3>
+            <div className="sub">1 ga ekin maydoniga, ming $ · FAO taqqoslama</div>
+            <EChart className="chart tall" option={grpAgriOption(s.agri_efficiency.series)} />
+            {s.agri_efficiency.insight && <div className="sub" style={{ marginTop: 6 }}>{s.agri_efficiency.insight}</div>}
+          </div>
+        )}
+      </div>
+
+      {/* Resurs samaradorligi — DEA/SFA sub-scorelar (Toshkent) */}
+      {eff.items && (
+        <div className="card chart-card">
+          <h3>Resurs samaradorligi (DEA/SFA)</h3>
+          <div className="sub">{eff.position}</div>
+          <div className="kpi-grid" style={{ marginTop: 8 }}>
+            {eff.items.map((it: any, i: number) => (
+              <div className="card kpi" key={i} style={{ cursor: "default" }}>
+                <div className="label">{it.metric_lat}</div>
+                <div className="value">{it.value}</div>
+                <div className="meta">
+                  {it.rank && <span className={"badge " + (it.good ? "up" : "down")}>#{it.rank}/{it.of}</span>}
+                  <span className="badge rank" style={{ fontSize: 10 }}>{it.hint}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Yashirin iqtisodiyot — Toshkent viloyati agregatlari */}
+      {sh.by_sector && (
+        <div className="grid-2">
+          <div className="card chart-card">
+            <h3>Yashirin iqtisodiyot — sektorlar</h3>
+            <div className="sub">
+              Kuzatilmaydigan {fmt(sh.nonobserved_bln_soum)} mlrd so&apos;m ({sh.nonobserved_share_pct}%) ·
+              yashirin {fmt(sh.hidden_bln_soum)} mlrd ({sh.hidden_share_pct}%), o&apos;tgan yil {fmt(sh.hidden_prev_bln_soum)} → +{fmt(sh.hidden_delta_bln_soum)}
+            </div>
+            <EChart className="chart tall" option={grpHBarOption(
+              sh.by_sector.map((r: any) => ({ name: r.sector_lat, value: r.hidden_bln_soum })), "mlrd so'm", "#7c3aed")} />
+          </div>
+          <div className="card chart-card">
+            <h3>Yashirin baza — ko&apos;chmas mulk va naqd pul</h3>
+            <div className="kpi-grid" style={{ marginTop: 4 }}>
+              {kpi("Rasmiy narx (1 kv.m)", fmt(sh.realty?.official_mln_soum_sqm) + " mln")}
+              {kpi("Bozor narxi (1 kv.m)", fmt(sh.realty?.market_mln_soum_sqm) + " mln", `${sh.realty?.gap_x}× farq`, "down")}
+              {kpi("Yashirilgan soliq bazasi", fmt(sh.realty?.hidden_tax_base_bln_soum) + " mlrd")}
+              {kpi("Naqd talab o'sishi", "+" + sh.cash?.cash_demand_growth_pct + "%", `naqdsiz ${sh.cash?.cashless_share_from_pct}% → ${sh.cash?.cashless_share_to_pct}%`, "up")}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* O'sish maqsadlari — +10% ЯҲМ uchun tarmoq deltalari */}
+      {s.growth_targets?.items && (
+        <div className="card chart-card">
+          <h3>O&apos;sish maqsadlari — +10% ЯҲМ uchun</h3>
+          <div className="sub">{s.growth_targets.note} · jami {fmt(s.growth_targets.target_total_mln_usd)} mln $</div>
+          <EChart className="chart" option={grpHBarOption(
+            s.growth_targets.items.map((r: any) => ({ name: r.sector_lat, value: r.delta_mln_usd })), "mln $", "#0ea5e9")} />
+        </div>
+      )}
     </>
   );
 }
@@ -689,6 +850,66 @@ function AiWidget({ w, meta, openIndicatorFor }: any) {
       <div className="card chart-card">
         <h3>{w.indicator.name_lat}{w.subtitle ? ` — ${w.subtitle}` : ""}</h3>
         <EChart className="chart tall" option={trendOption(w.series, years, w.with_forecast)} />
+      </div>
+    );
+  }
+  // ─── ЯҲМ (GRP) vidjetlari — region_grp_facts ma'lumotlari ───
+  if (w.type === "grp_composition") {
+    return (
+      <div className="card chart-card">
+        <h3>ЯҲМ tarkibi — tarmoqlar (mlrd so&apos;m)</h3>
+        <div className="sub">2025 vs 2026 (I-chorak)</div>
+        <EChart className="chart tall" option={grpCompositionOption(w.rows)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_contribution") {
+    return (
+      <div className="card chart-card">
+        <h3>Real o&apos;sishga qo&apos;shgan hissa (f.p.)</h3>
+        <EChart className="chart tall" option={grpContributionOption(w.rows)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_investment") {
+    return (
+      <div className="card chart-card">
+        <h3>Investitsiya va ЯҲМ qaytimi</h3>
+        <div className="sub">mln $ · 1 $ → ЯҲМ · 2021–2025</div>
+        <EChart className="chart tall" option={grpInvestmentOption(w.series)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_line") {
+    return (
+      <div className="card chart-card">
+        <h3>{w.title}</h3>
+        <EChart className="chart tall" option={grpLineOption(w.years, w.values, w.title, w.unit, w.color)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_donut") {
+    return (
+      <div className="card chart-card">
+        <h3>Bandlik taркiбi</h3>
+        <EChart className="chart tall" option={grpDonutOption(w.items)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_agri") {
+    return (
+      <div className="card chart-card">
+        <h3>Qishloq xo&apos;jaligi samaradorligi — 1 ga (ming $)</h3>
+        <div className="sub">Toshkent vs Isroil vs Misr (FAO)</div>
+        <EChart className="chart tall" option={grpAgriOption(w.series)} />
+      </div>
+    );
+  }
+  if (w.type === "grp_hbar") {
+    return (
+      <div className="card chart-card">
+        <h3>ЯҲМ — segmentlar</h3>
+        <EChart className="chart tall" option={grpHBarOption(w.items, w.unit, w.color)} />
       </div>
     );
   }

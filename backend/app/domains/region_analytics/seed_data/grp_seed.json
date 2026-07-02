@@ -1,0 +1,135 @@
+{
+  "_meta": {
+    "source": "Toshkent_region.pdf — «Ялпи ҳудудий маҳсулот. Амалий қўлланма» (2026)",
+    "scope": "Toshkent viloyati (national 14-region rankings and Buxoro pilot cases intentionally excluded)",
+    "currency_note": "GRP hajmi mlrd so'm (joriy narx); investitsiya va qishloq samaradorligi mln/ming AQSh $",
+    "period": "2025 (yakuniy) va 2026 I-chorak; investitsiya/CPI/qishloq: 2021–2025"
+  },
+
+  "headline": {
+    "period_label": "2026 йил I-чорак (январь–март)",
+    "grp_2025_bln_soum": 35246.8,
+    "grp_2026_bln_soum": 43243.1,
+    "nominal_growth_pct": 122.7,
+    "real_index_2025_pct": 106.6,
+    "real_index_2026_pct": 107.6,
+    "deflator_2025_pct": 107.1,
+    "deflator_2026_pct": 114.1,
+    "gdp_share_2025_pct": 9.5,
+    "gdp_share_2026_pct": 9.7,
+    "gva_bln_soum": 41945.8,
+    "gva_share_pct": 97,
+    "net_taxes_bln_soum": 1297.3,
+    "net_taxes_share_pct": 3
+  },
+
+  "composition": [
+    {"sector": "Қишлоқ хўжалиги", "sector_lat": "Qishloq xo'jaligi", "v2025_bln": 3563.4, "v2026_bln": 4209.3, "real_growth_pct": 102.4, "share_2026_pct": 9.7},
+    {"sector": "Саноат", "sector_lat": "Sanoat", "v2025_bln": 15796.5, "v2026_bln": 20613.6, "real_growth_pct": 107.8, "share_2026_pct": 47.7},
+    {"sector": "Қурилиш", "sector_lat": "Qurilish", "v2025_bln": 2518.1, "v2026_bln": 2729.5, "real_growth_pct": 106.7, "share_2026_pct": 6.3},
+    {"sector": "Хизматлар (жами)", "sector_lat": "Xizmatlar", "v2025_bln": 12438.2, "v2026_bln": 14393.4, "real_growth_pct": 108.7, "share_2026_pct": 33.3},
+    {"sector": "— савдо, овқатланиш", "sector_lat": "savdo/ovqatlanish", "v2025_bln": 4396.0, "v2026_bln": 5371.0, "real_growth_pct": 114.9, "share_2026_pct": 12.4, "child": true},
+    {"sector": "— транспорт, ахборот", "sector_lat": "transport/axborot", "v2025_bln": 2074.1, "v2026_bln": 2391.1, "real_growth_pct": 108.4, "share_2026_pct": 5.5, "child": true},
+    {"sector": "— бошқа хизматлар", "sector_lat": "boshqa xizmatlar", "v2025_bln": 5968.1, "v2026_bln": 6631.3, "real_growth_pct": 104.3, "share_2026_pct": 15.7, "child": true},
+    {"sector": "Маҳсулотларга соф солиқлар", "sector_lat": "Sof soliqlar", "v2025_bln": 930.6, "v2026_bln": 1297.3, "real_growth_pct": 110.2, "share_2026_pct": 3.0}
+  ],
+
+  "contribution": [
+    {"sector": "Хизматлар", "sector_lat": "Xizmatlar", "fp_2025": 2.4, "fp_2026": 3.1, "note": "Асосий двигатель — энг кўп ҳисса"},
+    {"sector": "Қурилиш", "sector_lat": "Qurilish", "fp_2025": 1.6, "fp_2026": 0.5, "note": "Ҳиссаси 1,6 дан 0,5 га тушди"},
+    {"sector": "Саноат", "sector_lat": "Sanoat", "fp_2025": 1.9, "fp_2026": 3.5, "note": "Ҳисса 1,6 ф.п ошди"},
+    {"sector": "Қишлоқ хўжалиги", "sector_lat": "Qishloq xo'jaligi", "fp_2025": 0.4, "fp_2026": 0.2, "note": "Ҳисса 0,2 ф.п камайди"},
+    {"sector": "Маҳсулот соф солиқлари", "sector_lat": "Sof soliqlar", "fp_2025": 0.3, "fp_2026": 0.3, "note": "Ўзгармади"}
+  ],
+  "contribution_total": {"fp_2025": 6.6, "fp_2026": 7.6},
+
+  "growth_targets": {
+    "note": "1 йилда ЯҲМ ҳажми 10% (2892,6 млн $) ошиши учун тармоқлар ўсиши, млн $",
+    "target_total_mln_usd": 2892.6,
+    "items": [
+      {"sector": "Қишлоқ, ўрмон ва балиқ", "sector_lat": "Qishloq/o'rmon/baliq", "delta_mln_usd": 636.9},
+      {"sector": "Саноат", "sector_lat": "Sanoat", "delta_mln_usd": 2916.0},
+      {"sector": "Қурилиш", "sector_lat": "Qurilish", "delta_mln_usd": 499.7},
+      {"sector": "Хизматлар", "sector_lat": "Xizmatlar", "delta_mln_usd": 1439.1}
+    ]
+  },
+
+  "investment": {
+    "note": "Инвестициялар ва ЯҲМ ўзгариш ҳажми, млн $ (Марказий банк ўртача йиллик курси)",
+    "series": [
+      {"year": 2021, "invest_mln_usd": 546.4, "grp_change_mln_usd": 1494.8, "invest_to_grp_ratio": 2.7},
+      {"year": 2022, "invest_mln_usd": 587.0, "grp_change_mln_usd": 626.2, "invest_to_grp_ratio": 1.1},
+      {"year": 2023, "invest_mln_usd": 828.8, "grp_change_mln_usd": 1025.1, "invest_to_grp_ratio": 1.2},
+      {"year": 2024, "invest_mln_usd": 1729.8, "grp_change_mln_usd": 1380.2, "invest_to_grp_ratio": 0.8},
+      {"year": 2025, "invest_mln_usd": 512.7, "grp_change_mln_usd": 2368.7, "invest_to_grp_ratio": 4.6}
+    ],
+    "total": {"invest_mln_usd": 4204.6, "grp_change_mln_usd": 4526.2, "invest_to_grp_ratio": 1.1}
+  },
+
+  "cpi": {
+    "note": "Истеъмол нархлари индекси (ИНИ), %",
+    "series": [
+      {"year": 2021, "cpi_pct": 10.0},
+      {"year": 2022, "cpi_pct": 12.3},
+      {"year": 2023, "cpi_pct": 8.6},
+      {"year": 2024, "cpi_pct": 9.6},
+      {"year": 2025, "cpi_pct": 7.2}
+    ]
+  },
+
+  "employment": {
+    "note": "2025 йил якуни — банд аҳоли таркиби, минг киши",
+    "total_k": 1280.1,
+    "formal_k": 793.6,
+    "formal_pct": 62,
+    "informal_k": 376.7,
+    "informal_pct": 29,
+    "migration_k": 109.8,
+    "migration_pct": 9,
+    "avg_wage_2025_mln_soum": 6.0,
+    "informal_income_bln_soum": 2248,
+    "unused_income_tax_bln_soum": 539.5
+  },
+
+  "agri_efficiency": {
+    "note": "1 гектар экин майдонига самарадорлик, минг $ (FAO таққослама)",
+    "series": [
+      {"year": 2021, "sown_ha": 290701, "tashkent_k_usd": 10.4, "israel_k_usd": 32.8, "egypt_k_usd": 12.0},
+      {"year": 2022, "sown_ha": 296246, "tashkent_k_usd": 11.1, "israel_k_usd": 34.2, "egypt_k_usd": 12.6},
+      {"year": 2023, "sown_ha": 289772, "tashkent_k_usd": 12.6, "israel_k_usd": 33.5, "egypt_k_usd": 13.1},
+      {"year": 2024, "sown_ha": 295435, "tashkent_k_usd": 12.4, "israel_k_usd": 35.4, "egypt_k_usd": 13.9},
+      {"year": 2025, "sown_ha": 281556, "tashkent_k_usd": 14.9, "israel_k_usd": 36.2, "egypt_k_usd": 14.2}
+    ],
+    "insight": "Тошкент 2025 йил 14,9 минг $ — Миср даражасига (14,2) яқин, лекин Исроилдан (36,2) 2,4× орқада. Экин майдони 2024→2025 да −4,7% қисқарган."
+  },
+
+  "efficiency_scores": {
+    "note": "DEA/SFA моделлари асосида Тошкент вилояти ресурс самарадорлиги (2025)",
+    "items": [
+      {"metric": "Меҳнат унумдорлиги", "metric_lat": "Mehnat unumdorligi", "value": "140,8 млн сўм", "rank": 3, "of": 14, "hint": "1 банд аҳоли қанча қиймат яратмоқда", "good": true},
+      {"metric": "Инвестиция қайтими", "metric_lat": "Investitsiya qaytimi", "value": "2,27 сўм", "rank": 9, "of": 14, "hint": "1 сўм инвестицияга тўғри келган ЯҲМ", "good": false},
+      {"metric": "Энергия сиғими", "metric_lat": "Energiya sig'imi", "value": "72,3", "rank": 12, "of": 14, "hint": "паст бўлса яхши; ресурс тежамкорлик", "good": false},
+      {"metric": "Малмквист индекси", "metric_lat": "Malmkvist indeksi", "value": "0,95", "rank": null, "of": null, "hint": "1,00 дан паст — нисбий сусайиш сигнали", "good": false}
+    ],
+    "position": "Самарадорлик рейтингида 9-ўрин (14 та ҳудуд ичида): ЯҲМ ҳажми ва меҳнат унумдорлиги юқори, лекин инвестиция ва энергия сиғими катта."
+  },
+
+  "shadow": {
+    "note": "Кузатилмайдиган иқтисодиёт — Тошкент вилояти (2025)",
+    "nonobserved_bln_soum": 47700,
+    "nonobserved_share_pct": 26.5,
+    "informal_bln_soum": 36100,
+    "informal_share_pct": 20.04,
+    "hidden_bln_soum": 11600,
+    "hidden_share_pct": 6.5,
+    "hidden_prev_bln_soum": 9700,
+    "hidden_delta_bln_soum": 1900,
+    "by_sector": [
+      {"sector": "Хизматлар", "sector_lat": "Xizmatlar", "hidden_bln_soum": 8500, "share_pct": 15.9, "note": "Туризм, транспорт, овқатланиш"},
+      {"sector": "Саноат", "sector_lat": "Sanoat", "hidden_bln_soum": 2400, "share_pct": 3.12, "note": "Субпудрат занжири ва норасмий меҳнат"},
+      {"sector": "Қурилиш", "sector_lat": "Qurilish", "hidden_bln_soum": 600, "share_pct": 4.7, "note": "Ресурс истеъмоли ва айланма тафовути"}
+    ],
+    "realty": {"official_mln_soum_sqm": 3.0, "market_mln_soum_sqm": 7.9, "gap_x": 2.6, "hidden_tax_base_bln_soum": 2100},
+    "cash": {"cashed_out_bln_soum": 4800, "cash_demand_growth_pct": 22, "cashless_share_from_pct": 76.9, "cashless_share_to_pct": 77.6}
+  }
+}

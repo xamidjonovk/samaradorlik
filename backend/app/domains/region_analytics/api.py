@@ -184,6 +184,17 @@ async def section(territory_id: int, block_num: int,
 
 
 # ---------------------------------------------------------------------------
+# ЯҲМ (GRP) fakt-bloklari — Toshkent_region.pdf asosidagi statik ma'lumot
+# ---------------------------------------------------------------------------
+@router.get("/grp")
+async def grp(db: AsyncSession = Depends(get_db), _: User = Depends(_REGION_VIEW)):
+    data = await service.grp_facts(db)
+    if not data["sections"]:
+        raise HTTPException(404, "ЯҲМ ma'lumotlari yuklanmagan")
+    return data
+
+
+# ---------------------------------------------------------------------------
 # Data quality journal
 # ---------------------------------------------------------------------------
 @router.get("/quality")
@@ -280,6 +291,119 @@ def _price_ai_response(query: str, q_simple: str) -> dict:
     }
 
 
+async def _grp_ai_response(db: AsyncSession, query: str, section: str | None) -> dict:
+    """ЯҲМ so'rovi uchun AI javobi — region_grp_facts asosida.
+
+    section=None bo'lsa umumiy ЯҲМ ko'rinishi (headline + tarkib) qaytariladi."""
+    data = await service.grp_facts(db)
+    s = data["sections"]
+    if not s:
+        raise HTTPException(404, "ЯҲМ ma'lumotlari yuklanmagan")
+    h = s.get("headline", {})
+    widgets, notes = [], []
+
+    def fmt(v):
+        return insights.fmt(v) if v is not None else "—"
+
+    # umumiy so'rov yoki headline: nominal vs real ajrating
+    if section in (None, "headline"):
+        notes.append(
+            f"Toshkent viloyati ЯҲМ ({h.get('period_label')}): {fmt(h.get('grp_2026_bln_soum'))} mlrd so'm. "
+            f"Nominal o'sish {h.get('nominal_growth_pct')}%, lekin real o'sish {h.get('real_index_2026_pct')}% "
+            f"(deflyator {h.get('deflator_2026_pct')}% — narx ta'siri tozalangan).")
+        notes.append(
+            f"ЯИМдаги ulush {h.get('gdp_share_2025_pct')}% → {h.get('gdp_share_2026_pct')}%; "
+            f"yalpi qo'shilgan qiymat {h.get('gva_share_pct')}%, sof soliqlar {h.get('net_taxes_share_pct')}%.")
+        if s.get("composition"):
+            widgets.append({"type": "grp_composition", "rows": s["composition"]})
+
+    if section == "composition" and s.get("composition"):
+        widgets.append({"type": "grp_composition", "rows": s["composition"]})
+        top = max((r for r in s["composition"] if not r.get("child")),
+                  key=lambda r: r.get("share_2026_pct") or 0)
+        notes.append(f"Eng katta ulush — {top['sector_lat']}: {top['share_2026_pct']}% "
+                     f"({fmt(top['v2026_bln'])} mlrd so'm).")
+
+    if section == "contribution" and s.get("contribution"):
+        widgets.append({"type": "grp_contribution", "rows": s["contribution"]})
+        ct = s.get("contribution_total", {})
+        notes.append(f"Jami real o'sishga hissa: {ct.get('fp_2025')} → {ct.get('fp_2026')} f.p.")
+        for r in s["contribution"]:
+            notes.append(f"{r['sector_lat']}: {r['fp_2025']} → {r['fp_2026']} f.p. — {r['note']}")
+
+    if section == "investment" and s.get("investment"):
+        inv = s["investment"]
+        widgets.append({"type": "grp_investment", "series": inv["series"]})
+        tot = inv.get("total", {})
+        notes.append(f"2021–2025: {fmt(tot.get('invest_mln_usd'))} mln $ investitsiya → "
+                     f"{fmt(tot.get('grp_change_mln_usd'))} mln $ ЯҲМ o'sishi "
+                     f"(1 $ → {tot.get('invest_to_grp_ratio')} $).")
+        best = max(inv["series"], key=lambda r: r["invest_to_grp_ratio"])
+        notes.append(f"Eng yuqori qaytim — {best['year']} yil: 1 $ → {best['invest_to_grp_ratio']} $.")
+
+    if section == "cpi" and s.get("cpi"):
+        cpi = s["cpi"]["series"]
+        widgets.append({"type": "grp_line", "title": "Inflyatsiya (ИНИ)", "unit": "%",
+                        "color": "#ef4444",
+                        "years": [r["year"] for r in cpi], "values": [r["cpi_pct"] for r in cpi]})
+        notes.append(f"Istе'mol narxlari indeksi: {cpi[0]['year']} yil {cpi[0]['cpi_pct']}% → "
+                     f"{cpi[-1]['year']} yil {cpi[-1]['cpi_pct']}% (pasaygan — ijobiy).")
+
+    if section == "employment" and s.get("employment"):
+        e = s["employment"]
+        widgets.append({"type": "grp_donut", "items": [
+            {"name": f"Rasmiy ({e['formal_pct']}%)", "value": e["formal_k"]},
+            {"name": f"Norasmiy ({e['informal_pct']}%)", "value": e["informal_k"]},
+            {"name": f"Tashqi migratsiya ({e['migration_pct']}%)", "value": e["migration_k"]},
+        ]})
+        notes.append(f"Banд aholi {fmt(e['total_k'])} ming: rasmiy {e['formal_pct']}%, "
+                     f"norasmiy {e['informal_pct']}% ({fmt(e['informal_k'])} ming), migratsiya {e['migration_pct']}%.")
+        notes.append(f"Norasmiy bandlikdan foydalanilmagan daromad solig'i ≈ "
+                     f"{fmt(e['unused_income_tax_bln_soum'])} mlrd so'm.")
+
+    if section == "agri_efficiency" and s.get("agri_efficiency"):
+        ag = s["agri_efficiency"]
+        widgets.append({"type": "grp_agri", "series": ag["series"]})
+        if ag.get("insight"):
+            notes.append(ag["insight"])
+
+    if section == "efficiency_scores" and s.get("efficiency_scores"):
+        eff = s["efficiency_scores"]
+        notes.append(eff.get("position", ""))
+        for it in eff.get("items", []):
+            rk = f" ({it['rank']}/{it['of']}-o'rin)" if it.get("rank") else ""
+            notes.append(f"{it['metric_lat']}: {it['value']}{rk} — {it['hint']}.")
+
+    if section == "shadow" and s.get("shadow"):
+        sh = s["shadow"]
+        widgets.append({"type": "grp_hbar", "unit": "mlrd so'm", "color": "#7c3aed",
+                        "items": [{"name": r["sector_lat"], "value": r["hidden_bln_soum"]}
+                                  for r in sh["by_sector"]]})
+        notes.append(f"Kuzatilmaydigan iqtisodiyot {fmt(sh['nonobserved_bln_soum'])} mlrd so'm "
+                     f"({sh['nonobserved_share_pct']}%); yashirin qism {fmt(sh['hidden_bln_soum'])} mlrd "
+                     f"({sh['hidden_share_pct']}%), o'tgan yildan +{fmt(sh['hidden_delta_bln_soum'])} mlrd.")
+        rl = sh.get("realty", {})
+        notes.append(f"Ko'chmas mulk: rasmiy {fmt(rl.get('official_mln_soum_sqm'))} mln vs bozor "
+                     f"{fmt(rl.get('market_mln_soum_sqm'))} mln so'm/kv.m ({rl.get('gap_x')}× farq) — "
+                     f"{fmt(rl.get('hidden_tax_base_bln_soum'))} mlrd so'm yashirin baza.")
+
+    if section == "growth_targets" and s.get("growth_targets"):
+        gt = s["growth_targets"]
+        widgets.append({"type": "grp_hbar", "unit": "mln $", "color": "#0ea5e9",
+                        "items": [{"name": r["sector_lat"], "value": r["delta_mln_usd"]}
+                                  for r in gt["items"]]})
+        notes.append(f"{gt['note']} — jami {fmt(gt['target_total_mln_usd'])} mln $.")
+
+    recs = insights.recommendations_for("investment", "any", limit=2)
+    summary = notes[0] if notes else "ЯҲМ ma'lumotlari dashboardda ko'rsatildi."
+    return {
+        "query": query, "intent": "grp", "topic": "grp",
+        "territories": ["Toshkent viloyati"], "indicators": [],
+        "widgets": widgets, "notes": notes, "summary": summary,
+        "recommendations": recs, "source": data.get("source"),
+    }
+
+
 class AiQuery(BaseModel):
     text: str
 
@@ -294,6 +418,10 @@ async def ai_query(q: AiQuery, db: AsyncSession = Depends(get_db),
             return await asyncio.to_thread(_price_ai_response, q.text, q_simple)
         except Exception:
             pass  # sayt ishlamasa — ichki ma'lumotlarga qaytamiz
+
+    # ЯҲМ (GRP) so'rovi — region_grp_facts jadvalidan
+    if nlu.is_grp_query(q_simple):
+        return await _grp_ai_response(db, q.text, nlu.detect_grp_section(q_simple))
 
     terrs = await service.territories(db)
     inds = await service.indicators(db)

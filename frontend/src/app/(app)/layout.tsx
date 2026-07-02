@@ -145,6 +145,7 @@ const NAV: NavItem[] = [
     permissionKey: "region:view",
     children: [
       { href: "/region", label: "Umumiy ko'rinish", icon: "dashboard", roles: null, permissionKey: "region:view" },
+      { href: "/region/grp", label: "ЯҲМ (Ялпи ҳудудий маҳсулот)", icon: "account_balance", roles: null, permissionKey: "region:view" },
       { href: "/region/block/1", label: "Demografiya va ijtimoiy", icon: "groups", roles: null, permissionKey: "region:view" },
       { href: "/region/block/2", label: "Iqtisodiyot", icon: "trending_up", roles: null, permissionKey: "region:view" },
       { href: "/region/block/3", label: "Resurslar va infratuzilma", icon: "water_drop", roles: null, permissionKey: "region:view" },

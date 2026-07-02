@@ -247,3 +247,49 @@ def detect(query: str, territories: list, indicators: list) -> dict:
         "topic": topic,
         "indicator_ids": list(dict.fromkeys(ind_ids))[:6],
     }
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# ЯҲМ (GRP) so'rovlarini aniqlash — region_grp_facts jadvali uchun
+# ─────────────────────────────────────────────────────────────────────────
+
+# umumiy ЯҲМ signal so'zlari (simplify qilingan holda)
+_GRP_TRIGGERS = [
+    "yahm", "yalpi hududiy", "yalpi hudud", "grp", "grm",
+    "hududiy mahsulot", "yaim ulush", "iqtisodiyot hajmi",
+]
+
+# bo'lim -> kalit so'zlar (birinchi mos kelgani tanlanadi)
+_GRP_SECTIONS = [
+    ("shadow", ["yashirin", "norasmiy iqtisod", "kuzatilmaydigan", "soya iqtisod",
+                "yashirin iqtisod", "nakd pul", "kochmas mulk yashirin"]),
+    ("investment", ["investitsiya qaytim", "sarmoya qaytim", "1 dollar", "kapital qaytim",
+                    "investitsiya samara"]),
+    ("cpi", ["inflyatsiya", "istemol narx", "ini", "narx indeks", "deflyator"]),
+    ("employment", ["bandlik tarkib", "norasmiy bandlik", "rasmiy bandlik", "migratsiya",
+                    "ish bilan band"]),
+    ("agri_efficiency", ["gektar", "hosildorlik samara", "isroil", "misr", "ekin maydon samara",
+                         "qishloq samaradorlik"]),
+    ("efficiency_scores", ["dea", "sfa", "malmkvist", "malmquist", "resurs samaradorlik",
+                           "mehnat unumdorlik", "energiya sigim"]),
+    ("contribution", ["hissa", "foiz punkt", "f p", "tarmoq hissa", "osishga hissa"]),
+    ("composition", ["tarkib", "sektor ulush", "tarmoq ulush", "sanoat ulush", "hizmatlar ulush"]),
+    ("growth_targets", ["osish maqsad", "10 foiz osish", "qancha osishi kerak", "maqsad"]),
+    ("headline", ["real osish", "real osdi", "nominal osish", "nominal osdi", "yahm osdi",
+                  "yahm osish", "iqtisodiyot osdi", "necha foiz osdi", "qancha osdi", "osdi"]),
+]
+
+
+def is_grp_query(q_simple: str) -> bool:
+    """Umumiy ЯҲМ so'rovimi yoki aniq ЯҲМ bo'limiga tegishli so'rovmi."""
+    if any(t in q_simple for t in _GRP_TRIGGERS):
+        return True
+    return detect_grp_section(q_simple) is not None
+
+
+def detect_grp_section(q_simple: str) -> str | None:
+    """So'rovga eng mos ЯҲМ bo'limini qaytaradi (topilmasa None)."""
+    for section, kws in _GRP_SECTIONS:
+        if any(kw in q_simple for kw in kws):
+            return section
+    return None

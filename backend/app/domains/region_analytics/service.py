@@ -141,3 +141,15 @@ async def quality(db: AsyncSession) -> list[dict]:
         " ORDER BY CASE a.kind WHEN 'series_fix' THEN 0 WHEN 'point_fix' THEN 1 ELSE 2 END,"
         " i.sort_order"))
     return [dict(r) for r in rows.mappings().all()]
+
+
+async def grp_facts(db: AsyncSession) -> dict:
+    """region_grp_facts barcha bo'limlarini {section: payload} sifatida qaytaradi."""
+    rows = await db.execute(text(
+        "SELECT section, payload, source FROM region_grp_facts"))
+    out: dict = {}
+    source = None
+    for r in rows.mappings().all():
+        out[r["section"]] = r["payload"]
+        source = source or r["source"]
+    return {"source": source, "sections": out}

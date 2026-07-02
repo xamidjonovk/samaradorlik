@@ -78,7 +78,7 @@ export async function ensureToshkentMap(echarts: any): Promise<boolean> {
 export const INTENT_UZ: Record<string, string> = {
   rank: "Reyting tahlili", compare: "Taqqoslash", forecast: "Prognoz",
   trend: "Trend tahlili", overview: "Umumiy ko'rinish", price: "Narx tahlili",
-  map: "Xarita ko'rinishi",
+  map: "Xarita ko'rinishi", grp: "ЯҲМ tahlili",
 };
 
 export const KIND_UZ: Record<string, [string, string]> = {
