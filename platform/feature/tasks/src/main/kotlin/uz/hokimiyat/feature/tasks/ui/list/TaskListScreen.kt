@@ -606,13 +606,14 @@ private fun TaskList(
 
 @Composable
 private fun TaskRow(item: TaskListItem, hasUnreadComment: Boolean, onClick: () -> Unit) {
-    // Voicely task card: 20dp radius, borderless with a soft shadow, and a
-    // 4dp priority stripe fused to the left edge (clipped to the card corners).
+    // Voicely task card: 20dp radius, flat (no drop shadow) with a hairline
+    // border, and a 4dp priority stripe fused to the left edge (clipped to the
+    // card corners). Elevation base is "0 · hairline" per the design system.
     val cardShape = scaledRadius(20.dp)
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = cardShape,
-        shadowElevation = 6.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = customBorder(),
         modifier = Modifier

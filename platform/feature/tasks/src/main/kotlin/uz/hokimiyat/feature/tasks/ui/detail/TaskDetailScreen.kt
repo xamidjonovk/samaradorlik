@@ -33,9 +33,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PauseCircleOutline
+import androidx.compose.material.icons.outlined.RunningWithErrors
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +68,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -326,7 +336,7 @@ private fun DetailBody(
         }
 
         if (state.ancestors.isNotEmpty()) {
-            SectionHeader(title = "Ota topshiriq zanjiri")
+            SectionHeader(title = "Ota topshiriq zanjiri", icon = Icons.Outlined.AccountTree)
             PanelCard {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -344,7 +354,10 @@ private fun DetailBody(
         }
 
         if (task.description != null) {
-            SectionHeader(title = stringResource(I18nR.string.tasks_detail_description))
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_description),
+                icon = Icons.Outlined.Description,
+            )
             Text(
                 text = task.description,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 21.sp),
@@ -354,7 +367,10 @@ private fun DetailBody(
         }
 
         if (task.overdueReason != null) {
-            SectionHeader(title = stringResource(I18nR.string.tasks_detail_overdue_reason))
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_overdue_reason),
+                icon = Icons.Outlined.RunningWithErrors,
+            )
             val sem = HokimiyatColors.semantic
             Surface(
                 color = sem.dangerContainer,
@@ -371,7 +387,10 @@ private fun DetailBody(
         }
 
         if (task.tags.isNotEmpty()) {
-            SectionHeader(title = stringResource(I18nR.string.tasks_detail_tags))
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_tags),
+                icon = Icons.Outlined.Sell,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -387,7 +406,7 @@ private fun DetailBody(
         }
 
         if (state.children.isNotEmpty()) {
-            SectionHeader(title = "Sub-topshiriqlar (${state.children.size})")
+            SectionHeader(title = "Sub-topshiriqlar (${state.children.size})", icon = Icons.Outlined.AccountTree)
             PanelCard {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -413,6 +432,7 @@ private fun DetailBody(
         SectionHeader(
             title = stringResource(I18nR.string.tasks_detail_assignees)
                 .replace("{count}", task.assignees.size.toString()),
+            icon = Icons.Outlined.Group,
         )
         if (task.assignees.isEmpty()) {
             Text(
@@ -429,7 +449,7 @@ private fun DetailBody(
         // projects-q7t9.3: chronological list of executor responses on this
         // task. Visible to anyone reading the task; composer below is gated.
         if (state.responses.isNotEmpty()) {
-            SectionHeader(title = "Ijro javoblari (${state.responses.size})")
+            SectionHeader(title = "Ijro javoblari (${state.responses.size})", icon = Icons.Outlined.Forum)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.responses.forEach { r ->
                     ResponseRow(
@@ -450,6 +470,7 @@ private fun DetailBody(
             SectionHeader(
                 title = stringResource(I18nR.string.tasks_detail_descendant_responses)
                     .replace("{count}", totalCount.toString()),
+                icon = Icons.Outlined.Forum,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.descendantResponseGroups.forEach { group ->
@@ -463,7 +484,7 @@ private fun DetailBody(
         }
 
         if (state.canSubmitResponse) {
-            SectionHeader(title = "Javob qo'shish")
+            SectionHeader(title = "Javob qo'shish", icon = Icons.Outlined.AddComment)
             ResponseComposer(
                 draft = state.responseDraft,
                 onCommentChanged = onResponseCommentChanged,
@@ -478,6 +499,7 @@ private fun DetailBody(
         }
 
         if (task.allowedTransitions.isNotEmpty()) {
+            SectionHeader(title = "Harakatlar", icon = Icons.Outlined.Bolt)
             Spacer(Modifier.height(6.dp))
             if (state.transition?.needsReason == true) {
                 ReasonForm(
@@ -511,7 +533,11 @@ private fun DetailBody(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(top = 8.dp),
         ) {
-            SectionHeader(title = stringResource(I18nR.string.tasks_detail_comments), topPadding = 0.dp)
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_comments),
+                icon = Icons.Outlined.Forum,
+                topPadding = 0.dp,
+            )
             CountBadge(count = state.commentTotal)
         }
 
@@ -567,17 +593,36 @@ private fun DetailBody(
 
 /**
  * M2 uppercase section label — 12sp/700, faint ink, slight tracking
- * (`TAVSIF`, `IJROCHILAR`, `IZOHLAR`).
+ * (`TAVSIF`, `IJROCHILAR`, `IZOHLAR`). To match the web task drawer each
+ * header carries a leading Material icon (same glyphs as the web `MSIcon`s):
+ * description / schedule / group / sell / forum / bolt / account_tree.
  */
 @Composable
-private fun SectionHeader(title: String, topPadding: androidx.compose.ui.unit.Dp = 10.dp) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.3.sp),
-        fontWeight = roleWeight(WeightRole.Titles),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun SectionHeader(
+    title: String,
+    icon: ImageVector? = null,
+    topPadding: androidx.compose.ui.unit.Dp = 10.dp,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.padding(top = topPadding),
-    )
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.3.sp),
+            fontWeight = roleWeight(WeightRole.Titles),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /** Purple count badge next to the IZOHLAR header. */
@@ -703,7 +748,7 @@ private fun InfoTile(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = scaledRadius(16.dp),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = customBorder(),
         modifier = Modifier.fillMaxWidth(),
@@ -1118,13 +1163,13 @@ private fun CreateSubtaskCard(onClick: () -> Unit) {
     }
 }
 
-/** Borderless soft-shadow panel (Voicely flat card), full width of the body. */
+/** Flat hairline-bordered panel (Voicely card, no drop shadow), full width of the body. */
 @Composable
 private fun PanelCard(content: @Composable () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = scaledRadius(16.dp),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = customBorder(),
         modifier = Modifier.fillMaxWidth(),
@@ -1142,7 +1187,7 @@ private fun AssigneeRow(assignee: TaskDetailAssignee) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = scaledRadius(14.dp),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         border = customBorder(),
         modifier = Modifier.fillMaxWidth(),

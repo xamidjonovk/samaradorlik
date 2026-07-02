@@ -168,6 +168,13 @@ object Palette {
     val StatDelayedContDark    = Color(0x29FBBF24) // rgba(251,191,36,.16)
     val StatBlokContDark       = Color(0x29FB7185) // rgba(251,113,133,.16)
 
+    // ─── ESCALATED flag · pink (design system §06 "Status & priority map") ─────
+    // Distinct from BLOCKED (red) — escalation is its own hue. Foreground stays
+    // the bright pink #FF64C8 in both themes; the container flips light↔dark.
+    val StatEscalated        = Color(0xFFFF64C8) // fg (light + dark)
+    val StatEscalatedContLight = Color(0xFFFFE6F5) // light container
+    val StatEscalatedContDark  = Color(0x29FF64C8) // rgba(255,100,200,.16) over dark card
+
     // ─── Avatar gradient endpoints (deterministic per initials) ───────────────
     val AvTealA   = Color(0xFF16DBCC); val AvTealB   = Color(0xFF396AFF)
     val AvPinkA   = Color(0xFFFF64C8); val AvPinkB   = Color(0xFFDD5B00)

@@ -3,6 +3,7 @@ title: Voicely Redesign — Mobile Theme & Customization
 tags: [platform, android, compose, design-system, theming]
 date: 2026-07-01
 status: in-progress
+updated: 2026-07-02
 ---
 
 # Voicely Redesign — Mobile Theme & Customization
@@ -94,6 +95,52 @@ flowchart LR
   from **MoreScreen**; the tab bar hides on it.
 - **Sweep** — ~26 screens: raw `RoundedCornerShape(N.dp)` → `scaledRadius`, inline
   `FontWeight.X` → `biasedWeight` so customization reaches every component.
+
+### Task-screen polish (2026-07-02, round 2)
+
+Follow-up pass on the task detail/list to finish M2/M5 alignment and pull the
+mobile detail closer to the web drawer.
+
+- **Flat cards (no drop shadow).** `shadowElevation` zeroed on the task screens:
+  `InfoTile` / `PanelCard` / `AssigneeRow` in `TaskDetailScreen.kt` (2→0dp) and the
+  task-list card in `TaskListScreen.kt` (6→0dp). Cards now read as **flat + hairline
+  border** — the design-system elevation base is `0 · hairline`, and the edge comes
+  from `customBorder()`, so it still honors the user's Border preset (invisible when
+  they pick None). Scope was **task screens only** — nav chrome (FloatingTabBar) keeps
+  its lift.
+- **ESCALATED badge color bug.** The `escalated` flag chip rendered red
+  (`Palette.Rose100/Rose700`), identical to `BLOCKED`. Design system §06 "Status &
+  priority map" makes ESCALATED its own **pink** (fg `#FF64C8`, light container
+  `#FFE6F5`). Added tokens `StatEscalated` / `StatEscalatedContLight` /
+  `StatEscalatedContDark` in `Color.kt`; `flagChipColors(Escalated)` in `TaskLabels.kt`
+  is now theme-aware pink (bright fg both modes, container flips light↔dark).
+- **Section-header icon parity with web.** The web task drawer
+  (`frontend/src/components/tasks/TaskDrawer.tsx`) prefixes every section header with
+  a Material Symbol via its `MSIcon`. Mobile `SectionHeader` gained an
+  `icon: ImageVector?` param, and each call site now uses the **same glyph** as web:
+
+  | Section | Icon |
+  |---|---|
+  | Tavsif | `description` |
+  | Muddat sabab (overdue) | `running_with_errors` |
+  | Ota zanjiri / Sub-topshiriqlar | `account_tree` |
+  | Teglar | `sell` |
+  | Ijrochilar | `group` |
+  | Ijro javoblari / descendant / Izohlar | `forum` |
+  | Javob qo'shish | `add_comment` |
+  | Harakatlar (transitions) | `bolt` — new header; mobile had none before |
+
+  These glyphs are outside the core Compose icon bundle, so
+  `androidx.compose.material.icons.extended` was added to `feature/tasks/build.gradle.kts`
+  (the version-catalog alias existed but was unused).
+- **Tags stay badges.** Detail tags already render via the `Pill` composable
+  (fully-rounded, padded, `surfaceVariant` fill) — the same intent as web's
+  `<Badge variant="secondary">`; kept as-is, with the new `sell` header.
+
+> [!note] Deferred
+> Web also puts icons *inside* status/flag badges (`lock` when locked, `policy` for
+> escalated). Mobile flag pills have no in-badge icon yet — a follow-up that would
+> touch the shared `Pill` / `flagChipColors`.
 
 ## Build
 

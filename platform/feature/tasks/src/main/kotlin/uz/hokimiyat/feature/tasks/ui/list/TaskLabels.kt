@@ -91,10 +91,18 @@ fun statusLabel(status: TaskStatus): String = stringResource(
 @ReadOnlyComposable
 fun flagChipColors(flag: TaskFlag): ChipColors {
     val sem = HokimiyatColors.semantic
+    // Flag overlays per design system §06: DELAYED = amber (warning),
+    // BLOCKED = red (danger), ESCALATED = its own pink — theme-aware so it
+    // never collapses into the red BLOCKED chip.
     return when (flag) {
         TaskFlag.Delayed -> ChipColors(sem.warningContainer, sem.warning)
         TaskFlag.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskFlag.Escalated -> ChipColors(Palette.Rose100, Palette.Rose700)
+        TaskFlag.Escalated ->
+            if (isSystemInDarkTheme()) {
+                ChipColors(Palette.StatEscalatedContDark, Palette.StatEscalated)
+            } else {
+                ChipColors(Palette.StatEscalatedContLight, Palette.StatEscalated)
+            }
     }
 }
 
