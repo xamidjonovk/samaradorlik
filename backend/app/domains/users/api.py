@@ -35,6 +35,7 @@ from app.domains.users.schemas import (
     UserRoleUpdate,
     UserUpdate,
 )
+from app.domains.users.head_sync import require_dept_for_head, sync_head_for_user
 from app.domains.users.service import revoke_all_sessions
 from app.shared.audit import publisher as audit_publisher
 from app.shared.audit.events import AuditEvent
@@ -279,7 +280,10 @@ async def create_user(
         department_id=body.department_id,
         level=body.level,
     )
+    require_dept_for_head(user.role, user.department_id)
     db.add(user)
+    await db.flush()  # materialize user.id before pointing a dept head_id at it
+    await sync_head_for_user(db, user)
     await db.commit()
     await db.refresh(user)
     return UserOut.from_user(user)
@@ -304,6 +308,9 @@ async def update_user(
         raise HTTPException(status_code=403, detail="Only super_admin can change roles")
     for field, value in payload.items():
         setattr(user, field, value)
+    # Sync department head_id off the user's final role/department state.
+    require_dept_for_head(user.role, user.department_id)
+    await sync_head_for_user(db, user)
     await db.commit()
     await db.refresh(user)
     return UserOut.from_user(user)
@@ -353,6 +360,8 @@ async def update_role(
     if not user:
         raise HTTPException(status_code=404)
     user.role = body.role
+    require_dept_for_head(user.role, user.department_id)
+    await sync_head_for_user(db, user)
     await db.commit()
     await db.refresh(user)
     return UserOut.from_user(user)
