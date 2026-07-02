@@ -656,6 +656,7 @@ async def list_tasks(
     search: str | None = None,
     deadline_from: datetime | None = Query(None),
     deadline_to: datetime | None = Query(None),
+    needs_review: bool | None = Query(None),
     scope: Literal["mine", "department", "all"] = Query("mine"),
     page: int = 1,
     page_size: int = 20,
@@ -714,6 +715,9 @@ async def list_tasks(
         filters.append(Task.deadline >= deadline_from)
     if deadline_to:
         filters.append(Task.deadline <= deadline_to)
+    if needs_review is not None:
+        # task-flow review queue: reviewers filter for flagged tasks.
+        filters.append(Task.needs_review.is_(needs_review))
 
     count_result = await db.execute(select(func.count()).select_from(Task).where(*filters))
     total = count_result.scalar()
@@ -826,6 +830,17 @@ async def update_assignees(
     old_ids = set(existing.keys())
     removed = old_ids - new_ids
     added = new_ids - old_ids
+
+    # admin task-flow gate (same boundary as create): the reassigner may only
+    # ADD users allowed by their active TaskFlowRule. Applied to added-only so a
+    # pre-existing assignee that later fell outside policy isn't force-removed.
+    # Hard-reject here (not the review-flag flow) — this is a direct, interactive
+    # edit by a logged-in user, mirroring POST /tasks.
+    from app.domains.taskflow import service as flow_service
+    try:
+        await flow_service.validate_assignment(db, current_user, list(added))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     # Lock check applies only to *added* users — leaving an existing
     # assignee in place after they were locked elsewhere is fine.

@@ -919,6 +919,14 @@ async def approve_candidate(
     else:
         assignee_ids = await _resolve_assignees(db, assignee_role, current_user.id)
 
+    # task-flow gate: the reviewer's approved assignees must respect the reviewer's
+    # flow policy. Keep the allowed subset, defer the rest to a review flag.
+    from app.domains.taskflow import service as flow_service
+
+    assignee_ids, _rejected_assignee_ids = await flow_service.split_assignees(
+        db, current_user, assignee_ids
+    )
+
     task = Task(
         title=title,
         description=description,
@@ -939,7 +947,13 @@ async def approve_candidate(
             is_responsible=True,
             status=TaskStatus.ASSIGNED,
         ))
-    task.status = TaskStatus.ASSIGNED
+    if assignee_ids:
+        task.status = TaskStatus.ASSIGNED
+    if _rejected_assignee_ids:
+        await flow_service.flag_task_for_review(
+            db, task, creator=current_user,
+            rejected_ids=_rejected_assignee_ids, context="ai_candidate",
+        )
 
     db.add(AuditLog(
         entity_type="task",

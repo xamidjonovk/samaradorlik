@@ -33,6 +33,8 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
     advance_schedule=True bumps next_run_at via cron (used by beat). False is for run-now.
     """
     from app.domains.tasks.models import Task, TaskAssignee, TaskDependency, TaskStatus
+    from app.domains.taskflow import service as flow_service
+    from app.domains.users.models import User
     from app.shared.kafka.producer import publish_task_created
 
     template_q = await db.execute(
@@ -65,14 +67,39 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
     db.add(new_task)
     await db.flush()
 
-    for a in template.assignees:
+    # task-flow gate: materialization clones the template's assignees, but the
+    # creator's flow policy may have changed since the template was authored.
+    # Re-validate against the creator's CURRENT rules — keep the allowed subset,
+    # flag the rest for review instead of silently carrying a now-illegal assignee.
+    creator = (
+        await db.execute(select(User).where(User.id == rec.created_by))
+    ).scalar_one_or_none()
+    resp_map = {a.user_id: a.is_responsible for a in template.assignees}
+    template_ids = [a.user_id for a in template.assignees]
+    if creator is not None:
+        allowed_ids, rejected_ids = await flow_service.split_assignees(
+            db, creator, template_ids
+        )
+    else:
+        # creator gone → treat all as rejected so the task is flagged, not silently assigned.
+        allowed_ids, rejected_ids = [], template_ids
+
+    for uid in allowed_ids:
         db.add(
             TaskAssignee(
                 task_id=new_task.id,
-                user_id=a.user_id,
-                is_responsible=a.is_responsible,
+                user_id=uid,
+                is_responsible=resp_map.get(uid, False),
                 status=TaskStatus.ASSIGNED,
             )
+        )
+    if not allowed_ids:
+        # nobody assignable yet — leave in CREATED until a reviewer resolves.
+        new_task.status = TaskStatus.CREATED
+    if rejected_ids and creator is not None:
+        await flow_service.flag_task_for_review(
+            db, new_task, creator=creator,
+            rejected_ids=rejected_ids, context="recurring",
         )
     for dep in template.dependencies:
         db.add(TaskDependency(task_id=new_task.id, depends_on_id=dep.depends_on_id))
@@ -87,7 +114,7 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
         task_id=str(new_task.id),
         creator_id=str(rec.created_by),
         dept_id=str(new_task.department_id) if new_task.department_id else None,
-        assignee_ids=[str(a.user_id) for a in template.assignees],
+        assignee_ids=[str(uid) for uid in allowed_ids],
     )
     logger.info("Materialized task %s from recurrence %s", new_task.id, rec.id)
     return new_task

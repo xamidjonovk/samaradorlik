@@ -113,6 +113,14 @@ class Task(Base):
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # task-flow review gate: when a creation path (V-office, AI worker, recurring,
+    # reassign, etc.) tries to assign users outside the assigner's TaskFlowRule,
+    # the task is still created with the ALLOWED subset and flagged here for a
+    # REVIEWER (in the creator's dept subtree) to fix. review_reason holds the
+    # rejected-assignee ids + why. See taskflow.service.flag_task_for_review.
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    review_reason: Mapped[str | None] = mapped_column(Text)
+
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     cancellation_reason: Mapped[str | None] = mapped_column(Text)

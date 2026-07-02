@@ -162,3 +162,108 @@ async def validate_assignment(
             "Ushbu ijrochilarni tayinlash mumkin emas (oqim sozlamalari): "
             + ", ".join(str(i) for i in illegal)
         )
+
+
+async def split_assignees(
+    db: AsyncSession, assigner: User, assignee_ids: list[uuid.UUID]
+) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """Split requested assignees into (allowed, rejected) per the flow policy.
+
+    Non-raising counterpart to ``validate_assignment``. Creation paths that must
+    not hard-fail (V-office, AI worker, recurring, reassign) use this to keep the
+    legal assignees and hand the rest to ``flag_task_for_review``. Order-preserving
+    and de-duplicated. super_admin gets everyone but self; a role with no matching
+    rule gets an empty allowed set (everything rejected).
+    """
+    if not assignee_ids:
+        return [], []
+
+    # preserve request order, drop dups
+    seen: set[uuid.UUID] = set()
+    ordered = [i for i in assignee_ids if not (i in seen or seen.add(i))]
+
+    if assigner.role == Role.SUPER_ADMIN:
+        allowed_ids = {i for i in ordered if i != assigner.id}
+    else:
+        allowed_ids = {u.id for u in await get_assignable_users(db, assigner)}
+
+    allowed = [i for i in ordered if i in allowed_ids]
+    rejected = [i for i in ordered if i not in allowed_ids]
+    return allowed, rejected
+
+
+async def find_reviewers(db: AsyncSession, creator: User) -> list[User]:
+    """REVIEWER-role users who oversee this creator's scope.
+
+    A reviewer reviews tasks raised within their department subtree (§ review
+    flow: reviewers sit at the level of the allowed task creators and review what
+    their department heads create). Reviewers are scoped to the creator's
+    department subtree; when the creator has no department, fall back to any
+    active reviewer so a flagged task is never orphaned.
+    """
+    q = _active_users_query().where(User.role == Role.REVIEWER)
+    if creator.department_id is not None:
+        dept_ids = await _department_subtree_ids(db, creator.department_id)
+        q = q.where(User.department_id.in_(dept_ids))
+    reviewers = list((await db.execute(q)).scalars().all())
+    return [u for u in reviewers if u.id != creator.id]
+
+
+async def flag_task_for_review(
+    db: AsyncSession,
+    task,
+    *,
+    creator: User,
+    rejected_ids: list[uuid.UUID],
+    context: str = "",
+) -> None:
+    """Mark a task as needing review and notify creator + scoped reviewers.
+
+    Called by any creation path that assigned only the allowed subset because
+    ``rejected_ids`` fell outside the flow policy. Sets task.needs_review +
+    task.review_reason (persisted by the caller's commit) and publishes a
+    notification to the creator and every REVIEWER in the creator's subtree so
+    they can reassign to an allowed user or coordinate with an admin.
+    """
+    # local imports avoid a module-load cycle (notifications → tasks → taskflow).
+    from app.shared.notifications import publisher as notifier
+    from app.shared.notifications.events import NotificationEvent
+
+    if not rejected_ids:
+        return
+
+    ids_str = ", ".join(str(i) for i in rejected_ids)
+    reason = (
+        f"Oqim sozlamalariga zid ijrochilar tayinlanmadi: {ids_str}."
+        " Ruxsat etilgan ijrochilar bilan yaratildi — ko‘rib chiqing va qayta tayinlang."
+    )
+    if context:
+        reason = f"[{context}] {reason}"
+
+    task.needs_review = True
+    task.review_reason = reason
+
+    title = f"Ko‘rib chiqish kerak: {task.title}"
+    data = {
+        "task_id": str(task.id),
+        "rejected_assignee_ids": [str(i) for i in rejected_ids],
+        "context": context,
+    }
+
+    targets: dict[uuid.UUID, User | None] = {creator.id: creator}
+    for r in await find_reviewers(db, creator):
+        targets.setdefault(r.id, r)
+
+    for uid in targets:
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=uid,
+                notif_type="task_needs_review",
+                event_type="task.needs_review",
+                title=title,
+                body=reason[:240],
+                data=data,
+                sender_id=creator.id,
+            ),
+        )

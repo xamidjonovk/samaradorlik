@@ -318,6 +318,10 @@ class TaskOut(BaseModel):
     # the backend has no TaskCommentRead table.
     comment_count: int = 0
     last_comment_at: Optional[datetime] = None
+    # task-flow review gate: set when a creation path assigned only the allowed
+    # subset and left rejected assignees for a REVIEWER to resolve.
+    needs_review: bool = False
+    review_reason: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

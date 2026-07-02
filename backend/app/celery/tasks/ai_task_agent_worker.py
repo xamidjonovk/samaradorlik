@@ -465,6 +465,15 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                     db, assignee_role, creator_id, assignee_name=assignee_name
                 )
 
+                # task-flow gate: this background worker auto-assigns on the
+                # originator's (creator) behalf. Enforce the creator's flow
+                # policy — keep the allowed subset, flag the rest for review.
+                from app.domains.taskflow import service as flow_service
+
+                assignee_ids, rejected_ids = await flow_service.split_assignees(
+                    db, creator, assignee_ids
+                )
+
                 task = Task(
                     title=title,
                     description=description,
@@ -486,7 +495,13 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                         status=TaskStatus.ASSIGNED,
                     ))
 
-                task.status = TaskStatus.ASSIGNED
+                if assignee_ids:
+                    task.status = TaskStatus.ASSIGNED
+                if rejected_ids:
+                    await flow_service.flag_task_for_review(
+                        db, task, creator=creator,
+                        rejected_ids=rejected_ids, context="ai_worker",
+                    )
 
                 db.add(AuditLog(
                     entity_type="task",

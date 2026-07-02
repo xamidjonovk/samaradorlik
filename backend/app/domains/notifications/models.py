@@ -53,6 +53,9 @@ class NotificationType(str, enum.Enum):
     DEPENDENT_CANCELLED = "dependent_cancelled"
     AUTO_BLOCKER = "auto_blocker"
     TASK_RESPONSE_CREATED = "task_response_created"
+    # task-flow review gate: a creation path assigned only the allowed subset and
+    # flagged the task for a REVIEWER to resolve the rejected assignees.
+    TASK_NEEDS_REVIEW = "task_needs_review"
 
 
 class NotificationChannel(str, enum.Enum):

@@ -63,15 +63,27 @@ async def _create_task_for_member(
     db.add(task)
     await db.flush()
 
-    db.add(
-        TaskAssignee(
-            task_id=task.id,
-            user_id=member.id,
-            is_responsible=True,
-            status=TaskStatus.ASSIGNED,
+    # task-flow gate: V-office lets Gemini pick a member, so the pick may fall
+    # outside the creator's flow policy. Don't hard-fail the whole session —
+    # if the member is allowed, assign; otherwise create unassigned + flag for
+    # a reviewer to reassign to an allowed user.
+    from app.domains.taskflow import service as flow_service
+
+    allowed, rejected = await flow_service.split_assignees(db, creator, [member.id])
+    if allowed:
+        db.add(
+            TaskAssignee(
+                task_id=task.id,
+                user_id=member.id,
+                is_responsible=True,
+                status=TaskStatus.ASSIGNED,
+            )
         )
-    )
-    task.status = TaskStatus.ASSIGNED
+        task.status = TaskStatus.ASSIGNED
+    if rejected:
+        await flow_service.flag_task_for_review(
+            db, task, creator=creator, rejected_ids=rejected, context="virtual_office"
+        )
     return task
 
 
