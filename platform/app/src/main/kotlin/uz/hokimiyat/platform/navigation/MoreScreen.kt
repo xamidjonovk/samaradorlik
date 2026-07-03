@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -130,12 +133,18 @@ fun MoreScreen(
             )
         },
     ) { padding ->
+        // Bottom padding clears the floating tab bar (120dp gutter, matching the
+        // task list) PLUS the system nav-bar inset, so the last row is never
+        // hidden behind the bar.
+        val navBottom = WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
         LazyColumn(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = 120.dp,
+                bottom = 120.dp + navBottom,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier
