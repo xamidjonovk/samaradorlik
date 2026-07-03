@@ -56,6 +56,9 @@ data class LoginRequest(
     val username: String,
     val password: String,
     @SerialName("totp_code") val totpCode: String? = null,
+    // Always true from the mobile client — backend grants the longer mobile
+    // refresh TTL (token_policy.mobile_refresh_ttl_days).
+    val mobile: Boolean = true,
 )
 
 /**

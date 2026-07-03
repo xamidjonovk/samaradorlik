@@ -110,6 +110,13 @@ const SECTIONS = [
     icon: "verified_user",
   },
   {
+    href: "/admin/token-policy",
+    title: "Token muddatlari (TTL)",
+    description:
+      "Sessiya tokenlari amal qilish muddati — access va refresh (web/mobil). O'zgarishlar yangi login/refresh'da kuchga kiradi",
+    icon: "schedule",
+  },
+  {
     href: "/admin/recording-monitor",
     title: "Jonli yozish monitori",
     description:

@@ -9,6 +9,10 @@ from sqlalchemy.orm import aliased
 
 from app.shared.db.session import get_db
 from app.domains.auth.deps import get_current_user, require_permission
+from app.domains.auth.models import TokenPolicy, TOKEN_POLICY_SINGLETON_ID
+from app.domains.auth.policy import invalidate_cache as invalidate_token_policy_cache
+from app.domains.auth.schemas import TokenPolicyOut, TokenPolicyUpdate
+from app.shared.core.config import settings
 from app.shared.core.rbac import Permission, Role
 from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
@@ -98,6 +102,83 @@ async def update_system_config(
     await db.commit()
     await db.refresh(cfg)
     return SystemConfigOut.model_validate(cfg)
+
+async def _get_or_create_token_policy(db: AsyncSession) -> TokenPolicy:
+    result = await db.execute(
+        select(TokenPolicy).where(TokenPolicy.id == TOKEN_POLICY_SINGLETON_ID)
+    )
+    policy = result.scalar_one_or_none()
+    if policy is None:
+        # Seed from the env constants so a fresh DB matches pre-migration behaviour.
+        policy = TokenPolicy(
+            id=TOKEN_POLICY_SINGLETON_ID,
+            access_token_ttl_min=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+            refresh_token_ttl_days=settings.REFRESH_TOKEN_EXPIRE_DAYS,
+            mobile_refresh_ttl_days=settings.MOBILE_REFRESH_TOKEN_EXPIRE_DAYS,
+        )
+        db.add(policy)
+        await db.flush()
+    return policy
+
+
+def _token_policy_out(policy: TokenPolicy) -> TokenPolicyOut:
+    # Merge the editable DB values with the fixed (env-constant) security-token
+    # lifetimes so the admin panel shows the complete picture, read-only.
+    return TokenPolicyOut(
+        access_token_ttl_min=policy.access_token_ttl_min,
+        refresh_token_ttl_days=policy.refresh_token_ttl_days,
+        mobile_refresh_ttl_days=policy.mobile_refresh_ttl_days,
+        updated_at=policy.updated_at,
+        bootstrap_ttl_min=settings.BOOTSTRAP_TOKEN_EXPIRE_MINUTES,
+        password_change_ttl_min=settings.PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES,
+    )
+
+
+@router.get("/token-policy", response_model=TokenPolicyOut)
+async def get_token_policy(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(_require_settings),
+):
+    """Read the admin-controllable session token TTLs (access + refresh).
+
+    Read-only: if the singleton row is somehow missing (migration seeds it), we
+    return the env-constant defaults rather than INSERT here — a GET must not
+    write, and two concurrent first-reads inserting id=1 would collide."""
+    result = await db.execute(
+        select(TokenPolicy).where(TokenPolicy.id == TOKEN_POLICY_SINGLETON_ID)
+    )
+    policy = result.scalar_one_or_none()
+    if policy is None:
+        return TokenPolicyOut(
+            access_token_ttl_min=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
+            refresh_token_ttl_days=settings.REFRESH_TOKEN_EXPIRE_DAYS,
+            mobile_refresh_ttl_days=settings.MOBILE_REFRESH_TOKEN_EXPIRE_DAYS,
+            updated_at=None,
+            bootstrap_ttl_min=settings.BOOTSTRAP_TOKEN_EXPIRE_MINUTES,
+            password_change_ttl_min=settings.PASSWORD_CHANGE_TOKEN_EXPIRE_MINUTES,
+        )
+    return _token_policy_out(policy)
+
+
+@router.put("/token-policy", response_model=TokenPolicyOut)
+async def update_token_policy(
+    body: TokenPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(_require_settings),
+):
+    """Update session token TTLs. Applies to newly-issued tokens only; existing
+    tokens keep the lifetime they were minted with. Use a per-user token_version
+    bump (POST /users/{id}/revoke-sessions) for an immediate kill-switch."""
+    policy = await _get_or_create_token_policy(db)
+    policy.access_token_ttl_min = body.access_token_ttl_min
+    policy.refresh_token_ttl_days = body.refresh_token_ttl_days
+    policy.mobile_refresh_ttl_days = body.mobile_refresh_ttl_days
+    await db.commit()
+    await db.refresh(policy)
+    # Drop the loader cache so the change takes effect on the next login/refresh.
+    invalidate_token_policy_cache()
+    return _token_policy_out(policy)
+
 
 @router.get("/holidays", response_model=List[HolidayOut])
 async def list_holidays(

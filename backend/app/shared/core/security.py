@@ -40,8 +40,15 @@ def create_access_token(
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
-def create_refresh_token(subject: Any, mobile: bool = False) -> tuple[str, datetime]:
-    days = settings.MOBILE_REFRESH_TOKEN_EXPIRE_DAYS if mobile else settings.REFRESH_TOKEN_EXPIRE_DAYS
+def create_refresh_token(
+    subject: Any, mobile: bool = False, expires_days: Optional[int] = None
+) -> tuple[str, datetime]:
+    # expires_days, when given, overrides the env-constant default — callers
+    # pass the admin-controlled TTL from the token_policy table.
+    if expires_days is not None:
+        days = expires_days
+    else:
+        days = settings.MOBILE_REFRESH_TOKEN_EXPIRE_DAYS if mobile else settings.REFRESH_TOKEN_EXPIRE_DAYS
     expire = datetime.now(timezone.utc) + timedelta(days=days)
     payload = {"sub": str(subject), "exp": expire, "type": "refresh", "jti": str(uuid.uuid4())}
     token = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)

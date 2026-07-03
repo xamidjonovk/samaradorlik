@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
@@ -10,6 +11,9 @@ class LoginRequest(BaseModel):
     username: str = Field(min_length=3, max_length=64)
     password: str
     totp_code: Optional[str] = None  # required for Rahbar/SuperAdmin
+    # Mobile clients set this true to receive the longer mobile refresh TTL
+    # (token_policy.mobile_refresh_ttl_days). Web omits it → web refresh TTL.
+    mobile: bool = False
 
 
 class TokenResponse(BaseModel):
@@ -22,6 +26,9 @@ class TokenResponse(BaseModel):
 
 class RefreshRequest(BaseModel):
     refresh_token: str
+    # Carry the client kind through refresh so a mobile session keeps getting
+    # the mobile refresh TTL on rotation (defaults to web).
+    mobile: bool = False
 
 
 class UserBrief(BaseModel):
@@ -67,3 +74,24 @@ class PasswordChangeRequiredResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     new_password: str
+
+
+class TokenPolicyOut(BaseModel):
+    """Admin-readable token TTL policy. Also carries the fixed (non-editable)
+    security-token lifetimes so the panel can display the full picture."""
+    access_token_ttl_min: int
+    refresh_token_ttl_days: int
+    mobile_refresh_ttl_days: int
+    updated_at: Optional[datetime] = None
+    # Read-only context: short-lived security tokens stay env constants.
+    bootstrap_ttl_min: int
+    password_change_ttl_min: int
+
+    model_config = {"from_attributes": True}
+
+
+class TokenPolicyUpdate(BaseModel):
+    # Guardrails: access token 5 min .. 24 h; refresh 1 .. 365 days.
+    access_token_ttl_min: int = Field(ge=5, le=1440)
+    refresh_token_ttl_days: int = Field(ge=1, le=365)
+    mobile_refresh_ttl_days: int = Field(ge=1, le=365)

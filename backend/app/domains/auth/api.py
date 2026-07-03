@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import redis.asyncio as aioredis
@@ -22,6 +22,7 @@ from app.domains.auth.schemas import (
     UserBrief,
     Verify2FARequest,
 )
+from app.domains.auth.policy import ResolvedTokenPolicy, get_token_policy
 from app.domains.users.models import User
 from app.domains.users.service import track_refresh, untrack_refresh
 from app.shared.audit import publisher as audit_publisher
@@ -48,6 +49,40 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _get_redis():
     return aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+
+
+async def _issue_session_tokens(
+    redis_client,
+    user: User,
+    policy: ResolvedTokenPolicy,
+    mobile: bool = False,
+) -> TokenResponse:
+    """Mint an access+refresh pair using the admin-controlled token policy,
+    store + track the refresh token in Redis, and build the TokenResponse.
+
+    Single source of truth for TTLs so the JWT `exp`, the Redis `setex`, and
+    the `expires_in` response can never drift apart."""
+    access_minutes = policy.access_token_ttl_min
+    refresh_days = policy.mobile_refresh_ttl_days if mobile else policy.refresh_token_ttl_days
+
+    access_token = create_access_token(
+        str(user.id),
+        expires_delta=timedelta(minutes=access_minutes),
+        token_version=user.token_version,
+    )
+    refresh_token, _ = create_refresh_token(str(user.id), expires_days=refresh_days)
+    await redis_client.setex(
+        f"refresh:{refresh_token[:32]}",
+        refresh_days * 86400,
+        str(user.id),
+    )
+    await track_refresh(redis_client, user.id, refresh_token)
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_in=access_minutes * 60,
+        user=UserBrief.model_validate(user),
+    )
 
 
 async def _check_brute_force(redis_client, ip: str):
@@ -134,25 +169,12 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
             user=UserBrief.model_validate(user),
         )
 
-    access_token = create_access_token(str(user.id), token_version=user.token_version)
-    refresh_token, _ = create_refresh_token(str(user.id))
-
-    await redis_client.setex(
-        f"refresh:{refresh_token[:32]}",
-        settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-        str(user.id),
-    )
-    await track_refresh(redis_client, user.id, refresh_token)
+    policy = await get_token_policy(db)
 
     user.last_login_at = datetime.now(timezone.utc)
     await db.commit()
 
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        user=UserBrief.model_validate(user),
-    )
+    return await _issue_session_tokens(redis_client, user, policy, mobile=body.mobile)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -179,21 +201,9 @@ async def refresh(body: RefreshRequest, db: AsyncSession = Depends(get_db)):
 
     await redis_client.delete(f"refresh:{body.refresh_token[:32]}")
     await untrack_refresh(redis_client, user.id, body.refresh_token)
-    new_access = create_access_token(str(user.id), token_version=user.token_version)
-    new_refresh, _ = create_refresh_token(str(user.id))
-    await redis_client.setex(
-        f"refresh:{new_refresh[:32]}",
-        settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-        str(user.id),
-    )
-    await track_refresh(redis_client, user.id, new_refresh)
 
-    return TokenResponse(
-        access_token=new_access,
-        refresh_token=new_refresh,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        user=UserBrief.model_validate(user),
-    )
+    policy = await get_token_policy(db)
+    return await _issue_session_tokens(redis_client, user, policy, mobile=body.mobile)
 
 
 @router.post("/logout")
@@ -244,22 +254,8 @@ async def verify_2fa(
     # Bootstrap flow: swap bootstrap token for real access + refresh pair.
     if bootstrap_jti:
         await redis_client.delete(f"bootstrap:{bootstrap_jti}")
-        access_token = create_access_token(
-            str(current_user.id), token_version=current_user.token_version
-        )
-        refresh_token, _ = create_refresh_token(str(current_user.id))
-        await redis_client.setex(
-            f"refresh:{refresh_token[:32]}",
-            settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-            str(current_user.id),
-        )
-        await track_refresh(redis_client, current_user.id, refresh_token)
-        return TokenResponse(
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-            user=UserBrief.model_validate(current_user),
-        )
+        policy = await get_token_policy(db)
+        return await _issue_session_tokens(redis_client, current_user, policy)
 
     # Self-service flow (already authenticated): just confirm activation.
     return {"ok": True}
@@ -329,17 +325,5 @@ async def change_password(
 
     await redis_client.delete(f"pwchange:{jti}")
 
-    access_token = create_access_token(str(user.id), token_version=user.token_version)
-    refresh_token, _ = create_refresh_token(str(user.id))
-    await redis_client.setex(
-        f"refresh:{refresh_token[:32]}",
-        settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400,
-        str(user.id),
-    )
-    await track_refresh(redis_client, user.id, refresh_token)
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        user=UserBrief.model_validate(user),
-    )
+    policy = await get_token_policy(db)
+    return await _issue_session_tokens(redis_client, user, policy)

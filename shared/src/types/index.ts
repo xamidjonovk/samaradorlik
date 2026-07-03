@@ -804,6 +804,23 @@ export interface Holiday {
   is_recurring: boolean;
 }
 
+// Admin-controllable session token TTLs. bootstrap/password-change are
+// read-only context (fixed env constants), shown but not editable.
+export interface TokenPolicy {
+  access_token_ttl_min: number;
+  refresh_token_ttl_days: number;
+  mobile_refresh_ttl_days: number;
+  updated_at?: string | null;
+  bootstrap_ttl_min: number;
+  password_change_ttl_min: number;
+}
+
+export interface TokenPolicyUpdate {
+  access_token_ttl_min: number;
+  refresh_token_ttl_days: number;
+  mobile_refresh_ttl_days: number;
+}
+
 export type DeptHolidayOverrideKind = "add" | "skip";
 
 export interface DepartmentWorkConfigOverride {

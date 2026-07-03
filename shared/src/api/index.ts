@@ -532,6 +532,14 @@ export const createAdminUsersApi = (api: AxiosInstance) => ({
 });
 
 export const createAdminApi = (api: AxiosInstance) => ({
+  // Session token TTL policy (access + refresh lifetimes).
+  getTokenPolicy: () => api.get("/admin/token-policy"),
+  updateTokenPolicy: (data: {
+    access_token_ttl_min: number;
+    refresh_token_ttl_days: number;
+    mobile_refresh_ttl_days: number;
+  }) => api.put("/admin/token-policy", data),
+
   getSystemConfig: () => api.get("/admin/system-config"),
   updateSystemConfig: (data: {
     work_start_hour: number;
