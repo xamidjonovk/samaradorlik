@@ -2,9 +2,8 @@
 import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { MSIcon } from "@/components/ui/ms-icon";
-import { tasksApi } from "@hokimiyat/shared/api";
+import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import { useHasPermission } from "@/hooks/use-permissions";
 
@@ -20,62 +19,79 @@ const PriceTickerWidget = dynamic(
   () => import("@/components/region/PriceTickerWidget"),
   { ssr: false, loading: () => <Skeleton className="h-10 flex-1 min-w-0" /> },
 );
-import type { Task, TaskFlagType } from "@hokimiyat/shared/types";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import type {
+  Task,
+  TaskFlagType,
+  User,
+  Department,
+} from "@hokimiyat/shared/types";
+import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import {
-  FLAG_CLASS,
-  FLAG_HEX,
-  FLAG_LABEL,
-  STATUS_HEX,
-  STATUS_LABEL,
-} from "@/lib/taskStatus";
+import { FLAG_LABEL } from "@/lib/taskStatus";
 
-function KpiCard({
-  label,
-  value,
-  sub,
-  barClass,
+// ── D2b design tokens (BankDash direction) ──────────────────────────────
+// Reused across the redesigned dashboard so the palette stays in one place.
+// Rendered against semantic Tailwind tokens where possible so the app's
+// dark-mode class carries through (darkMode:"class").
+const CARD =
+  "bg-card rounded-[20px] shadow-[0_12px_32px_-20px_rgba(20,24,60,.28)] border border-border/40";
+
+function initials(name?: string) {
+  if (!name) return "—";
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+// ── Attention column (Shoshilinch / Kechikkan / Bloklangan) ─────────────
+function AttentionColumn({
+  dot,
+  title,
+  count,
+  countClass,
+  children,
 }: {
-  label: string;
-  value: number | string;
-  sub?: string;
-  barClass: string;
+  dot: string;
+  title: string;
+  count: number;
+  countClass: string;
+  children: ReactNode;
 }) {
   return (
-    <Card className={cn("border-l-4 shadow-sm", barClass)}>
-      <CardContent className="p-4">
-        <p className="text-xs text-muted-foreground font-medium uppercase tracking-wide">{label}</p>
-        <p className="text-3xl font-bold mt-1">{value}</p>
-        {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
+    <Card className={cn(CARD, "flex-1 min-w-0")}>
+      <CardContent className="p-5">
+        <div className="flex items-center gap-2 mb-3.5">
+          <span
+            className="w-2.5 h-2.5 rounded-full"
+            style={{ background: dot }}
+          />
+          <span className="text-[15px] font-bold text-[#343C6A] dark:text-foreground">
+            {title}
+          </span>
+          <span
+            className={cn(
+              "ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full",
+              countClass,
+            )}
+          >
+            {count}
+          </span>
+        </div>
+        <div className="flex flex-col gap-2.5">{children}</div>
       </CardContent>
     </Card>
   );
 }
 
-const PRIORITY_VARIANT: Record<string, { label: string; className: string }> = {
-  high: { label: "Yuqori", className: "bg-destructive/15 text-destructive hover:bg-destructive/15" },
-  medium: { label: "O'rta", className: "bg-yellow-100 text-yellow-700 hover:bg-yellow-100" },
-  low: { label: "Past", className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" },
-};
-
-function SectionTitle({ children }: { children: ReactNode }) {
+function AttentionEmpty() {
   return (
-    <div className="flex items-center gap-3 pt-2">
-      <h2 className="text-sm font-semibold text-foreground shrink-0">{children}</h2>
-      <Separator className="flex-1" />
-    </div>
+    <p className="text-xs text-muted-foreground text-center py-6">
+      Hozircha yo'q
+    </p>
   );
 }
 
@@ -83,10 +99,27 @@ export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const canRegionMap = useHasPermission("dashboard:region_map");
   const canPriceTicker = useHasPermission("dashboard:price_ticker");
+  // report:view gates the org-wide performance leaderboard, matching the
+  // permission-based widget pattern already used for the region widgets.
+  const canLeaderboard = useHasPermission("report:view");
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks", "all"],
-    queryFn: () => tasksApi.list({ page_size: 200 }).then((r) => r.data.items as Task[]),
+    queryFn: () =>
+      tasksApi.list({ page_size: 200 }).then((r) => r.data.items as Task[]),
+  });
+
+  const { data: leaderboard } = useQuery({
+    queryKey: ["users", "leaderboard"],
+    queryFn: () =>
+      usersApi.leaderboard({ limit: 5 }).then((r) => r.data as User[]),
+    enabled: canLeaderboard,
+  });
+
+  const { data: departments } = useQuery({
+    queryKey: ["departments", "all"],
+    queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
+    enabled: canLeaderboard,
   });
 
   const tasks: Task[] = data ?? [];
@@ -97,10 +130,7 @@ export default function DashboardPage() {
     (t.active_flags ?? []).includes(f);
 
   const total = tasks.length;
-  const inProgress = tasks.filter((t) => t.status === "in_progress").length;
-  const inReview = tasks.filter((t) => t.status === "in_review").length;
   const completed = tasks.filter((t) => t.status === "completed").length;
-  const cancelled = tasks.filter((t) => t.status === "cancelled").length;
   const delayed = tasks.filter(
     (t) => !TERMINAL.has(t.status) && hasFlag(t, "delayed"),
   ).length;
@@ -111,30 +141,24 @@ export default function DashboardPage() {
     (t) => !TERMINAL.has(t.status) && hasFlag(t, "escalated"),
   ).length;
 
+  // Active = everything not in a terminal state (mirrors the hero "Jami faol").
+  const activeTotal = tasks.filter((t) => !TERMINAL.has(t.status)).length;
   const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
 
-  const donutData = Object.entries(
-    tasks.reduce<Record<string, number>>((acc, t) => {
-      acc[t.status] = (acc[t.status] ?? 0) + 1;
-      return acc;
-    }, {})
-  ).map(([status, count]) => ({
-    name: STATUS_LABEL[status as keyof typeof STATUS_LABEL] ?? status,
-    value: count,
-    status,
-  }));
-
+  // Shoshilinch: non-terminal tasks whose deadline is within the next 24h.
   const urgentTasks = tasks
     .filter((t) => {
       if (!t.deadline || TERMINAL.has(t.status)) return false;
       const ms = new Date(t.deadline).getTime() - Date.now();
       return ms > 0 && ms < 24 * 60 * 60 * 1000;
     })
-    .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime())
-    .slice(0, 5);
+    .sort(
+      (a, b) =>
+        new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime(),
+    )
+    .slice(0, 4);
 
-  // TASK_FLOW.md §2.2 + §7: "Kechikkan" list = tasks with active DELAYED flag,
-  // not a separate status. Sort by deadline ascending so worst offenders surface.
+  // Kechikkan list = active DELAYED flag, worst offenders first.
   const delayedList = tasks
     .filter((t) => !TERMINAL.has(t.status) && hasFlag(t, "delayed"))
     .sort(
@@ -142,25 +166,64 @@ export default function DashboardPage() {
         new Date(a.deadline ?? 0).getTime() -
         new Date(b.deadline ?? 0).getTime(),
     )
-    .slice(0, 5);
+    .slice(0, 4);
 
+  // Bloklangan list = active BLOCKED flag.
+  const blockedList = tasks
+    .filter((t) => !TERMINAL.has(t.status) && hasFlag(t, "blocked"))
+    .slice(0, 4);
+
+  // Eskalatsiya list (kept from the previous dashboard so nothing is lost).
   const escalatedList = tasks
     .filter((t) => !TERMINAL.has(t.status) && hasFlag(t, "escalated"))
     .slice(0, 5);
+
+  const deptName = (id?: string) =>
+    departments?.find((d) => d.id === id)?.name ?? "";
+
+  // Hardcoded uz-Latn names so the hero band stays Uzbek regardless of the
+  // runtime's ICU locale data (uz-UZ can fall back to English in some builds).
+  const UZ_WEEKDAYS = [
+    "Yakshanba",
+    "Dushanba",
+    "Seshanba",
+    "Chorshanba",
+    "Payshanba",
+    "Juma",
+    "Shanba",
+  ];
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const heroDate = `${UZ_WEEKDAYS[now.getDay()]} · ${pad(now.getDate())}.${pad(
+    now.getMonth() + 1,
+  )}.${now.getFullYear()}`;
+
+  const fmtCountdown = (deadline: string) => {
+    const ms = new Date(deadline).getTime() - Date.now();
+    const h = Math.max(0, Math.floor(ms / 3_600_000));
+    const m = Math.max(0, Math.floor((ms % 3_600_000) / 60_000));
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  };
+
+  const daysLate = (deadline?: string) => {
+    if (!deadline) return "—";
+    const d = Math.floor(
+      (Date.now() - new Date(deadline).getTime()) / 86_400_000,
+    );
+    return d > 0 ? `${d} kun` : "bugun";
+  };
 
   if (isLoading) {
     return (
       <div className="p-4 sm:p-6 space-y-6">
         <Skeleton className="h-8 w-48" />
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-24" />
+        <Skeleton className="h-40 rounded-[22px]" />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-56" />
           ))}
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-          <Skeleton className="h-64" />
-          <Skeleton className="h-64" />
-        </div>
+        <Skeleton className="h-64" />
       </div>
     );
   }
@@ -169,213 +232,203 @@ export default function DashboardPage() {
     <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
       <div className="flex flex-row items-center gap-4">
         <div className="shrink-0">
-          <h1 className="text-xl sm:text-2xl font-bold">Dashboard</h1>
+          <h1 className="text-xl sm:text-2xl font-bold">Boshqaruv paneli</h1>
           <p className="text-muted-foreground text-sm mt-1">
-            Salom, <span className="font-medium text-foreground">{user?.full_name}</span>
+            Diqqat markazi ko'rinishi ·{" "}
+            <span className="font-medium text-foreground">
+              {user?.full_name}
+            </span>
           </p>
         </div>
-        {canPriceTicker && (
-          <PriceTickerWidget className="flex-1 min-w-0" />
-        )}
+        {canPriceTicker && <PriceTickerWidget className="flex-1 min-w-0" />}
       </div>
 
-      {canRegionMap && (
-        <>
-          <SectionTitle>Hududiy tahlil</SectionTitle>
-          <RegionMapWidget />
-        </>
-      )}
-
-      <SectionTitle>Topshiriqlar</SectionTitle>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <KpiCard label="Jami" value={total} barClass="border-l-slate-400" />
-        <KpiCard label="Jarayonda" value={inProgress} barClass="border-l-primary" />
-        <KpiCard label="Tekshirishda" value={inReview} barClass="border-l-purple-400" />
-        <KpiCard
-          label="Bajarildi"
-          value={completed}
-          barClass="border-l-emerald-500"
-          sub={`${completionRate}% bajarildi`}
+      {/* ── D2b hero band ─────────────────────────────────────────────── */}
+      <div className="relative overflow-hidden rounded-[22px] px-6 py-7 sm:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 bg-[radial-gradient(130%_130%_at_85%_0%,#2C3FA6_0%,#213183_45%,#16205C_100%)]">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/Hokimiyat.svg"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute select-none opacity-[0.08]"
+          style={{
+            width: 500,
+            height: 500,
+            top: -120,
+            right: 80,
+            filter: "brightness(0) invert(1)",
+          }}
         />
-      </div>
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <KpiCard
-          label="Kechikkan (DELAYED)"
-          value={delayed}
-          barClass="border-l-amber-500"
-        />
-        <KpiCard
-          label="Blokda (BLOCKED)"
-          value={blockedFlag}
-          barClass="border-l-destructive"
-        />
-        <KpiCard
-          label="Eskalatsiya"
-          value={escalated}
-          barClass="border-l-orange-500"
-        />
-        <KpiCard
-          label="Bekor qilingan"
-          value={cancelled}
-          barClass="border-l-rose-400"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">Holat bo'yicha taqsimot</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {donutData.length > 0 ? (
-              <ResponsiveContainer width="100%" height={200}>
-                <PieChart>
-                  <Pie
-                    data={donutData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={55}
-                    outerRadius={80}
-                    dataKey="value"
-                    paddingAngle={2}
-                  >
-                    {donutData.map((entry) => (
-                      <Cell
-                        key={entry.status}
-                        fill={STATUS_HEX[entry.status as keyof typeof STATUS_HEX] ?? "#94a3b8"}
-                      />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(v, n) => [`${v} ta`, n]} />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <p className="text-muted-foreground text-sm text-center py-16">Ma'lumot yo'q</p>
-            )}
-            <div className="flex flex-wrap gap-2 mt-2">
-              {donutData.map((d) => (
-                <span key={d.status} className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full inline-block"
-                    style={{
-                      background:
-                        STATUS_HEX[d.status as keyof typeof STATUS_HEX] ?? "#94a3b8",
-                    }}
-                  />
-                  {d.name} ({d.value})
-                </span>
-              ))}
+        <div className="relative">
+          <div className="text-white/70 text-sm font-semibold capitalize">
+            {heroDate}
+          </div>
+          <div className="text-white text-2xl sm:text-3xl font-extrabold tracking-tight mt-1.5 mb-4">
+            {urgentTasks.length > 0
+              ? `Bugun ${urgentTasks.length} ta vazifa diqqat talab qiladi`
+              : "Bugun shoshilinch vazifa yo'q"}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <HeroPill
+              value={activeTotal}
+              label="Jami faol"
+              valueClass="text-white"
+            />
+            <HeroPill
+              value={`${completionRate}%`}
+              label="Bajarilish"
+              valueClass="text-[#8CF5C0]"
+            />
+            <HeroPill
+              value={delayed}
+              label="Kechikkan"
+              valueClass="text-[#FFC97A]"
+            />
+            <HeroPill
+              value={escalated}
+              label="Eskalatsiya"
+              valueClass="text-[#FF8FD6]"
+            />
+          </div>
+        </div>
+        {/* completion donut ring */}
+        <div
+          className="relative shrink-0 self-start lg:self-center"
+          style={{
+            width: 132,
+            height: 132,
+            borderRadius: "50%",
+            background: `conic-gradient(#8CF5C0 0 ${completionRate}%, rgba(255,255,255,.16) ${completionRate}% 100%)`,
+          }}
+        >
+          <div className="absolute inset-[17px] rounded-full bg-[#1B2568] flex flex-col items-center justify-center">
+            <div className="text-white text-2xl font-extrabold tracking-tight">
+              {completionRate}%
             </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm text-muted-foreground">24 soatda deadline (yaqin)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {urgentTasks.length === 0 ? (
-              <p className="text-muted-foreground text-sm text-center py-16">Hozircha yo'q</p>
-            ) : (
-              <div className="space-y-2">
-                {urgentTasks.map((t) => {
-                  const minsLeft = Math.round((new Date(t.deadline!).getTime() - Date.now()) / 60000);
-                  return (
-                    <div
-                      key={t.id}
-                      className="flex items-center gap-3 p-2 rounded-lg bg-primary/5 border border-primary/20"
-                    >
-                      <MSIcon name="schedule" className="h-4 w-4 text-primary animate-pulse shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{t.title}</p>
-                        <p className="text-xs text-muted-foreground">{t.assignees[0]?.full_name}</p>
-                      </div>
-                      <span className="text-xs font-mono text-primary shrink-0">{minsLeft}min</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            <div className="text-white/55 text-[10px]">bajarildi</div>
+          </div>
+        </div>
       </div>
 
-      {delayedList.length > 0 && (
-        <Card className="border-amber-300">
-          <CardHeader>
-            <CardTitle className="text-sm text-amber-700 flex items-center gap-2">
-              <MSIcon name="warning" className="h-4 w-4" />
-              Kechikkan topshiriqlar (DELAYED flag)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Topshiriq</TableHead>
-                  <TableHead>Ijrochi</TableHead>
-                  <TableHead>Deadline</TableHead>
-                  <TableHead>Bayroqlar</TableHead>
-                  <TableHead>Ustunlik</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {delayedList.map((t) => {
-                  const prio = PRIORITY_VARIANT[t.priority];
-                  return (
-                    <TableRow key={t.id} className="hover:bg-amber-50">
-                      <TableCell className="font-medium">{t.title}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {t.assignees.map((a) => a.full_name).join(", ")}
-                      </TableCell>
-                      <TableCell className="font-mono text-destructive text-xs">
-                        {t.deadline ? new Date(t.deadline).toLocaleDateString("uz-UZ") : "—"}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex gap-1 flex-wrap">
-                          {(t.active_flags ?? []).map((f) => (
-                            <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
-                              {FLAG_LABEL[f]}
-                            </Badge>
-                          ))}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className={prio.className}>
-                          {prio.label}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+      {/* ── D2b attention columns ─────────────────────────────────────── */}
+      <div className="flex flex-col lg:flex-row gap-4 sm:gap-5">
+        <AttentionColumn
+          dot="#BE123C"
+          title="Shoshilinch"
+          count={urgentTasks.length}
+          countClass="text-[#BE123C] bg-[#FFE4E6] dark:bg-[#BE123C]/20"
+        >
+          {urgentTasks.length === 0 ? (
+            <AttentionEmpty />
+          ) : (
+            urgentTasks.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-[10px] border border-border/60 border-l-4 border-l-[#BE123C] p-3"
+              >
+                <div className="text-[13.5px] font-semibold text-[#343C6A] dark:text-foreground truncate">
+                  {t.title}
+                </div>
+                <div className="flex justify-between mt-2">
+                  <span className="text-[11px] text-muted-foreground truncate">
+                    {t.assignees[0]?.full_name ?? "—"}
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#BE123C]">
+                    {fmtCountdown(t.deadline!)}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </AttentionColumn>
 
+        <AttentionColumn
+          dot="#D97706"
+          title="Kechikkan"
+          count={delayed}
+          countClass="text-[#D97706] bg-[#FEF3C7] dark:bg-[#D97706]/20"
+        >
+          {delayedList.length === 0 ? (
+            <AttentionEmpty />
+          ) : (
+            delayedList.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-[10px] border border-border/60 border-l-4 border-l-[#D97706] p-3"
+              >
+                <div className="text-[13.5px] font-semibold text-[#343C6A] dark:text-foreground truncate">
+                  {t.title}
+                </div>
+                <div className="flex justify-between mt-2">
+                  <span className="text-[11px] text-muted-foreground truncate">
+                    {t.assignees.map((a) => a.full_name).join(", ") || "—"}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#D97706]">
+                    {daysLate(t.deadline)}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </AttentionColumn>
+
+        <AttentionColumn
+          dot="#8B5CF6"
+          title="Bloklangan"
+          count={blockedFlag}
+          countClass="text-[#8B5CF6] bg-[#F3ECFF] dark:bg-[#8B5CF6]/20"
+        >
+          {blockedList.length === 0 ? (
+            <AttentionEmpty />
+          ) : (
+            blockedList.map((t) => (
+              <div
+                key={t.id}
+                className="rounded-[10px] border border-border/60 border-l-4 border-l-[#8B5CF6] p-3"
+              >
+                <div className="text-[13.5px] font-semibold text-[#343C6A] dark:text-foreground truncate">
+                  {t.title}
+                </div>
+                <div className="flex items-center gap-1.5 mt-2">
+                  <MSIcon
+                    name="pause_circle"
+                    className="h-[15px] w-[15px] text-[#8B5CF6]"
+                  />
+                  <span className="text-[11px] font-semibold text-[#8B5CF6]">
+                    {t.active_blocker_count > 0
+                      ? `${t.active_blocker_count} ta bloker`
+                      : "Muddat to'xtatilgan"}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </AttentionColumn>
+      </div>
+
+      {/* ── Eskalatsiya (preserved from prior dashboard) ──────────────── */}
       {escalatedList.length > 0 && (
-        <Card className="border-orange-300">
-          <CardHeader>
-            <CardTitle className="text-sm text-orange-700 flex items-center gap-2">
-              <MSIcon name="policy" className="h-4 w-4" />
-              Eskalatsiya qilingan topshiriqlar
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-2">
+        <Card className={CARD}>
+          <CardContent className="p-5">
+            <div className="flex items-center gap-2 mb-3.5">
+              <MSIcon name="priority_high" className="h-5 w-5 text-[#FF64C8]" />
+              <span className="text-[15px] font-bold text-[#343C6A] dark:text-foreground">
+                Eskalatsiya qilingan topshiriqlar
+              </span>
+            </div>
+            <ul className="flex flex-col gap-2">
               {escalatedList.map((t) => (
                 <li
                   key={t.id}
-                  className="flex items-center gap-3 px-2 py-1.5 rounded border border-orange-200 bg-orange-50"
+                  className="flex items-center gap-3 rounded-[10px] border border-[#8B5CF6]/20 bg-[#8B5CF6]/5 px-3 py-2"
                 >
-                  <Badge variant="secondary" style={{ background: FLAG_HEX.escalated, color: "#fff" }}>
-                    Eskalatsiya
-                  </Badge>
-                  <span className="flex-1 text-sm font-medium truncate">{t.title}</span>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#F97316]/15 text-[#F97316]">
+                    {FLAG_LABEL.escalated}
+                  </span>
+                  <span className="flex-1 text-sm font-medium truncate">
+                    {t.title}
+                  </span>
+                  <span className="text-xs text-muted-foreground truncate">
                     {t.assignees.map((a) => a.full_name).join(", ")}
                   </span>
                 </li>
@@ -384,6 +437,93 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* ── D2b leaderboard — Samaradorlik reytingi (report:view) ──────── */}
+      {canLeaderboard && leaderboard && leaderboard.length > 0 && (
+        <Card className={CARD}>
+          <CardContent className="p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div className="text-base font-bold text-[#343C6A] dark:text-foreground">
+                Samaradorlik reytingi
+              </div>
+            </div>
+            <div className="flex flex-col gap-3.5">
+              {leaderboard.map((u, i) => {
+                const max = leaderboard[0]?.score || 1;
+                const pct = Math.max(6, Math.round((u.score / max) * 100));
+                const rankColor =
+                  i === 0 ? "text-[#DD5B00]" : "text-muted-foreground";
+                return (
+                  <div key={u.id} className="flex items-center gap-4">
+                    <div
+                      className={cn(
+                        "w-6 text-[15px] font-extrabold shrink-0",
+                        rankColor,
+                      )}
+                    >
+                      {i + 1}
+                    </div>
+                    <div className="w-9 h-9 shrink-0 rounded-full bg-[linear-gradient(135deg,#16DBCC,#396AFF)] text-white flex items-center justify-center text-[13px] font-bold">
+                      {initials(u.full_name)}
+                    </div>
+                    <div className="w-32 sm:w-40 shrink-0 min-w-0">
+                      <div className="text-sm font-semibold text-[#343C6A] dark:text-foreground truncate">
+                        {u.full_name}
+                      </div>
+                      {deptName(u.department_id) && (
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {deptName(u.department_id)}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 h-2 rounded-md bg-muted overflow-hidden">
+                      <div
+                        className="h-full rounded-md bg-[linear-gradient(90deg,#16DBCC,#059669)]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div
+                      className={cn(
+                        "w-[52px] text-right text-sm font-extrabold shrink-0",
+                        i === 0
+                          ? "text-[#059669]"
+                          : "text-[#343C6A] dark:text-foreground",
+                      )}
+                    >
+                      {u.score}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* permission-gated region widget — sits beneath the task blocks; its
+          "Hududiy tahlil" title lives inside the card (before the selects). */}
+      {canRegionMap && <RegionMapWidget />}
+    </div>
+  );
+}
+
+function HeroPill({
+  value,
+  label,
+  valueClass,
+}: {
+  value: number | string;
+  label: string;
+  valueClass: string;
+}) {
+  return (
+    <div className="bg-white/10 rounded-[14px] px-4 py-3">
+      <div
+        className={cn("text-[22px] font-extrabold tracking-tight", valueClass)}
+      >
+        {value}
+      </div>
+      <div className="text-white/60 text-xs">{label}</div>
     </div>
   );
 }

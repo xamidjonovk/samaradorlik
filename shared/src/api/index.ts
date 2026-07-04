@@ -312,6 +312,10 @@ export const createUsersApi = (api: AxiosInstance) => ({
   }) => api.get("/users", { params }),
   me: () => api.get("/users/me"),
   performance: () => api.get("/users/me/performance"),
+  // Org-wide performance leaderboard (score desc) — consumed by the
+  // dashboard "Samaradorlik reytingi" block. Backend: GET /users/leaderboard.
+  leaderboard: (params?: { limit?: number }) =>
+    api.get("/users/leaderboard", { params }),
   create: (data: {
     username: string;
     email: string;

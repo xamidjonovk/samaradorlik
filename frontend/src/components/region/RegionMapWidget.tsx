@@ -48,6 +48,9 @@ export default function RegionMapWidget() {
   return (
     <Card>
       <CardContent className="p-6">
+        <div className="text-base font-bold text-[#343C6A] dark:text-foreground mb-4">
+          Hududiy tahlil
+        </div>
         <div className="region-root">
           {!meta ? (
             <div className="loader" />
