@@ -259,7 +259,45 @@ def transcribe_meeting(
                     getattr(um, "total_token_count", "?"),
                 )
 
-            raw_text = (response.text or "").strip()
+            # Surface finish_reason / safety_ratings BEFORE touching response.text.
+            # Root cause (2026-07-03): response.text can come back empty for
+            # reasons other than "the audio was silent" — e.g. finish_reason
+            # SAFETY/RECITATION/PROHIBITED_CONTENT/MAX_TOKENS/OTHER, or a
+            # candidate being blocked outright. Previously these all collapsed
+            # into the same "gemini_empty_response" bucket as genuine silence,
+            # making the two indistinguishable from logs/error_reason alone.
+            finish_reason = None
+            safety_ratings = None
+            candidates = getattr(response, "candidates", None) or []
+            if candidates:
+                first = candidates[0]
+                finish_reason = getattr(first, "finish_reason", None)
+                safety_ratings = getattr(first, "safety_ratings", None)
+                if finish_reason is not None:
+                    logger.info(
+                        "Gemini batch STT finish_reason=%s safety_ratings=%s model=%s",
+                        finish_reason, safety_ratings, model_name,
+                    )
+
+            finish_reason_str = str(finish_reason) if finish_reason is not None else ""
+            non_stop_finish = finish_reason_str and not finish_reason_str.endswith(
+                ("STOP", "FINISH_REASON_UNSPECIFIED")
+            )
+
+            raw_text = (response.text or "").strip() if _has_text(response) else ""
+
+            if not raw_text and non_stop_finish:
+                # Distinct, diagnosable reason code instead of the generic
+                # "gemini_empty_response" — this is a block/truncation, not
+                # necessarily silent audio. finalize.py splits on the first
+                # ":" for audio_sessions.error_reason, so keep the prefix
+                # short and stable.
+                raise _PermanentSTTError(
+                    f"gemini_blocked_{finish_reason_str.lower()}: Gemini returned empty "
+                    f"text with finish_reason={finish_reason_str} safety_ratings="
+                    f"{safety_ratings} model={model_name}"
+                )
+
             # Strip markdown code fences if present
             if raw_text.startswith("```"):
                 lines = raw_text.splitlines()
@@ -284,6 +322,38 @@ def transcribe_meeting(
                 raise _PermanentSTTError(
                     f"Gemini utterances schema validation failed: {val_exc}"
                 ) from val_exc
+
+            # Empty-response retry: gemini-2.5-pro intermittently returns a
+            # well-formed but EMPTY transcript ({"utterances": []}) for audio
+            # that is clearly audible. This is a transient model hiccup, not a
+            # silent recording — retry a few times before giving up so a single
+            # flaky call does not permanently fail an otherwise-good session.
+            plain_text = " ".join(u.text.strip() for u in utterances).strip()
+            if not utterances and not plain_text:
+                if attempt < max_retries:
+                    logger.warning(
+                        "Gemini returned EMPTY transcript (attempt %d/%d) "
+                        "output_tokens=%s — retrying in %.1fs",
+                        attempt + 1,
+                        max_retries,
+                        getattr(
+                            getattr(response, "usage_metadata", None),
+                            "candidates_token_count",
+                            "?",
+                        ),
+                        delay,
+                    )
+                    time.sleep(delay)
+                    delay = min(delay * 2, 30.0)
+                    continue
+                # Exhausted in-call retries — fail permanently so we do NOT
+                # loop forever on Kafka redelivery for a genuinely empty/silent
+                # recording. The retries above already covered the flaky-model
+                # case; if every attempt came back empty, treat it as terminal.
+                raise _PermanentSTTError(
+                    f"gemini_empty_response: Gemini returned empty transcript "
+                    f"after {max_retries + 1} attempts model={model_name}"
+                )
 
             return MeetingTranscription(
                 utterances=utterances,
@@ -310,6 +380,23 @@ def transcribe_meeting(
 
     # Should never reach here, but satisfy type checker
     raise _TransientSTTError(f"Exhausted retries: {last_exc}")
+
+
+def _has_text(response) -> bool:
+    """Return True if accessing response.text is safe.
+
+    The google-genai SDK's `.text` property can raise (rather than return
+    None/empty) when the candidate was blocked before producing any Part —
+    e.g. a prompt-level safety block. Guard so we fall through to the
+    finish_reason/safety_ratings diagnostic path instead of crashing with an
+    unrelated AttributeError/ValueError that would masquerade as a generic
+    _TransientSTTError via the outer except-Exception clause.
+    """
+    try:
+        _ = response.text
+        return True
+    except Exception:
+        return False
 
 
 def _is_retryable(exc_str: str) -> bool:

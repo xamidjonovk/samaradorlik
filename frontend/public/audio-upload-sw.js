@@ -109,6 +109,11 @@ function scheduleUpload(delayMs) {
   }, delayMs);
 }
 
+// Cap on how long we'll keep polling for a token before giving up on a
+// given pass. Individual retries are cheap (setTimeout), so this is just
+// a safety valve, not a real deadline for the recording.
+const NO_TOKEN_RETRY_MS = 1000;
+
 /**
  * Process pending chunks one at a time, re-checking the queue between
  * batches so that chunks enqueued WHILE the pass was already running do
@@ -123,9 +128,29 @@ function scheduleUpload(delayMs) {
  * nginx and timed out on the server side. Looping until the queue is
  * empty (or until every remaining chunk is in back-off) keeps the
  * upload rate matched to the chunk-production rate.
+ *
+ * Startup race with auth token (bug fix, 2026-07-03):
+ * `enqueueAndUpload()` on the main thread calls `triggerSWUpload()`
+ * (-> TRIGGER_UPLOAD -> scheduleUpload(0)) as soon as the first chunk is
+ * enqueued, which can happen before the SW has received its first
+ * "auth/token" postMessage (registerAudioUploadSW() races the recorder's
+ * CHUNK_INTERVAL_MS timer). Previously `runUploadPass()` returned
+ * immediately with no token and nothing was ever scheduled to retry —
+ * `scheduleUpload()` is a no-op while `uploadScheduled` is false again,
+ * so the chunk sat in IDB, invisible, until an unrelated later event
+ * (the ~60s token-refresh broadcast) happened to call scheduleUpload().
+ * For meetings shorter than that window, PATCH /end fired first and the
+ * chunk arrived after the session had already left RECORDING, so the
+ * server correctly (but uselessly) rejected it with 409 — session ends
+ * up permanently ERROR("no chunks in MinIO...") despite the chunk having
+ * been produced and queued the whole time. Fix: when no token is present
+ * yet, keep polling on a short fixed interval instead of giving up.
  */
 async function runUploadPass() {
-  if (!authToken) return;
+  if (!authToken) {
+    scheduleUpload(NO_TOKEN_RETRY_MS);
+    return;
+  }
   if (isUploading) return;
 
   isUploading = true;
