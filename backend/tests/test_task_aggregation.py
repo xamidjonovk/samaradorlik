@@ -110,7 +110,12 @@ async def _make_task(actors, exec_states: dict[str, TaskStatus]) -> uuid.UUID:
     return task_id
 
 
-async def test_review_blocked_when_any_executor_not_done(actors, stubs):
+async def test_review_noop_when_any_executor_not_done(actors, stubs):
+    # New contract (TASK_FLOW.md §5): pushing → in_review while a peer is still
+    # working is NOT an error. The caller self-completes (if they are an
+    # executor); the task stays IN_PROGRESS until the last executor finishes.
+    # Here the caller is the creator (not an executor) so nothing self-completes
+    # and the task simply remains IN_PROGRESS with a 200 response.
     task_id = await _make_task(actors, {
         "e1": TaskStatus.COMPLETED,
         "e2": TaskStatus.IN_PROGRESS,
@@ -119,8 +124,8 @@ async def test_review_blocked_when_any_executor_not_done(actors, stubs):
     client = await _client_for(creator)
     try:
         r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
-        assert r.status_code == 400
-        assert "executors" in r.json()["detail"].lower()
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "in_progress"
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)
@@ -297,8 +302,9 @@ async def test_sole_executor_can_move_to_in_review_without_self_complete(actors,
         app.dependency_overrides.pop(get_current_user, None)
 
 
-async def test_multi_executor_still_blocks_when_peer_not_done(actors, stubs):
-    """Caller is auto-completed but peer is still IN_PROGRESS — gate blocks."""
+async def test_multi_executor_selfcompletes_but_stays_in_progress(actors, stubs):
+    """Caller self-completes but peer is still IN_PROGRESS — TASK_FLOW.md §5:
+    no error, task stays IN_PROGRESS until the last executor finishes."""
     task_id = await _make_task(actors, {
         "e1": TaskStatus.IN_PROGRESS,
         "e2": TaskStatus.IN_PROGRESS,
@@ -307,8 +313,11 @@ async def test_multi_executor_still_blocks_when_peer_not_done(actors, stubs):
     client = await _client_for(e1)
     try:
         r = await client.post(f"/v1/tasks/{task_id}/status", json={"status": "in_review"})
-        assert r.status_code == 400
-        assert "executors" in r.json()["detail"].lower()
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["status"] == "in_progress"
+        e1_row = next(a for a in body["assignees"] if a["user_id"] == str(actors["e1"]))
+        assert e1_row["status"] == "completed"
     finally:
         await client.aclose()
         app.dependency_overrides.pop(get_current_user, None)

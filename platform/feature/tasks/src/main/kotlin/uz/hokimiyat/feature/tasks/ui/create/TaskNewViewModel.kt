@@ -85,8 +85,22 @@ class TaskNewViewModel @Inject constructor(
     }
 
     fun onDeadlinePresetChanged(preset: DeadlinePreset) {
+        // Custom is driven by onDeadlineCustomChanged (the date+time picker),
+        // not by a preset instant — ignore a bare Custom tap here.
+        if (preset == DeadlinePreset.Custom) return
         _state.update {
             it.copy(deadlinePreset = preset, deadline = preset.toInstant())
+        }
+    }
+
+    /**
+     * Exact date + time chosen via the Material date/time pickers. Sets the
+     * preset to [DeadlinePreset.Custom] and stores the resolved UTC instant so
+     * the submit path serializes it verbatim (ISO_INSTANT, offset-correct).
+     */
+    fun onDeadlineCustomChanged(instant: Instant) {
+        _state.update {
+            it.copy(deadlinePreset = DeadlinePreset.Custom, deadline = instant)
         }
     }
 
@@ -173,7 +187,8 @@ class TaskNewViewModel @Inject constructor(
         val zone = ZoneId.systemDefault()
         var dt = Instant.now().atZone(zone).with(LocalTime.of(EOD_HOUR, 0))
         when (this) {
-            DeadlinePreset.None -> return null
+            // Custom is set via onDeadlineCustomChanged, never resolved here.
+            DeadlinePreset.None, DeadlinePreset.Custom -> return null
             DeadlinePreset.Today -> {
                 if (!dt.toInstant().isAfter(Instant.now())) {
                     dt = Instant.now().atZone(zone).plusHours(1).withMinute(0).withSecond(0)

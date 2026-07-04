@@ -343,6 +343,7 @@
     <string name="tasks_new_deadline_today">Bugun</string>
     <string name="tasks_new_deadline_tomorrow">Ertaga</string>
     <string name="tasks_new_deadline_plus">+{count} kun</string>
+    <string name="tasks_new_deadline_custom">Aniq sana</string>
     <string name="tasks_new_deadline_preview">Tanlangan: {value}</string>
     <string name="tasks_new_assignees">Ijrochilar</string>
     <string name="tasks_new_assignees_selected">{count} tanlandi</string>

@@ -62,7 +62,7 @@ data class UserPickerItem(
     val role: String,
 )
 
-enum class DeadlinePreset { None, Today, Tomorrow, Plus3, Plus7 }
+enum class DeadlinePreset { None, Today, Tomorrow, Plus3, Plus7, Custom }
 
 enum class TitleError {
     /** Title shorter than the 3-char minimum enforced by `createTaskSchema`. */

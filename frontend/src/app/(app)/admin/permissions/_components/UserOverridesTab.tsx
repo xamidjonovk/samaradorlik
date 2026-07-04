@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usersApi } from "@hokimiyat/shared/api";
 import type { User } from "@hokimiyat/shared/types";
@@ -237,8 +237,8 @@ export function UserOverridesTab() {
               </thead>
               <tbody>
                 {Array.from(grouped.entries()).map(([category, perms]) => (
-                  <>
-                    <tr key={`cat-${category}`} className="bg-muted/20">
+                  <Fragment key={category}>
+                    <tr className="bg-muted/20">
                       <td
                         colSpan={4}
                         className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
@@ -339,7 +339,7 @@ export function UserOverridesTab() {
                         </tr>
                       );
                     })}
-                  </>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

@@ -541,15 +541,17 @@ async def create_task(
                 status_code=403,
                 detail="Only assignees of the parent task can create sub-tasks under it",
             )
-        if (
-            body.deadline is not None
-            and parent_task.deadline is not None
-            and body.deadline > parent_task.deadline
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Sub-task deadline must be within parent task deadline",
-            )
+        if body.deadline is not None and parent_task.deadline is not None:
+            # TZ: both sides normalised to aware-UTC before compare. A naive
+            # datetime (client sent local wall-clock without offset) is treated
+            # as UTC; comparing naive vs aware would otherwise raise TypeError.
+            sub_dl = body.deadline if body.deadline.tzinfo else body.deadline.replace(tzinfo=timezone.utc)
+            par_dl = parent_task.deadline if parent_task.deadline.tzinfo else parent_task.deadline.replace(tzinfo=timezone.utc)
+            if sub_dl > par_dl:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Sub-task deadline must be within parent task deadline",
+                )
 
     # projects-o9i1: admin task-flow gate. The assigner (creator) may only put
     # users allowed by the active TaskFlowRule policy on the assignee list —
@@ -1285,10 +1287,13 @@ async def update_status(
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
     # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = COMPLETED.
-    # UX: when an executor pushes the task to IN_REVIEW, treat that as an
-    # implicit self-completion — flip their per-executor row to COMPLETED
-    # before the gate check. Sole-executor case becomes a single click;
-    # multi-executor flow still blocks if peers are not done.
+    # UX (multi-executor): pushing → IN_REVIEW implicitly self-completes the
+    # caller's per-executor row first. If peers are still working, that is NOT
+    # an error — the caller has simply signalled "I'm done"; we short-circuit
+    # with a 200 and leave Task.status at IN_PROGRESS. Only when the caller is
+    # the LAST executor does the global transition to IN_REVIEW proceed. This
+    # is the explicit "any assignee sends to review once all are done" flow;
+    # the sole-executor case still collapses to a single click.
     if body.status == TaskStatus.IN_REVIEW and task.status != TaskStatus.IN_REVIEW:
         caller_assignee = next(
             (a for a in task.assignees if a.user_id == current_user.id),
@@ -1309,10 +1314,13 @@ async def update_status(
                 user_id=current_user.id, user_email=current_user.email,
             ))
         if not await aggregation_svc.all_executors_done(db, task.id):
-            raise HTTPException(
-                status_code=400,
-                detail="All executors must be COMPLETED before task can move to IN_REVIEW",
-            )
+            # Not the last executor — commit the self-completion and return the
+            # task unchanged (still IN_PROGRESS). No 400: peers finishing later
+            # is the normal path, not a client error.
+            await db.commit()
+            result = await db.execute(_load_task_query().where(Task.id == task_id))
+            task = result.scalar_one()
+            return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
     # TASK_FLOW.md §7 + §15: while DELAYED flag active, forward transitions
     # (→ IN_REVIEW, → COMPLETED) require either explicit

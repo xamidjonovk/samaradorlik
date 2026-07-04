@@ -344,6 +344,7 @@
     <string name="tasks_new_deadline_today">Today</string>
     <string name="tasks_new_deadline_tomorrow">Tomorrow</string>
     <string name="tasks_new_deadline_plus">+{count}d</string>
+    <string name="tasks_new_deadline_custom">Exact date</string>
     <string name="tasks_new_deadline_preview">Selected: {value}</string>
     <string name="tasks_new_assignees">Assignees</string>
     <string name="tasks_new_assignees_selected">{count} selected</string>

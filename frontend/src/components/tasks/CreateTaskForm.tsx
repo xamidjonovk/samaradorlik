@@ -37,6 +37,16 @@ import { MSIcon } from "@/components/ui/ms-icon";
 
 type FormValues = CreateTaskInput;
 
+// TZ: <input type="datetime-local"> reads/writes LOCAL wall-clock. Convert a
+// UTC/ISO instant to a "YYYY-MM-DDTHH:mm" local string so the max= clamp lines
+// up with what the user types. Using .toISOString() here would clamp in UTC and
+// drift by the local offset (Asia/Tashkent = +05:00 → 5h off).
+function toLocalDatetimeValue(iso: string): string {
+  const d = new Date(iso);
+  const off = d.getTimezoneOffset() * 60_000;
+  return new Date(d.getTime() - off).toISOString().slice(0, 16);
+}
+
 const TYPE_OPTIONS: { value: TaskType; label: string }[] = [
   { value: "simple", label: "Oddiy" },
   { value: "linked", label: "Bog'liq" },
@@ -341,7 +351,7 @@ export function CreateTaskForm({
               type="datetime-local"
               max={
                 parentDeadline
-                  ? new Date(parentDeadline).toISOString().slice(0, 16)
+                  ? toLocalDatetimeValue(parentDeadline)
                   : undefined
               }
               {...register("deadline")}

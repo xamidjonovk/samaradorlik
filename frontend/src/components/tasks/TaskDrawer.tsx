@@ -299,6 +299,16 @@ export function TaskDrawer({
     onError: (err) => setMutationError(asDetail(err)),
   });
 
+  // TASK_FLOW.md §5: executor self-marks their own per-executor row COMPLETED
+  // ("Men bajardim"). Does NOT move Task.status — the global → IN_REVIEW
+  // transition stays gated on ALL executors being done.
+  const assigneeCompleteMutation = useMutation({
+    mutationFn: (userId: string) =>
+      tasksApi.updateAssigneeStatus(taskId, userId, "completed"),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
   // projects-q7t9.2: executor response submission while task is IN_PROGRESS.
   const responseMutation = useMutation({
     mutationFn: (args: { comment?: string | null; attachment_ids: string[] }) =>
@@ -428,15 +438,30 @@ export function TaskDrawer({
   // Strip "completed" from generic transition list — surfaced via dedicated
   // creator-only Approve CTA (TASK_FLOW.md §4 + §9). Same for in_review→
   // in_progress (Reject path).
+  // Also strip in_progress→in_review from the generic list: it is surfaced via
+  // the dedicated, executor-gated "Ko'rikka yuborish" CTA below (only shown
+  // once ALL executors are COMPLETED — TASK_FLOW.md §5).
   const genericNextStatuses = nextStatuses.filter(
     (s) =>
       !(s === "completed") &&
-      !(task?.status === "in_review" && s === "in_progress"),
+      !(task?.status === "in_review" && s === "in_progress") &&
+      !(task?.status === "in_progress" && s === "in_review"),
   );
 
   const isCreator = !!me && !!task && me.id === task.creator_id;
   const isAssignee =
     !!me && !!task && task.assignees.some((a) => a.user_id === me.id);
+  // TASK_FLOW.md §5: the caller's own executor row + whether every executor is
+  // done. Gates "Men bajardim" (self, not yet done) and "Ko'rikka yuborish"
+  // (all done → any assignee may push to review).
+  const myAssignee =
+    !!me && !!task
+      ? task.assignees.find((a) => a.user_id === me.id) ?? null
+      : null;
+  const allExecutorsDone =
+    !!task &&
+    task.assignees.length > 0 &&
+    task.assignees.every((a) => a.status === "completed");
   const isPendingApprover =
     !!me && task?.pending_approval?.approver_id === me.id;
   // projects-2jnn.4: comment thread is participant-only (matches backend
@@ -1384,6 +1409,44 @@ export function TaskDrawer({
                             {STATUS_LABEL[s]}
                           </Button>
                         ))}
+                      </div>
+                    )}
+
+                    {/* TASK_FLOW.md §5: send-to-review is gated on every
+                        executor being COMPLETED. Until then, an executor who
+                        is done marks only their own row via "Men bajardim".
+                        Once all are done, any assignee may push to review. */}
+                    {task.status === "in_progress" && isAssignee && (
+                      <div className="flex flex-col gap-2">
+                        {myAssignee && myAssignee.status !== "completed" && (
+                          <Button
+                            variant="outline"
+                            className="gap-1 min-h-11"
+                            loading={assigneeCompleteMutation.isPending}
+                            onClick={() =>
+                              assigneeCompleteMutation.mutate(myAssignee.user_id)
+                            }
+                          >
+                            <MSIcon name="check" className="h-4 w-4" />
+                            Men bajardim
+                          </Button>
+                        )}
+                        {allExecutorsDone ? (
+                          <Button
+                            variant="default"
+                            className="gap-1 min-h-11 bg-indigo-600 hover:bg-indigo-700"
+                            loading={statusMutation.isPending}
+                            onClick={() => onTransitionClick("in_review")}
+                          >
+                            <MSIcon name="rate_review" className="h-4 w-4" />
+                            Ko'rikka yuborish
+                          </Button>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Barcha ijrochilar bajargandan so'ng ko'rikka
+                            yuborish mumkin.
+                          </p>
+                        )}
                       </div>
                     )}
 
