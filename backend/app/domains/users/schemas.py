@@ -134,12 +134,15 @@ class UserOut(BaseModel):
 
     @classmethod
     def from_user(cls, user) -> "UserOut":
-        """Build from an ORM User, computing avatar_url (presigned) and age."""
-        from app.shared.storage import presigned_get_url
+        """Build from an ORM User, computing avatar_url and age.
 
+        avatar_url points at the API stream proxy, not a presigned MinIO URL —
+        minio:9000 is internal-only and unreachable from the browser. The
+        /api prefix is the Next.js rewrite that proxies to the API service.
+        """
         out = cls.model_validate(user)
         if getattr(user, "avatar_key", None):
-            out.avatar_url = presigned_get_url(user.avatar_key)
+            out.avatar_url = f"/api/v1/users/{user.id}/avatar"
         if getattr(user, "birth_date", None):
             today = datetime.utcnow().date()
             bd = user.birth_date

@@ -244,7 +244,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── D2b hero band ─────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-[22px] px-6 py-7 sm:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 bg-[radial-gradient(130%_130%_at_85%_0%,#2C3FA6_0%,#213183_45%,#16205C_100%)]">
+      <div className="relative overflow-hidden rounded-[22px] px-6 py-7 sm:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 bg-[radial-gradient(130%_130%_at_85%_0%,#1E5590_0%,#154273_45%,#0D2E51_100%)]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/Hokimiyat.svg"
@@ -301,7 +301,7 @@ export default function DashboardPage() {
             background: `conic-gradient(#8CF5C0 0 ${completionRate}%, rgba(255,255,255,.16) ${completionRate}% 100%)`,
           }}
         >
-          <div className="absolute inset-[17px] rounded-full bg-[#1B2568] flex flex-col items-center justify-center">
+          <div className="absolute inset-[17px] rounded-full bg-[#0D2E51] flex flex-col items-center justify-center">
             <div className="text-white text-2xl font-extrabold tracking-tight">
               {completionRate}%
             </div>

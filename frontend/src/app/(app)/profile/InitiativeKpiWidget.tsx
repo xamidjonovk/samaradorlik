@@ -30,7 +30,7 @@ function ApprovalRateBar({ rate }: { rate: number }) {
 }
 
 function TrendBar({ trend }: { trend: InitiativeKpi["trend"] }) {
-  if (trend.length === 0) return null;
+  if (!trend || trend.length === 0) return null;
 
   const last6 = trend.slice(-6);
   const max = Math.max(...last6.map((t) => t.count), 1);

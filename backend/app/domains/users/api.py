@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.auth.deps import (
     get_current_user,
+    get_current_user_media,
     get_redis_client,
     require_permission,
     require_roles,
@@ -42,7 +44,12 @@ from app.shared.audit.events import AuditEvent
 from app.shared.core.rbac import Permission, Role
 from app.shared.core.security import hash_password
 from app.shared.db.session import get_db
-from app.shared.storage import delete_object, presigned_get_url, put_object
+from app.shared.storage import (
+    delete_object,
+    get_object_stream,
+    put_object,
+    stat_object,
+)
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -209,6 +216,49 @@ async def delete_my_avatar(
         await db.commit()
         await db.refresh(current_user)
     return UserOut.from_user(current_user)
+
+
+_AVATAR_MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+
+@router.get("/{user_id}/avatar")
+async def get_user_avatar(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user_media),
+    db: AsyncSession = Depends(get_db),
+):
+    """Stream a user's avatar through the API (minio:9000 is internal-only,
+    so presigned URLs are unreachable from the browser). Uses the media auth
+    dep so <img> tags authenticate via the access_token cookie."""
+    result = await db.execute(select(User.avatar_key).where(User.id == user_id))
+    avatar_key = result.scalar_one_or_none()
+    if not avatar_key:
+        raise HTTPException(status_code=404, detail="Avatar not found")
+
+    try:
+        upstream = get_object_stream(avatar_key)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Avatar missing in storage") from exc
+
+    def _iter_and_release():
+        try:
+            for chunk in upstream.stream(64 * 1024):
+                yield chunk
+        finally:
+            upstream.close()
+            upstream.release_conn()
+
+    ext = avatar_key.rsplit(".", 1)[-1].lower()
+    headers = {"Cache-Control": "private, max-age=300"}
+    try:
+        headers["Content-Length"] = str(stat_object(avatar_key).size)
+    except Exception:
+        pass
+    return StreamingResponse(
+        _iter_and_release(),
+        media_type=_AVATAR_MIME.get(ext, "application/octet-stream"),
+        headers=headers,
+    )
 
 
 @router.get("/{user_id}/profile", response_model=UserProfileOut)
