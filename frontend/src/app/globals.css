@@ -121,3 +121,14 @@
     background: rgb(var(--muted-foreground) / 0.6);
   }
 }
+
+/* ── W5 Yig'ilishlar recorder animations ─────────────────────────────── */
+@keyframes micpulse {
+  0%   { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0.5); }
+  70%  { box-shadow: 0 0 0 26px rgba(124, 92, 252, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0); }
+}
+@keyframes dline {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(190, 18, 60, 0.35); }
+  50%      { box-shadow: 0 0 0 6px rgba(190, 18, 60, 0); }
+}
