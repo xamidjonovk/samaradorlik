@@ -404,6 +404,40 @@
     <string name="common_time_min_ago">{value} min ago</string>
     <string name="common_time_hour_ago">{value} h ago</string>
 
+    <!-- ===== Task Detail — parity with web TaskDrawer ===== -->
+    <string name="tasks_detail_locked_title">Locked until dependencies complete</string>
+    <string name="tasks_detail_locked_body">Once the parent tasks reach COMPLETED, this becomes ASSIGNED automatically (TASK_FLOW §11).</string>
+    <string name="tasks_detail_cancellation_reason">Cancellation reason</string>
+    <string name="tasks_detail_cancelled_at">Cancelled: {value}</string>
+    <string name="tasks_detail_approvers">Approver</string>
+    <string name="tasks_detail_approve">Approve</string>
+    <string name="tasks_detail_reject">Reject</string>
+    <string name="tasks_detail_reject_reason">Rejection reason</string>
+    <string name="tasks_detail_self_complete">I\'m done</string>
+    <string name="tasks_detail_awaiting_executors">Can send for review once all executors are done.</string>
+    <string name="tasks_detail_notify_label">Notification: {value}</string>
+
+    <!-- Task type labels (parity with web TYPE_LABEL) -->
+    <string name="task_type_simple">Simple</string>
+    <string name="task_type_linked">Linked</string>
+    <string name="task_type_recurring">Recurring</string>
+    <string name="task_type_urgent">Urgent</string>
+    <string name="task_type_team">Team</string>
+
+    <!-- Per-assignee notification outcome (parity with web NOTIFY_LABEL) -->
+    <string name="task_notify_pending">Pending</string>
+    <string name="task_notify_sent">Delivered</string>
+    <string name="task_notify_partial">Partial</string>
+    <string name="task_notify_failed">Failed</string>
+    <string name="task_notify_skipped">Skipped</string>
+    <string name="task_notify_no_devices">No devices</string>
+
+    <!-- Approval decision labels (parity with web APPROVAL_DECISION_LABEL) -->
+    <string name="task_approval_pending">Pending</string>
+    <string name="task_approval_approved">Approved</string>
+    <string name="task_approval_rejected">Rejected</string>
+    <string name="task_approval_stale">Stale</string>
+
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>
     <string name="task_status_locked">Locked</string>

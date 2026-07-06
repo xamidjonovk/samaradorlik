@@ -1053,11 +1053,24 @@ async def list_task_approvals(
     if not await _task_exists(db, task_id):
         raise HTTPException(status_code=404)
     rows = await db.execute(
-        select(TaskApproval)
+        select(TaskApproval, User.full_name)
+        .join(User, User.id == TaskApproval.approver_id, isouter=True)
         .where(TaskApproval.task_id == task_id)
         .order_by(TaskApproval.round.asc(), TaskApproval.level.asc())
     )
-    return [TaskApprovalOut.model_validate(r) for r in rows.scalars().all()]
+    return [
+        TaskApprovalOut(
+            id=r.id,
+            approver_id=r.approver_id,
+            approver_name=full_name,
+            level=r.level,
+            round=r.round,
+            decision=r.decision,
+            decided_at=r.decided_at,
+            reason=r.reason,
+        )
+        for r, full_name in rows.all()
+    ]
 
 
 @router.post("/{task_id}/approve", response_model=TaskApprovalOut)

@@ -126,6 +126,77 @@ fun priorityLabel(priority: TaskPriority): String = stringResource(
     },
 )
 
+/**
+ * Task type label — parity with the web `TYPE_LABEL` map rendered as an
+ * outline badge in the drawer header.
+ */
+@Composable
+@ReadOnlyComposable
+fun typeLabel(type: uz.hokimiyat.feature.tasks.domain.TaskType): String = stringResource(
+    when (type) {
+        uz.hokimiyat.feature.tasks.domain.TaskType.Simple -> I18nR.string.task_type_simple
+        uz.hokimiyat.feature.tasks.domain.TaskType.Linked -> I18nR.string.task_type_linked
+        uz.hokimiyat.feature.tasks.domain.TaskType.Recurring -> I18nR.string.task_type_recurring
+        uz.hokimiyat.feature.tasks.domain.TaskType.Urgent -> I18nR.string.task_type_urgent
+        uz.hokimiyat.feature.tasks.domain.TaskType.Team -> I18nR.string.task_type_team
+    },
+)
+
+/**
+ * Per-assignee FCM delivery outcome label — parity with the web
+ * `NOTIFY_LABEL` map. Unknown/null outcomes fall back to "pending".
+ */
+@Composable
+@ReadOnlyComposable
+fun notifyLabel(outcome: String?): String = stringResource(
+    when (outcome) {
+        "sent" -> I18nR.string.task_notify_sent
+        "partial" -> I18nR.string.task_notify_partial
+        "failed" -> I18nR.string.task_notify_failed
+        "skipped" -> I18nR.string.task_notify_skipped
+        "no_devices" -> I18nR.string.task_notify_no_devices
+        else -> I18nR.string.task_notify_pending
+    },
+)
+
+/** Notification-outcome chip palette — parity with web `NOTIFY_CLASS`. */
+@Composable
+@ReadOnlyComposable
+fun notifyChipColors(outcome: String?): ChipColors {
+    val sem = HokimiyatColors.semantic
+    return when (outcome) {
+        "sent" -> ChipColors(sem.successContainer, sem.success)
+        "partial", "no_devices" -> ChipColors(sem.warningContainer, sem.warning)
+        "failed" -> ChipColors(sem.dangerContainer, sem.danger)
+        "skipped" -> ChipColors(SlateContainer, SlateOn)
+        else -> ChipColors(SlateContainer, SlateOn)
+    }
+}
+
+/** Approval-decision label — parity with web `APPROVAL_DECISION_LABEL`. */
+@Composable
+@ReadOnlyComposable
+fun approvalDecisionLabel(decision: String?): String = stringResource(
+    when (decision) {
+        "approved" -> I18nR.string.task_approval_approved
+        "rejected" -> I18nR.string.task_approval_rejected
+        "stale" -> I18nR.string.task_approval_stale
+        else -> I18nR.string.task_approval_pending
+    },
+)
+
+/** Approval-decision chip palette — parity with web `APPROVAL_DECISION_CLASS`. */
+@Composable
+@ReadOnlyComposable
+fun approvalDecisionColors(decision: String?): ChipColors {
+    val sem = HokimiyatColors.semantic
+    return when (decision) {
+        "approved" -> ChipColors(sem.successContainer, sem.success)
+        "rejected" -> ChipColors(sem.dangerContainer, sem.danger)
+        else -> ChipColors(SlateContainer, SlateOn)
+    }
+}
+
 private val SlateContainer = Palette.Slate100
 private val SlateOn = Palette.Slate700
 private val IndigoContainer = Palette.Indigo100

@@ -5,6 +5,7 @@ import uz.hokimiyat.core.common.error.AppError
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import uz.hokimiyat.feature.tasks.domain.TaskType
 
 // projects-q7t9.3: executor work-response composer + chronological list.
 // Replaces the prior pattern of stuffing comment + files into the IN_REVIEW
@@ -114,6 +115,59 @@ data class TaskDetailUiState(
      * the Izohlar tab — the route notifies the ViewModel to bump seen.
      */
     val hasUnreadComments: Boolean = false,
+    /**
+     * Web-parity: full approval chain, fetched only when status === in_review.
+     * The screen renders the latest round's L0 row as the "Tasdiqlovchi" line.
+     */
+    val approvals: List<TaskApprovalModel> = emptyList(),
+    /**
+     * Web-parity: viewer is the task creator. Currently unused for gating
+     * beyond createSubtask (which has its own flag) but exposed so the screen
+     * can mirror frontend's `isCreator` carve-outs without re-deriving.
+     */
+    val viewerIsCreator: Boolean = false,
+    /**
+     * Web-parity ("Men bajardim", TASK_FLOW.md §5): viewer is an executor whose
+     * own per-executor row is not yet COMPLETED while the task is IN_PROGRESS.
+     */
+    val canSelfComplete: Boolean = false,
+    /**
+     * Web-parity: every executor row is COMPLETED — gates the "Ko'rikka
+     * yuborish" CTA. When false while the viewer is an executor, the screen
+     * shows the "awaiting executors" hint instead.
+     */
+    val allExecutorsDone: Boolean = false,
+    /**
+     * Web-parity (canApproveNow): viewer may approve/reject the in_review task.
+     * Backend re-checks the pending-approver pointer (not cached on-device), so
+     * this approximates via creator identity + status; server is the gate.
+     */
+    val canApproveReject: Boolean = false,
+    /** Web-parity: in-flight approve/reject mutation — disables the CTA row. */
+    val approvalSubmitting: Boolean = false,
+    /**
+     * Web-parity: non-null when the reject reason form is open. Holds the
+     * ≥3-char justification the rejecter must supply (web opens a prompt).
+     */
+    val rejectReason: String? = null,
+    /** Web-parity: last approve/reject failure, surfaced as a soft banner. */
+    val approvalError: AppError? = null,
+)
+
+/**
+ * Web-parity projection of one approval-chain row (`GET /tasks/{id}/approvals`).
+ * The approver display name is resolved at render time against the assignee
+ * list, mirroring the web drawer.
+ */
+data class TaskApprovalModel(
+    val id: String,
+    val level: Int,
+    val round: Int,
+    val approverId: String?,
+    /** Backend-resolved approver display name; preferred over the assignee lookup. */
+    val approverName: String?,
+    val decision: String?,
+    val reason: String?,
 )
 
 const val COMMENT_PAGE_DEFAULT: Int = 50
@@ -248,6 +302,8 @@ data class TaskDetailModel(
     val description: String?,
     val status: TaskStatus,
     val priority: TaskPriority,
+    /** Web-parity: workflow shape (Oddiy / Bog'liq / …) — outline badge in header. */
+    val type: TaskType,
     val deadline: Instant?,
     val activeBlockerCount: Int,
     val flags: List<TaskFlag>,
@@ -257,6 +313,8 @@ data class TaskDetailModel(
     val completedAt: Instant?,
     val assignees: List<TaskDetailAssignee>,
     val allowedTransitions: List<TaskStatus>,
+    /** Web-parity: task creator id — drives isCreator gates. */
+    val creatorId: String? = null,
     /** projects-rl1p: NULL when this is a root task. */
     val parentTaskId: String? = null,
 )
@@ -267,6 +325,12 @@ data class TaskDetailAssignee(
     val email: String,
     val isResponsible: Boolean,
     val initial: String,
+    /** Web-parity: per-executor lifecycle status (TASK_FLOW.md §5). */
+    val status: TaskStatus,
+    /** Web-parity: FCM delivery outcome wire string (null → pending). */
+    val notificationOutcome: String? = null,
+    /** Web-parity: reason the FCM send was skipped, if any. */
+    val notificationSkipReason: String? = null,
 )
 
 /**

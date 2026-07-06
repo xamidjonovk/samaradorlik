@@ -408,6 +408,40 @@
     <string name="common_time_min_ago">{value} daqiqa oldin</string>
     <string name="common_time_hour_ago">{value} soat oldin</string>
 
+    <!-- ===== Task Detail — parity with web TaskDrawer ===== -->
+    <string name="tasks_detail_locked_title">Bog\'liq topshiriqlar tugamaguncha qulflangan</string>
+    <string name="tasks_detail_locked_body">Ota topshiriqlar COMPLETED holatga o\'tgach, avtomatik ASSIGNED bo\'ladi (TASK_FLOW §11).</string>
+    <string name="tasks_detail_cancellation_reason">Bekor qilish sababi</string>
+    <string name="tasks_detail_cancelled_at">Bekor qilindi: {value}</string>
+    <string name="tasks_detail_approvers">Tasdiqlovchi</string>
+    <string name="tasks_detail_approve">Tasdiqlash</string>
+    <string name="tasks_detail_reject">Rad etish</string>
+    <string name="tasks_detail_reject_reason">Rad etish sababi</string>
+    <string name="tasks_detail_self_complete">Men bajardim</string>
+    <string name="tasks_detail_awaiting_executors">Barcha ijrochilar bajargandan so\'ng ko\'rikka yuborish mumkin.</string>
+    <string name="tasks_detail_notify_label">Bildirishnoma: {value}</string>
+
+    <!-- Task type labels (parity with web TYPE_LABEL) -->
+    <string name="task_type_simple">Oddiy</string>
+    <string name="task_type_linked">Bog\'liq</string>
+    <string name="task_type_recurring">Takrorlanuvchi</string>
+    <string name="task_type_urgent">Tezkor</string>
+    <string name="task_type_team">Jamoaviy</string>
+
+    <!-- Per-assignee notification outcome (parity with web NOTIFY_LABEL) -->
+    <string name="task_notify_pending">Kutilmoqda</string>
+    <string name="task_notify_sent">Yetkazildi</string>
+    <string name="task_notify_partial">Qisman</string>
+    <string name="task_notify_failed">Xato</string>
+    <string name="task_notify_skipped">O\'tkazib yuborildi</string>
+    <string name="task_notify_no_devices">Qurilma yo\'q</string>
+
+    <!-- Approval decision labels (parity with web APPROVAL_DECISION_LABEL) -->
+    <string name="task_approval_pending">Kutmoqda</string>
+    <string name="task_approval_approved">Tasdiqladi</string>
+    <string name="task_approval_rejected">Rad etdi</string>
+    <string name="task_approval_stale">Eskirdi</string>
+
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Yaratildi</string>
     <string name="task_status_locked">Bog\'liq</string>

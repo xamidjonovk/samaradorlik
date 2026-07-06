@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.RunningWithErrors
@@ -101,12 +102,17 @@ import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
+import uz.hokimiyat.feature.tasks.ui.list.approvalDecisionColors
+import uz.hokimiyat.feature.tasks.ui.list.approvalDecisionLabel
 import uz.hokimiyat.feature.tasks.ui.list.flagChipColors
 import uz.hokimiyat.feature.tasks.ui.list.flagLabel
+import uz.hokimiyat.feature.tasks.ui.list.notifyChipColors
+import uz.hokimiyat.feature.tasks.ui.list.notifyLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityLabel
 import uz.hokimiyat.feature.tasks.ui.list.priorityStripeColor
 import uz.hokimiyat.feature.tasks.ui.list.statusChipColors
 import uz.hokimiyat.feature.tasks.ui.list.statusLabel
+import uz.hokimiyat.feature.tasks.ui.list.typeLabel
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
@@ -141,6 +147,12 @@ fun TaskDetailScreen(
     onCommentSubmit: () -> Unit = {},
     onLoadOlderComments: () -> Unit = {},
     onCommentsTabActivated: () -> Unit = {},
+    onSelfComplete: () -> Unit = {},
+    onApprove: () -> Unit = {},
+    onRejectRequested: () -> Unit = {},
+    onRejectReasonChanged: (String) -> Unit = {},
+    onRejectCancel: () -> Unit = {},
+    onRejectSubmit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Comments render inline now (no Izohlar tab) — the thread is visible the
@@ -188,6 +200,12 @@ fun TaskDetailScreen(
                     onCommentDraftChanged = onCommentDraftChanged,
                     onCommentSubmit = onCommentSubmit,
                     onLoadOlderComments = onLoadOlderComments,
+                    onSelfComplete = onSelfComplete,
+                    onApprove = onApprove,
+                    onRejectRequested = onRejectRequested,
+                    onRejectReasonChanged = onRejectReasonChanged,
+                    onRejectCancel = onRejectCancel,
+                    onRejectSubmit = onRejectSubmit,
                 )
             }
         }
@@ -266,6 +284,12 @@ private fun DetailBody(
     onCommentDraftChanged: (String) -> Unit,
     onCommentSubmit: () -> Unit,
     onLoadOlderComments: () -> Unit,
+    onSelfComplete: () -> Unit,
+    onApprove: () -> Unit,
+    onRejectRequested: () -> Unit,
+    onRejectReasonChanged: (String) -> Unit,
+    onRejectCancel: () -> Unit,
+    onRejectSubmit: () -> Unit,
 ) {
     val task = state.task ?: return
     val scroll = rememberScrollState()
@@ -306,6 +330,13 @@ private fun DetailBody(
                     foreground = sem.danger,
                 )
             }
+            // Web-parity: task type as an outline badge (TYPE_LABEL).
+            OutlinePill(text = typeLabel(task.type))
+        }
+
+        // Web-parity: locked-dependency banner (isLocked → status == Locked).
+        if (task.status == TaskStatus.Locked) {
+            LockedCard()
         }
 
         Text(
@@ -446,6 +477,16 @@ private fun DetailBody(
             }
         }
 
+        // Web-parity: approval chain — latest round's L0 row as the active
+        // "Tasdiqlovchi" decision. Loaded only when status === in_review.
+        if (state.approvals.isNotEmpty()) {
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_approvers),
+                icon = Icons.Outlined.Group,
+            )
+            ApproverCard(approvals = state.approvals, task = task)
+        }
+
         // projects-q7t9.3: chronological list of executor responses on this
         // task. Visible to anyone reading the task; composer below is gated.
         if (state.responses.isNotEmpty()) {
@@ -498,26 +539,78 @@ private fun DetailBody(
             }
         }
 
-        if (task.allowedTransitions.isNotEmpty()) {
+        // Web-parity: the action zone covers generic transitions, the
+        // executor self-complete CTA (TASK_FLOW.md §5), and the creator
+        // approve/reject decision (§4). Header shows if any of these apply.
+        val hasActions = task.allowedTransitions.isNotEmpty() ||
+            state.canSelfComplete ||
+            (state.task.status == TaskStatus.InProgress &&
+                task.assignees.any { it.userId == state.viewerId }) ||
+            state.canApproveReject
+        if (hasActions) {
             SectionHeader(title = "Harakatlar", icon = Icons.Outlined.Bolt)
             Spacer(Modifier.height(6.dp))
-            if (state.transition?.needsReason == true) {
-                ReasonForm(
-                    transition = state.transition,
-                    onReasonChanged = onReasonChanged,
-                    onCancel = onTransitionCancel,
-                    onSubmit = onTransitionSubmit,
-                )
-            } else {
-                TransitionActions(
-                    statuses = task.allowedTransitions,
-                    isSubmitting = state.transition?.isSubmitting == true,
-                    onClick = onTransitionRequested,
-                )
+
+            // Executor "Men bajardim" + send-to-review gate (§5).
+            val viewerIsExecutor = task.assignees.any { it.userId == state.viewerId }
+            if (task.status == TaskStatus.InProgress && viewerIsExecutor) {
+                if (state.canSelfComplete) {
+                    SecondaryActionButton(
+                        text = stringResource(I18nR.string.tasks_detail_self_complete),
+                        onClick = onSelfComplete,
+                    )
+                }
+                if (!state.allExecutorsDone) {
+                    Text(
+                        text = stringResource(I18nR.string.tasks_detail_awaiting_executors),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            if (state.transitionError != null) {
-                val fallback = stringResource(I18nR.string.common_unexpected_error)
-                ErrorBanner(message = state.transitionError.userMessage() ?: fallback)
+
+            // Creator approve / reject on an in_review task (§4).
+            if (state.canApproveReject) {
+                if (state.rejectReason != null) {
+                    RejectReasonForm(
+                        reason = state.rejectReason,
+                        isSubmitting = state.approvalSubmitting,
+                        onReasonChanged = onRejectReasonChanged,
+                        onCancel = onRejectCancel,
+                        onSubmit = onRejectSubmit,
+                    )
+                } else {
+                    ApproveRejectActions(
+                        isSubmitting = state.approvalSubmitting,
+                        onApprove = onApprove,
+                        onReject = onRejectRequested,
+                    )
+                }
+                if (state.approvalError != null) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    ErrorBanner(message = state.approvalError.userMessage() ?: fallback)
+                }
+            }
+
+            if (task.allowedTransitions.isNotEmpty()) {
+                if (state.transition?.needsReason == true) {
+                    ReasonForm(
+                        transition = state.transition,
+                        onReasonChanged = onReasonChanged,
+                        onCancel = onTransitionCancel,
+                        onSubmit = onTransitionSubmit,
+                    )
+                } else {
+                    TransitionActions(
+                        statuses = task.allowedTransitions,
+                        isSubmitting = state.transition?.isSubmitting == true,
+                        onClick = onTransitionRequested,
+                    )
+                }
+                if (state.transitionError != null) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    ErrorBanner(message = state.transitionError.userMessage() ?: fallback)
+                }
             }
         }
 
@@ -1223,7 +1316,34 @@ private fun AssigneeRow(assignee: TaskDetailAssignee) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // Web-parity: per-assignee FCM delivery outcome line.
+                val notifyText = notifyLabel(assignee.notificationOutcome).let { base ->
+                    assignee.notificationSkipReason
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "$base ($it)" } ?: base
+                }
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_notify_label)
+                        .replace("{value}", notifyText),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+            // Web-parity: notification outcome + per-executor status badges.
+            val notifyColors = notifyChipColors(assignee.notificationOutcome)
+            Pill(
+                text = notifyLabel(assignee.notificationOutcome),
+                background = notifyColors.background,
+                foreground = notifyColors.foreground,
+            )
+            val statusColors = statusChipColors(assignee.status)
+            Pill(
+                text = statusLabel(assignee.status),
+                background = statusColors.background,
+                foreground = statusColors.foreground,
+            )
         }
     }
 }
@@ -1654,6 +1774,275 @@ private fun Pill(text: String, background: Color, foreground: Color) {
     }
 }
 
+/** Web-parity outline badge (task type) — hairline border, no fill. */
+@Composable
+private fun OutlinePill(text: String) {
+    Surface(
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = roleWeight(WeightRole.Badges),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/**
+ * Web-parity locked banner — shown while status == Locked. Mirrors the web
+ * drawer's zinc "Bog'liq topshiriqlar tugamaguncha qulflangan" card.
+ */
+@Composable
+private fun LockedCard() {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = scaledRadius(14.dp),
+        border = customBorder(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_locked_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = roleWeight(WeightRole.Titles),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_locked_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Web-parity approver card — renders the latest round's L0 approval row
+ * (round badge · approver name · decision chip · reason). Approver name is
+ * resolved against the assignee list, matching the web drawer.
+ */
+@Composable
+private fun ApproverCard(approvals: List<TaskApprovalModel>, task: TaskDetailModel) {
+    val latestRound = approvals.maxOf { it.round }
+    val row = approvals.firstOrNull { it.round == latestRound && it.level == 0 }
+        ?: approvals.first()
+    val approverName = row.approverName
+        ?: task.assignees.firstOrNull { it.userId == row.approverId }?.fullName
+        ?: row.approverId?.take(8)
+        ?: "—"
+    val colors = approvalDecisionColors(row.decision)
+    PanelCard {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinePill(text = "R${row.round}")
+            Text(
+                text = approverName,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                fontWeight = roleWeight(WeightRole.Titles),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Pill(
+                text = approvalDecisionLabel(row.decision),
+                background = colors.background,
+                foreground = colors.foreground,
+            )
+            if (!row.reason.isNullOrBlank()) {
+                Text(
+                    text = row.reason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** Web-parity outline action button (e.g. "Men bajardim"). */
+@Composable
+private fun SecondaryActionButton(text: String, onClick: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = scaledRadius(14.dp),
+        border = customBorder() ?: BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
+            )
+        }
+    }
+}
+
+/**
+ * Web-parity creator decision row (canApproveNow) — emerald Approve fill +
+ * danger Reject. Reject opens a reason form first (see [RejectReasonForm]).
+ */
+@Composable
+private fun ApproveRejectActions(
+    isSubmitting: Boolean,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    val sem = HokimiyatColors.semantic
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(scaledRadius(14.dp))
+                .background(sem.success)
+                .clickable(enabled = !isSubmitting, onClick = onApprove),
+        ) {
+            if (isSubmitting) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_approve),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
+                    color = Color.White,
+                )
+            }
+        }
+        Surface(
+            color = sem.dangerContainer,
+            contentColor = sem.danger,
+            shape = scaledRadius(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clickable(enabled = !isSubmitting, onClick = onReject),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Text(
+                    text = stringResource(I18nR.string.tasks_detail_reject),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
+                )
+            }
+        }
+    }
+}
+
+/** Web-parity reject-reason form — ≥3-char justification before submitting. */
+@Composable
+private fun RejectReasonForm(
+    reason: String,
+    isSubmitting: Boolean,
+    onReasonChanged: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val canSubmit = reason.trim().length >= REASON_MIN_LEN && !isSubmitting
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(I18nR.string.tasks_detail_reject_reason),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = reason,
+            onValueChange = onReasonChanged,
+            placeholder = { Text(stringResource(I18nR.string.tasks_detail_overdue_reason_placeholder)) },
+            shape = scaledRadius(14.dp),
+            minLines = 2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 80.dp),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = scaledRadius(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !isSubmitting, onClick = onCancel),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Text(
+                        text = stringResource(I18nR.string.common_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
+                    )
+                }
+            }
+            val sem = HokimiyatColors.semantic
+            Surface(
+                color = if (canSubmit) sem.danger else sem.dangerContainer,
+                contentColor = if (canSubmit) Color.White else sem.danger,
+                shape = scaledRadius(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = canSubmit, onClick = onSubmit),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = if (canSubmit) Color.White else sem.danger,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(I18nR.string.tasks_detail_reject),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = biasedWeight(FontWeight.SemiBold),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ErrorBanner(message: String) {
     val sem = HokimiyatColors.semantic
@@ -1793,6 +2182,7 @@ private fun TaskDetailScreenPreview() {
                     description = "2026-yil 2-chorak byudjet ijrosini tahlil qiling va bo'limlar kesimida hisobot tayyorlang.",
                     status = TaskStatus.InProgress,
                     priority = TaskPriority.High,
+                    type = uz.hokimiyat.feature.tasks.domain.TaskType.Team,
                     deadline = Instant.now().plus(Duration.ofHours(8)),
                     activeBlockerCount = 1,
                     flags = listOf(TaskFlag.Blocked, TaskFlag.Delayed),
@@ -1801,8 +2191,14 @@ private fun TaskDetailScreenPreview() {
                     createdAt = Instant.now().minus(Duration.ofDays(2)),
                     completedAt = null,
                     assignees = listOf(
-                        TaskDetailAssignee("u1", "Sarvar Toshmatov", "sarvar@hokimiyat.uz", true, "ST"),
-                        TaskDetailAssignee("u2", "G'ayrat Aliyev", "gayrat@hokimiyat.uz", false, "GA"),
+                        TaskDetailAssignee(
+                            "u1", "Sarvar Toshmatov", "sarvar@hokimiyat.uz", true, "ST",
+                            status = TaskStatus.Completed, notificationOutcome = "sent",
+                        ),
+                        TaskDetailAssignee(
+                            "u2", "G'ayrat Aliyev", "gayrat@hokimiyat.uz", false, "GA",
+                            status = TaskStatus.InProgress, notificationOutcome = "pending",
+                        ),
                     ),
                     allowedTransitions = listOf(
                         TaskStatus.InReview, TaskStatus.Cancelled,
@@ -1852,6 +2248,7 @@ private fun TaskDetailScreenReasonPreview() {
                     description = null,
                     status = TaskStatus.InProgress,
                     priority = TaskPriority.Medium,
+                    type = uz.hokimiyat.feature.tasks.domain.TaskType.Simple,
                     deadline = Instant.now().minus(Duration.ofHours(2)),
                     activeBlockerCount = 0,
                     flags = emptyList(),

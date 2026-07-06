@@ -363,6 +363,9 @@ export interface TaskFlag {
 export interface TaskApproval {
   id: string;
   approver_id: string;
+  /** Resolved approver display name — approver is often the creator, not in
+   *  the assignee list, so clients can't look this up locally. */
+  approver_name?: string | null;
   level: number;
   round: number;
   decision: TaskApprovalDecision;

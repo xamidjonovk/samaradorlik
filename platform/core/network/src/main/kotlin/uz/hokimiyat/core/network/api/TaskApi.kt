@@ -668,14 +668,19 @@ data class TaskCascadePreviewDto(
     @SerialName("parent_task_id") val parentTaskId: String? = null,
 )
 
-/** One approval-chain row — `GET /tasks/{id}/approvals`. */
+/**
+ * One approval-chain row — `GET /tasks/{id}/approvals`. Shape mirrors the
+ * backend `TaskApprovalOut`: no `task_id`, `approver_id` + `decision` always
+ * present. `reason`/`decided_at` are null until the approver acts.
+ */
 @Serializable
 data class TaskApprovalDto(
     val id: String,
-    @SerialName("task_id") val taskId: String,
+    @SerialName("approver_id") val approverId: String,
+    /** Backend-resolved approver display name (null when the user row is gone). */
+    @SerialName("approver_name") val approverName: String? = null,
     val level: Int,
     val round: Int = 1,
-    @SerialName("approver_id") val approverId: String? = null,
     val decision: String? = null,
     val reason: String? = null,
     @SerialName("decided_at") val decidedAt: String? = null,

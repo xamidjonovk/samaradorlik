@@ -55,6 +55,12 @@ fun TaskDetailRoute(
         onCommentSubmit = viewModel::submitComment,
         onLoadOlderComments = viewModel::loadOlderComments,
         onCommentsTabActivated = viewModel::markCommentsSeen,
+        onSelfComplete = viewModel::onSelfComplete,
+        onApprove = viewModel::onApprove,
+        onRejectRequested = viewModel::onRejectRequested,
+        onRejectReasonChanged = viewModel::onRejectReasonChanged,
+        onRejectCancel = viewModel::onRejectCancel,
+        onRejectSubmit = viewModel::submitReject,
     )
 }
 

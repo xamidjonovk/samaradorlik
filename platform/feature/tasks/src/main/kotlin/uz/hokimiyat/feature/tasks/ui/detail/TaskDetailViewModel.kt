@@ -34,6 +34,7 @@ import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
+import uz.hokimiyat.feature.tasks.domain.TaskType
 
 @HiltViewModel
 class TaskDetailViewModel @Inject constructor(
@@ -83,6 +84,12 @@ class TaskDetailViewModel @Inject constructor(
     private val _commentPageSize = MutableStateFlow(COMMENT_PAGE_DEFAULT)
     private val _commentDraft = MutableStateFlow(CommentDraft())
     private val _commentsError = MutableStateFlow<AppError?>(null)
+    // Web-parity: approval chain (loaded when status === in_review) + in-flight
+    // approve/reject flag driving the CTA row.
+    private val _approvals = MutableStateFlow<List<TaskApprovalModel>>(emptyList())
+    private val _approvalSubmitting = MutableStateFlow(false)
+    private val _rejectReason = MutableStateFlow<String?>(null)
+    private val _approvalError = MutableStateFlow<AppError?>(null)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -184,6 +191,33 @@ class TaskDetailViewModel @Inject constructor(
                 }
             }
             refreshResponses()
+            refreshApprovals()
+        }
+    }
+
+    /**
+     * Web-parity: fetch the approval chain so the detail screen renders the
+     * "Tasdiqlovchi" line. Web fetches only when status === in_review; the
+     * backend 403s / empties for other states, so a swallowed failure simply
+     * leaves the section hidden.
+     */
+    private suspend fun refreshApprovals() {
+        if (cached.value?.task?.status != "in_review") {
+            _approvals.value = emptyList()
+            return
+        }
+        taskRepository.listApprovals(taskId).onSuccess { list ->
+            _approvals.value = list.map { dto ->
+                TaskApprovalModel(
+                    id = dto.id,
+                    level = dto.level,
+                    round = dto.round,
+                    approverId = dto.approverId,
+                    approverName = dto.approverName,
+                    decision = dto.decision,
+                    reason = dto.reason,
+                )
+            }
         }
     }
 
@@ -304,6 +338,10 @@ class TaskDetailViewModel @Inject constructor(
             _commentsError,
             _viewerRole,
             appPreferences.taskCommentSeen,
+            _approvals,
+            _approvalSubmitting,
+            _rejectReason,
+            _approvalError,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -323,9 +361,26 @@ class TaskDetailViewModel @Inject constructor(
         val comments = values[16] as List<TaskCommentModel>
         @Suppress("UNCHECKED_CAST")
         val seenMap = values[22] as Map<String, String>
+        @Suppress("UNCHECKED_CAST")
+        val approvals = values[23] as List<TaskApprovalModel>
+        val approvalSubmitting = values[24] as Boolean
+        val rejectReason = values[25] as String?
+        val approvalError = values[26] as AppError?
         val lastCommentAt = cachedRow?.task?.lastCommentAt
         val seenAt = seenMap[cachedRow?.task?.id]?.let(::parseInstantOrNull)
         val hasUnread = lastCommentAt != null && (seenAt == null || lastCommentAt.isAfter(seenAt))
+        // Web-parity executor/creator gates (TASK_FLOW.md §5, §4).
+        val isCreator = cachedRow != null && viewer != null && cachedRow.task.creatorId == viewer
+        val myAssignee = cachedRow?.assignees?.firstOrNull { it.userId == viewer }
+        val isInProgress = cachedRow?.task?.status == "in_progress"
+        val allExecutorsDone = cachedRow != null &&
+            cachedRow.assignees.isNotEmpty() &&
+            cachedRow.assignees.all { it.status == "completed" }
+        val canSelfComplete = isInProgress && myAssignee != null && myAssignee.status != "completed"
+        // canApproveNow (web): in_review + viewer is the pending approver. The
+        // pending-approver pointer isn't cached on-device, so approximate with
+        // the creator identity; the backend re-checks on submit.
+        val canApproveReject = cachedRow?.task?.status == "in_review" && isCreator
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -353,6 +408,14 @@ class TaskDetailViewModel @Inject constructor(
             viewerId = viewer,
             lastCommentAt = lastCommentAt,
             hasUnreadComments = hasUnread,
+            approvals = approvals,
+            viewerIsCreator = isCreator,
+            canSelfComplete = canSelfComplete,
+            allExecutorsDone = allExecutorsDone,
+            canApproveReject = canApproveReject,
+            approvalSubmitting = approvalSubmitting,
+            rejectReason = rejectReason,
+            approvalError = approvalError,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -367,6 +430,7 @@ class TaskDetailViewModel @Inject constructor(
             taskRepository.refreshOne(taskId)
                 .onSuccess { _error.value = null }
                 .onFailure { _error.value = it }
+            refreshApprovals()
             _isRefreshing.value = false
         }
     }
@@ -423,6 +487,76 @@ class TaskDetailViewModel @Inject constructor(
                 fireTransition(to = pending.to, reason = pending.reason.trim())
             }
             TransitionFormKind.None -> Unit
+        }
+    }
+
+    // ---- executor self-complete + approval (web parity) --------------------
+
+    /**
+     * Web-parity "Men bajardim" (TASK_FLOW.md §5): executor marks their own
+     * per-executor row COMPLETED without moving Task.status. The write-through
+     * persist re-emits the assignee list so the CTA disappears and the
+     * "Ko'rikka yuborish" gate re-evaluates.
+     */
+    fun onSelfComplete() {
+        val viewer = viewerId.value ?: return
+        _transitionError.value = null
+        viewModelScope.launch {
+            taskRepository.updateAssigneeStatus(
+                taskId = taskId,
+                userId = viewer,
+                status = "completed",
+            ).onFailure { _transitionError.value = it }
+        }
+    }
+
+    /** Web-parity: creator approves the in_review task. Refreshes after — the
+     *  backend may auto-flip status to COMPLETED once the chain is approved. */
+    fun onApprove() {
+        if (_approvalSubmitting.value) return
+        _approvalSubmitting.value = true
+        _approvalError.value = null
+        viewModelScope.launch {
+            taskRepository.approve(taskId, reason = null)
+                .onSuccess {
+                    taskRepository.refreshOne(taskId)
+                    refreshApprovals()
+                }
+                .onFailure { _approvalError.value = it }
+            _approvalSubmitting.value = false
+        }
+    }
+
+    /** Web-parity: open the reject reason form (≥3-char justification). */
+    fun onRejectRequested() {
+        _approvalError.value = null
+        _rejectReason.value = ""
+    }
+
+    fun onRejectReasonChanged(reason: String) {
+        _rejectReason.update { if (it == null) it else reason }
+    }
+
+    fun onRejectCancel() {
+        _rejectReason.value = null
+        _approvalError.value = null
+    }
+
+    /** Web-parity: submit the rejection — server reverts the task to IN_PROGRESS. */
+    fun submitReject() {
+        val reason = _rejectReason.value?.trim() ?: return
+        if (reason.length < REASON_MIN_LEN || _approvalSubmitting.value) return
+        _approvalSubmitting.value = true
+        _approvalError.value = null
+        viewModelScope.launch {
+            taskRepository.reject(taskId, reason)
+                .onSuccess {
+                    _rejectReason.value = null
+                    taskRepository.refreshOne(taskId)
+                    refreshApprovals()
+                }
+                .onFailure { _approvalError.value = it }
+            _approvalSubmitting.value = false
         }
     }
 
@@ -663,6 +797,7 @@ class TaskDetailViewModel @Inject constructor(
                 .onSuccess {
                     _transition.value = null
                     _transitionError.value = null
+                    refreshApprovals()
                 }
                 .onFailure { err ->
                     _transitionError.value = err
@@ -708,6 +843,7 @@ class TaskDetailViewModel @Inject constructor(
             description = task.description?.takeIf { it.isNotBlank() },
             status = current,
             priority = TaskPriority.fromWire(task.priority) ?: TaskPriority.Medium,
+            type = TaskType.fromWire(task.type) ?: TaskType.Simple,
             deadline = task.deadline,
             activeBlockerCount = task.activeBlockerCount,
             flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
@@ -722,9 +858,13 @@ class TaskDetailViewModel @Inject constructor(
                     email = a.email,
                     isResponsible = a.isResponsible,
                     initial = a.fullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                    status = TaskStatus.fromWire(a.status) ?: TaskStatus.Assigned,
+                    notificationOutcome = a.notificationOutcome,
+                    notificationSkipReason = a.notificationSkipReason,
                 )
             },
             allowedTransitions = transitions.allowedTransitions(current).toList(),
+            creatorId = task.creatorId,
             parentTaskId = task.parentTaskId,
         )
     }

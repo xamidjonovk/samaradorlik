@@ -809,7 +809,9 @@ export function TaskDrawer({
                             R{row.round}
                           </Badge>
                           <span className="font-medium truncate">
-                            {creator?.full_name ?? row.approver_id.slice(0, 8)}
+                            {row.approver_name ??
+                              creator?.full_name ??
+                              row.approver_id.slice(0, 8)}
                           </span>
                           <Badge
                             variant="secondary"

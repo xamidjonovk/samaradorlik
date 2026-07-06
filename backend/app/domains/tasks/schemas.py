@@ -190,6 +190,11 @@ class TaskApprovalAction(BaseModel):
 class TaskApprovalOut(BaseModel):
     id: UUID
     approver_id: UUID
+    # Resolved approver display name so clients render a name instead of a
+    # UUID prefix. The approver is often the creator (not in the assignee
+    # list), so the client can't look this up locally. Optional to tolerate a
+    # missing/deleted user row.
+    approver_name: Optional[str] = None
     level: int
     round: int
     decision: TaskApprovalDecision
