@@ -320,40 +320,10 @@ function SidebarBody({
         )}
       </nav>
 
-      <div className="border-t border-white/15 px-3 py-3 space-y-2.5">
-        <div className="flex items-center gap-2">
-          <img
-            src="/RaqamliVazirlik.webp"
-            alt=""
-            aria-hidden
-            draggable={false}
-            className="h-8 w-8 object-contain shrink-0 select-none"
-          />
-          <p className="text-[10px] leading-tight text-white/85">
-            O‘zbekiston Respublikasi Raqamli texnologiyalar vazirligi
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <img
-            src="/RAQAMLI.webp"
-            alt=""
-            aria-hidden
-            draggable={false}
-            className="h-8 w-8 object-contain shrink-0 select-none"
-          />
-          <p className="text-[10px] leading-tight text-white/85">
-            Raqamli hukumat loyihalarini boshqarish markazi
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <img
-            src="/IT-PARK.svg"
-            alt=""
-            aria-hidden
-            draggable={false}
-            className="h-8 object-contain shrink-0 select-none"
-          />
-        </div>
+      <div className="border-t border-white/15 px-3 py-3">
+        <p className="text-[11px] font-semibold leading-tight text-white/85">
+          &quot;Raqamli Tarraqiyot - Suniy Intelekt&quot; MCHJ
+        </p>
       </div>
     </div>
   );
