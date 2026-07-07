@@ -4,8 +4,9 @@
  * All calls go through the core apiFetch which handles auth-cookie injection
  * and 401 / token-refresh automatically.
  *
- * POST session endpoints are SYNCHRONOUS — they return the completed Session
- * (status "done") directly; there is no polling or SSE step.
+ * POST session endpoints are ASYNCHRONOUS — they return the Session in an
+ * in-flight status ("transcribing" / "summarizing"). The caller polls
+ * `getSession` (or `pollSession`) until status is "done" or "failed".
  */
 
 import { apiFetch } from "@/lib/apiClient";
@@ -82,6 +83,29 @@ export async function getSession(id: string): Promise<Session> {
   return res.json() as Promise<Session>;
 }
 
+/**
+ * Poll a session until it reaches a terminal status ("done" | "failed").
+ * `onTick` fires on every poll with the latest session so the UI can reflect
+ * the live processing stage. Times out after ~150s.
+ */
+export async function pollSession(
+  id: string,
+  onTick?: (s: Session) => void,
+  { intervalMs = 1200, timeoutMs = 150_000 }: { intervalMs?: number; timeoutMs?: number } = {}
+): Promise<Session> {
+  const started = Date.now();
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const s = await getSession(id);
+    onTick?.(s);
+    if (s.status === "done" || s.status === "failed") return s;
+    if (Date.now() - started > timeoutMs) {
+      return { ...s, status: "failed", error_message: "Kutish vaqti tugadi (timeout)" };
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Convenience bundle (for components that import `api.*`)
 // ---------------------------------------------------------------------------
@@ -94,4 +118,5 @@ export const api = {
   createDocumentSession,
   listSessions,
   getSession,
+  pollSession,
 };

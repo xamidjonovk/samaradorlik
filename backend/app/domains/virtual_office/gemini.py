@@ -54,10 +54,12 @@ def _client():
     return genai.Client(api_key=settings.GEMINI_API_KEY)
 
 
-# Gemini vaqtinchalik (transient) xatolari — qayta urinishga arziydi
+# Gemini vaqtinchalik (transient) xatolari — qayta urinishga arziydi.
+# Aniqroq markerlar: "500"/"deadline"/"try again" kabi keng mos kelishlar olib
+# tashlandi (ular xato-bo'lmagan matnlarga ham mos kelib, keraksiz retry qilardi).
 _TRANSIENT_MARKERS = (
-    "503", "429", "500", "unavailable", "overloaded", "resource_exhausted",
-    "deadline", "rate limit", "try again", "internal error",
+    "503", "429", "unavailable", "overloaded", "resource_exhausted",
+    "rate limit", "deadline exceeded", "internal error",
 )
 
 
@@ -66,7 +68,7 @@ def _is_transient(exc: Exception) -> bool:
     return any(m in s for m in _TRANSIENT_MARKERS)
 
 
-def _generate_content_retry(model: str, contents, config, *, attempts: int = 4):
+def _generate_content_retry(model: str, contents, config, *, attempts: int = 2):
     """generate_content + eksponensial backoff (503/429/overloaded uchun)."""
     client = _client()
     last_err: Exception | None = None
@@ -77,7 +79,7 @@ def _generate_content_retry(model: str, contents, config, *, attempts: int = 4):
             last_err = exc
             if not _is_transient(exc) or i == attempts - 1:
                 raise
-            time.sleep(min(2 ** i, 8))  # 1s, 2s, 4s, 8s
+            time.sleep(min(2 ** i, 4))  # 1s, 2s (cap 4s)
     raise last_err  # type: ignore[misc]
 
 
@@ -164,6 +166,7 @@ def _generate_json(prompt: str) -> dict[str, Any]:
         response_mime_type="application/json",
         response_schema=_RESPONSE_SCHEMA,
         temperature=0.2,
+        max_output_tokens=2048,
     )
     last_err: Exception | None = None
     for model in _TASK_MODELS:  # 503 da keyingi modelga ham o'tadi (har biri retry bilan)
@@ -200,8 +203,44 @@ def _normalize_audio_mime(mime: str | None) -> tuple[str, str]:
     return "audio/ogg", ".ogg"
 
 
+# Gemini inline-request cap. Ostidagi audioni to'g'ridan-to'g'ri bayt sifatida
+# yuboramiz — Files API upload + ACTIVE-poll (asosiy sekinlik manbai) chetlab
+# o'tiladi. Kattaroq fayllar Files API. Chegara `audio`/meetings pipeline bilan
+# bir xil setting (GEMINI_INLINE_AUDIO_MAX_BYTES) dan olinadi.
+_STT_PROMPT = (
+    "Bu o'zbekcha audio. Faqat aytilgan matnni so'zma-so'z qaytaring, "
+    "boshqa hech narsa yozmang."
+)
+
+
 def _transcribe_bytes(audio: bytes, mime_type: str) -> str:
-    """Gemini Files API orqali audioni transkripsiya qilish (core bilan bir xil yo'l)."""
+    """Audioni transkripsiya qiladi. Kichik audio → inline (tez), aks holda Files API."""
+    from google.genai import types as gtypes
+
+    model = getattr(settings, "GEMINI_STT_MODEL", None) or "gemini-2.0-flash"
+    gemini_mime, _ = _normalize_audio_mime(mime_type)
+
+    # Tez yo'l: kichik audioni inline bayt sifatida yuborish (upload/poll yo'q).
+    # SDK versiyasi Part.from_bytes ni qo'llab-quvvatlamasa — Files API ga tushamiz.
+    inline_max = getattr(settings, "GEMINI_INLINE_AUDIO_MAX_BYTES", 19 * 1024 * 1024)
+    if len(audio) <= inline_max:
+        try:
+            part = gtypes.Part.from_bytes(data=audio, mime_type=gemini_mime)
+        except Exception:  # noqa: BLE001
+            part = None
+        if part is not None:
+            resp = _generate_content_retry(
+                model,
+                [part, _STT_PROMPT],
+                gtypes.GenerateContentConfig(temperature=0.0),
+            )
+            return (resp.text or "").strip()
+
+    return _transcribe_via_files_api(audio, mime_type)
+
+
+def _transcribe_via_files_api(audio: bytes, mime_type: str) -> str:
+    """Katta audio uchun Files API yo'li (core `audio` domeni bilan bir xil)."""
     from google.genai import types as gtypes
 
     client = _client()
@@ -218,9 +257,10 @@ def _transcribe_bytes(audio: bytes, mime_type: str) -> str:
             file=tmp.name,
             config=gtypes.UploadFileConfig(mime_type=gemini_mime),
         )
-        # ACTIVE bo'lguncha kutish (max ~120s, eksponensial backoff)
-        # Kichik audio fayllar odatda 1-3s ichida tayyor bo'ladi.
-        wait = 0.5
+        # ACTIVE bo'lguncha kutish (max ~120s, eksponensial backoff).
+        # Kichik audio fayllar odatda <1s ichida tayyor — past pol (0.2s) bilan
+        # birinchi tekshiruvni tez qilamiz, keyin sekinlashadi.
+        wait = 0.2
         elapsed = 0.0
         while elapsed < 120:
             state = str(getattr(uploaded, "state", "")).upper()
@@ -230,16 +270,12 @@ def _transcribe_bytes(audio: bytes, mime_type: str) -> str:
                 raise RuntimeError("Gemini Files API fayli FAILED holatda")
             time.sleep(wait)
             elapsed += wait
-            wait = min(wait * 1.5, 5)  # 0.5 → 0.75 → 1.1 → … cap at 5s
+            wait = min(wait * 1.5, 3)  # 0.2 → 0.3 → 0.45 → … cap at 3s
             uploaded = client.files.get(name=uploaded.name)
 
         resp = _generate_content_retry(
             model,
-            [
-                uploaded,
-                "Bu o'zbekcha audio. Faqat aytilgan matnni so'zma-so'z qaytaring, "
-                "boshqa hech narsa yozmang.",
-            ],
+            [uploaded, _STT_PROMPT],
             gtypes.GenerateContentConfig(temperature=0.0),
         )
         return (resp.text or "").strip()

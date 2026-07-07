@@ -42,7 +42,13 @@ export type SessionTask = {
   deadline: string | null;
 };
 
-export type SessionStatus = "processing" | "done" | "failed";
+export type SessionStatus =
+  | "uploaded"
+  | "processing"
+  | "transcribing"
+  | "summarizing"
+  | "done"
+  | "failed";
 export type SessionSourceType = "audio" | "chat" | "document";
 
 export type Session = {

@@ -19,7 +19,7 @@ from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
 from app.shared.storage import put_object
 
-from . import gemini, membership, service
+from . import membership, service
 from .models import VoSession
 from .schemas import (
     ChatRequest,
@@ -83,23 +83,28 @@ def _serialize(sess: VoSession, tasks: list[dict]) -> dict:
 async def create_chat_session(
     body: ChatRequest, db: AsyncSession = Depends(get_db), user: User = Depends(_MANAGE)
 ):
-    """Chat matnidan topshiriq(lar) yaratish."""
+    """Chat matnidan topshiriq(lar) yaratish — fonda, poller orqali kuzatiladi."""
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Matn bo'sh")
     members = await membership.assignable_members(db, user)
     if not members:
         raise HTTPException(status_code=409, detail="Ofisda a'zo yo'q — topshiriq belgilab bo'lmaydi")
+
     sess = await _new_session(db, user, "chat")
-    sess = await service.process_assignment(db, sess, user, text, members)
-    return _serialize(sess, await service.session_tasks(db, sess))
+    sess.transcript = text
+    sess.status = "summarizing"
+    await db.commit()
+    sess_id, creator_id = sess.id, user.id
+    service.spawn(service.run_chat(sess_id, creator_id, text))
+    return _serialize(sess, [])
 
 
 @router.post("/sessions/audio", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
 async def create_audio_session(
     file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(_MANAGE)
 ):
-    """Ovozli buyruqdan topshiriq(lar) yaratish (Gemini STT)."""
+    """Ovozli buyruqdan topshiriq(lar) yaratish (Gemini STT) — fonda ishlaydi."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Audio bo'sh")
@@ -107,34 +112,29 @@ async def create_audio_session(
     if not members:
         raise HTTPException(status_code=409, detail="Ofisda a'zo yo'q")
 
+    mime = file.content_type or "audio/webm"
     sess = await _new_session(db, user, "audio", source_filename=file.filename)
     key = f"vo/{sess.id}/{file.filename or 'audio.webm'}"
     try:
-        put_object(key, data, content_type=file.content_type or "audio/webm")
+        put_object(key, data, content_type=mime)
         sess.source_key = key
-        await db.flush()
-        transcript = await gemini.transcribe(data, mime_type=file.content_type or "audio/webm")
     except Exception as exc:  # noqa: BLE001
         sess.status = "failed"
         sess.error_message = str(exc)[:1000]
         await db.commit()
         return _serialize(sess, [])
-
-    if not transcript:
-        sess.status = "failed"
-        sess.error_message = "Transkripsiya bo'sh"
-        await db.commit()
-        return _serialize(sess, [])
-
-    sess = await service.process_assignment(db, sess, user, transcript, members)
-    return _serialize(sess, await service.session_tasks(db, sess))
+    sess.status = "transcribing"
+    await db.commit()
+    sess_id, creator_id = sess.id, user.id
+    service.spawn(service.run_audio(sess_id, creator_id, data, mime))
+    return _serialize(sess, [])
 
 
 @router.post("/sessions/document", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
 async def create_document_session(
     file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user: User = Depends(_MANAGE)
 ):
-    """PDF hujjatdan topshiriq(lar) yaratish."""
+    """PDF hujjatdan topshiriq(lar) yaratish — fonda ishlaydi."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Hujjat bo'sh")
@@ -142,27 +142,22 @@ async def create_document_session(
     if not members:
         raise HTTPException(status_code=409, detail="Ofisda a'zo yo'q")
 
+    mime = file.content_type or "application/pdf"
     sess = await _new_session(db, user, "document", source_filename=file.filename)
     key = f"vo/{sess.id}/{file.filename or 'doc.pdf'}"
     try:
-        put_object(key, data, content_type=file.content_type or "application/pdf")
+        put_object(key, data, content_type=mime)
         sess.source_key = key
-        await db.flush()
-        text = gemini.extract_pdf_text(data)
     except Exception as exc:  # noqa: BLE001
         sess.status = "failed"
         sess.error_message = str(exc)[:1000]
         await db.commit()
         return _serialize(sess, [])
-
-    if not text:
-        sess.status = "failed"
-        sess.error_message = "Hujjatdan matn ajratib bo'lmadi"
-        await db.commit()
-        return _serialize(sess, [])
-
-    sess = await service.process_assignment(db, sess, user, text, members, is_document=True)
-    return _serialize(sess, await service.session_tasks(db, sess))
+    sess.status = "transcribing"
+    await db.commit()
+    sess_id, creator_id = sess.id, user.id
+    service.spawn(service.run_document(sess_id, creator_id, data))
+    return _serialize(sess, [])
 
 
 # ---------------------------------------------------------------------------

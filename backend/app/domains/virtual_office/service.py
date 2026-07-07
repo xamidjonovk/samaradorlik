@@ -7,11 +7,12 @@ agentogram xabarlari + seansni saqlash.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger("app.domains.virtual_office")
@@ -19,6 +20,7 @@ logger = logging.getLogger("app.domains.virtual_office")
 from app.domains.tasks.models import Task, TaskAssignee, TaskPriority, TaskStatus, TaskType
 from app.domains.users.models import User
 from app.shared.core.config import settings
+from app.shared.db.session import AsyncSessionLocal
 from app.shared.notifications import NotificationEvent, publisher as notifier
 
 from . import gemini, membership
@@ -97,6 +99,9 @@ async def process_assignment(
     is_document: bool = False,
 ) -> VoSession:
     """Transkripsiyadan topshiriqlarni ajratib, real Tasklar yaratadi va seansni yangilaydi."""
+    # Live status — poller "Tahlil" bosqichini ko'rsatadi
+    sess.status = "summarizing"
+    await db.commit()
     # Department nomlarini bir so'rovda olish — Gemini bo'lim bo'yicha to'g'ri belgilashi uchun
     dept_ids = {m.department_id for m in members if m.department_id}
     dept_names = await membership._dept_name_map(db, dept_ids)
@@ -187,6 +192,89 @@ async def process_assignment(
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------------------
+# Background processing — POST returns fast, frontend polls GET /sessions/{id}
+# ---------------------------------------------------------------------------
+async def _set_status(sess_id: uuid.UUID, status: str, error: str | None = None) -> None:
+    """Seans holatini alohida (committed) tranzaksiyada yangilaydi — poller ko'radi."""
+    async with AsyncSessionLocal() as db:
+        vals: dict = {"status": status}
+        if error is not None:
+            vals["error_message"] = error[:1000]
+        await db.execute(update(VoSession).where(VoSession.id == sess_id).values(**vals))
+        await db.commit()
+
+
+def spawn(coro) -> None:
+    """Fon vazifasini event-loopda ishga tushiradi (xatolar log qilinadi)."""
+    task = asyncio.create_task(coro)
+
+    def _done(t: asyncio.Task) -> None:
+        exc = t.exception()
+        if exc:
+            logger.exception("virtual_office background task crashed", exc_info=exc)
+
+    task.add_done_callback(_done)
+
+
+async def run_audio(sess_id: uuid.UUID, creator_id: uuid.UUID, audio: bytes, mime: str) -> None:
+    """Audio seansini fonda qayta ishlaydi: STT → topshiriq ajratish."""
+    try:
+        await _set_status(sess_id, "transcribing")
+        transcript = await gemini.transcribe(audio, mime_type=mime)
+        if not transcript:
+            await _set_status(sess_id, "failed", "Transkripsiya bo'sh")
+            return
+        await _finish(sess_id, creator_id, transcript, is_document=False)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("virtual_office: audio background failed for %s", sess_id)
+        await _set_status(sess_id, "failed", str(exc))
+
+
+async def run_document(sess_id: uuid.UUID, creator_id: uuid.UUID, data: bytes) -> None:
+    """PDF seansini fonda qayta ishlaydi: matn ajratish → topshiriq ajratish."""
+    try:
+        await _set_status(sess_id, "transcribing")
+        text = await asyncio.get_event_loop().run_in_executor(None, gemini.extract_pdf_text, data)
+        if not text:
+            await _set_status(sess_id, "failed", "Hujjatdan matn ajratib bo'lmadi")
+            return
+        await _finish(sess_id, creator_id, text, is_document=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("virtual_office: document background failed for %s", sess_id)
+        await _set_status(sess_id, "failed", str(exc))
+
+
+async def run_chat(sess_id: uuid.UUID, creator_id: uuid.UUID, text: str) -> None:
+    """Chat seansini fonda qayta ishlaydi: to'g'ridan-to'g'ri topshiriq ajratish."""
+    try:
+        await _finish(sess_id, creator_id, text, is_document=False)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("virtual_office: chat background failed for %s", sess_id)
+        await _set_status(sess_id, "failed", str(exc))
+
+
+async def _finish(sess_id: uuid.UUID, creator_id: uuid.UUID, transcript: str, *, is_document: bool) -> None:
+    """Yangi sessiyada seans + a'zolarni qayta yuklab, topshiriqlarni yaratadi."""
+    async with AsyncSessionLocal() as db:
+        sess = (
+            await db.execute(select(VoSession).where(VoSession.id == sess_id))
+        ).scalar_one_or_none()
+        if sess is None:
+            return
+        creator = (
+            await db.execute(select(User).where(User.id == creator_id))
+        ).scalar_one_or_none()
+        if creator is None:
+            await _set_status(sess_id, "failed", "Creator topilmadi")
+            return
+        members = await membership.assignable_members(db, creator)
+        if not members:
+            await _set_status(sess_id, "failed", "Ofisda a'zo yo'q")
+            return
+        await process_assignment(db, sess, creator, transcript, members, is_document=is_document)
 
 
 async def session_tasks(db: AsyncSession, sess: VoSession) -> list[dict]:

@@ -5,8 +5,9 @@ import {
   createAudioSession,
   createDocumentSession,
   createChatSession,
+  pollSession,
 } from "@vo/lib/api";
-import type { Session } from "@vo/lib/types";
+import type { Session, SessionStatus } from "@vo/lib/types";
 import type { AgentId, ScriptedMessage } from "./agentChat";
 import {
   onRecordingStart,
@@ -32,6 +33,12 @@ export interface LogEntry {
   time: string;
   message: string;
   type: "info" | "processing" | "success" | "error" | "output";
+}
+
+/** Flip any still-spinning "processing" logs to a settled type — called when the
+ *  flow reaches a terminal state so no entry keeps spinning after completion. */
+function settleLogs(logs: LogEntry[], settled: LogEntry["type"]): LogEntry[] {
+  return logs.map((l) => (l.type === "processing" ? { ...l, type: settled } : l));
 }
 
 function makeLog(message: string, type: LogEntry["type"]): LogEntry {
@@ -75,6 +82,8 @@ interface OfficeStore {
   reset: () => void;
   // internal helpers (chat)
   _playScript: (script: ScriptedMessage[]) => void;
+  /** Poll a just-created session to completion, driving stage + logs live. */
+  _pollToDone: (sessionId: string) => Promise<void>;
   // internal refs (not reactive)
   _recorderRef: RecorderService | null;
   _timerRef: ReturnType<typeof setInterval> | null;
@@ -115,6 +124,30 @@ function playSessionMessages(
     }, i * 700);
   });
 }
+
+/** Map backend session status to the local OfficeStage for live progress. */
+function statusToStage(status: SessionStatus): OfficeStage {
+  switch (status) {
+    case "uploaded":
+    case "processing":
+      return "uploading";
+    case "transcribing":
+      return "transcribing";
+    case "summarizing":
+      return "summarizing";
+    case "done":
+      return "done";
+    case "failed":
+      return "error";
+    default:
+      return "summarizing";
+  }
+}
+
+const STAGE_TICK_LABEL: Partial<Record<OfficeStage, string>> = {
+  transcribing: "Ovoz matnga aylantirilmoqda...",
+  summarizing: "AI topshiriqlarni aniqlamoqda...",
+};
 
 /** Map backend message roles to AgentId values used by Agentogram. */
 function mapRole(role: "user" | "kotib" | "xodim", _name: string): AgentId {
@@ -172,6 +205,62 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     });
   },
 
+  /** Poll the backend session and reflect its live stage into the store. */
+  _pollToDone: async (sessionId: string) => {
+    let lastStage: OfficeStage | null = null;
+
+    const final = await pollSession(sessionId, (s) => {
+      const stage = statusToStage(s.status);
+      // Only push a log line when the stage actually advances (avoids spam)
+      if (stage !== lastStage && stage !== "done" && stage !== "error") {
+        const label = STAGE_TICK_LABEL[stage];
+        set((st) => ({
+          stage,
+          session: s,
+          logs: label ? [...st.logs, makeLog(label, "processing")] : st.logs,
+        }));
+        if (stage === "transcribing") get()._playScript(onTranscribing());
+        if (stage === "summarizing") get()._playScript(onSummarizing());
+      } else {
+        set({ session: s });
+      }
+      lastStage = stage;
+    });
+
+    if (final.status === "failed") {
+      set((s) => ({
+        stage: "error",
+        session: final,
+        errorMessage: final.error_message || "Xatolik yuz berdi",
+        // Settle spinners to error so nothing keeps spinning after a failure.
+        logs: [
+          ...settleLogs(s.logs, "error"),
+          makeLog(final.error_message || "Xatolik yuz berdi. Qayta urining.", "error"),
+        ],
+      }));
+      get()._playScript(onError());
+      return;
+    }
+
+    set((s) => ({
+      stage: "done",
+      session: final,
+      // Settle the in-progress spinners to success — the flow is complete.
+      logs: [
+        ...settleLogs(s.logs, "success"),
+        makeLog(`${final.tasks.length} ta topshiriq muvaffaqiyatli yaratildi!`, "success"),
+      ],
+    }));
+    get()._playScript(onDone(final.tasks.length));
+
+    if (final.messages.length > 0) {
+      playSessionMessages(final.messages, (agentId, text) => {
+        const msg = makeMsg(agentId, text);
+        set((s) => ({ chatMessages: [...s.chatMessages, msg] }));
+      });
+    }
+  },
+
   sendUserChatMessage: (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -195,39 +284,18 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     get()._playScript(onUploading());
 
     try {
-      set((s) => ({
-        stage: "summarizing",
-        logs: [...s.logs, makeLog("AI topshiriqlarni aniqlamoqda...", "processing")],
-      }));
-      get()._playScript(onSummarizing());
+      // POST returns immediately; _pollToDone emits the "summarizing" log with
+      // real server timing (chat skips transcription — goes straight to AI).
+      set({ stage: "summarizing" });
 
-      const session = await createChatSession(trimmed);
-
-      set((s) => ({
-        stage: "done",
-        session,
-        logs: [
-          ...s.logs,
-          makeLog(
-            `${session.tasks.length} ta topshiriq yaratildi!`,
-            "success"
-          ),
-        ],
-      }));
-      get()._playScript(onDone(session.tasks.length));
-
-      // Stagger real backend messages
-      if (session.messages.length > 0) {
-        playSessionMessages(session.messages, (agentId, text) => {
-          const msg = makeMsg(agentId, text);
-          set((s) => ({ chatMessages: [...s.chatMessages, msg] }));
-        });
-      }
+      const created = await createChatSession(trimmed);
+      set({ session: created });
+      await get()._pollToDone(created.id);
     } catch (err) {
       set((s) => ({
         stage: "error",
         errorMessage: err instanceof Error ? err.message : "Xatolik yuz berdi",
-        logs: [...s.logs, makeLog("Xatolik yuz berdi. Qayta urining.", "error")],
+        logs: [...settleLogs(s.logs, "error"), makeLog("Xatolik yuz berdi. Qayta urining.", "error")],
       }));
       get()._playScript(onError());
     }
@@ -285,6 +353,9 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
       const blob = await _recorderRef.stop();
       set({ _recorderRef: null });
 
+      // One real "uploading" log — the POST upload is genuinely happening now.
+      // Transcribing / summarizing logs are emitted by _pollToDone with REAL
+      // server-reported timing (no fake instant burst, no duplicate lines).
       set((s) => ({
         stage: "uploading",
         logs: [
@@ -294,47 +365,15 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
       }));
       get()._playScript(onUploading());
 
-      set((s) => ({
-        stage: "transcribing",
-        logs: [...s.logs, makeLog("Ovoz tahlil qilinmoqda...", "processing")],
-      }));
-      get()._playScript(onTranscribing());
-
-      set((s) => ({
-        stage: "summarizing",
-        logs: [
-          ...s.logs,
-          makeLog("AI tahlilchi topshiriqlarni aniqlamoqda...", "processing"),
-        ],
-      }));
-      get()._playScript(onSummarizing());
-
-      const session = await createAudioSession(blob);
-
-      set((s) => ({
-        stage: "done",
-        session,
-        logs: [
-          ...s.logs,
-          makeLog(
-            `${session.tasks.length} ta topshiriq muvaffaqiyatli yaratildi!`,
-            "success"
-          ),
-        ],
-      }));
-      get()._playScript(onDone(session.tasks.length));
-
-      if (session.messages.length > 0) {
-        playSessionMessages(session.messages, (agentId, text) => {
-          const msg = makeMsg(agentId, text);
-          set((s) => ({ chatMessages: [...s.chatMessages, msg] }));
-        });
-      }
+      // POST returns immediately (status "transcribing"); poll drives the rest.
+      const created = await createAudioSession(blob);
+      set({ session: created });
+      await get()._pollToDone(created.id);
     } catch (err) {
       set((s) => ({
         stage: "error",
         errorMessage: err instanceof Error ? err.message : "Xatolik yuz berdi",
-        logs: [...s.logs, makeLog("Xatolik yuz berdi. Qayta urining.", "error")],
+        logs: [...settleLogs(s.logs, "error"), makeLog("Xatolik yuz berdi. Qayta urining.", "error")],
       }));
       get()._playScript(onError());
     }
@@ -353,49 +392,18 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     get()._playScript(onUploading(file.name));
 
     try {
-      set((s) => ({
-        stage: "transcribing",
-        logs: [...s.logs, makeLog("Hujjat matni o'qilmoqda...", "processing")],
-      }));
-      get()._playScript(onTranscribing());
-
-      set((s) => ({
-        stage: "summarizing",
-        logs: [
-          ...s.logs,
-          makeLog("AI tahlilchi topshiriqlarni aniqlamoqda...", "processing"),
-        ],
-      }));
-      get()._playScript(onSummarizing());
-
-      const session = await createDocumentSession(file);
-
-      set((s) => ({
-        stage: "done",
-        session,
-        logs: [
-          ...s.logs,
-          makeLog(
-            `${session.tasks.length} ta topshiriq muvaffaqiyatli yaratildi!`,
-            "success"
-          ),
-        ],
-      }));
-      get()._playScript(onDone(session.tasks.length));
-
-      if (session.messages.length > 0) {
-        playSessionMessages(session.messages, (agentId, text) => {
-          const msg = makeMsg(agentId, text);
-          set((s) => ({ chatMessages: [...s.chatMessages, msg] }));
-        });
-      }
+      // POST returns immediately; _pollToDone emits transcribing → summarizing
+      // → done logs with real server timing (no fake pre-logs / duplicates).
+      const created = await createDocumentSession(file);
+      set({ session: created });
+      await get()._pollToDone(created.id);
     } catch (err) {
       set((s) => ({
         stage: "error",
         errorMessage:
           err instanceof Error ? err.message : "PDF yuklashda xatolik",
         logs: [
-          ...s.logs,
+          ...settleLogs(s.logs, "error"),
           makeLog("PDF yuklashda xatolik yuz berdi.", "error"),
         ],
       }));

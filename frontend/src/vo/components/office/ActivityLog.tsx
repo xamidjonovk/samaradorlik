@@ -11,13 +11,14 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { LogEntry, OfficeStage } from "./useOfficeStore";
-import type { Recording } from "@vo/lib/types";
+import type { Session } from "@vo/lib/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface ActivityLogProps {
   logs: LogEntry[];
-  recording: Recording | null;
+  /** The live/completed backend session (named `recording` for legacy call sites). */
+  recording: Session | null;
   stage: OfficeStage;
 }
 
@@ -230,7 +231,7 @@ export function ActivityLog({ logs, recording, stage }: ActivityLogProps) {
                         <p className="text-xs text-slate-800 leading-relaxed font-medium">{task.title}</p>
                       </div>
                       <div className="flex items-center justify-between pl-5">
-                        <span className="text-[10px] text-slate-500 font-medium">{task.deputy.full_name}</span>
+                        <span className="text-[10px] text-slate-500 font-medium">{task.assignee_name ?? "—"}</span>
                         <span
                           className={`text-[9px] px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide ${
                             PRIORITY_STYLES[task.priority] ?? ""

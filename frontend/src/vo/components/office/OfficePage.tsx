@@ -148,8 +148,10 @@ export function OfficePage() {
           <div className="flex-1 flex items-center gap-1 overflow-x-auto px-2">
             {STEPS.map((step, i) => {
               const stepIdx = STAGE_ORDER.indexOf(step.key);
-              const isPast    = currentIdx > stepIdx;
-              const isCurrent = stage === step.key;
+              // When the whole flow is done, every step (incl. the final "Tayyor")
+              // is complete — otherwise the last step would stick as "current" blue.
+              const isPast    = isDone || currentIdx > stepIdx;
+              const isCurrent = !isDone && stage === step.key;
               return (
                 <div key={step.key} className="flex items-center gap-1 shrink-0">
                   <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold transition-all duration-300 ${
@@ -296,7 +298,7 @@ export function OfficePage() {
             className={`absolute inset-0 ${sidebarTab === "activity" ? "block" : "hidden"}`}
             role="tabpanel"
           >
-            <ActivityLog logs={logs} recording={recordingCompat} stage={stage} />
+            <ActivityLog logs={logs} recording={session} stage={stage} />
           </div>
           <div
             className={`absolute inset-0 ${sidebarTab === "agentogram" ? "block" : "hidden"}`}
