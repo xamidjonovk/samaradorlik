@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -34,13 +35,42 @@ _PRIORITY_MAP = {
 }
 
 
+# Uzbekcha nisbiy muddat: "3 kun", "3 kun ichida", "2 hafta" → kun soni.
+# (Asosiy yo'l — Gemini ISO qaytaradi; bu faqat zaxira parser.)
+_UZ_REL_RE = re.compile(r"(\d+)\s*(kun|hafta|oy)", re.IGNORECASE)
+_UZ_UNIT_DAYS = {"kun": 1, "hafta": 7, "oy": 30}
+
+
 def _parse_due(raw: str | None) -> datetime | None:
-    """ai_task_agent_worker._parse_deadline ni qayta ishlatadi (matn → datetime)."""
+    """Muddat matnini datetime ga aylantiradi (ISO afzal; nisbiy — zaxira)."""
+    if not raw or not raw.strip():
+        return None
+    raw = raw.strip()
+
+    # 1. Standart parser (ISO YYYY-MM-DD / datetime / ingliz "N days")
     try:
         from app.celery.tasks.ai_task_agent_worker import _parse_deadline
-        return _parse_deadline(raw)
+
+        dt = _parse_deadline(raw)
+        if dt is not None:
+            return dt
     except Exception:  # noqa: BLE001
-        return None
+        pass
+
+    # 2. Zaxira: to'liq ISO datetime (soat bilan)
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+
+    # 3. Zaxira: o'zbekcha nisbiy muddat ("3 kun ichida", "2 hafta")
+    m = _UZ_REL_RE.search(raw.lower())
+    if m:
+        days = int(m.group(1)) * _UZ_UNIT_DAYS[m.group(2).lower()]
+        return datetime.now(timezone.utc) + timedelta(days=days)
+
+    return None
 
 
 async def _create_task_for_member(

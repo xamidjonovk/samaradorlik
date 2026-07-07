@@ -36,7 +36,17 @@ _RESPONSE_SCHEMA = {
                     "title": {"type": "string"},
                     "description": {"type": "string"},
                     "priority": {"type": "string", "enum": ["yuqori", "o'rta", "past"]},
-                    "due_date": {"type": "string", "nullable": True},
+                    "due_date": {
+                        "type": "string",
+                        "nullable": True,
+                        "description": (
+                            "Muddat FAQAT ISO sana formatida: YYYY-MM-DD. Nutqda "
+                            "nisbiy muddat aytilsa (masalan 'ertaga', 'dushanbagacha', "
+                            "'3 kun ichida', 'shu hafta oxirigacha') uni bugungi sanaga "
+                            "nisbatan aniq YYYY-MM-DD ga aylantiring. Muddat aytilmagan "
+                            "bo'lsa null qaytaring — o'zingizdan to'qib chiqarmang."
+                        ),
+                    },
                 },
                 "required": ["member_id", "title", "description", "priority"],
             },
@@ -118,6 +128,19 @@ def _assignment_rule(scope: str) -> str:
     )
 
 
+def _date_rule() -> str:
+    """Bugungi sanani berib, nisbiy muddatlarni ISO ga aylantirish qoidasi."""
+    from datetime import datetime, timezone
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return (
+        f"Bugungi sana: {today}. Har bir topshiriq uchun nutqda muddat aytilgan "
+        f"bo'lsa, uni shu sanaga nisbatan hisoblab, due_date maydoniga aniq "
+        f"YYYY-MM-DD formatida yozing (masalan 'ertaga' → keyingi kun, "
+        f"'3 kun ichida' → +3 kun). Muddat aytilmagan bo'lsa due_date = null."
+    )
+
+
 def _build_prompt(transcript: str, members: list[dict], scope: str) -> str:
     members_text, fallback_id = _format_members(members)
     return f"""Siz Toshkent viloyati hokimiyatining aqlli kotibisiz.
@@ -126,6 +149,8 @@ Quyida rahbar tomonidan aytilgan nutq matni. {_assignment_rule(scope)}
 
 Agar topshiriq qaysi a'zoga tegishli ekanini aniqlay olmasangiz, ID: {fallback_id} ga belgilang.
 Barcha natijalar O'zbek tilida bo'lishi shart.
+
+{_date_rule()}
 
 === OFIS A'ZOLARI ===
 {members_text}
@@ -148,6 +173,8 @@ ko'rsatmalarni aniqlab, har biri uchun aniq, bajariladigan topshiriq tuzing.
 
 Hujjat viloyatga tegishli bo'lmasa tasks bo'sh bo'lsin.
 Aniqlay olmasangiz ID: {fallback_id} ga belgilang. Natija O'zbek tilida.
+
+{_date_rule()}
 
 === OFIS A'ZOLARI ===
 {members_text}
