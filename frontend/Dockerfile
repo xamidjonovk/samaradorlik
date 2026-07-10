@@ -23,6 +23,12 @@ CMD ["pnpm", "dev"]
 
 # Build standalone Next output
 FROM deps AS builder
+# NEXT_PUBLIC_* are inlined into the client bundle at build time, so they must
+# be present here (not just at runtime). Pass via compose build.args.
+ARG NEXT_PUBLIC_API_URL=/api/v1
+ARG NEXT_PUBLIC_WS_URL=/ws
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV NEXT_PUBLIC_WS_URL=${NEXT_PUBLIC_WS_URL}
 COPY shared shared
 COPY frontend frontend
 RUN pnpm -C frontend build
