@@ -108,6 +108,8 @@ services:
       retries: 3
 
   # One-shot: migrations + seed initial admin, then exits.
+  # OWNS the backend image build — every other backend service reuses this tag
+  # (`image:` only, no `build:`) so the image is built exactly once, not 6x.
   db-init:
     build:
       context: ./backend
@@ -122,9 +124,6 @@ services:
     command: python scripts/init_db.py
 
   api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_api
     restart: unless-stopped
@@ -146,9 +145,6 @@ services:
       retries: 3
 
   celery-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_celery_worker
     restart: unless-stopped
@@ -160,9 +156,6 @@ services:
     command: celery -A app.celery.app worker --loglevel=info --concurrency=4
 
   finalize-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_finalize_worker
     restart: unless-stopped
@@ -175,9 +168,6 @@ services:
     command: python scripts/run_finalize_worker.py
 
   ai-analysis-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_ai_analysis_worker
     restart: unless-stopped
@@ -189,9 +179,6 @@ services:
     command: python scripts/run_ai_analysis_worker.py
 
   ai-task-agent-worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_ai_task_agent_worker
     restart: unless-stopped
@@ -203,9 +190,6 @@ services:
     command: python scripts/run_ai_task_agent_worker.py
 
   celery-beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
     image: hokimiyat_backend:prod
     container_name: hokimiyat_celery_beat
     restart: unless-stopped
