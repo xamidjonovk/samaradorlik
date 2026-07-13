@@ -215,12 +215,12 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/ || exit 1"]
-      interval: 110s
-      timeout: 15s
-      retries: 12
-      start_period: 60s
+    # healthcheck:
+    #   test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/ || exit 1"]
+    #   interval: 110s
+    #   timeout: 15s
+    #   retries: 12
+    #   start_period: 60s
 
   nginx:
     image: nginx:alpine
@@ -238,11 +238,11 @@ services:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - ./nginx/well-known:/etc/nginx/well-known:ro
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+    # healthcheck:
+    #   test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
     # networks:
     #   default:
     #     ipv4_address: 172.21.0.100
