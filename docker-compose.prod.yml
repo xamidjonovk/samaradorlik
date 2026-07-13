@@ -229,8 +229,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
-      next-app:
-        condition: service_healthy
+      # next-app:
+      #   condition: service_healthy
     ports:
       - "82:80"
       - "443:443"
