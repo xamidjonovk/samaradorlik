@@ -217,8 +217,8 @@ services:
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/ || exit 1"]
-      interval: 10s
-      timeout: 5s
+      interval: 110s
+      timeout: 15s
       retries: 12
       start_period: 60s
 
