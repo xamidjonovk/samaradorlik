@@ -251,9 +251,10 @@ services:
       - "8080:80"
       # - "443:443"
     volumes:
-      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/ssl:/etc/nginx/ssl:ro
-      - ./nginx/well-known:/etc/nginx/well-known:ro
+      - ./nginx:/etc/nginx:ro
+      # - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      # - ./nginx/ssl:/etc/nginx/ssl:ro
+      # - ./nginx/well-known:/etc/nginx/well-known:ro
     # healthcheck:
     #   test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
     #   interval: 30s
