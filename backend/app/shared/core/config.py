@@ -138,6 +138,15 @@ class Settings(BaseSettings):
     # different model occasionally succeeds where -pro gives up — cheap
     # last-resort check before marking the session ERROR.
     GEMINI_BATCH_FALLBACK_MODEL: str = "gemini-2.5-flash"
+
+    # Task response relevance analysis (samaradorlik-6fo). Gemini scores a
+    # submitted TaskResponse against its task context; below RELEVANCE_THRESHOLD
+    # the verdict is "irrelevant" → raises a flag + notifies the executor.
+    RELEVANCE_THRESHOLD: int = 50
+    # Per-file cap for multimodal analysis; larger files are skipped and noted
+    # in the reasoning rather than uploaded.
+    RESPONSE_ANALYSIS_MAX_FILE_MB: int = 20
+
     # Grace period (seconds) before WS heartbeat drop auto-finalizes a session.
     MEETING_GRACE_SECONDS: int = 120
 

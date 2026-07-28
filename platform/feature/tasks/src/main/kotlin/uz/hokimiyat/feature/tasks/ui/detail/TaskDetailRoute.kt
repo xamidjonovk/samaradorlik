@@ -25,6 +25,7 @@ fun TaskDetailRoute(
     viewModel: TaskDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val reanalyzingResponseIds by viewModel.reanalyzing.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     // projects-3dz9: ViewModel emits an OpenAttachmentEvent once a download
@@ -50,6 +51,8 @@ fun TaskDetailRoute(
         onResponseFileRemoved = viewModel::onResponseFileRemoved,
         onResponseSubmit = viewModel::submitResponse,
         onAttachmentClicked = viewModel::onAttachmentClicked,
+        onReanalyzeResponse = viewModel::reanalyzeResponse,
+        reanalyzingResponseIds = reanalyzingResponseIds,
         onCreateSubtask = { state.task?.id?.let(onCreateSubtask) },
         onCommentDraftChanged = viewModel::onCommentDraftChanged,
         onCommentSubmit = viewModel::submitComment,

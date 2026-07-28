@@ -56,6 +56,9 @@ class NotificationType(str, enum.Enum):
     # task-flow review gate: a creation path assigned only the allowed subset and
     # flagged the task for a REVIEWER to resolve the rejected assignees.
     TASK_NEEDS_REVIEW = "task_needs_review"
+    # samaradorlik-6fo: Gemini judged a submitted response irrelevant to its
+    # task; the executor is asked to add detail and resubmit.
+    RESPONSE_IRRELEVANT = "response_irrelevant"
 
 
 class NotificationChannel(str, enum.Enum):

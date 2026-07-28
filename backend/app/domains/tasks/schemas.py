@@ -114,6 +114,13 @@ class TaskResponseOut(BaseModel):
     created_at: datetime
     files: List[TaskFileOut] = []
 
+    # samaradorlik-6fo: Gemini relevance analysis (async, may still be pending).
+    relevance_score: Optional[int] = None
+    relevance_verdict: Optional[str] = None
+    relevance_reasoning: Optional[str] = None
+    relevance_status: str = "pending"
+    analyzed_at: Optional[datetime] = None
+
     model_config = {"from_attributes": True}
 
 

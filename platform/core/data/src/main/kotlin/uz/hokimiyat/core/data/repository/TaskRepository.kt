@@ -230,6 +230,17 @@ class TaskRepository @Inject constructor(
     }
 
     /**
+     * samaradorlik-6fo.4 — reviewer manual re-run of the Gemini relevance
+     * analysis on a response. Returns the response reset to pending.
+     */
+    suspend fun reanalyzeResponse(
+        taskId: String,
+        responseId: String,
+    ): Result<TaskResponseDto> = resultOf {
+        taskApi.reanalyzeResponse(id = taskId, responseId = responseId)
+    }
+
+    /**
      * projects-2jnn.5 — paginated comment thread on a task. Asc by created_at;
      * caller sets [pageSize] to the cumulative window so the screen shows
      * older messages on demand without juggling pages.

@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal
@@ -25,6 +26,7 @@ from app.domains.tasks.models import (
     ExecutorRemovalRequest,
     ExecutorRemovalRequestStatus,
     GranteeType,
+    RelevanceStatus,
     STATUS_TRANSITIONS,
     Task,
     TaskApproval,
@@ -367,6 +369,8 @@ async def _attach_flow_state_bulk(
         )
     return decorated
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -1726,6 +1730,14 @@ async def create_task_response(
 
     await db.commit()
 
+    # samaradorlik-6fo: async Gemini relevance analysis. Non-blocking — a broker
+    # hiccup must not fail the submit; the response just stays relevance pending.
+    try:
+        from app.celery.tasks.analyze_response import analyze_response_task
+        analyze_response_task.delay(str(response.id))
+    except Exception as exc:  # noqa: BLE001 — best-effort enqueue
+        logger.warning("relevance analysis enqueue failed for %s: %s", response.id, exc)
+
     root = chain[-1]
     await publish_task_response_created(
         task_id=str(task.id),
@@ -1759,6 +1771,54 @@ async def list_task_responses(
         .order_by(TaskResponse.created_at.asc())
     )
     return [TaskResponseOut.model_validate(r) for r in rows.scalars().all()]
+
+
+@router.post(
+    "/{task_id}/responses/{response_id}/reanalyze",
+    response_model=TaskResponseOut,
+)
+async def reanalyze_task_response(
+    task_id: UUID,
+    response_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Reviewer-triggered manual re-run of the Gemini relevance analysis
+    (samaradorlik-6fo.4). Resets the verdict to pending and re-enqueues the
+    worker. Reviewer-only (creator chain / admin), independent of task status."""
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    response = await db.get(TaskResponse, response_id)
+    if not response or response.task_id != task_id:
+        raise HTTPException(status_code=404, detail="Response not found on this task")
+
+    # Reviewer = creator chain or super-admin. Executors may not re-run.
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the reviewer may reanalyze")
+
+    response.relevance_status = RelevanceStatus.PENDING
+    response.relevance_score = None
+    response.relevance_verdict = None
+    response.relevance_reasoning = None
+    response.analyzed_at = None
+    # A stale irrelevant flag is cleared; a fresh verdict re-raises it if needed.
+    await flag_svc.clear_flag(
+        db, task_id=task.id, flag_type=TaskFlagType.IRRELEVANT_RESPONSE,
+        resolved_by=current_user.id,
+    )
+    await db.commit()
+
+    try:
+        from app.celery.tasks.analyze_response import analyze_response_task
+        analyze_response_task.delay(str(response.id))
+    except Exception as exc:  # noqa: BLE001 — best-effort enqueue
+        logger.warning("reanalyze enqueue failed for %s: %s", response.id, exc)
+
+    loaded = await _load_response_with_files(db, response.id)
+    return TaskResponseOut.model_validate(loaded)
 
 
 # projects-2jnn.1: free-form comment thread between executors and creator chain.

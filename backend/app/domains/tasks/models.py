@@ -224,6 +224,19 @@ class TaskFile(Base):
     )
 
 
+class RelevanceVerdict(str, enum.Enum):
+    """Gemini relevance verdict for a TaskResponse — samaradorlik-6fo."""
+    RELEVANT = "relevant"
+    IRRELEVANT = "irrelevant"
+
+
+class RelevanceStatus(str, enum.Enum):
+    """Lifecycle of the async relevance analysis — samaradorlik-6fo."""
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
 class TaskResponse(Base):
     """Executor's work submission while task is IN_PROGRESS — projects-q7t9.1.
 
@@ -245,6 +258,20 @@ class TaskResponse(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=datetime.utcnow, nullable=False,
     )
+
+    # Gemini relevance analysis (async, non-blocking) — samaradorlik-6fo.
+    relevance_score: Mapped[int | None] = mapped_column(Integer)  # 0–100
+    relevance_verdict: Mapped[RelevanceVerdict | None] = mapped_column(
+        SAEnum(RelevanceVerdict, name="relevanceverdict",
+               values_callable=lambda e: [m.value for m in e]),
+    )
+    relevance_reasoning: Mapped[str | None] = mapped_column(Text)
+    relevance_status: Mapped[RelevanceStatus] = mapped_column(
+        SAEnum(RelevanceStatus, name="relevancestatus",
+               values_callable=lambda e: [m.value for m in e]),
+        default=RelevanceStatus.PENDING, nullable=False,
+    )
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     task: Mapped["Task"] = relationship("Task", back_populates="responses")
     author: Mapped["User"] = relationship("User")
@@ -275,6 +302,7 @@ class TaskFlagType(str, enum.Enum):
     DELAYED = "delayed"
     BLOCKED = "blocked"
     ESCALATED = "escalated"
+    IRRELEVANT_RESPONSE = "irrelevant_response"
 
 
 class TaskFlag(Base):

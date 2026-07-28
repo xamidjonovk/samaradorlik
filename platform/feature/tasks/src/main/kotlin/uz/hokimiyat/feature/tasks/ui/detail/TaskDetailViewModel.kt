@@ -12,6 +12,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
@@ -73,6 +74,9 @@ class TaskDetailViewModel @Inject constructor(
     private val _children = MutableStateFlow<List<TaskChildModel>>(emptyList())
     private val _lastRejection = MutableStateFlow<TaskRejectionModel?>(null)
     private val _responses = MutableStateFlow<List<TaskResponseModel>>(emptyList())
+    // samaradorlik-6fo.4: response ids with an in-flight reanalyze request.
+    private val _reanalyzing = MutableStateFlow<Set<String>>(emptySet())
+    val reanalyzing: StateFlow<Set<String>> = _reanalyzing.asStateFlow()
     private val _responseDraft = MutableStateFlow(ResponseDraft())
     private val _descendantResponseGroups =
         MutableStateFlow<List<DescendantResponseGroup>>(emptyList())
@@ -258,6 +262,10 @@ class TaskDetailViewModel @Inject constructor(
                                         sizeBytes = it.sizeBytes,
                                     )
                                 },
+                                relevanceScore = dto.relevanceScore,
+                                relevanceVerdict = dto.relevanceVerdict,
+                                relevanceReasoning = dto.relevanceReasoning,
+                                relevanceStatus = dto.relevanceStatus,
                             )
                         }.sortedBy { it.createdAt },
                     )
@@ -314,6 +322,10 @@ class TaskDetailViewModel @Inject constructor(
                             sizeBytes = it.sizeBytes,
                         )
                     },
+                    relevanceScore = dto.relevanceScore,
+                    relevanceVerdict = dto.relevanceVerdict,
+                    relevanceReasoning = dto.relevanceReasoning,
+                    relevanceStatus = dto.relevanceStatus,
                 )
             }
         }
@@ -713,6 +725,21 @@ class TaskDetailViewModel @Inject constructor(
                 .onFailure { err ->
                     _responseDraft.update { it.copy(isSubmitting = false, error = err) }
                 }
+        }
+    }
+
+    /**
+     * samaradorlik-6fo.4 — reviewer re-runs the Gemini relevance analysis on a
+     * response. The row flips to pending immediately (refetch), and the worker
+     * repopulates the verdict async.
+     */
+    fun reanalyzeResponse(responseId: String) {
+        if (_reanalyzing.value.contains(responseId)) return
+        _reanalyzing.update { it + responseId }
+        viewModelScope.launch {
+            taskRepository.reanalyzeResponse(taskId = taskId, responseId = responseId)
+                .onSuccess { refreshResponses() }
+            _reanalyzing.update { it - responseId }
         }
     }
 

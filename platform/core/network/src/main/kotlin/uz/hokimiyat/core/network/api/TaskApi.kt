@@ -113,6 +113,16 @@ interface TaskApi {
     suspend fun listResponses(@Path("id") id: String): List<TaskResponseDto>
 
     /**
+     * samaradorlik-6fo.4 — reviewer manual re-run of the Gemini relevance
+     * analysis. Resets the verdict to pending, re-enqueues the worker.
+     */
+    @POST("tasks/{id}/responses/{responseId}/reanalyze")
+    suspend fun reanalyzeResponse(
+        @Path("id") id: String,
+        @Path("responseId") responseId: String,
+    ): TaskResponseDto
+
+    /**
      * projects-xehn — every TaskResponse from the descendant subtree of [id]
      * so the root creator reviews delegated work without drilling per
      * sub-task. Server gates this to the caller's creator chain (inclusive)
@@ -434,6 +444,12 @@ data class TaskResponseDto(
     val comment: String? = null,
     @SerialName("created_at") val createdAt: String,
     val files: List<TaskFileDto> = emptyList(),
+    // samaradorlik-6fo: async Gemini relevance analysis (may still be pending).
+    @SerialName("relevance_score") val relevanceScore: Int? = null,
+    @SerialName("relevance_verdict") val relevanceVerdict: String? = null,
+    @SerialName("relevance_reasoning") val relevanceReasoning: String? = null,
+    @SerialName("relevance_status") val relevanceStatus: String = "pending",
+    @SerialName("analyzed_at") val analyzedAt: String? = null,
 )
 
 /**
@@ -451,6 +467,12 @@ data class DescendantTaskResponseDto(
     val comment: String? = null,
     @SerialName("created_at") val createdAt: String,
     val files: List<TaskFileDto> = emptyList(),
+    // samaradorlik-6fo: relevance analysis parity with TaskResponseDto.
+    @SerialName("relevance_score") val relevanceScore: Int? = null,
+    @SerialName("relevance_verdict") val relevanceVerdict: String? = null,
+    @SerialName("relevance_reasoning") val relevanceReasoning: String? = null,
+    @SerialName("relevance_status") val relevanceStatus: String = "pending",
+    @SerialName("analyzed_at") val analyzedAt: String? = null,
     @SerialName("sub_task") val subTask: SubTaskRefDto,
 )
 

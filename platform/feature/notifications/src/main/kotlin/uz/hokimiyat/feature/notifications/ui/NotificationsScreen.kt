@@ -423,6 +423,14 @@ private fun metaFor(type: String): TypeMeta = when (type) {
         pillBackground = ROSE_BG,
         labelRes = I18nR.string.notif_type_blocker,
     )
+    // samaradorlik-6fo: Gemini judged a response irrelevant — executor resubmit.
+    "response_irrelevant" -> TypeMeta(
+        icon = Icons.Outlined.Warning,
+        background = ROSE_BG,
+        foreground = ROSE_FG,
+        pillBackground = ROSE_BG,
+        labelRes = I18nR.string.notif_type_task,
+    )
     "blocker_resolved" -> TypeMeta(
         icon = Icons.Outlined.CheckCircle,
         background = EMERALD_BG,

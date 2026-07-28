@@ -319,6 +319,12 @@ export interface TaskResponse {
   comment?: string | null;
   created_at: string;
   files: TaskFile[];
+  // samaradorlik-6fo: async Gemini relevance analysis (may still be pending).
+  relevance_score?: number | null;
+  relevance_verdict?: "relevant" | "irrelevant" | null;
+  relevance_reasoning?: string | null;
+  relevance_status?: "pending" | "done" | "failed";
+  analyzed_at?: string | null;
 }
 
 // projects-xehn: aggregated descendant TaskResponse with the originating

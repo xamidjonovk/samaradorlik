@@ -144,6 +144,8 @@ fun TaskDetailScreen(
     onResponseSubmit: () -> Unit = {},
     onCreateSubtask: () -> Unit = {},
     onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
+    onReanalyzeResponse: (String) -> Unit = {},
+    reanalyzingResponseIds: Set<String> = emptySet(),
     onCommentDraftChanged: (String) -> Unit = {},
     onCommentSubmit: () -> Unit = {},
     onLoadOlderComments: () -> Unit = {},
@@ -193,6 +195,8 @@ fun TaskDetailScreen(
                 else -> DetailBody(
                     state = state,
                     onAttachmentClicked = onAttachmentClicked,
+                    onReanalyzeResponse = onReanalyzeResponse,
+                    reanalyzingResponseIds = reanalyzingResponseIds,
                     onTransitionRequested = onTransitionRequested,
                     onReasonChanged = onReasonChanged,
                     onTransitionCancel = onTransitionCancel,
@@ -281,6 +285,8 @@ private fun TopIconRow(
 private fun DetailBody(
     state: TaskDetailUiState,
     onAttachmentClicked: (TaskResponseFileModel) -> Unit,
+    onReanalyzeResponse: (String) -> Unit,
+    reanalyzingResponseIds: Set<String>,
     onTransitionRequested: (TaskStatus) -> Unit,
     onReasonChanged: (String) -> Unit,
     onTransitionCancel: () -> Unit,
@@ -533,6 +539,9 @@ private fun DetailBody(
                         authorLabel = r.authorFullName,
                         onAttachmentClicked = onAttachmentClicked,
                         downloadingAttachmentKey = state.downloadingAttachmentKey,
+                        canReanalyze = state.viewerIsCreator,
+                        reanalyzing = reanalyzingResponseIds.contains(r.id),
+                        onReanalyze = { onReanalyzeResponse(r.id) },
                     )
                 }
             }
@@ -1687,6 +1696,9 @@ private fun ResponseRow(
     authorLabel: String,
     onAttachmentClicked: (TaskResponseFileModel) -> Unit = {},
     downloadingAttachmentKey: String? = null,
+    canReanalyze: Boolean = false,
+    reanalyzing: Boolean = false,
+    onReanalyze: () -> Unit = {},
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1720,6 +1732,13 @@ private fun ResponseRow(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            // samaradorlik-6fo: Gemini relevance verdict + reasoning + reanalyze.
+            RelevanceBlock(
+                response = response,
+                canReanalyze = canReanalyze,
+                reanalyzing = reanalyzing,
+                onReanalyze = onReanalyze,
+            )
             response.files.forEach { f ->
                 AttachmentRow(
                     label = f.filename,
@@ -1729,6 +1748,77 @@ private fun ResponseRow(
                     isLoading = downloadingAttachmentKey == "${f.taskId}:${f.id}",
                 )
             }
+        }
+    }
+}
+
+/**
+ * samaradorlik-6fo.4 — Gemini relevance verdict badge + reasoning on a response
+ * card (reviewer view). No i18n lib — inline Uzbek latin, per repo convention.
+ */
+@Composable
+private fun RelevanceBlock(
+    response: TaskResponseModel,
+    canReanalyze: Boolean,
+    reanalyzing: Boolean,
+    onReanalyze: () -> Unit,
+) {
+    val sem = HokimiyatColors.semantic
+    val status = response.relevanceStatus
+    val score = response.relevanceScore
+    val verdict = response.relevanceVerdict
+
+    val pill: Triple<String, Color, Color> = when {
+        status == "pending" -> Triple(
+            "Tahlil kutilmoqda…",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        status == "failed" -> Triple(
+            "Tahlil mavjud emas",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        verdict == "irrelevant" -> Triple(
+            "Mos emas · ${score ?: "?"}/100",
+            sem.dangerContainer,
+            sem.danger,
+        )
+        else -> Triple(
+            "Mos · ${score ?: "?"}/100",
+            sem.successContainer,
+            sem.success,
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Pill(text = pill.first, background = pill.second, foreground = pill.third)
+            if (canReanalyze) {
+                if (reanalyzing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Text(
+                        text = "Qayta tahlil qilish",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onReanalyze),
+                    )
+                }
+            }
+        }
+        if (status == "done" && !response.relevanceReasoning.isNullOrBlank()) {
+            Text(
+                text = response.relevanceReasoning,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

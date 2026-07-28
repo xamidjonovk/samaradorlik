@@ -317,6 +317,15 @@ export function TaskDrawer({
     onError: (err) => setMutationError(asDetail(err)),
   });
 
+  // samaradorlik-6fo.4: reviewer manual re-run of the Gemini relevance analysis.
+  const reanalyzeMutation = useMutation({
+    mutationFn: (responseId: string) =>
+      tasksApi.reanalyzeResponse(taskId, responseId),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["task", taskId, "responses"] }),
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
   const cancelMutation = useMutation({
     mutationFn: (reason: string) => tasksApi.cancel(taskId, reason),
     onSuccess: invalidateAll,
@@ -989,6 +998,16 @@ export function TaskDrawer({
                               {r.comment}
                             </p>
                           )}
+                          {/* samaradorlik-6fo: relevance score badge + reasoning */}
+                          <RelevanceBadge
+                            response={r}
+                            canReanalyze={isCreator}
+                            reanalyzing={
+                              reanalyzeMutation.isPending &&
+                              reanalyzeMutation.variables === r.id
+                            }
+                            onReanalyze={() => reanalyzeMutation.mutate(r.id)}
+                          />
                           {r.files.length > 0 && (
                             <ul className="space-y-1">
                               {r.files.map((f) => (
@@ -1530,5 +1549,69 @@ export function TaskDrawer({
         />
       )}
     </Sheet>
+  );
+}
+
+// samaradorlik-6fo.4: Gemini relevance score badge + reasoning on a response
+// card (reviewer view). No i18n lib — inline Uzbek latin, per repo convention.
+function RelevanceBadge({
+  response,
+  canReanalyze,
+  reanalyzing,
+  onReanalyze,
+}: {
+  response: TaskResponse;
+  canReanalyze: boolean;
+  reanalyzing: boolean;
+  onReanalyze: () => void;
+}) {
+  const status = response.relevance_status ?? "pending";
+  const score = response.relevance_score;
+  const verdict = response.relevance_verdict;
+
+  let chip: { label: string; className: string };
+  if (status === "pending") {
+    chip = {
+      label: "Tahlil kutilmoqda…",
+      className: "bg-muted text-muted-foreground border-0",
+    };
+  } else if (status === "failed") {
+    chip = {
+      label: "Tahlil mavjud emas",
+      className: "bg-muted text-muted-foreground border-0",
+    };
+  } else if (verdict === "irrelevant") {
+    chip = {
+      label: `Mos emas · ${score ?? "?"}/100`,
+      className: "bg-red-100 text-red-700 hover:bg-red-100 border-0",
+    };
+  } else {
+    chip = {
+      label: `Mos · ${score ?? "?"}/100`,
+      className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-0",
+    };
+  }
+
+  return (
+    <div className="space-y-1 pt-0.5">
+      <div className="flex items-center gap-2">
+        <Badge className={`text-[10px] ${chip.className}`}>{chip.label}</Badge>
+        {canReanalyze && (
+          <button
+            type="button"
+            disabled={reanalyzing}
+            onClick={onReanalyze}
+            className="text-[10px] text-primary hover:underline disabled:opacity-50"
+          >
+            {reanalyzing ? "Qayta tahlil…" : "Qayta tahlil qilish"}
+          </button>
+        )}
+      </div>
+      {status === "done" && response.relevance_reasoning && (
+        <p className="text-[11px] text-muted-foreground whitespace-pre-wrap break-words">
+          {response.relevance_reasoning}
+        </p>
+      )}
+    </div>
   );
 }

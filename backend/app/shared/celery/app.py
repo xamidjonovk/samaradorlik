@@ -23,6 +23,7 @@ celery_app = Celery(
         "app.celery.tasks.stt_worker",
         "app.celery.tasks.finalize_worker",
         "app.celery.tasks.audio_reaper",
+        "app.celery.tasks.analyze_response",
     ],
 )
 

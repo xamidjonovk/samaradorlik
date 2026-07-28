@@ -61,7 +61,9 @@ private fun routeFor(item: NotificationListItem): NotificationTarget = when (ite
     "blocker_resolved",
     "deadline_request_created",
     "deadline_request_approved",
-    "deadline_request_rejected" -> taskIdFrom(item.dataJson)
+    "deadline_request_rejected",
+    // samaradorlik-6fo: executor taps the "revise response" prompt → task detail.
+    "response_irrelevant" -> taskIdFrom(item.dataJson)
         ?.let(NotificationTarget::Task)
         ?: NotificationTarget.None
     "report_ready" -> NotificationTarget.Reports

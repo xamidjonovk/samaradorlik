@@ -230,6 +230,11 @@ data class TaskResponseModel(
     val comment: String?,
     val createdAt: Instant,
     val files: List<TaskResponseFileModel> = emptyList(),
+    // samaradorlik-6fo: Gemini relevance analysis (may still be pending).
+    val relevanceScore: Int? = null,
+    val relevanceVerdict: String? = null,
+    val relevanceReasoning: String? = null,
+    val relevanceStatus: String = "pending",
 )
 
 

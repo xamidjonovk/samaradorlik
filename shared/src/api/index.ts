@@ -179,6 +179,10 @@ export const createTasksApi = (api: AxiosInstance) => ({
     body: { comment?: string | null; attachment_ids?: string[] },
   ) => api.post(`/tasks/${id}/responses`, body),
   listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
+  // samaradorlik-6fo.4: reviewer manual re-run of the Gemini relevance
+  // analysis. Resets the verdict to pending and re-enqueues the worker.
+  reanalyzeResponse: (id: string, responseId: string) =>
+    api.post(`/tasks/${id}/responses/${responseId}/reanalyze`),
   // projects-2jnn.1: append-only comment thread between executors and the
   // creator chain. Server returns asc, paginated; UI scrolls to bottom.
   listComments: (
