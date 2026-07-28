@@ -152,6 +152,18 @@ data class TaskDetailUiState(
     val rejectReason: String? = null,
     /** Web-parity: last approve/reject failure, surfaced as a soft banner. */
     val approvalError: AppError? = null,
+    /**
+     * samaradorlik-y03: executor removal-request action (TASK_FLOW.md §8).
+     * `canRequestRemoval` mirrors web `removalEligible` (assignee, non-creator,
+     * non-terminal, non-locked). `removalReason` is non-null while the reason
+     * form is open (≥3-char justification). `removalRequested` is a one-shot
+     * flag raised on success so the screen can show a confirmation.
+     */
+    val canRequestRemoval: Boolean = false,
+    val removalReason: String? = null,
+    val removalSubmitting: Boolean = false,
+    val removalError: AppError? = null,
+    val removalRequested: Boolean = false,
 )
 
 /**
@@ -311,6 +323,9 @@ data class TaskDetailModel(
     val tags: List<String>,
     val createdAt: Instant,
     val completedAt: Instant?,
+    /** samaradorlik-a4g: cancellation metadata (null unless status == cancelled). */
+    val cancelledAt: Instant? = null,
+    val cancellationReason: String? = null,
     val assignees: List<TaskDetailAssignee>,
     val allowedTransitions: List<TaskStatus>,
     /** Web-parity: task creator id — drives isCreator gates. */

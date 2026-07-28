@@ -225,13 +225,19 @@ function SessionDetail({
 function HistoryView() {
   const [items, setItems] = useState<SessionListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   useEffect(() => {
     listSessions()
-      .then(setItems)
-      .catch(() => {})
+      .then((data) => {
+        setItems(data);
+        setError(null);
+      })
+      .catch(() => {
+        setError("Seanslar tarixini yuklab bo'lmadi. Iltimos qayta urinib ko'ring.");
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -251,6 +257,17 @@ function HistoryView() {
     return (
       <div className="flex items-center justify-center min-h-[40vh] text-slate-400 text-sm">
         Yuklanmoqda...
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex items-center justify-center min-h-[40vh]">
+        <div className="text-center space-y-3 max-w-sm px-4" role="alert">
+          <p className="text-base font-semibold text-red-700">Xatolik</p>
+          <p className="text-sm text-red-600">{error}</p>
+        </div>
       </div>
     );
   }

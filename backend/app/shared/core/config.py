@@ -132,6 +132,12 @@ class Settings(BaseSettings):
     # Model used by gemini_client.transcribe_meeting — override with
     # gemini-2.0-flash for lower cost in dev/staging.
     GEMINI_BATCH_MODEL: str = "gemini-2.5-pro"
+    # Fallback model tried ONCE after GEMINI_BATCH_MODEL's retries are exhausted
+    # and still return an empty transcript (bd samaradorlik-2v5). gemini-2.5-pro
+    # deterministically re-returns empty for genuinely near-silent audio, but a
+    # different model occasionally succeeds where -pro gives up — cheap
+    # last-resort check before marking the session ERROR.
+    GEMINI_BATCH_FALLBACK_MODEL: str = "gemini-2.5-flash"
     # Grace period (seconds) before WS heartbeat drop auto-finalizes a session.
     MEETING_GRACE_SECONDS: int = 120
 
@@ -150,6 +156,14 @@ class Settings(BaseSettings):
     # Inline byte ceiling for Gemini's inline audio path. Above this we upload
     # via the Files API. Gemini's documented cap is 20 MB; leave 1 MB headroom.
     GEMINI_INLINE_AUDIO_MAX_BYTES: int = 19 * 1024 * 1024
+
+    # Pre-flight silence check (bd samaradorlik-2v5): ffmpeg silencedetect noise
+    # floor and minimum silence-ratio before a session is short-circuited to
+    # ERROR/audio_silent WITHOUT ever calling Gemini. Avoids burning 5 retried
+    # API calls on recordings that are silent by construction (e.g. muted mic).
+    AUDIO_SILENCE_NOISE_DB: str = "-30dB"
+    AUDIO_SILENCE_MIN_DURATION: float = 0.5
+    AUDIO_SILENCE_RATIO_THRESHOLD: float = 0.8
 
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""

@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import pathlib
+import re
 import subprocess
 import tempfile
 import uuid as uuid_mod
@@ -88,6 +89,66 @@ def _merge_and_encode_opus(parts: list[pathlib.Path], out_path: pathlib.Path) ->
     except subprocess.CalledProcessError as exc:
         stderr = (exc.stderr or b"").decode("utf-8", errors="ignore")
         raise _PermanentSTTError(f"ffmpeg merge+encode failed: {stderr[:400]}") from exc
+
+
+# Matches ffmpeg silencedetect stderr lines, e.g.:
+#   [silencedetect @ 0x...] silence_start: 1.234
+#   [silencedetect @ 0x...] silence_end: 5.678 | silence_duration: 4.444
+_SILENCE_DURATION_RE = re.compile(r"silence_duration:\s*([0-9.]+)")
+_STREAM_DURATION_RE = re.compile(
+    r"Duration:\s*(\d+):(\d+):(\d+\.?\d*)"
+)
+
+
+def _probe_silence_ratio(path: pathlib.Path) -> float:
+    """Return the fraction of ``path``'s audio that ffmpeg's silencedetect
+    filter classifies as silence (0.0 = no silence, 1.0 = fully silent).
+
+    Runs ffmpeg with ``-af silencedetect`` and ``-f null -`` (no output file,
+    matching the decode-only pattern used elsewhere in this module) and parses
+    ``silence_duration:`` occurrences plus the total stream duration from
+    stderr. Mirrors the subprocess invocation style of
+    ``_merge_and_encode_opus`` (module, args, timeout, error handling).
+
+    Fails open (returns 0.0 — "not silent") if ffmpeg is missing, times out,
+    or its output can't be parsed, so a probe glitch never blocks a real
+    transcription from reaching Gemini.
+    """
+    from app.shared.core.config import settings
+
+    noise_db = getattr(settings, "AUDIO_SILENCE_NOISE_DB", "-30dB")
+    min_dur = getattr(settings, "AUDIO_SILENCE_MIN_DURATION", 0.5)
+
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostats",
+        "-i", str(path),
+        "-af", f"silencedetect=noise={noise_db}:d={min_dur}",
+        "-f", "null", "-",
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=120)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        logger.warning("Silence probe failed to run (%s) — skipping pre-flight check", exc)
+        return 0.0
+
+    stderr = (result.stderr or b"").decode("utf-8", errors="ignore")
+
+    dur_match = _STREAM_DURATION_RE.search(stderr)
+    if not dur_match:
+        logger.warning("Silence probe: could not parse stream duration — skipping pre-flight check")
+        return 0.0
+    hours, minutes, seconds = dur_match.groups()
+    total_duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    if total_duration <= 0:
+        return 0.0
+
+    silence_total = sum(float(m) for m in _SILENCE_DURATION_RE.findall(stderr))
+    ratio = min(silence_total / total_duration, 1.0)
+    logger.info(
+        "Silence probe path=%s silence_s=%.2f total_s=%.2f ratio=%.3f",
+        path, silence_total, total_duration, ratio,
+    )
+    return ratio
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +220,21 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
             raise _PermanentSTTError(
                 f"audio_too_short: opus_bytes={size} < {_MIN_OPUS_BYTES} "
                 f"(session={session_id})"
+            )
+
+        # 3. Pre-flight silence check (bd samaradorlik-2v5): gemini-2.5-pro
+        # deterministically returns an empty transcript for near-silent audio —
+        # retrying against Gemini is useless when the input itself is silent.
+        # Detect this BEFORE spending any API calls and short-circuit straight
+        # to ERROR/audio_silent, mirroring the audio_too_short guard above.
+        from app.shared.core.config import settings as _settings
+
+        silence_ratio_threshold = getattr(_settings, "AUDIO_SILENCE_RATIO_THRESHOLD", 0.8)
+        silence_ratio = _probe_silence_ratio(session_opus)
+        if silence_ratio >= silence_ratio_threshold:
+            raise _PermanentSTTError(
+                f"audio_silent: silence_ratio={silence_ratio:.3f} >= "
+                f"{silence_ratio_threshold} (session={session_id})"
             )
 
         # 4. Gemini batch transcription

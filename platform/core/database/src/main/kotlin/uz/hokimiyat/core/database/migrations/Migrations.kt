@@ -68,9 +68,23 @@ internal val MIGRATION_4_5: Migration = object : Migration(4, 5) {
     }
 }
 
+/**
+ * v5 → v6: add `cancelled_at` + `cancellation_reason` to `tasks` per
+ * samaradorlik-a4g so the detail screen can render the cancellation reason
+ * card + "Bekor qilindi" footer line (web TaskDrawer parity). Existing rows
+ * default to null; the next sync overwrites with authoritative server values.
+ */
+internal val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN cancelled_at INTEGER DEFAULT NULL")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN cancellation_reason TEXT DEFAULT NULL")
+    }
+}
+
 internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_1_2,
     MIGRATION_2_3,
     MIGRATION_3_4,
     MIGRATION_4_5,
+    MIGRATION_5_6,
 )

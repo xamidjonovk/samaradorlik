@@ -413,6 +413,10 @@
     <string name="tasks_detail_approve">Approve</string>
     <string name="tasks_detail_reject">Reject</string>
     <string name="tasks_detail_reject_reason">Rejection reason</string>
+    <string name="tasks_detail_removal_request">Request removal</string>
+    <string name="tasks_detail_removal_reason">Removal reason</string>
+    <string name="tasks_detail_removal_submit">Send request</string>
+    <string name="tasks_detail_removal_requested">Request sent. The creator will review it.</string>
     <string name="tasks_detail_self_complete">I\'m done</string>
     <string name="tasks_detail_awaiting_executors">Can send for review once all executors are done.</string>
     <string name="tasks_detail_notify_label">Notification: {value}</string>

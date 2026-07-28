@@ -165,4 +165,9 @@ export type RecorderState =
   | "uploading"
   | "processing"
   | "done"
+  // Optimistic "still processing in the background" state. Set when the audio
+  // upload times out client-side: /sessions/audio is synchronous and the server
+  // is almost certainly still running the Gemini STT+LLM pipeline, so a hard
+  // error would be misleading. Mirrors mobile VoiceStage.Background.
+  | "background"
   | "error";

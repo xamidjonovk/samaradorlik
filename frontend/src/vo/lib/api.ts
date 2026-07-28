@@ -32,6 +32,37 @@ export async function getDepartment(deptId: string): Promise<DeptStructure> {
 }
 
 // ---------------------------------------------------------------------------
+// Upload error classification
+// ---------------------------------------------------------------------------
+
+/**
+ * Thrown by createAudioSession when the synchronous upload does not complete
+ * in time client-side. The server is almost certainly still running the STT+LLM
+ * pipeline, so callers should show an optimistic "processing in background"
+ * notice rather than a hard error. Mirrors mobile AppError.Timeout handling.
+ */
+export class UploadTimeoutError extends Error {
+  constructor(message = "Yuklash vaqti tugadi") {
+    super(message);
+    this.name = "UploadTimeoutError";
+  }
+}
+
+/** Thrown when the server responds with a 4xx/5xx — a genuine failure. */
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
+// Match the mobile client's extended 120s upload timeout so web/mobile agree on
+// when to switch from a hard error to the optimistic background notice.
+const AUDIO_UPLOAD_TIMEOUT_MS = 120_000;
+
+// ---------------------------------------------------------------------------
 // Sessions — synchronous (upload → STT → LLM → tasks in one call)
 // ---------------------------------------------------------------------------
 
@@ -50,11 +81,49 @@ export async function createAudioSession(
 ): Promise<Session> {
   const form = new FormData();
   form.append("file", blob, filename);
-  // Do NOT set Content-Type — browser sets it with the correct boundary.
-  const res = await apiFetch("/api/v1/virtual-office/sessions/audio", {
-    method: "POST",
-    body: form,
-  });
+
+  // Client-side timeout. When it fires, abort() makes fetch reject with an
+  // AbortError; we normalise that to UploadTimeoutError so the caller can show
+  // the optimistic background notice instead of a hard error.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AUDIO_UPLOAD_TIMEOUT_MS);
+
+  let res: Response;
+  try {
+    // Do NOT set Content-Type — browser sets it with the correct boundary.
+    res = await apiFetch("/api/v1/virtual-office/sessions/audio", {
+      method: "POST",
+      body: form,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    // AbortError (our timeout) OR a TypeError network failure ("Failed to
+    // fetch") both mean we never got an HTTP status back — the server may well
+    // still be processing. Treat as timeout/background, not a hard error.
+    if (
+      (err instanceof DOMException && err.name === "AbortError") ||
+      err instanceof TypeError
+    ) {
+      throw new UploadTimeoutError();
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // A real HTTP error (413 too large, 415 bad type, 5xx) IS a genuine failure —
+  // surface it as an HttpError so the caller shows the hard error path.
+  if (!res.ok) {
+    let detail = `Server xatosi (${res.status})`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body?.detail) detail = body.detail;
+    } catch {
+      // non-JSON body — keep the generic message
+    }
+    throw new HttpError(res.status, detail);
+  }
+
   return res.json() as Promise<Session>;
 }
 

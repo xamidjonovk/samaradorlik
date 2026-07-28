@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Group
@@ -153,6 +154,10 @@ fun TaskDetailScreen(
     onRejectReasonChanged: (String) -> Unit = {},
     onRejectCancel: () -> Unit = {},
     onRejectSubmit: () -> Unit = {},
+    onRemovalRequested: () -> Unit = {},
+    onRemovalReasonChanged: (String) -> Unit = {},
+    onRemovalCancel: () -> Unit = {},
+    onRemovalSubmit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     // Comments render inline now (no Izohlar tab) — the thread is visible the
@@ -206,6 +211,10 @@ fun TaskDetailScreen(
                     onRejectReasonChanged = onRejectReasonChanged,
                     onRejectCancel = onRejectCancel,
                     onRejectSubmit = onRejectSubmit,
+                    onRemovalRequested = onRemovalRequested,
+                    onRemovalReasonChanged = onRemovalReasonChanged,
+                    onRemovalCancel = onRemovalCancel,
+                    onRemovalSubmit = onRemovalSubmit,
                 )
             }
         }
@@ -290,6 +299,10 @@ private fun DetailBody(
     onRejectReasonChanged: (String) -> Unit,
     onRejectCancel: () -> Unit,
     onRejectSubmit: () -> Unit,
+    onRemovalRequested: () -> Unit,
+    onRemovalReasonChanged: (String) -> Unit,
+    onRemovalCancel: () -> Unit,
+    onRemovalSubmit: () -> Unit,
 ) {
     val task = state.task ?: return
     val scroll = rememberScrollState()
@@ -411,6 +424,28 @@ private fun DetailBody(
             ) {
                 Text(
                     text = task.overdueReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        // samaradorlik-a4g: cancellation reason card — web TaskDrawer parity.
+        // Only when the task was actually cancelled and a reason is present.
+        if (task.status == TaskStatus.Cancelled && task.cancellationReason != null) {
+            SectionHeader(
+                title = stringResource(I18nR.string.tasks_detail_cancellation_reason),
+                icon = Icons.Outlined.Cancel,
+            )
+            val sem = HokimiyatColors.semantic
+            Surface(
+                color = sem.dangerContainer,
+                contentColor = sem.danger,
+                shape = scaledRadius(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = task.cancellationReason,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
@@ -546,7 +581,8 @@ private fun DetailBody(
             state.canSelfComplete ||
             (state.task.status == TaskStatus.InProgress &&
                 task.assignees.any { it.userId == state.viewerId }) ||
-            state.canApproveReject
+            state.canApproveReject ||
+            state.canRequestRemoval
         if (hasActions) {
             SectionHeader(title = "Harakatlar", icon = Icons.Outlined.Bolt)
             Spacer(Modifier.height(6.dp))
@@ -610,6 +646,44 @@ private fun DetailBody(
                 if (state.transitionError != null) {
                     val fallback = stringResource(I18nR.string.common_unexpected_error)
                     ErrorBanner(message = state.transitionError.userMessage() ?: fallback)
+                }
+            }
+
+            // samaradorlik-y03: executor removal request (TASK_FLOW.md §8) —
+            // web-parity "Olib tashlashni so'rash" for non-creator assignees.
+            if (state.canRequestRemoval) {
+                if (state.removalRequested) {
+                    Surface(
+                        color = HokimiyatColors.semantic.successContainer,
+                        contentColor = HokimiyatColors.semantic.success,
+                        shape = scaledRadius(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(I18nR.string.tasks_detail_removal_requested),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                } else if (state.removalReason != null) {
+                    RejectReasonForm(
+                        reason = state.removalReason,
+                        isSubmitting = state.removalSubmitting,
+                        onReasonChanged = onRemovalReasonChanged,
+                        onCancel = onRemovalCancel,
+                        onSubmit = onRemovalSubmit,
+                        title = stringResource(I18nR.string.tasks_detail_removal_reason),
+                        submitLabel = stringResource(I18nR.string.tasks_detail_removal_submit),
+                    )
+                } else {
+                    SecondaryActionButton(
+                        text = stringResource(I18nR.string.tasks_detail_removal_request),
+                        onClick = onRemovalRequested,
+                    )
+                }
+                if (state.removalError != null) {
+                    val fallback = stringResource(I18nR.string.common_unexpected_error)
+                    ErrorBanner(message = state.removalError.userMessage() ?: fallback)
                 }
             }
         }
@@ -1754,6 +1828,16 @@ private fun TimestampFooter(task: TaskDetailModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        // samaradorlik-a4g: cancellation timestamp — web TaskDrawer parity.
+        if (task.cancelledAt != null) {
+            Text(
+                text = stringResource(I18nR.string.tasks_detail_cancelled_at)
+                    .replace("{value}", formatLongDateTime(task.cancelledAt)),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = roleWeight(WeightRole.Times),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -1972,11 +2056,15 @@ private fun RejectReasonForm(
     onReasonChanged: (String) -> Unit,
     onCancel: () -> Unit,
     onSubmit: () -> Unit,
+    // samaradorlik-y03: reused for the executor removal-request form — same
+    // ≥3-char reason layout, different title + submit label.
+    title: String = stringResource(I18nR.string.tasks_detail_reject_reason),
+    submitLabel: String = stringResource(I18nR.string.tasks_detail_reject),
 ) {
     val canSubmit = reason.trim().length >= REASON_MIN_LEN && !isSubmitting
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = stringResource(I18nR.string.tasks_detail_reject_reason),
+            text = title,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2032,7 +2120,7 @@ private fun RejectReasonForm(
                         )
                     } else {
                         Text(
-                            text = stringResource(I18nR.string.tasks_detail_reject),
+                            text = submitLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = biasedWeight(FontWeight.SemiBold),
                         )

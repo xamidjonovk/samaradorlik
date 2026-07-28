@@ -18,19 +18,15 @@ function getMaxBytes(file: File): number {
   if (file.type === "application/pdf") return PDF_MAX;
   if (file.type.startsWith("image/")) return IMAGE_MAX;
   if (file.type.startsWith("video/")) return VIDEO_MAX;
-  // fallback for office docs etc.
   return PDF_MAX;
 }
 
+// Backend _mime_category() accepts only application/pdf, image/*, video/*.
+// Office docs (.doc/.docx/.ppt/.pptx) are rejected with 415, so do NOT allow
+// them client-side either — keep this in sync with backend.
 function isAllowed(file: File): boolean {
   return (
     file.type === "application/pdf" ||
-    file.type === "application/msword" ||
-    file.type ===
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-    file.type === "application/vnd.ms-powerpoint" ||
-    file.type ===
-      "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
     file.type.startsWith("image/") ||
     file.type.startsWith("video/")
   );
@@ -71,7 +67,7 @@ export function FileUploadZone({
   const upload = async (file: File) => {
     if (!isAllowed(file)) {
       setError(
-        `'${file.type}' fayl turi qo'llab-quvvatlanmaydi. PDF, DOC, PPT, rasm yoki video faylini yuklang.`,
+        `'${file.type}' fayl turi qo'llab-quvvatlanmaydi. PDF, rasm yoki video faylini yuklang.`,
       );
       return;
     }
@@ -211,8 +207,7 @@ export function FileUploadZone({
                   Faylni shu yerga sudrab tashlang
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  PDF (maks 100MB) · Rasm (maks 20MB) · Video (maks 500MB) ·
-                  DOC, PPT
+                  PDF (maks 100MB) · Rasm (maks 20MB) · Video (maks 500MB)
                 </p>
               </>
             )}
@@ -221,7 +216,7 @@ export function FileUploadZone({
             ref={inputRef}
             type="file"
             className="hidden"
-            accept=".pdf,.doc,.docx,.ppt,.pptx,image/*,video/*"
+            accept=".pdf,image/*,video/*"
             onChange={handleInputChange}
           />
         </>

@@ -90,6 +90,12 @@ class TaskDetailViewModel @Inject constructor(
     private val _approvalSubmitting = MutableStateFlow(false)
     private val _rejectReason = MutableStateFlow<String?>(null)
     private val _approvalError = MutableStateFlow<AppError?>(null)
+    // samaradorlik-y03: executor removal-request form. `_removalReason` is null
+    // when the form is closed, "" when open+empty (mirrors _rejectReason).
+    private val _removalReason = MutableStateFlow<String?>(null)
+    private val _removalSubmitting = MutableStateFlow(false)
+    private val _removalError = MutableStateFlow<AppError?>(null)
+    private val _removalRequested = MutableStateFlow(false)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -342,6 +348,10 @@ class TaskDetailViewModel @Inject constructor(
             _approvalSubmitting,
             _rejectReason,
             _approvalError,
+            _removalReason,
+            _removalSubmitting,
+            _removalError,
+            _removalRequested,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -366,6 +376,10 @@ class TaskDetailViewModel @Inject constructor(
         val approvalSubmitting = values[24] as Boolean
         val rejectReason = values[25] as String?
         val approvalError = values[26] as AppError?
+        val removalReason = values[27] as String?
+        val removalSubmitting = values[28] as Boolean
+        val removalError = values[29] as AppError?
+        val removalRequested = values[30] as Boolean
         val lastCommentAt = cachedRow?.task?.lastCommentAt
         val seenAt = seenMap[cachedRow?.task?.id]?.let(::parseInstantOrNull)
         val hasUnread = lastCommentAt != null && (seenAt == null || lastCommentAt.isAfter(seenAt))
@@ -381,6 +395,13 @@ class TaskDetailViewModel @Inject constructor(
         // pending-approver pointer isn't cached on-device, so approximate with
         // the creator identity; the backend re-checks on submit.
         val canApproveReject = cachedRow?.task?.status == "in_review" && isCreator
+        // samaradorlik-y03: web `removalEligible` = isAssignee && !isCreator &&
+        // !isTerminal && status != "locked". Backend re-checks on submit.
+        val canRequestRemoval = cachedRow != null &&
+            myAssignee != null &&
+            !isCreator &&
+            cachedRow.task.status !in TERMINAL_STATUSES &&
+            cachedRow.task.status != "locked"
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -416,6 +437,11 @@ class TaskDetailViewModel @Inject constructor(
             approvalSubmitting = approvalSubmitting,
             rejectReason = rejectReason,
             approvalError = approvalError,
+            canRequestRemoval = canRequestRemoval,
+            removalReason = removalReason,
+            removalSubmitting = removalSubmitting,
+            removalError = removalError,
+            removalRequested = removalRequested,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -558,6 +584,49 @@ class TaskDetailViewModel @Inject constructor(
                 .onFailure { _approvalError.value = it }
             _approvalSubmitting.value = false
         }
+    }
+
+    // ---- executor removal request (samaradorlik-y03, TASK_FLOW.md §8) --------
+
+    /** Open the removal-request reason form (≥3-char justification). */
+    fun onRemovalRequested() {
+        _removalError.value = null
+        _removalReason.value = ""
+    }
+
+    fun onRemovalReasonChanged(reason: String) {
+        _removalReason.update { if (it == null) it else reason }
+    }
+
+    fun onRemovalCancel() {
+        _removalReason.value = null
+        _removalError.value = null
+    }
+
+    /**
+     * Submit the removal request. Backend files a PENDING request for the
+     * creator to decide; the task row is unchanged, so we surface a one-shot
+     * "requested" acknowledgement flag rather than mutating status.
+     */
+    fun submitRemovalRequest() {
+        val reason = _removalReason.value?.trim() ?: return
+        if (reason.length < REASON_MIN_LEN || _removalSubmitting.value) return
+        _removalSubmitting.value = true
+        _removalError.value = null
+        viewModelScope.launch {
+            taskRepository.createRemovalRequest(taskId, reason)
+                .onSuccess {
+                    _removalReason.value = null
+                    _removalRequested.value = true
+                }
+                .onFailure { _removalError.value = it }
+            _removalSubmitting.value = false
+        }
+    }
+
+    /** Acknowledge the one-shot "removal requested" notice so it doesn't recur. */
+    fun onRemovalRequestedAcknowledged() {
+        _removalRequested.value = false
     }
 
     // ---- response composer (q7t9.3) ----------------------------------------
@@ -851,6 +920,8 @@ class TaskDetailViewModel @Inject constructor(
             tags = task.tags,
             createdAt = task.createdAt,
             completedAt = task.completedAt,
+            cancelledAt = task.cancelledAt,
+            cancellationReason = task.cancellationReason?.takeIf { it.isNotBlank() },
             assignees = assignees.map { a ->
                 TaskDetailAssignee(
                     userId = a.userId,

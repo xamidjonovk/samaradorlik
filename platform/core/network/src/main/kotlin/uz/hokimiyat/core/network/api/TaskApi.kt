@@ -154,6 +154,18 @@ interface TaskApi {
     ): TaskCommentDto
 
     /**
+     * samaradorlik-y03 — TASK_FLOW.md §8: an executor cannot reject a task
+     * directly; they file a removal request for the creator to approve/reject.
+     * Backend path is singular (`/removal-request`); the reason is ≥3 chars.
+     * Mirrors web `tasksApi.createRemovalRequest`.
+     */
+    @POST("tasks/{id}/removal-request")
+    suspend fun createRemovalRequest(
+        @Path("id") id: String,
+        @Body body: ExecutorRemovalRequestCreateBody,
+    ): ExecutorRemovalRequestDto
+
+    /**
      * projects-rl1p — direct sub-tasks for a parent task. Mirrors
      * `GET /v1/tasks/{id}/children` on the backend and is used by the task
      * detail screen's "Sub-topshiriqlar" section.
@@ -489,6 +501,13 @@ data class TaskDto(
     @SerialName("total_paused_minutes") val totalPausedMinutes: Int = 0,
     @SerialName("overdue_reason") val overdueReason: String? = null,
     @SerialName("completed_at") val completedAt: String? = null,
+    /**
+     * samaradorlik-a4g: cancellation metadata surfaced from TaskOut so the
+     * detail screen can render the reason card + "Bekor qilindi" footer line,
+     * matching the web TaskDrawer. Both null unless status == cancelled.
+     */
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
+    @SerialName("cancellation_reason") val cancellationReason: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("active_blocker_count") val activeBlockerCount: Int = 0,
@@ -580,6 +599,31 @@ data class TaskDescendantDto(
 @Serializable
 data class TaskCommentCreateBody(
     val content: String,
+)
+
+/**
+ * samaradorlik-y03 — request body for POST /tasks/{id}/removal-request.
+ * `reason` is the executor's ≥3-char justification (backend enforces
+ * min_length=3). Mirrors ExecutorRemovalRequestCreate on the backend.
+ */
+@Serializable
+data class ExecutorRemovalRequestCreateBody(
+    val reason: String,
+)
+
+/**
+ * samaradorlik-y03 — the created removal-request row (backend
+ * ExecutorRemovalRequestOut). Only the fields the mobile UI needs to confirm
+ * the request landed are modelled; extra wire fields are ignored.
+ */
+@Serializable
+data class ExecutorRemovalRequestDto(
+    val id: String,
+    @SerialName("task_id") val taskId: String,
+    @SerialName("executor_id") val executorId: String,
+    val reason: String,
+    val status: String,
+    @SerialName("created_at") val createdAt: String,
 )
 
 /**

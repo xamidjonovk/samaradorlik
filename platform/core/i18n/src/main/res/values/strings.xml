@@ -417,6 +417,10 @@
     <string name="tasks_detail_approve">Tasdiqlash</string>
     <string name="tasks_detail_reject">Rad etish</string>
     <string name="tasks_detail_reject_reason">Rad etish sababi</string>
+    <string name="tasks_detail_removal_request">Olib tashlashni so\'rash</string>
+    <string name="tasks_detail_removal_reason">Olib tashlash sababi</string>
+    <string name="tasks_detail_removal_submit">So\'rov yuborish</string>
+    <string name="tasks_detail_removal_requested">So\'rov yuborildi. Yaratuvchi ko\'rib chiqadi.</string>
     <string name="tasks_detail_self_complete">Men bajardim</string>
     <string name="tasks_detail_awaiting_executors">Barcha ijrochilar bajargandan so\'ng ko\'rikka yuborish mumkin.</string>
     <string name="tasks_detail_notify_label">Bildirishnoma: {value}</string>

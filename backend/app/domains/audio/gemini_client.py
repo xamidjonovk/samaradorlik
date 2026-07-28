@@ -13,6 +13,9 @@ Responsibilities
 - Raises _PermanentSTTError / _TransientSTTError (reusing stt_worker sentinels)
 - Logs token usage per call
 - Model from settings.GEMINI_BATCH_MODEL (default gemini-2.5-pro)
+- If the primary model's retries are exhausted and still empty, one more
+  attempt is made with settings.GEMINI_BATCH_FALLBACK_MODEL (default
+  gemini-2.5-flash) before giving up (bd samaradorlik-2v5)
 """
 from __future__ import annotations
 
@@ -233,7 +236,51 @@ def transcribe_meeting(
     prompt = _build_prompt(languages, template_context=template_context)
     contents: list = [uploaded, prompt]
 
-    max_retries = 4
+    result = _generate_transcript(client, model_name, contents, gtypes, file_uri)
+    if result is not None:
+        return result
+
+    # Primary model exhausted its in-call retries and every attempt came back
+    # empty (bd samaradorlik-2v5). gemini-2.5-pro deterministically re-returns
+    # empty for near-silent audio, but occasionally a different model succeeds
+    # where -pro gives up — try the configured fallback model ONCE before
+    # giving up entirely.
+    fallback_model = getattr(settings, "GEMINI_BATCH_FALLBACK_MODEL", "gemini-2.5-flash")
+    logger.warning(
+        "Gemini model=%s returned empty after all retries — trying fallback model=%s",
+        model_name, fallback_model,
+    )
+    fallback_result = _generate_transcript(
+        client, fallback_model, contents, gtypes, file_uri, max_retries=0
+    )
+    if fallback_result is not None:
+        return fallback_result
+
+    # Fallback also came back empty — terminal.
+    raise _PermanentSTTError(
+        f"gemini_empty_response: Gemini returned empty transcript "
+        f"after all retries on model={model_name} and fallback={fallback_model}"
+    )
+
+
+def _generate_transcript(
+    client,
+    model_name: str,
+    contents: list,
+    gtypes,
+    file_uri: str | None,
+    max_retries: int = 4,
+) -> MeetingTranscription | None:
+    """Call ``client.models.generate_content`` for ``model_name``, retrying on
+    empty responses and transient errors.
+
+    Returns the validated ``MeetingTranscription`` on success, or ``None`` if
+    every attempt came back with a well-formed but empty transcript (the
+    caller decides whether to try a fallback model or give up). Raises
+    ``_TransientSTTError``/``_PermanentSTTError`` for all other failure modes
+    (blocked content, invalid schema, non-retryable API errors), exactly as
+    before this was extracted from ``transcribe_meeting``.
+    """
     delay = 2.0
     last_exc: Exception | None = None
 
@@ -346,14 +393,13 @@ def transcribe_meeting(
                     time.sleep(delay)
                     delay = min(delay * 2, 30.0)
                     continue
-                # Exhausted in-call retries — fail permanently so we do NOT
-                # loop forever on Kafka redelivery for a genuinely empty/silent
-                # recording. The retries above already covered the flaky-model
-                # case; if every attempt came back empty, treat it as terminal.
-                raise _PermanentSTTError(
-                    f"gemini_empty_response: Gemini returned empty transcript "
-                    f"after {max_retries + 1} attempts model={model_name}"
+                # Exhausted in-call retries for this model — let the caller
+                # decide whether to try a fallback model or give up.
+                logger.warning(
+                    "Gemini model=%s returned empty transcript after %d attempts",
+                    model_name, max_retries + 1,
                 )
+                return None
 
             return MeetingTranscription(
                 utterances=utterances,

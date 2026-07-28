@@ -25,6 +25,8 @@ import uz.hokimiyat.core.network.api.DeadlineRequestCreateBody
 import uz.hokimiyat.core.network.api.DeadlineRequestDecisionBody
 import uz.hokimiyat.core.network.api.DeadlineRequestDto
 import uz.hokimiyat.core.network.api.DescendantTaskResponseDto
+import uz.hokimiyat.core.network.api.ExecutorRemovalRequestCreateBody
+import uz.hokimiyat.core.network.api.ExecutorRemovalRequestDto
 import uz.hokimiyat.core.network.api.TaskAncestorDto
 import uz.hokimiyat.core.network.api.TaskApi
 import uz.hokimiyat.core.network.api.TaskApprovalActionBody
@@ -250,6 +252,23 @@ class TaskRepository @Inject constructor(
         content: String,
     ): Result<TaskCommentDto> = resultOf {
         taskApi.createComment(id = taskId, body = TaskCommentCreateBody(content = content))
+    }
+
+    /**
+     * samaradorlik-y03 — TASK_FLOW.md §8: executor files a removal request the
+     * creator later approves/rejects. The task row is unchanged by this call
+     * (status only flips once the creator decides), so no local write-through —
+     * the ViewModel just surfaces success/failure. Reason must be ≥3 chars;
+     * backend re-validates.
+     */
+    suspend fun createRemovalRequest(
+        taskId: String,
+        reason: String,
+    ): Result<ExecutorRemovalRequestDto> = resultOf {
+        taskApi.createRemovalRequest(
+            id = taskId,
+            body = ExecutorRemovalRequestCreateBody(reason = reason),
+        )
     }
 
     /**

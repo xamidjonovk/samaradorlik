@@ -61,6 +61,10 @@ fun TaskDetailRoute(
         onRejectReasonChanged = viewModel::onRejectReasonChanged,
         onRejectCancel = viewModel::onRejectCancel,
         onRejectSubmit = viewModel::submitReject,
+        onRemovalRequested = viewModel::onRemovalRequested,
+        onRemovalReasonChanged = viewModel::onRemovalReasonChanged,
+        onRemovalCancel = viewModel::onRemovalCancel,
+        onRemovalSubmit = viewModel::submitRemovalRequest,
     )
 }
 

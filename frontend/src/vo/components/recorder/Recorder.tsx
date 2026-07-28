@@ -15,6 +15,7 @@ import { RecorderService } from "@vo/lib/recorder";
 import {
   createAudioSession,
   createDocumentSession,
+  UploadTimeoutError,
 } from "@vo/lib/api";
 import type { Session } from "@vo/lib/types";
 
@@ -38,6 +39,7 @@ export function Recorder() {
     setElapsed,
     setRecordingId,
     setError,
+    setBackground,
     reset,
   } = useRecorderStore();
 
@@ -51,7 +53,7 @@ export function Recorder() {
   const isRecording = state === "recording";
   const isPaused = state === "paused";
   const isActive = isRecording || isPaused;
-  const showResults = ["processing", "done", "error"].includes(state);
+  const showResults = ["processing", "done", "error", "background"].includes(state);
   const showUploadProgress = state === "uploading";
 
   // Spacebar shortcut: toggle record/stop (audio mode only, not in input fields)
@@ -149,12 +151,19 @@ export function Recorder() {
       setState("done");
       announce("Barcha topshiriqlar tayyor!");
     } catch (err) {
+      // Client-side timeout / network drop → server is likely still processing.
+      // Show an optimistic background notice instead of a hard error (mobile parity).
+      if (err instanceof UploadTimeoutError) {
+        setBackground();
+        announce("Yozuv fonda ishlanmoqda. Tarixdan tekshiring.");
+        return;
+      }
       const msg = err instanceof Error ? err.message : "Yozish xatoligi";
       setError(msg);
       announce(`Xatolik: ${msg}`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setState, setError, setRecordingId]);
+  }, [setState, setError, setBackground, setRecordingId]);
 
   async function handleFileUpload(file: File) {
     setState("uploading");
@@ -168,6 +177,11 @@ export function Recorder() {
       setState("done");
       announce("Barcha topshiriqlar tayyor!");
     } catch (err) {
+      if (err instanceof UploadTimeoutError) {
+        setBackground();
+        announce("Fayl fonda ishlanmoqda. Tarixdan tekshiring.");
+        return;
+      }
       const msg = err instanceof Error ? err.message : "Yuklash xatoligi";
       setError(msg);
       announce(`Xatolik: ${msg}`);
@@ -410,6 +424,39 @@ export function Recorder() {
                   Seanslar tarixini ko&apos;rish →
                 </a>
               )}
+            </div>
+          )}
+
+          {/* Background panel — optimistic "still processing" notice (mobile parity) */}
+          {state === "background" && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-800 p-6 text-center space-y-3"
+            >
+              <p className="text-amber-700 dark:text-amber-400 font-medium">
+                Fonda ishlanmoqda
+              </p>
+              <p className="text-sm text-amber-600 dark:text-amber-500">
+                Yozuv yuborildi va serverda tahlil qilinmoqda. Bir necha
+                daqiqadan so&apos;ng natijani seanslar tarixidan ko&apos;ring.
+              </p>
+              <div className="flex items-center justify-center gap-3 pt-1">
+                <a
+                  href="/virtual-office/history"
+                  className="px-5 py-2.5 min-h-[44px] bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 inline-flex items-center"
+                >
+                  Tarixni ochish
+                </a>
+                <button
+                  onClick={() => {
+                    reset();
+                    setSession(null);
+                  }}
+                  className="px-5 py-2.5 min-h-[44px] rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-800 inline-flex items-center"
+                >
+                  Yangi yozuv
+                </button>
+              </div>
             </div>
           )}
 

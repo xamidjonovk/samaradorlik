@@ -27,6 +27,7 @@ interface RecorderStore {
   setElapsed: (seconds: number) => void;
   setProcessingStatus: (status: string) => void;
   setError: (msg: string) => void;
+  setBackground: () => void;
   reset: () => void;
 }
 
@@ -52,5 +53,6 @@ export const useRecorderStore = create<RecorderStore>((set) => ({
   setElapsed: (seconds) => set({ elapsedSeconds: seconds }),
   setProcessingStatus: (status) => set({ processingStatus: status }),
   setError: (msg) => set({ state: "error", errorMessage: msg }),
+  setBackground: () => set({ state: "background", errorMessage: null }),
   reset: () => set(initialState),
 }));
