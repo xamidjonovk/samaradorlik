@@ -169,8 +169,15 @@ Two bugs in platform layer tracked in **samaradorlik-z52** (P1):
 1. `InitiativeRepository.resolveFile()` calls `it.readBytes()` — loads entire file into a `ByteArray`. OOM risk on 500 MB video. Fix: streaming `RequestBody` from `ContentResolver.openInputStream()`.
 2. `InitiativeApi.kt` sends `page` + `page_size` query params but backend `GET /initiative/` accepts `limit` + `offset`. Pagination is silently broken on mobile.
 
-### Frontend FileUploadZone accept mismatch — P2 OPEN (samaradorlik-gsl)
-`FileUploadZone.tsx` accept string includes `.doc/.docx/.ppt/.pptx` but `_mime_category()` only allows `application/pdf`, `image/*`, `video/*`. Office docs would get a client-side pass and a server-side 415. Fix tracked in **samaradorlik-gsl** (P2).
+### Frontend FileUploadZone accept mismatch — FIXED (samaradorlik-gsl)
+
+> [!success] Closed 2026-07-28
+> `FileUploadZone.tsx` accept string included `.doc/.docx/.ppt/.pptx` but
+> `_mime_category()` only allows `application/pdf`, `image/*`, `video/*`.
+> Office docs got a client-side pass and a server-side 415. Fixed by removing
+> office-doc extensions from the `accept` string, the `isAllowed()` guard, the
+> error message, and the dropzone hint — client now matches the backend
+> allowlist exactly. See [[P2 Batch — 2026-07-28]] for the verified diff.
 
 ### Dept-head identity resolution — OK
 `service._is_dept_head_of(user, initiative)` checks `user.role == Role.BOLIM_BOSHLIGHI and user.department_id == initiative.department_id`. The `department_id` is snapshotted on the `Initiative` row at creation time. No org-tree query needed — department membership is on the `User` model.
