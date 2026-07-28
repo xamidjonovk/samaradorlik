@@ -38,8 +38,15 @@ the full field/action set; mobile was missing several.
 
 Deferred (need backend/DTO/entity work, not shippable from mobile alone):
 
-- **Cancellation reason** + **`cancelled_at`** timestamp — not on `TaskDto`.
-- **Removal request** ("Olib tashlashni so'rash") — no API/repo endpoint.
+> [!success] Both closed 2026-07-28
+> - **Cancellation reason** + **`cancelled_at`** timestamp — shipped in
+>   **samaradorlik-a4g**: `TaskDto`/`TaskEntity` fields + Room migration v5→v6,
+>   cancellation-reason card + "Bekor qilindi: <date>" footer line.
+> - **Removal request** ("Olib tashlashni so'rash") — shipped in
+>   **samaradorlik-y03**: `POST /tasks/{id}/removal-request`, `canRequestRemoval`
+>   gate matching web `removalEligible`, reused `RejectReasonForm`.
+>
+> See [[P2 Batch — 2026-07-28]] for the verified path:line detail on both.
 
 ## Files touched
 
@@ -48,3 +55,9 @@ Deferred (need backend/DTO/entity work, not shippable from mobile alone):
 - `feature/tasks/ui/detail/TaskDetailScreen.kt` — type badge, locked card, assignee badges, approver card, action zone.
 - `feature/tasks/ui/list/TaskLabels.kt` — `typeLabel`, `notifyLabel`, `notifyChipColors`, `approvalDecisionLabel`, `approvalDecisionColors`.
 - `core/i18n/.../values{,-en}/strings.xml` — parity strings.
+
+## Related
+
+- [[Task Flow — Multi-Executor Review]] — Android task-detail screen this note aligns to web
+- [[P2 Batch — 2026-07-28]] — closes both previously-deferred gaps (cancellation reason, removal request)
+- [[Virtual Office — Mobile Permission Gating]] — sibling mobile RBAC-gating precedent

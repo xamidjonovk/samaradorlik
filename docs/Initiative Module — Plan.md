@@ -190,3 +190,8 @@ Frontend strings hardcoded in Uzbek (latin). Status/label constants are centrali
 - **Mobile `InitiativeApi`** endpoints match backend routes and verbs (same set). _Exception: pagination params mismatch tracked in samaradorlik-z52._
 - **Permission keys** consistent across backend (`initiative:view/create/approve/share/manage_files`), frontend (`useHasPermission` calls), and mobile (`Permissions.INITIATIVE_*` constants).
 - **Status enum values** (`draft/new/approved/rejected`) consistent across backend `InitiativeStatus`, frontend `InitiativeStatus` type, and mobile `InitiativeStatus` enum / wire strings.
+
+## Related
+
+- [[Startup Module — Plan]] — closest analog; initiative mirrors its shape
+- [[P2 Batch — 2026-07-28]] — samaradorlik-gsl upload accept-mismatch fix
