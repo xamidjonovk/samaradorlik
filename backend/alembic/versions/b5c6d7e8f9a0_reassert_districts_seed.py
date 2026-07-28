@@ -68,11 +68,22 @@ def upgrade() -> None:
 
     # Idempotent reseed: skip a name_uz that already exists (case-sensitive
     # exact match against the known dataset), insert only what's missing.
+    # NOTE: :name_uz is referenced twice (SELECT list + WHERE). Without explicit
+    # casts asyncpg deduces conflicting types for the one bind param — `text` in
+    # the SELECT position, `varchar` in the `name_uz = :name_uz` comparison —
+    # and raises AmbiguousParameterError. Cast every text bind to varchar so both
+    # uses agree with the column type.
     upsert = text("""
         INSERT INTO districts (id, name_uz, name_ru, name_en, sort_order, is_active)
-        SELECT :id, :name_uz, :name_ru, :name_en, :sort_order, TRUE
+        SELECT
+            CAST(:id AS uuid),
+            CAST(:name_uz AS varchar),
+            CAST(:name_ru AS varchar),
+            CAST(:name_en AS varchar),
+            CAST(:sort_order AS integer),
+            TRUE
         WHERE NOT EXISTS (
-            SELECT 1 FROM districts WHERE name_uz = :name_uz
+            SELECT 1 FROM districts WHERE name_uz = CAST(:name_uz AS varchar)
         )
     """)
     for name_uz, name_ru, name_en, sort_order in DISTRICTS:
