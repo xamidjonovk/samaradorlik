@@ -228,6 +228,7 @@ function HistoryView() {
   const [error, setError] = useState<string | null>(null);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   useEffect(() => {
     listSessions()
@@ -246,8 +247,9 @@ function HistoryView() {
     try {
       const s = await getSession(id);
       setSelectedSession(s);
+      setDetailError(null);
     } catch {
-      // ignore
+      setDetailError("Seans tafsilotlarini yuklab bo'lmadi. Iltimos qayta urinib ko'ring.");
     } finally {
       setLoadingDetail(false);
     }
@@ -292,6 +294,12 @@ function HistoryView() {
       <h1 className="text-xl font-bold text-slate-900 mb-5">
         Seans tarixi
       </h1>
+
+      {detailError && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-100" role="alert">
+          <p className="text-sm text-red-700">{detailError}</p>
+        </div>
+      )}
 
       {items.map((item) => (
         <button

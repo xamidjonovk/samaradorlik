@@ -139,7 +139,7 @@ def _inject_stubs():
             self,
             session_id=None,
             text=None,
-            is_final=False,
+            is_final=True,
             chunk_sequence=None,
             start_time=None,
             end_time=None,

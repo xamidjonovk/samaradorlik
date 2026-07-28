@@ -38,6 +38,15 @@ data class TaskNewUiState(
      * scopes the create payload under the parent task.
      */
     val parentTaskId: String? = null,
+    /**
+     * samaradorlik-wnk: the parent task's deadline, fetched on init when
+     * [parentTaskId] is set. Sub-task deadline presets are clamped to this
+     * window so the user can't pick a date beyond the parent (which the
+     * backend would 400). Null → parent is open-ended, no clamp applies.
+     */
+    val parentDeadline: Instant? = null,
+    /** Set when a chosen preset had to be clamped down to [parentDeadline]. */
+    val deadlineError: DeadlineError? = null,
 ) {
     /**
      * Filtered + sorted picker view. Drops users whose name/email don't
@@ -72,4 +81,9 @@ enum class TitleError {
 enum class AssigneeError {
     /** No assignees selected — server rejects with `assignee_ids must have ≥1`. */
     Empty,
+}
+
+enum class DeadlineError {
+    /** Chosen deadline exceeded the parent task's deadline; clamped to it. */
+    ExceedsParent,
 }

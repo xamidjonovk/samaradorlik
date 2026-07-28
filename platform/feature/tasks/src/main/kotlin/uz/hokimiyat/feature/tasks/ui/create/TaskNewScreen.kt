@@ -177,6 +177,7 @@ private fun FormBody(
             DeadlineCard(
                 preset = state.deadlinePreset,
                 deadline = state.deadline,
+                deadlineError = state.deadlineError,
                 onSelected = onDeadlinePresetChanged,
                 onCustomSelected = onDeadlineCustomChanged,
             )
@@ -269,6 +270,7 @@ private fun PriorityCard(selected: TaskPriority, onSelected: (TaskPriority) -> U
 private fun DeadlineCard(
     preset: DeadlinePreset,
     deadline: Instant?,
+    deadlineError: DeadlineError?,
     onSelected: (DeadlinePreset) -> Unit,
     onCustomSelected: (Instant) -> Unit,
 ) {
@@ -304,6 +306,9 @@ private fun DeadlineCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (deadlineError == DeadlineError.ExceedsParent) {
+            ErrorText(stringResource(I18nR.string.tasks_new_deadline_clamped))
         }
     }
 

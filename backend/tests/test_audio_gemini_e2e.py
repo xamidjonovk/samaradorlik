@@ -399,17 +399,74 @@ def _inject_stubs() -> None:
             APPROVED = "approved"
             REJECTED = "rejected"
 
+        class _PipelineRun(metaclass=_ModelMeta):
+            """Stub mirroring app.domains.audio.models.PipelineRun (projects-n01j).
+
+            finalize.py's finalize_session() lazily imports PipelineRun from
+            this module — must be present for that import to resolve.
+            """
+            def __init__(self, **kwargs):
+                self.id = uuid.uuid4()
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+
         models_mod.AudioTranscript = _AudioTranscript
         models_mod.AudioSession = _AudioSession
         models_mod.AudioSessionStatus = _AudioSessionStatus
         models_mod.AiTaskCandidate = _AiTaskCandidate
         models_mod.AiMeetingReport = _AiMeetingReport
         models_mod.AiTaskCandidateStatus = _AiTaskCandidateStatus
+        models_mod.PipelineRun = _PipelineRun
         # Also expose other model names that may be imported
         for _name in ("Task", "User", "Department"):
             if not hasattr(models_mod, _name):
                 setattr(models_mod, _name, MagicMock)
         sys.modules["app.domains.audio.models"] = models_mod
+
+    # ── app.domains.audio.pipeline_run stub ───────────────────────────────────
+    # finalize.py's finalize_session() lazily imports these helpers (projects-n01j
+    # crash-safe resume) alongside PipelineRun. The idempotency test only
+    # exercises the Step 0 early-return path (before get_or_create_run is
+    # called), so these can be no-op stubs — they just need to be importable.
+    if "app.domains.audio.pipeline_run" not in sys.modules:
+        pipeline_run_mod = types.ModuleType("app.domains.audio.pipeline_run")
+
+        class _PipelineStep:
+            DOWNLOAD_CHUNKS = "download_chunks"
+            TRANSCRIBE = "transcribe"
+            ANALYZE = "analyze"
+            CREATE_TASKS = "create_tasks"
+
+        async def _get_or_create_run(db, session_id):
+            return MagicMock()
+
+        async def _step_needed(run, step):
+            return True
+
+        async def _mark_step_done(db, run, step, *, result=None):
+            return None
+
+        async def _mark_run_completed(db, run):
+            return None
+
+        async def _mark_run_failed(db, run, *, error_reason, retrying=False):
+            return None
+
+        async def _mark_run_started(db, run):
+            return None
+
+        def _get_step_result(run, step):
+            return {}
+
+        pipeline_run_mod.PipelineStep = _PipelineStep
+        pipeline_run_mod.get_or_create_run = _get_or_create_run
+        pipeline_run_mod.step_needed = _step_needed
+        pipeline_run_mod.mark_step_done = _mark_step_done
+        pipeline_run_mod.mark_run_completed = _mark_run_completed
+        pipeline_run_mod.mark_run_failed = _mark_run_failed
+        pipeline_run_mod.mark_run_started = _mark_run_started
+        pipeline_run_mod.get_step_result = _get_step_result
+        sys.modules["app.domains.audio.pipeline_run"] = pipeline_run_mod
 
 
 _inject_stubs()
@@ -472,17 +529,22 @@ class TestRunFinalizeSync:
             MagicMock(return_value=fake_transcription)
         )
 
+        # finalize.py's _MIN_OPUS_BYTES guard (10_000) rejects clips shorter
+        # than ~5s before the Gemini path even runs — the stub output must be
+        # larger than that guard to exercise the code path this test targets.
+        _STUB_OUTPUT_BYTES = 20_000
+
         def _fake_subprocess_run(cmd, **kwargs):
             # Create output file so stat().st_size doesn't fail
             for i, arg in enumerate(cmd):
                 if arg == str(chunk_path) or arg == "-i":
                     continue
                 if i > 0 and not arg.startswith("-") and arg.endswith((".webm", ".opus")):
-                    pathlib.Path(arg).write_bytes(b"\x00" * 32)
+                    pathlib.Path(arg).write_bytes(b"\x00" * _STUB_OUTPUT_BYTES)
             # Also: last positional arg that looks like an output path
             output = cmd[-1]
             if not output.startswith("-"):
-                pathlib.Path(output).write_bytes(b"\x00" * 32)
+                pathlib.Path(output).write_bytes(b"\x00" * _STUB_OUTPUT_BYTES)
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (

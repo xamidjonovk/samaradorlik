@@ -272,7 +272,10 @@ fun HokimiyatNavHost(
                                 onCreate = {
                                     navController.navigate(Route.InitiativeCreate)
                                 },
-                                canCreate = permissions.canCreateInitiative(),
+                                // Server 403s RAHBAR on POST /initiative; hide the
+                                // create FAB for them too (mirrors web + task 6i5).
+                                canCreate = permissions.canCreateInitiative() &&
+                                    userRole != "rahbar",
                             )
                         } else {
                             LaunchedEffect(Unit) {

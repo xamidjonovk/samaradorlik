@@ -296,6 +296,16 @@ class TaskRepository @Inject constructor(
     }
 
     /**
+     * samaradorlik-wnk — fetch just the deadline of one task (the parent, when
+     * creating a sub-task) so the create form can clamp its presets to the
+     * parent window locally instead of round-tripping into a backend 400.
+     * Null when the parent has no deadline (open-ended parent → no clamp).
+     */
+    suspend fun fetchDeadline(id: String): Result<Instant?> = resultOf {
+        taskApi.get(id).deadline?.let(Instant::parse)
+    }
+
+    /**
      * projects-rl1p — fetch the immediate sub-tasks of [taskId]. Pass-through
      * to the backend; cached only in the ViewModel layer for now since the
      * tree shape changes whenever a sub-task is created or moved.

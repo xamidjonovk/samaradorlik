@@ -345,6 +345,7 @@
     <string name="tasks_new_deadline_plus">+{count} kun</string>
     <string name="tasks_new_deadline_custom">Aniq sana</string>
     <string name="tasks_new_deadline_preview">Tanlangan: {value}</string>
+    <string name="tasks_new_deadline_clamped">Muddat asosiy vazifa muddatidan oshib ketdi — u avtomatik ravishda asosiy muddatga moslashtirildi.</string>
     <string name="tasks_new_assignees">Ijrochilar</string>
     <string name="tasks_new_assignees_selected">{count} tanlandi</string>
     <string name="tasks_new_assignees_empty">Xodimlar topilmadi</string>

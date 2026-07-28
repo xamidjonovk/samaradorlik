@@ -24,6 +24,7 @@ import {
 import { StatusBadge } from "./_components/StatusBadge";
 import { InitiativeFormDialog } from "./_components/InitiativeFormDialog";
 import { useHasPermission } from "@/hooks/use-permissions";
+import { useAuthStore } from "@/store/authStore";
 import { useDebounce } from "@/hooks/use-debounce";
 import { MobileFilterBar } from "@/components/ui/mobile-filter-bar";
 
@@ -64,7 +65,9 @@ export default function InitiativesPage() {
       : DEFAULT_PAGE_SIZE;
   });
   const [showCreate, setShowCreate] = useState(false);
-  const canCreate = useHasPermission("initiative:create");
+  // Server 403s RAHBAR on POST /initiative; hide the create UI for them too.
+  const isRahbar = useAuthStore((s) => s.user?.role) === "rahbar";
+  const canCreate = useHasPermission("initiative:create") && !isRahbar;
 
   const q = useDebounce(searchRaw, 300);
 

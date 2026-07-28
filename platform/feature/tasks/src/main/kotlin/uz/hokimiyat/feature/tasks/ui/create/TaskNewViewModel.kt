@@ -48,7 +48,21 @@ class TaskNewViewModel @Inject constructor(
                 _state.update { it.copy(isLoadingUsers = false, forbidden = true) }
                 return@launch
             }
+            loadParentDeadline()
             loadUsers()
+        }
+    }
+
+    /**
+     * samaradorlik-wnk — when creating a sub-task, fetch the parent's deadline
+     * so presets can be clamped to the parent window. Best-effort: a fetch
+     * failure just leaves [TaskNewUiState.parentDeadline] null (no clamp), so
+     * the backend stays the final authority.
+     */
+    private suspend fun loadParentDeadline() {
+        val pid = parentTaskId ?: return
+        taskRepository.fetchDeadline(pid).onSuccess { deadline ->
+            _state.update { it.copy(parentDeadline = deadline) }
         }
     }
 
@@ -88,8 +102,13 @@ class TaskNewViewModel @Inject constructor(
         // Custom is driven by onDeadlineCustomChanged (the date+time picker),
         // not by a preset instant — ignore a bare Custom tap here.
         if (preset == DeadlinePreset.Custom) return
+        val (clamped, exceeded) = clampToParent(preset.toInstant())
         _state.update {
-            it.copy(deadlinePreset = preset, deadline = preset.toInstant())
+            it.copy(
+                deadlinePreset = preset,
+                deadline = clamped,
+                deadlineError = DeadlineError.ExceedsParent.takeIf { exceeded },
+            )
         }
     }
 
@@ -99,9 +118,26 @@ class TaskNewViewModel @Inject constructor(
      * the submit path serializes it verbatim (ISO_INSTANT, offset-correct).
      */
     fun onDeadlineCustomChanged(instant: Instant) {
+        val (clamped, exceeded) = clampToParent(instant)
         _state.update {
-            it.copy(deadlinePreset = DeadlinePreset.Custom, deadline = instant)
+            it.copy(
+                deadlinePreset = DeadlinePreset.Custom,
+                deadline = clamped,
+                deadlineError = DeadlineError.ExceedsParent.takeIf { exceeded },
+            )
         }
+    }
+
+    /**
+     * samaradorlik-wnk — clamp a chosen deadline to the parent task's window.
+     * Returns the clamped instant plus whether clamping occurred (so the UI
+     * can surface a friendly notice). No-op when there is no parent deadline
+     * or the choice already fits.
+     */
+    private fun clampToParent(chosen: Instant?): Pair<Instant?, Boolean> {
+        val parent = _state.value.parentDeadline ?: return chosen to false
+        if (chosen == null) return null to false
+        return if (chosen.isAfter(parent)) parent to true else chosen to false
     }
 
     fun onAssigneeSearchChanged(value: String) {
