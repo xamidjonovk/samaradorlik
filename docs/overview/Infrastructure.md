@@ -7,6 +7,9 @@ status: current
 
 # Infrastructure
 
+> [!note] Dev vs prod
+> This note covers **dev** compose (`docker-compose.yml`). Production uses a separate `docker-compose.prod.yml` with different image-build strategy, networking, and healthchecks — see [[Deploy — Production Compose]].
+
 ## Docker Compose
 
 **File:** `docker-compose.yml` at repo root.

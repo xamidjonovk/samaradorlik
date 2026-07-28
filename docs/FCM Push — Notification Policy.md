@@ -142,6 +142,11 @@ psql "$DATABASE_URL" -c \
   "SELECT event_type, priority, android_channel_id FROM notification_policy ORDER BY 1;"
 ```
 
+> [!warning] `backend/secrets/firebase-adminsdk.json` — keep OUT of git
+> The Firebase service-account key lives at `backend/secrets/firebase-adminsdk.json`. `backend/secrets/` is gitignored (`.gitignore:244`), but the file was once force-committed for a deploy (commit `4bad193`) and later untracked with `git rm --cached` (kept on disk). It is **no longer tracked** — future commits will not re-add it. Provide it on each host out-of-band (copy the file, or set `FIREBASE_CREDENTIALS_JSON`); never `git add -f` it back in.
+>
+> **History note:** the key still exists in git history at `4bad193`. Untracking does not scrub past commits. If the repo is or becomes shared, rotate the Firebase service-account key and scrub history (`git filter-repo` / BFG) — that is out of scope of this note and untracked-only cleanup.
+
 ### Default seed — task events all HIGH
 
 Requirement: **every task-related event must FCM push at HIGH priority**. The

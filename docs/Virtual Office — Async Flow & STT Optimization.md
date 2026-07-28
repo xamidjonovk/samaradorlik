@@ -76,6 +76,24 @@ lingering `processing` rows to `success`/`error` on terminal state.
 - `vo/components/office/ActivityLog.tsx` — `assignee_name`, retype to `Session`
 - `vo/components/office/OfficePage.tsx` — done-state pipeline completion
 
+## Follow-up fix: deadline parsing (bbb314b)
+
+Same day, separate concern from the async/perf work above: VO task creation was
+mis-parsing deadlines spoken/written in Uzbek.
+
+- **`gemini.py`** — both audio and document prompts now inject a `_date_rule()`
+  block giving Gemini today's UTC date and instructing it to convert relative
+  Uzbek phrases ("ertaga", "3 kun ichida", "shu hafta oxirigacha") to an exact
+  `YYYY-MM-DD`, or `null` if no deadline was mentioned. The `due_date` schema
+  field description was sharpened to enforce ISO-only output (`gemini.py:131` `_date_rule()`).
+- **`service.py`** — local `_parse_due()` safety net hardened as a fallback for
+  when Gemini leaks relative text instead of ISO: tries the shared
+  `ai_task_agent_worker._parse_deadline` first, then full ISO datetime
+  (`YYYY-MM-DD HH:MM[:SS]`), then a regex fallback for Uzbek durations
+  (`N kun/hafta/oy` → `+N` days/weeks/months) (`service.py:40-44`).
+- **Scope:** VO-local override only. `ai_task_agent_worker._parse_deadline`
+  (used by the shared task-agent pipeline) is untouched.
+
 ## Notes / follow-ups
 
 - No DB migration: reused existing `VoSession.status` (`String(16)`) with sub-states.
