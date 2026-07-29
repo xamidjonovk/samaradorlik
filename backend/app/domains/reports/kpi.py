@@ -22,6 +22,10 @@ from app.domains.blockers.models import Blocker
 from app.domains.tasks.models import Task, TaskAssignee, TaskStatus
 from app.domains.users.models import User
 
+# Seniority level 1 = RAHBAR. Leadership is excluded from employee ratings;
+# mirrors _RATING_MIN_LEVEL in app.domains.users.api.
+_RATING_MIN_LEVEL = 1
+
 
 @dataclass
 class KPIRow:
@@ -87,6 +91,8 @@ async def _aggregate_window(
     conditions = [
         TaskAssignee.assigned_at >= from_dt,
         TaskAssignee.assigned_at < to_dt,
+        # Level 1 (RAHBAR) is leadership — never rated in employee KPI output.
+        User.level > _RATING_MIN_LEVEL,
     ]
     if department_id is not None:
         conditions.append(User.department_id == department_id)
@@ -122,6 +128,7 @@ async def _aggregate_window(
                 TaskAssignee.assigned_at < to_dt,
                 Blocker.created_at >= from_dt,
                 Blocker.created_at < to_dt,
+                User.level > _RATING_MIN_LEVEL,
             )
         )
         .group_by(User.id)

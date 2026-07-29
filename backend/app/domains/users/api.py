@@ -600,7 +600,12 @@ async def leaderboard(
 ):
     result = await db.execute(
         select(User)
-        .where(User.is_active == True, User.deleted_at.is_(None))
+        .where(
+            User.is_active == True,
+            User.deleted_at.is_(None),
+            # Level 1 (RAHBAR) is leadership, not a rated performer — never rank them.
+            User.level > _RATING_MIN_LEVEL,
+        )
         .order_by(User.score.desc())
         .limit(limit)
     )
@@ -642,6 +647,10 @@ async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:
 
 # Cap the timeline so the payload stays small; the chart only needs a trend.
 _SCORE_HISTORY_LIMIT = 50
+
+# Users at or below this seniority level (1 = RAHBAR) are excluded from every
+# employee rating: leaderboard, department rank/percentile and KPI reports.
+_RATING_MIN_LEVEL = 1
 
 
 async def _build_performance(user: User, db: AsyncSession) -> PerformanceOut:
@@ -687,7 +696,9 @@ async def _build_performance(user: User, db: AsyncSession) -> PerformanceOut:
     )
 
     # --- Department comparison --------------------------------------------
-    if user.department_id is not None:
+    # Level-1 (RAHBAR) users are not rated, so they get no rank/percentile and
+    # are excluded from every peer set below.
+    if user.department_id is not None and user.level > _RATING_MIN_LEVEL:
         # Active, non-deleted peers (includes the user) ranked by score.
         peers = (
             await db.execute(
@@ -695,6 +706,7 @@ async def _build_performance(user: User, db: AsyncSession) -> PerformanceOut:
                     User.department_id == user.department_id,
                     User.is_active.is_(True),
                     User.deleted_at.is_(None),
+                    User.level > _RATING_MIN_LEVEL,
                 )
             )
         ).all()
