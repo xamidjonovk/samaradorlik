@@ -22,6 +22,7 @@ import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import { CommentThread } from "./CommentThread";
 import { CreateTaskForm } from "./CreateTaskForm";
+import { TaskReviewDialog } from "./TaskReviewDialog";
 import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
@@ -166,6 +167,8 @@ export function TaskDrawer({
   );
   // projects-rl1p: sub-task creation modal state.
   const [subTaskOpen, setSubTaskOpen] = useState(false);
+  // samaradorlik-hpj: effort-estimate review wizard modal state.
+  const [reviewOpen, setReviewOpen] = useState(false);
   // projects-q7t9.2: in_progress executor response composer state. Files are
   // uploaded eagerly so server-side checks fail fast; submit groups them into
   // a TaskResponse via POST /tasks/{id}/responses.
@@ -938,6 +941,14 @@ export function TaskDrawer({
                               ? ` (${a.notification_skip_reason})`
                               : ""}
                           </p>
+                          {/* samaradorlik-hpj: per-executor effort estimate.
+                              Absent until that executor completes the wizard. */}
+                          <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                            Baholash:{" "}
+                            {a.reviewed_at
+                              ? a.effort_estimate ?? "—"
+                              : "kutilmoqda"}
+                          </p>
                         </div>
                         {a.is_responsible && (
                           <Badge
@@ -1433,6 +1444,22 @@ export function TaskDrawer({
                       </div>
                     )}
 
+                    {/* samaradorlik-hpj: the review wizard is the executor's
+                        first action after assignment — size the work, confirm
+                        the priority, accept or contest the deadline. Shown
+                        until reviewed_at is set; the watchdog re-nags in the
+                        meantime. */}
+                    {isAssignee && myAssignee && !myAssignee.reviewed_at && (
+                      <Button
+                        variant="default"
+                        className="gap-1 min-h-11 bg-amber-600 hover:bg-amber-700"
+                        onClick={() => setReviewOpen(true)}
+                      >
+                        <MSIcon name="speed" className="h-4 w-4" />
+                        Topshiriqni baholash
+                      </Button>
+                    )}
+
                     {/* TASK_FLOW.md §5: send-to-review is gated on every
                         executor being COMPLETED. Until then, an executor who
                         is done marks only their own row via "Men bajardim".
@@ -1546,6 +1573,15 @@ export function TaskDrawer({
           onClose={() => setSubTaskOpen(false)}
           parentTaskId={task.id}
           parentDeadline={task.deadline ?? null}
+        />
+      )}
+      {task && (
+        <TaskReviewDialog
+          open={reviewOpen}
+          onOpenChange={setReviewOpen}
+          taskId={task.id}
+          priority={task.priority}
+          deadline={task.deadline}
         />
       )}
     </Sheet>

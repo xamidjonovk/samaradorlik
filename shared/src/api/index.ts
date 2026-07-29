@@ -219,6 +219,19 @@ export const createTasksApi = (api: AxiosInstance) => ({
     id: string,
     data: { new_deadline: string; reason: string },
   ) => api.post(`/tasks/${id}/deadline-request`, data),
+  // samaradorlik-hpj — review wizard. Assignee-only; a requested_deadline
+  // routes into the deadline-request flow above rather than moving the
+  // deadline directly.
+  submitReview: (
+    id: string,
+    data: {
+      estimate: string;
+      priority_ack: boolean;
+      deadline_ack: boolean;
+      requested_deadline?: string;
+      deadline_reason?: string;
+    },
+  ) => api.post(`/tasks/${id}/review`, data),
   // TASK_FLOW.md §4 + §12 — Rahbar / Bo'lim boshlig'i only.
   cancel: (id: string, reason: string) =>
     api.post(`/tasks/${id}/cancel`, { reason }),

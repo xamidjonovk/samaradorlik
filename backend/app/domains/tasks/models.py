@@ -77,6 +77,40 @@ STATUS_TRANSITIONS: dict[TaskStatus, list[TaskStatus]] = {
 }
 
 
+class EffortRange(str, enum.Enum):
+    """Executor's effort estimate bucket — samaradorlik-hpj (EW-1).
+
+    Captured by the review wizard at assignment. The watchdog only ever needs
+    the pessimistic end of each bucket, so EFFORT_UPPER_BOUND_HOURS maps each
+    member to its upper bound in hours. `>1 week` has no true upper bound —
+    it is clamped to 2 weeks so the slack math stays finite (a task whose
+    estimate exceeds that is already an impossible plan by any deadline).
+    """
+    LT_1H = "<1h"
+    H1_4 = "1-4h"
+    D1 = "1 day"
+    D2_3 = "2-3 days"
+    D4_7 = "4-7 days"
+    GT_1W = ">1 week"
+
+
+EFFORT_UPPER_BOUND_HOURS: dict["EffortRange", float] = {
+    EffortRange.LT_1H: 1,
+    EffortRange.H1_4: 4,
+    EffortRange.D1: 24,
+    EffortRange.D2_3: 72,
+    EffortRange.D4_7: 168,
+    EffortRange.GT_1W: 336,
+}
+
+
+def effort_upper_bound_hours(estimate: "EffortRange | None") -> float | None:
+    """Pessimistic hours for an estimate bucket; None when unset."""
+    if estimate is None:
+        return None
+    return EFFORT_UPPER_BOUND_HOURS[estimate]
+
+
 class Task(Base):
     __tablename__ = "tasks"
 
@@ -169,6 +203,18 @@ class TaskAssignee(Base):
     status: Mapped[TaskStatus] = mapped_column(SAEnum(TaskStatus), default=TaskStatus.ASSIGNED)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # samaradorlik-hpj (EW-1): review-wizard capture. The estimate is
+    # per-executor — two assignees on the same task may size it differently,
+    # so the watchdog evaluates each assignee row independently.
+    # reviewed_at IS NULL → wizard not completed → re-nag pass picks it up.
+    effort_estimate: Mapped["EffortRange | None"] = mapped_column(
+        SAEnum(EffortRange, name="effortrange", values_callable=lambda e: [m.value for m in e]),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    priority_ack: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    deadline_ack: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     task: Mapped["Task"] = relationship("Task", back_populates="assignees")
     user: Mapped["User"] = relationship("User", back_populates="assigned_tasks")
@@ -303,6 +349,9 @@ class TaskFlagType(str, enum.Enum):
     BLOCKED = "blocked"
     ESCALATED = "escalated"
     IRRELEVANT_RESPONSE = "irrelevant_response"
+    # samaradorlik-hpj (EW-1): raised by estimate_watchdog when a not-yet-started
+    # task's remaining time no longer covers the executor's effort estimate.
+    AT_RISK_UNSTARTED = "at_risk_unstarted"
 
 
 class TaskFlag(Base):

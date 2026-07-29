@@ -103,6 +103,11 @@ fun flagChipColors(flag: TaskFlag): ChipColors {
             } else {
                 ChipColors(Palette.StatEscalatedContLight, Palette.StatEscalated)
             }
+        // samaradorlik-6fo / samaradorlik-hpj: both are "needs attention but
+        // not yet overdue", so they ride the warning palette rather than
+        // danger, which stays reserved for BLOCKED.
+        TaskFlag.IrrelevantResponse -> ChipColors(sem.warningContainer, sem.warning)
+        TaskFlag.AtRiskUnstarted -> ChipColors(sem.warningContainer, sem.warning)
     }
 }
 
@@ -113,6 +118,8 @@ fun flagLabel(flag: TaskFlag): String = stringResource(
         TaskFlag.Delayed -> I18nR.string.task_flag_delayed
         TaskFlag.Blocked -> I18nR.string.task_flag_blocked
         TaskFlag.Escalated -> I18nR.string.task_flag_escalated
+        TaskFlag.IrrelevantResponse -> I18nR.string.task_flag_irrelevant_response
+        TaskFlag.AtRiskUnstarted -> I18nR.string.task_flag_at_risk_unstarted
     },
 )
 

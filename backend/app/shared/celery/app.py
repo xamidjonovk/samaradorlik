@@ -15,6 +15,7 @@ celery_app = Celery(
     include=[
         "app.celery.tasks.deadline_check",
         "app.celery.tasks.escalation_check",
+        "app.celery.tasks.estimate_watchdog",
         "app.celery.tasks.notifications",
         "app.celery.tasks.push",
         "app.celery.tasks.recurring",
@@ -48,6 +49,11 @@ celery_app.conf.beat_schedule = {
     "check-escalations": {
         "task": "app.celery.tasks.escalation_check.check_escalations",
         "schedule": 60 * settings.ESCALATION_SCAN_INTERVAL_MIN,
+    },
+    # samaradorlik-hpj — effort-estimate slack watchdog + review-wizard re-nag.
+    "estimate-watchdog": {
+        "task": "app.celery.tasks.estimate_watchdog.check_estimate_slack",
+        "schedule": 60 * settings.ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN,
     },
     # Send 48h deadline reminders — check every hour
     "send-48h-reminders": {

@@ -418,6 +418,24 @@
     <string name="tasks_detail_removal_reason">Removal reason</string>
     <string name="tasks_detail_removal_submit">Send request</string>
     <string name="tasks_detail_removal_requested">Request sent. The creator will review it.</string>
+    <!-- samaradorlik-hpj: effort-estimate review wizard. The estimate_* labels
+         are DISPLAY text only — the POSTed value comes from EffortRange.wire. -->
+    <string name="tasks_review_cta">Estimate task</string>
+    <string name="tasks_review_title">Estimate task</string>
+    <string name="tasks_review_estimate_label">Estimated effort</string>
+    <string name="tasks_review_estimate_lt1h">Less than 1 hour</string>
+    <string name="tasks_review_estimate_1_4h">1-4 hours</string>
+    <string name="tasks_review_estimate_1d">1 day</string>
+    <string name="tasks_review_estimate_2_3d">2-3 days</string>
+    <string name="tasks_review_estimate_4_7d">4-7 days</string>
+    <string name="tasks_review_estimate_gt1w">More than a week</string>
+    <string name="tasks_review_priority_ack">I have reviewed the priority</string>
+    <string name="tasks_review_deadline_ack">I accept the deadline</string>
+    <string name="tasks_review_deadline_request">Request a deadline change</string>
+    <string name="tasks_review_deadline_reason">Reason for the deadline change</string>
+    <string name="tasks_review_submit">Submit</string>
+    <string name="tasks_review_exceeds_warning">Your estimate does not fit the remaining time. Start now or request a deadline change.</string>
+    <string name="tasks_review_done">Estimate saved.</string>
     <string name="tasks_detail_self_complete">I\'m done</string>
     <string name="tasks_detail_awaiting_executors">Can send for review once all executors are done.</string>
     <string name="tasks_detail_notify_label">Notification: {value}</string>
@@ -458,6 +476,8 @@
     <string name="task_flag_delayed">Delayed</string>
     <string name="task_flag_blocked">Blocked</string>
     <string name="task_flag_escalated">Escalated</string>
+    <string name="task_flag_irrelevant_response">Response off-topic</string>
+    <string name="task_flag_at_risk_unstarted">Unstarted — at risk</string>
 
     <!-- ===== Task Priority ===== -->
     <string name="task_priority_high">High</string>

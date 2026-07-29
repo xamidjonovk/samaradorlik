@@ -35,7 +35,25 @@ export type TaskStatus =
   | "blocked";
 
 // TASK_FLOW.md §2.2: non-blocking sub-state flags. Combine with TaskStatus.
-export type TaskFlagType = "delayed" | "blocked" | "escalated";
+// at_risk_unstarted is raised by the estimate watchdog (samaradorlik-hpj) when
+// the time left no longer covers the executor's own effort estimate.
+export type TaskFlagType =
+  | "delayed"
+  | "blocked"
+  | "escalated"
+  | "irrelevant_response"
+  | "at_risk_unstarted";
+
+// samaradorlik-hpj: effort-estimate buckets the review wizard offers. These
+// literals ARE the wire values (the backend enum stores the labels), so never
+// derive them from a localized display string.
+export type EffortRange =
+  | "<1h"
+  | "1-4h"
+  | "1 day"
+  | "2-3 days"
+  | "4-7 days"
+  | ">1 week";
 
 export type TaskApprovalDecision = "pending" | "approved" | "rejected" | "stale";
 
@@ -141,6 +159,13 @@ export interface TaskAssignee {
   is_responsible: boolean;
   status: TaskStatus;
   completed_at?: string;
+  // samaradorlik-hpj review wizard state. reviewed_at is the "wizard done"
+  // marker — null means the executor still owes an estimate and the watchdog
+  // will keep re-nagging them.
+  effort_estimate?: EffortRange | null;
+  reviewed_at?: string | null;
+  priority_ack?: boolean;
+  deadline_ack?: boolean;
   // Per-assignee task.assigned FCM delivery state. 'pending' means the
   // Celery push worker hasn't reported back yet. Other values mirror
   // NotificationSendOutcome from the backend.
@@ -249,6 +274,32 @@ export interface LastRejection {
   round: number;
   reason?: string | null;
   decided_at?: string | null;
+}
+
+// samaradorlik-hpj: review-wizard payload. `requested_deadline` and
+// `deadline_ack: true` are mutually exclusive server-side, and a requested
+// change needs a reason of >= 3 chars — mirror both client-side so the user
+// never sees a raw 422.
+export interface TaskReviewSubmit {
+  estimate: EffortRange;
+  priority_ack: boolean;
+  deadline_ack: boolean;
+  requested_deadline?: string;
+  deadline_reason?: string;
+}
+
+export interface TaskReviewResult {
+  task_id: string;
+  user_id: string;
+  effort_estimate: EffortRange;
+  reviewed_at: string;
+  priority_ack: boolean;
+  deadline_ack: boolean;
+  // Set when the wizard routed a change into the deadline_requests flow.
+  deadline_request_id?: string | null;
+  // True when the estimate cannot fit the time left — surface a warning
+  // instead of closing the dialog silently.
+  estimate_exceeds_deadline: boolean;
 }
 
 export interface TaskAncestor {

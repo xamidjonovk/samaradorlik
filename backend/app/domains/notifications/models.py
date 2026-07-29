@@ -59,6 +59,13 @@ class NotificationType(str, enum.Enum):
     # samaradorlik-6fo: Gemini judged a submitted response irrelevant to its
     # task; the executor is asked to add detail and resubmit.
     RESPONSE_IRRELEVANT = "response_irrelevant"
+    # samaradorlik-hpj: review wizard + effort-estimate watchdog.
+    # REQUESTED — fill in the wizard (sent at assignment, re-nagged until done).
+    # AT_RISK_UNSTARTED — remaining time no longer covers the estimate: start now.
+    # ESTIMATE_EXCEEDS_DEADLINE — impossible plan caught at review time.
+    TASK_REVIEW_REQUESTED = "task_review_requested"
+    TASK_AT_RISK_UNSTARTED = "task_at_risk_unstarted"
+    TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
 
 
 class NotificationChannel(str, enum.Enum):

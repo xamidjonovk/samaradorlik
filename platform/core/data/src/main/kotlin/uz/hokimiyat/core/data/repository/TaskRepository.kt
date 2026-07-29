@@ -39,6 +39,8 @@ import uz.hokimiyat.core.network.api.TaskCommentDto
 import uz.hokimiyat.core.network.api.TaskCommentListDto
 import uz.hokimiyat.core.network.api.TaskCommentUpdateBody
 import uz.hokimiyat.core.network.api.TaskCreateBody
+import uz.hokimiyat.core.network.api.TaskReviewDto
+import uz.hokimiyat.core.network.api.TaskReviewSubmitBody
 import uz.hokimiyat.core.network.api.LastRejectionDto
 import uz.hokimiyat.core.network.api.TaskDescendantDto
 import uz.hokimiyat.core.network.api.TaskDto
@@ -279,6 +281,41 @@ class TaskRepository @Inject constructor(
         taskApi.createRemovalRequest(
             id = taskId,
             body = ExecutorRemovalRequestCreateBody(reason = reason),
+        )
+    }
+
+    /**
+     * samaradorlik-hpj — submit the review wizard for the current user's own
+     * assignment. Writes the estimate + acks on the server's TaskAssignee row;
+     * the task row itself is untouched (a requested deadline only becomes a
+     * PENDING deadline-request), so there is no local write-through — the
+     * ViewModel just surfaces success/failure and refreshes the detail.
+     *
+     * Caller must pre-validate what the server also enforces: a requested
+     * deadline is mutually exclusive with [deadlineAck], must be in the
+     * future, and needs a reason of ≥3 chars.
+     *
+     * [estimate] is the EffortRange *wire* literal (e.g. `"2-3 days"`) rather
+     * than the enum, because the enum lives in `:feature:tasks` and core
+     * modules must not depend on feature modules.
+     */
+    suspend fun submitReview(
+        taskId: String,
+        estimate: String,
+        priorityAck: Boolean,
+        deadlineAck: Boolean,
+        requestedDeadline: String? = null,
+        deadlineReason: String? = null,
+    ): Result<TaskReviewDto> = resultOf {
+        taskApi.submitReview(
+            id = taskId,
+            body = TaskReviewSubmitBody(
+                estimate = estimate,
+                priorityAck = priorityAck,
+                deadlineAck = deadlineAck,
+                requestedDeadline = requestedDeadline,
+                deadlineReason = deadlineReason,
+            ),
         )
     }
 

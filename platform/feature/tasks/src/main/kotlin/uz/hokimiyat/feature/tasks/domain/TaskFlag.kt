@@ -9,7 +9,17 @@ package uz.hokimiyat.feature.tasks.domain
 enum class TaskFlag(val wire: String) {
     Delayed("delayed"),
     Blocked("blocked"),
-    Escalated("escalated");
+    Escalated("escalated"),
+
+    /** samaradorlik-6fo — Gemini judged the submitted response off-topic. */
+    IrrelevantResponse("irrelevant_response"),
+
+    /**
+     * samaradorlik-hpj — the estimate watchdog found that the time left no
+     * longer covers the executor's own effort estimate, and they still have
+     * not started.
+     */
+    AtRiskUnstarted("at_risk_unstarted");
 
     companion object {
         private val byWire: Map<String, TaskFlag> = entries.associateBy(TaskFlag::wire)

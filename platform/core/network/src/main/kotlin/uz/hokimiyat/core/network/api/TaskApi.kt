@@ -176,6 +176,19 @@ interface TaskApi {
     ): ExecutorRemovalRequestDto
 
     /**
+     * samaradorlik-hpj — review wizard. The executor sizes the task, confirms
+     * they saw the priority, and either acknowledges the deadline or asks for
+     * a new one (which the backend routes into the deadline-request flow).
+     * Assignee-only: 403 for anyone else, 400 on a closed task.
+     * Mirrors `backend/app/domains/tasks/api.py::submit_task_review`.
+     */
+    @POST("tasks/{id}/review")
+    suspend fun submitReview(
+        @Path("id") id: String,
+        @Body body: TaskReviewSubmitBody,
+    ): TaskReviewDto
+
+    /**
      * projects-rl1p — direct sub-tasks for a parent task. Mirrors
      * `GET /v1/tasks/{id}/children` on the backend and is used by the task
      * detail screen's "Sub-topshiriqlar" section.
@@ -686,6 +699,45 @@ data class TaskAssigneeDto(
     @SerialName("notification_outcome") val notificationOutcome: String? = null,
     @SerialName("notification_at") val notificationAt: String? = null,
     @SerialName("notification_skip_reason") val notificationSkipReason: String? = null,
+    // samaradorlik-hpj — review-wizard state. `reviewedAt == null` means the
+    // executor still owes an estimate, which is what gates the wizard CTA.
+    @SerialName("effort_estimate") val effortEstimate: String? = null,
+    @SerialName("reviewed_at") val reviewedAt: String? = null,
+    @SerialName("priority_ack") val priorityAck: Boolean = false,
+    @SerialName("deadline_ack") val deadlineAck: Boolean = false,
+)
+
+/**
+ * samaradorlik-hpj — body for `POST /tasks/{id}/review`.
+ *
+ * `estimate` carries the [EffortRange] wire literal (e.g. `"2-3 days"`), kept
+ * as a String per the house rule that DTOs never hold enums. `explicitNulls =
+ * false` in NetworkJson drops the two optional deadline fields when unset,
+ * which is exactly what the server's validator expects. Requesting a change
+ * and acknowledging the deadline are mutually exclusive server-side.
+ */
+@Serializable
+data class TaskReviewSubmitBody(
+    val estimate: String,
+    @SerialName("priority_ack") val priorityAck: Boolean = false,
+    @SerialName("deadline_ack") val deadlineAck: Boolean = false,
+    @SerialName("requested_deadline") val requestedDeadline: String? = null,
+    @SerialName("deadline_reason") val deadlineReason: String? = null,
+)
+
+/** samaradorlik-hpj — response of `POST /tasks/{id}/review`. */
+@Serializable
+data class TaskReviewDto(
+    @SerialName("task_id") val taskId: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("effort_estimate") val effortEstimate: String,
+    @SerialName("reviewed_at") val reviewedAt: String,
+    @SerialName("priority_ack") val priorityAck: Boolean = false,
+    @SerialName("deadline_ack") val deadlineAck: Boolean = false,
+    @SerialName("deadline_request_id") val deadlineRequestId: String? = null,
+    // True when the estimate cannot fit the time left — the UI should warn
+    // rather than silently dismissing the wizard.
+    @SerialName("estimate_exceeds_deadline") val estimateExceedsDeadline: Boolean = false,
 )
 
 // --- Core web-parity wire shapes ---

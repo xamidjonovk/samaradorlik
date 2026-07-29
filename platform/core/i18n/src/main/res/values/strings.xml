@@ -422,6 +422,24 @@
     <string name="tasks_detail_removal_reason">Olib tashlash sababi</string>
     <string name="tasks_detail_removal_submit">So\'rov yuborish</string>
     <string name="tasks_detail_removal_requested">So\'rov yuborildi. Yaratuvchi ko\'rib chiqadi.</string>
+    <!-- samaradorlik-hpj: effort-estimate review wizard. The estimate_* labels
+         are DISPLAY text only — the POSTed value comes from EffortRange.wire. -->
+    <string name="tasks_review_cta">Topshiriqni baholash</string>
+    <string name="tasks_review_title">Topshiriqni baholash</string>
+    <string name="tasks_review_estimate_label">Taxminiy mehnat hajmi</string>
+    <string name="tasks_review_estimate_lt1h">1 soatdan kam</string>
+    <string name="tasks_review_estimate_1_4h">1-4 soat</string>
+    <string name="tasks_review_estimate_1d">1 kun</string>
+    <string name="tasks_review_estimate_2_3d">2-3 kun</string>
+    <string name="tasks_review_estimate_4_7d">4-7 kun</string>
+    <string name="tasks_review_estimate_gt1w">1 haftadan ko\'p</string>
+    <string name="tasks_review_priority_ack">Muhimlik darajasi bilan tanishdim</string>
+    <string name="tasks_review_deadline_ack">Muddatni qabul qilaman</string>
+    <string name="tasks_review_deadline_request">Muddatni o\'zgartirishni so\'rash</string>
+    <string name="tasks_review_deadline_reason">Muddatni o\'zgartirish sababi</string>
+    <string name="tasks_review_submit">Yuborish</string>
+    <string name="tasks_review_exceeds_warning">Sizning baholashingiz qolgan vaqtga sig\'maydi. Hoziroq boshlang yoki muddatni o\'zgartirishni so\'rang.</string>
+    <string name="tasks_review_done">Baholash saqlandi.</string>
     <string name="tasks_detail_self_complete">Men bajardim</string>
     <string name="tasks_detail_awaiting_executors">Barcha ijrochilar bajargandan so\'ng ko\'rikka yuborish mumkin.</string>
     <string name="tasks_detail_notify_label">Bildirishnoma: {value}</string>
@@ -462,6 +480,8 @@
     <string name="task_flag_delayed">Kechikdi</string>
     <string name="task_flag_blocked">Bloklangan</string>
     <string name="task_flag_escalated">Eskalatsiya</string>
+    <string name="task_flag_irrelevant_response">Javob mos emas</string>
+    <string name="task_flag_at_risk_unstarted">Boshlanmagan — xavf</string>
 
     <!-- ===== Task Priority ===== -->
     <string name="task_priority_high">Yuqori</string>

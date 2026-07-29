@@ -23,9 +23,11 @@ from app.domains.tasks.events import (
     publish_task_status_changed,
 )
 from app.domains.tasks.models import (
+    EffortRange,
     ExecutorRemovalRequest,
     ExecutorRemovalRequestStatus,
     GranteeType,
+    effort_upper_bound_hours,
     RelevanceStatus,
     STATUS_TRANSITIONS,
     Task,
@@ -78,6 +80,8 @@ from app.domains.tasks.schemas import (
     TaskListFilter,  # noqa: F401  — kept exported for downstream importers
     LastRejectionOut,
     TaskOut,
+    TaskReviewOut,
+    TaskReviewSubmit,
     TaskStatusUpdate,
     TaskUpdate,
     WorkloadCheckOut,
@@ -111,9 +115,14 @@ _NOTIF_APPROVAL_LEVEL_DECIDED = "approval_level_decided"
 _NOTIF_APPROVAL_REJECTED = "approval_rejected"
 _NOTIF_TASK_RESPONSE_CREATED = "task_response_created"
 _NOTIF_NEW_COMMENT = "new_comment"
+# samaradorlik-hpj: review wizard + estimate watchdog.
+_NOTIF_TASK_REVIEW_REQUESTED = "task_review_requested"
+_NOTIF_TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
 
 TASK_RESPONSE_CREATED_EVENT = "task.response_created"
 TASK_COMMENT_CREATED_EVENT = "task.comment_created"
+TASK_REVIEW_REQUESTED_EVENT = "task.review_requested"
+TASK_ESTIMATE_EXCEEDS_DEADLINE_EVENT = "task.estimate_exceeds_deadline"
 
 # projects-lpsi: edit/delete affordance window. Past this point, the comment
 # is locked (preserves audit trail for anything older than the window). Slack-
@@ -149,6 +158,48 @@ async def _notify_task_assigned(
                 body=body,
                 data=data,
                 sender_id=sender.id,
+            ),
+        )
+    # samaradorlik-hpj: assignment is also the wizard's entry point. Sent as
+    # its own event so the re-nag pass and the UI share one notification type,
+    # and so a user who mutes task.assigned still gets asked to size the work.
+    await _notify_review_requested(db, task, assignee_ids, sender=sender)
+
+
+async def _notify_review_requested(
+    db: AsyncSession,
+    task: Task,
+    assignee_ids: list[UUID],
+    *,
+    sender: User | None = None,
+) -> None:
+    """Ask each executor to complete the review wizard — samaradorlik-hpj.
+
+    Also emitted by the estimate_watchdog re-nag pass, which is why it takes
+    an optional sender (the watchdog has no acting user).
+    """
+    if not assignee_ids:
+        return
+    title = f"Topshiriqni baholang: {task.title}"
+    body = (
+        "Bajarish muddatini baholang, muhimlik va deadline bilan tanishing."
+    )[:240]
+    data = {
+        "task_id": str(task.id),
+        "priority": task.priority.value,
+        "deadline": task.deadline.isoformat() if task.deadline else None,
+    }
+    for uid in assignee_ids:
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=uid,
+                notif_type=_NOTIF_TASK_REVIEW_REQUESTED,
+                event_type=TASK_REVIEW_REQUESTED_EVENT,
+                title=title,
+                body=body,
+                data=data,
+                sender_id=sender.id if sender is not None else None,
             ),
         )
 
@@ -2120,6 +2171,184 @@ async def update_assignee_status(
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+# ---------------------------------------------------------------------------
+# Review wizard — samaradorlik-hpj (EW-2)
+# ---------------------------------------------------------------------------
+
+
+def _remaining_hours(deadline: datetime | None, now: datetime) -> float | None:
+    """Hours left until `deadline`; None when the task has no deadline.
+
+    Naive datetimes are treated as UTC — the same normalisation create_task
+    applies, so a client that posted a bare wall-clock deadline does not blow
+    up the subtraction here.
+    """
+    if deadline is None:
+        return None
+    dl = deadline if deadline.tzinfo else deadline.replace(tzinfo=timezone.utc)
+    return (dl - now).total_seconds() / 3600
+
+
+@router.post("/{task_id}/review", response_model=TaskReviewOut)
+async def submit_task_review(
+    task_id: UUID,
+    body: TaskReviewSubmit,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Executor completes the review wizard for their own assignment.
+
+    Writes effort_estimate + acks + reviewed_at on the caller's TaskAssignee
+    row. Only the assignee may review — the estimate is that executor's own
+    sizing, so neither the creator nor an admin can submit it for them.
+
+    Two side effects:
+    - `requested_deadline` set → a PENDING DeadlineChangeRequest is created
+      through the existing deadline_requests flow (approvers notified); the
+      task deadline itself is untouched until someone approves.
+    - impossible plan (estimate upper bound >= time left to the deadline) →
+      an immediate warning notification, so the executor does not wait for
+      the watchdog tick to learn the task cannot fit as sized.
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    assignee = next(
+        (a for a in task.assignees if a.user_id == current_user.id), None
+    )
+    if assignee is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Only an assignee can submit the review for their own assignment",
+        )
+    if task.status in (
+        TaskStatus.COMPLETED,
+        TaskStatus.CANCELLED,
+        TaskStatus.ARCHIVED,
+    ):
+        raise HTTPException(
+            status_code=400, detail="Cannot review a closed task"
+        )
+
+    now = datetime.now(timezone.utc)
+    old = {
+        "effort_estimate": assignee.effort_estimate.value
+        if assignee.effort_estimate
+        else None,
+        "reviewed_at": assignee.reviewed_at.isoformat()
+        if assignee.reviewed_at
+        else None,
+    }
+
+    assignee.effort_estimate = body.estimate
+    assignee.priority_ack = body.priority_ack
+    assignee.deadline_ack = body.deadline_ack
+    assignee.reviewed_at = now
+
+    # Deadline-change branch routes into the existing deadline_requests
+    # domain rather than duplicating its approval flow here.
+    deadline_request_id: UUID | None = None
+    if body.requested_deadline is not None:
+        from app.domains.deadline_requests.models import (
+            DeadlineChangeRequest,
+            DeadlineRequestStatus,
+        )
+        from app.domains.deadline_requests.service import notify_approvers
+
+        existing = await db.execute(
+            select(DeadlineChangeRequest).where(
+                DeadlineChangeRequest.task_id == task.id,
+                DeadlineChangeRequest.status == DeadlineRequestStatus.PENDING,
+            )
+        )
+        pending = existing.scalar_one_or_none()
+        if pending is not None:
+            # One open request per task — mirrors the constraint the
+            # deadline-request endpoint enforces.
+            deadline_request_id = pending.id
+        else:
+            req = DeadlineChangeRequest(
+                task_id=task.id,
+                proposer_id=current_user.id,
+                old_deadline=task.deadline,
+                new_deadline=body.requested_deadline,
+                reason=body.deadline_reason,
+                status=DeadlineRequestStatus.PENDING,
+            )
+            db.add(req)
+            await db.flush()
+            deadline_request_id = req.id
+            task.proposed_deadline = body.requested_deadline
+            await notify_approvers(db, task, req, current_user)
+
+    # Impossible-plan catch: does the estimate still fit what is left?
+    remaining = _remaining_hours(task.deadline, now)
+    upper_bound = effort_upper_bound_hours(body.estimate)
+    exceeds = (
+        remaining is not None
+        and upper_bound is not None
+        and upper_bound >= remaining
+    )
+
+    db.add(AuditLog(
+        entity_type="task",
+        entity_id=str(task.id),
+        action="assignee_reviewed",
+        old_data=old,
+        new_data={
+            "user_id": str(current_user.id),
+            "effort_estimate": body.estimate.value,
+            "priority_ack": body.priority_ack,
+            "deadline_ack": body.deadline_ack,
+            "deadline_request_id": str(deadline_request_id)
+            if deadline_request_id
+            else None,
+            "estimate_exceeds_deadline": exceeds,
+        },
+        user_id=current_user.id,
+        user_email=current_user.email,
+    ))
+
+    await db.flush()
+
+    if exceeds:
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=current_user.id,
+                notif_type=_NOTIF_TASK_ESTIMATE_EXCEEDS_DEADLINE,
+                event_type=TASK_ESTIMATE_EXCEEDS_DEADLINE_EVENT,
+                title=f"Baholash muddatga sig'maydi: {task.title}",
+                body=(
+                    f"Sizning baholashingiz ({body.estimate.value}) qolgan "
+                    "vaqtdan uzunroq. Darhol boshlang yoki muddatni "
+                    "o'zgartirishni so'rang."
+                )[:240],
+                data={
+                    "task_id": str(task.id),
+                    "estimate": body.estimate.value,
+                    "estimate_upper_bound_hours": upper_bound,
+                    "remaining_hours": round(remaining, 2),
+                },
+            ),
+        )
+
+    await db.commit()
+
+    return TaskReviewOut(
+        task_id=task.id,
+        user_id=current_user.id,
+        effort_estimate=body.estimate,
+        reviewed_at=now,
+        priority_ack=body.priority_ack,
+        deadline_ack=body.deadline_ack,
+        deadline_request_id=deadline_request_id,
+        estimate_exceeds_deadline=exceeds,
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -107,6 +107,18 @@ class Settings(BaseSettings):
     # How often the escalation_check celery beat task runs, in minutes.
     ESCALATION_SCAN_INTERVAL_MIN: int = 30
 
+    # samaradorlik-hpj — effort-estimate watchdog.
+    # Grace hours kept in hand before the estimate stops fitting the remaining
+    # time. slack = (deadline - now) - estimate_upper_bound; warn at
+    # slack <= WATCHDOG_SLACK_BUFFER_HOURS. 0 = warn exactly when the estimate
+    # would consume every remaining hour. Raise it to nag earlier.
+    WATCHDOG_SLACK_BUFFER_HOURS: float = 0
+    # How often estimate_watchdog runs, in minutes.
+    ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN: int = 60
+    # Hours between re-nags to an executor who has not completed the review
+    # wizard. Default daily.
+    WIZARD_RENAG_INTERVAL_HOURS: int = 24
+
     # STT provider — "gemini" (default) or "whisper" (fallback)
     # Flip STT_PROVIDER=whisper to revert to faster-whisper without code change.
     STT_PROVIDER: str = "gemini"

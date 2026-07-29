@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.domains.tasks.models import (
+    EffortRange,
     ExecutorRemovalRequestStatus,
     GranteeType,
     TaskApprovalDecision,
@@ -218,6 +219,12 @@ class AssigneeOut(BaseModel):
     is_responsible: bool
     status: TaskStatus
     completed_at: Optional[datetime] = None
+    # samaradorlik-hpj: review-wizard state. reviewed_at is the "wizard done"
+    # marker the re-nag pass keys off; the UI opens the wizard while it is null.
+    effort_estimate: Optional[EffortRange] = None
+    reviewed_at: Optional[datetime] = None
+    priority_ack: bool = False
+    deadline_ack: bool = False
     # Populated by the API layer from notification_send_log for the latest
     # task.assigned send to this user. None until decoration runs.
     notification_outcome: Optional[str] = None
@@ -239,6 +246,10 @@ class AssigneeOut(BaseModel):
                 "is_responsible": data.is_responsible,
                 "status": data.status,
                 "completed_at": data.completed_at,
+                "effort_estimate": data.effort_estimate,
+                "reviewed_at": data.reviewed_at,
+                "priority_ack": data.priority_ack,
+                "deadline_ack": data.deadline_ack,
             }
         return data
 
@@ -264,6 +275,61 @@ class AssigneesUpdate(BaseModel):
         if not v:
             raise ValueError("At least one assignee required")
         return v
+
+
+class TaskReviewSubmit(BaseModel):
+    """Review-wizard payload — samaradorlik-hpj (EW-2).
+
+    The executor sizes the task, confirms they have seen the priority, and
+    either acknowledges the deadline or asks for a new one. Asking for a
+    change is mutually exclusive with acknowledging it: `requested_deadline`
+    routes to the existing deadline_requests flow and forces deadline_ack
+    false, because the executor has explicitly NOT accepted the current date.
+    """
+    estimate: EffortRange
+    priority_ack: bool = False
+    deadline_ack: bool = False
+    # Optional deadline-change request; when set, a DeadlineChangeRequest row
+    # is created and `deadline_reason` is required (the existing flow demands
+    # a reason of >= 3 chars).
+    requested_deadline: Optional[datetime] = None
+    deadline_reason: Optional[str] = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _deadline_branch(self):
+        if self.requested_deadline is not None:
+            if self.deadline_ack:
+                raise ValueError(
+                    "Cannot acknowledge the deadline and request a change at once"
+                )
+            if not self.deadline_reason or len(self.deadline_reason.strip()) < 3:
+                raise ValueError(
+                    "deadline_reason is required when requesting a deadline change"
+                )
+            dl = self.requested_deadline
+            if dl.tzinfo is None:
+                dl = dl.replace(tzinfo=timezone.utc)
+            if dl <= datetime.now(timezone.utc):
+                raise ValueError("requested_deadline must be in the future")
+            object.__setattr__(self, "requested_deadline", dl)
+        return self
+
+
+class TaskReviewOut(BaseModel):
+    """Result of the wizard submit — samaradorlik-hpj (EW-2)."""
+    task_id: UUID
+    user_id: UUID
+    effort_estimate: EffortRange
+    reviewed_at: datetime
+    priority_ack: bool
+    deadline_ack: bool
+    # Set when the wizard routed a deadline change into deadline_requests.
+    deadline_request_id: Optional[UUID] = None
+    # True when estimate_upper_bound >= time remaining to the deadline: the
+    # plan is impossible as sized and the executor was warned immediately.
+    estimate_exceeds_deadline: bool = False
+
+    model_config = {"from_attributes": True}
 
 
 class PendingApprovalOut(BaseModel):
