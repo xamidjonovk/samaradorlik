@@ -1,0 +1,211 @@
+name: Deploy (prod)
+
+# Self-hosted runner lives ON the deploy box, so "deploy" is just a local
+# `docker compose up` in the runner workspace — no SSH, no image registry.
+#
+# Secrets come from the `deployment` GitHub Environment (one secret per var).
+# They are written to .env-prod at the start of the job and shredded at the end;
+# .env-prod is gitignored so it never reaches the repo.
+
+on:
+  push:
+    branches: [merged]
+  workflow_dispatch:
+
+concurrency:
+  # Never let two deploys touch the same compose stack at once.
+  # No cancel-in-progress: killing a half-applied `compose up` leaves the
+  # stack in a worse state than letting it finish.
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & deploy compose stack
+    runs-on: [self-hosted, Linux, X64]
+    environment: deployment
+    timeout-minutes: 45
+
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml
+      ENV_FILE: .env-prod
+      NETWORK: hokimiyat_network
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Write .env-prod from environment secrets + variables
+        env:
+          # Whole contexts are serialized rather than each key being named, so
+          # the workflow never has to be edited when a key is added, removed or
+          # moved between "secret" and "variable" in the `deployment` env.
+          # Names in GitHub must match the .env-prod keys exactly.
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          # jq -r on .value keeps the raw value: no shell interpolation, so
+          # $, ", ` and backslashes in a secret survive intact.
+          # github_token is injected by Actions itself — not ours, and not
+          # something that belongs in an app env file.
+          # Variables are appended after secrets: on a name collision, docker
+          # compose honours the LAST assignment, making `vars` the override.
+          {
+            jq -r 'to_entries[]
+                   | select(.key | ascii_downcase != "github_token")
+                   | select(.value != null and .value != "")
+                   | "\(.key)=\(.value)"' <<<"$SECRETS_JSON"
+            jq -r 'to_entries[]
+                   | select(.value != null and .value != "")
+                   | "\(.key)=\(.value)"' <<<"$VARS_JSON"
+          } > "$ENV_FILE"
+
+          # Multi-line values would break the KEY=VALUE-per-line format that
+          # compose --env-file expects; catch it here rather than at `up`.
+          if [ "$(jq -r 'to_entries[]|select(.value|type=="string" and test("\n"))|.key' \
+                    <<<"$SECRETS_JSON" | wc -l)" -gt 0 ]; then
+            echo "::error::a secret contains a newline; compose --env-file cannot parse it"
+            exit 1
+          fi
+
+          # Names only — values are never echoed.
+          echo "keys written ($(wc -l < "$ENV_FILE")):"
+          cut -d= -f1 "$ENV_FILE" | sort | sed 's/^/  /'
+
+          # Coverage vs .env.example, which tracks every key the app reads.
+          # With 36 keys split across 12 secrets and 24 variables, one going
+          # missing from BOTH lists is otherwise invisible until runtime.
+          if [ -f .env.example ]; then
+            comm -23 \
+              <(grep -oE '^[A-Z][A-Z0-9_]*' .env.example | sort -u) \
+              <(cut -d= -f1 "$ENV_FILE" | sort -u) > /tmp/unset_keys || true
+            if [ -s /tmp/unset_keys ]; then
+              echo "::notice title=Keys not set in 'deployment'::$(paste -sd' ' /tmp/unset_keys) — these fall back to defaults in config.py / compose"
+            fi
+          fi
+
+      - name: Fail fast on keys with no fallback
+        run: |
+          set -euo pipefail
+          # These are substituted directly into container commands in
+          # docker-compose.prod.yml and have NO `:-default`. Blank means the
+          # container does not start at all:
+          #   REDIS_PASSWORD  -> `redis-server --requirepass ` (empty arg)
+          #   MINIO_ROOT_USER -> minio refuses a blank root user
+          # Everything else degrades to a config.py default, so only these
+          # two are hard failures.
+          required=(REDIS_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+                    POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD)
+          fail=0
+          for k in "${required[@]}"; do
+            grep -q "^${k}=" "$ENV_FILE" || {
+              echo "::error title=Missing required key::$k is not set in the 'deployment' environment and has no default in docker-compose.prod.yml"
+              fail=1
+            }
+          done
+          exit $fail
+
+      - name: Warn on keys falling back to code defaults
+        run: |
+          set -euo pipefail
+          # Not fatal: backend/app/shared/core/config.py defines a default for
+          # every one of these, so the stack still boots. But the defaults are
+          # committed to a public repo — SECRET_KEY defaults to
+          # "changeme_in_production" and signs every JWT. Anything listed here
+          # is running on a value an attacker can read from source.
+          sensitive=(SECRET_KEY POSTGRES_PASSWORD REDIS_PASSWORD
+                     MINIO_ROOT_PASSWORD MINIO_SECRET_KEY INIT_ADMIN_PASSWORD)
+          weak=()
+          for k in "${sensitive[@]}"; do
+            grep -q "^${k}=" "$ENV_FILE" || weak+=("$k")
+          done
+          if [ ${#weak[@]} -gt 0 ]; then
+            echo "::warning title=Using built-in defaults::not set in 'deployment' env, falling back to hardcoded values in config.py: ${weak[*]}"
+          fi
+
+      - name: Check redis credential consistency
+        run: |
+          set -euo pipefail
+          # redis boots with REDIS_PASSWORD (compose --requirepass), but the
+          # backend dials it via REDIS_URL / CELERY_BROKER_URL. When those two
+          # URLs are absent, config.py falls back to a hardcoded
+          # `redis://:redis_secret@redis:6379/...` — so unless REDIS_PASSWORD
+          # happens to equal "redis_secret", every worker fails NOAUTH at
+          # runtime while the containers still look "up".
+          pw=$(grep '^REDIS_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)
+          for k in REDIS_URL CELERY_BROKER_URL; do
+            if ! grep -q "^${k}=" "$ENV_FILE" && [ "$pw" != "redis_secret" ]; then
+              echo "::error title=Redis credential mismatch::REDIS_PASSWORD is set but $k is not; backend would fall back to the hardcoded default password in config.py and fail NOAUTH. Add $k to the 'deployment' environment."
+              exit 1
+            fi
+          done
+
+      - name: Ensure external docker network exists
+        # compose declares hokimiyat_network as `external: true`, so compose
+        # will not create it — nginx also pins a static IP inside 172.21.0.0/16.
+        run: |
+          set -euo pipefail
+          if docker network inspect "$NETWORK" >/dev/null 2>&1; then
+            echo "network $NETWORK present"
+          else
+            echo "creating $NETWORK"
+            docker network create \
+              --driver bridge \
+              --subnet 172.21.0.0/16 \
+              "$NETWORK"
+          fi
+
+      - name: Validate compose config
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config -q
+
+      - name: Build images
+        # Built before `up` so a compile/build failure aborts the deploy while
+        # the old containers are still serving traffic.
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" build --pull
+
+      - name: Deploy stack
+        # --remove-orphans drops containers from services deleted in this commit.
+        run: |
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
+            up -d --remove-orphans
+
+      - name: Wait for API health
+        run: |
+          set -euo pipefail
+          # db-init runs migrations before api starts, so allow a generous window.
+          for i in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' hokimiyat_api 2>/dev/null || echo "absent")
+            case "$state" in
+              healthy) echo "api healthy after ${i}0s"; exit 0 ;;
+              unhealthy) echo "::error::api reported unhealthy"; break ;;
+            esac
+            echo "[$i/60] api=$state"
+            sleep 10
+          done
+          echo "::error::api did not become healthy"
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=120 db-init api
+          exit 1
+
+      - name: Stack status
+        if: always()
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
+            logs --tail=200 --no-color || true
+
+      - name: Prune dangling images
+        if: always()
+        # Untagged layers only — every rebuild orphans the previous image and
+        # the deploy box fills up within weeks otherwise.
+        run: docker image prune -f
+
+      - name: Remove .env-prod from workspace
+        if: always()
+        run: shred -u "$ENV_FILE" 2>/dev/null || rm -f "$ENV_FILE"

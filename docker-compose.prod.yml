@@ -248,8 +248,8 @@ services:
       # next-app:
       #   condition: service_healthy
     ports:
-      - "82:80"
-      - "443:443"
+      - "8080:80"
+      # - "443:443"
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
