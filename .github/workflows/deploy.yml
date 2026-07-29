@@ -49,6 +49,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Preflight — docker access
+        # The runner user must be in the `docker` group; /var/run/docker.sock is
+        # root:docker 0660. Without it every docker step dies with "permission
+        # denied ... unix:///var/run/docker.sock" partway through the build.
+        # Checked up front so the log names the cause and the fix.
+        run: |
+          set -euo pipefail
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error title=Docker not accessible::runner user '$(id -un)' cannot reach the docker daemon. Fix on the runner host: sudo usermod -aG docker $(id -un) && sudo systemctl restart 'actions.runner.*.service' (group membership is only applied at process start, so the restart is required)."
+            ls -l /var/run/docker.sock || true
+            id
+            exit 1
+          fi
+          echo "docker OK as $(id -un): $(docker --version), $(docker compose version)"
+
       - name: Write .env-prod from environment secrets + variables
         env:
           # Whole contexts are serialized rather than each key being named, so
@@ -213,7 +228,8 @@ jobs:
 
       - name: Stack status
         if: always()
-        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+        # Diagnostic only — never the reason a run is red.
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps || true
 
       - name: Dump logs on failure
         if: failure()
@@ -225,7 +241,10 @@ jobs:
         if: always()
         # Untagged layers only — every rebuild orphans the previous image and
         # the deploy box fills up within weeks otherwise.
-        run: docker image prune -f
+        # `|| true`: this is cleanup, so it must never be the thing that fails
+        # the job. Without it a prune error (e.g. no docker socket access)
+        # re-fails an already-failed run and buries the real cause.
+        run: docker image prune -f || true
 
       - name: Remove .env-prod from workspace
         if: always()
