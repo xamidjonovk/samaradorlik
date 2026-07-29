@@ -14,11 +14,13 @@ from sqlalchemy import (
     DateTime,
     Enum as SAEnum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -195,6 +197,11 @@ class Task(Base):
 
 class TaskAssignee(Base):
     __tablename__ = "task_assignees"
+    __table_args__ = (
+        # Partial index backing the review-watchdog's "unreviewed" scan
+        # (samaradorlik-hpj EW-1). Distinct from the plain ix_task_assignees_task_id.
+        Index("ix_task_assignees_unreviewed", "task_id", postgresql_where=text("reviewed_at IS NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -357,6 +364,14 @@ class TaskFlagType(str, enum.Enum):
 class TaskFlag(Base):
     """Active + historical sub-state flags on a Task. resolved_at IS NULL → active."""
     __tablename__ = "task_flags"
+    __table_args__ = (
+        # At most one ACTIVE flag of a given type per task (resolved_at IS NULL).
+        # Historical (resolved) flags for the same (task, flag_type) are exempt.
+        Index(
+            "uq_task_flags_active", "task_id", "flag_type",
+            unique=True, postgresql_where=text("resolved_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(
@@ -438,6 +453,13 @@ class ExecutorRemovalRequest(Base):
     (task, executor); enforced by partial unique index.
     """
     __tablename__ = "executor_removal_requests"
+    __table_args__ = (
+        Index(
+            "uq_executor_removal_one_pending", "task_id", "executor_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'::executorremovalrequeststatus"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(

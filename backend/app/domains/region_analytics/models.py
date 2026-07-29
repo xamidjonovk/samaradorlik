@@ -12,6 +12,7 @@ from sqlalchemy import (
     CheckConstraint,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -54,6 +55,9 @@ class RegionIndicator(Base):
 
 class RegionIndValue(Base):
     __tablename__ = "region_ind_values"
+    __table_args__ = (
+        Index("ix_region_ind_values_indicator_year", "indicator_id", "year"),
+    )
 
     territory_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("region_territories.id"), primary_key=True

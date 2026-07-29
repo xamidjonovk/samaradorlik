@@ -58,7 +58,8 @@ class AudioSession(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+        index=True,
     )
     status: Mapped[AudioSessionStatus] = mapped_column(
         SAEnum(
@@ -365,6 +366,12 @@ class PipelineRun(Base):
     Projects: projects-n01j
     """
     __tablename__ = "pipeline_runs"
+    __table_args__ = (
+        # DB has this as a separate UNIQUE CONSTRAINT (pipeline_runs_session_id_key)
+        # distinct from the plain btree index below (ix_pipeline_runs_session_id) —
+        # two objects, not one combined unique index. Reproduce both faithfully.
+        UniqueConstraint("session_id", name="pipeline_runs_session_id_key"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -373,8 +380,7 @@ class PipelineRun(Base):
         UUID(as_uuid=True),
         ForeignKey("audio_sessions.id", ondelete="CASCADE"),
         nullable=False,
-        unique=True,   # one run per session at a time
-        index=True,
+        index=True,   # one run per session at a time (uniqueness via __table_args__)
     )
     status: Mapped[PipelineRunStatus] = mapped_column(
         SAEnum(

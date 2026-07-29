@@ -9,7 +9,7 @@ yaratilgan real core Task id'lari. Topshiriqlarning o'zi `tasks` jadvalida
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,12 @@ from app.shared.db.session import Base
 
 class VoSession(Base):
     __tablename__ = "vo_sessions"
+    __table_args__ = (
+        # Composite index backing "sessions I created, newest first" queries.
+        # Supersedes a plain created_at index that was declared here but never
+        # actually existed in the DB (samaradorlik-dx7).
+        Index("ix_vo_sessions_creator_created", "creator_id", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # Ofis egasi / topshiriqni bergan (hokim yoki bo'lim boshlig'i)
@@ -42,7 +48,7 @@ class VoSession(Base):
     # Shu seansdan yaratilgan core Task id'lari (str UUID ro'yxati)
     created_task_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow
     )

@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     Enum as SAEnum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -27,6 +28,14 @@ from app.shared.db.session import Base
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        # pg_trgm GIN index backing fuzzy full_name search/autocomplete.
+        Index(
+            "ix_users_full_name_trgm", "full_name",
+            postgresql_using="gin",
+            postgresql_ops={"full_name": "gin_trgm_ops"},
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # Login credential. Lowercase ascii letters/digits/_./- (validated at the
