@@ -44,14 +44,47 @@ miss locally and each one silently disables a slice of the suite:
 - `pyotp`, `qrcode` — else `test_telegram_link` and friends fail to collect
 - `celery`, `croniter` — else anything importing `app.main` fails
 - `google-genai`, `firebase-admin`
-- `python-telegram-bot` — **not currently pinned in `requirements.txt`**
-  despite `app/domains/telegram` depending on it
+
+(The Telegram bot needs no SDK — `app/domains/telegram/bot.py` long-polls the
+HTTP API with plain `httpx`.)
 
 > [!note] Alembic is not installed on the host
 > Run migration commands in the container:
 > `docker exec hokimiyat_api sh -c "cd /app && alembic check"`.
 > On the host, `import alembic` picks up the local `backend/alembic/`
 > **directory** instead of the package, which is a confusing failure.
+> `backend/` is bind-mounted to `/app`, so model edits take effect with no
+> rebuild or restart.
+
+## Migration hygiene
+
+`alembic check` is **clean** as of 2026-07-29 (`samaradorlik-dx7`) — keep it
+that way, because a permanently-red check hides real drift.
+
+Every index that exists in the database must also be declared on its ORM
+model, or autogenerate will propose **dropping** it. When adding an index in
+raw migration SQL, declare it on the model in the same commit, copying the
+predicate, operator class and column order verbatim from `pg_indexes`:
+
+```python
+__table_args__ = (
+    Index("uq_task_flags_active", "task_id", "flag_type",
+          unique=True, postgresql_where=text("resolved_at IS NULL")),
+    Index("ix_users_full_name_trgm", "full_name",
+          postgresql_using="gin", postgresql_ops={"full_name": "gin_trgm_ops"}),
+)
+```
+
+> [!warning] `unique=True` + `index=True` on one column is a single index
+> SQLAlchemy collapses them into one unique index. If the DB has a separate
+> UNIQUE **constraint** plus a plain index (as `pipeline_runs.session_id`
+> does), declare the constraint in `__table_args__` and leave only
+> `index=True` on the column.
+
+> [!warning] Exactly one alembic head
+> The backend must have a single head (currently `f1a2b3c4d5e6`). Chain new
+> migrations off the true tip — a second head breaks fresh deploys. Check
+> with `docker exec hokimiyat_api sh -c "cd /app && alembic heads"`.
 
 ## Async loop scope
 
