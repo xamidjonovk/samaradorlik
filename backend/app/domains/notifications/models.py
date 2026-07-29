@@ -73,6 +73,9 @@ class NotificationChannel(str, enum.Enum):
     PUSH = "push"
     EMAIL = "email"
     SMS = "sms"
+    # samaradorlik-0z6.1: Telegram delivery for users who completed the phase-1
+    # linking handshake. Unlinked users are skipped by the sender, not errored.
+    TELEGRAM = "telegram"
 
 
 class Notification(Base):
