@@ -41,6 +41,9 @@ WORKDIR /app
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/frontend/.next/static ./frontend/.next/static
+# `output: standalone` excludes public/ from the bundle — copy it explicitly or
+# every /Hokimiyat.svg-style asset 404s in production.
+COPY --from=builder --chown=nextjs:nodejs /app/frontend/public ./frontend/public
 USER nextjs
 EXPOSE 3000
 ENV PORT=3000 HOSTNAME=0.0.0.0
