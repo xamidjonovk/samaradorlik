@@ -188,6 +188,9 @@ services:
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.0-flash}
       STT_PROVIDER: ${STT_PROVIDER:-gemini}
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      # samaradorlik-47k: the API only builds t.me/<bot>?start=<token> deeplinks;
+      # the bot token itself is needed solely by the telegram-bot worker.
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
     volumes:
       - ./backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -381,6 +384,27 @@ services:
     volumes:
       - ./backend:/app
     command: celery -A app.celery.app beat --loglevel=info -s /tmp/celerybeat-schedule
+
+  # telegram-bot: long-poll getUpdates worker for account linking (samaradorlik-47k).
+  # No inbound port / public URL — it dials out to api.telegram.org. Stays idle
+  # (and logs an error, then exits) when TELEGRAM_BOT_TOKEN is unset.
+  telegram-bot:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hokimiyat_telegram_bot
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_POLL_TIMEOUT: ${TELEGRAM_POLL_TIMEOUT:-30}
+    volumes:
+      - ./backend:/app
+    command: python scripts/run_telegram_bot.py
 
   next-app:
     build:

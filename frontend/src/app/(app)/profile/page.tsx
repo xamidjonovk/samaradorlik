@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import TelegramLinkPanel from "@/components/TelegramLinkPanel";
 import PerformanceTab from "./PerformanceTab";
 import { InitiativeKpiWidget } from "./InitiativeKpiWidget";
 
@@ -185,6 +186,7 @@ export default function ProfilePage() {
         <TabsList>
           <TabsTrigger value="profile">Profil</TabsTrigger>
           <TabsTrigger value="performance">Samaradorlik</TabsTrigger>
+          <TabsTrigger value="telegram">Telegram</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile" className="space-y-6">
@@ -369,6 +371,19 @@ export default function ProfilePage() {
         <TabsContent value="performance" className="space-y-6">
           <PerformanceTab />
           {me.id && <InitiativeKpiWidget userId={me.id} />}
+        </TabsContent>
+
+        {/* samaradorlik-47k: link/relink entry — same panel as the
+            first-login gate, so both paths behave identically. */}
+        <TabsContent value="telegram" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Telegramni bog&apos;lash</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <TelegramLinkPanel description="Vazifalar bo'yicha bildirishnomalarni Telegram orqali olish uchun hisobingizni bog'lang." />
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>

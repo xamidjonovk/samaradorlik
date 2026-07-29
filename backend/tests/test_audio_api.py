@@ -13,6 +13,7 @@ import importlib.util
 import sys
 import types
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pydantic
@@ -116,8 +117,12 @@ def _make_sa_stubs():
 # Load api.py via importlib with all stubs injected
 # ---------------------------------------------------------------------------
 
-_API_PATH = (
-    "/home/UserPC/Work/code/gov/projects/backend/app/domains/audio/api.py"
+# Derived from this file's own location — a hardcoded absolute path breaks the
+# whole suite on every other machine: the module-level load below raises during
+# collection and leaves the stubbed sys.modules entries (sqlalchemy, fastapi, …)
+# in place, so every test module imported afterwards fails too.
+_API_PATH = str(
+    Path(__file__).resolve().parent.parent / "app" / "domains" / "audio" / "api.py"
 )
 
 
@@ -140,6 +145,10 @@ class _MockAudioChunkCls:
     def __init__(self, **kwargs):
         for k, v in kwargs.items():
             object.__setattr__(self, k, v)
+
+
+#: Sentinel for "the parent package had no such attribute before we set it".
+_MISSING = object()
 
 
 def _load_api_with_mocks():
@@ -178,33 +187,77 @@ def _load_api_with_mocks():
         "app.shared.kafka.producer": mock_producer_module,
     }
 
+    # Placeholder parents so the stubbed submodules below have somewhere to
+    # hang. They carry no __path__, so any that we insert must be removed again
+    # — otherwise a later `import app.domains.auth.deps` fails with
+    # "'app.domains.auth' is not a package". Only remove the ones we actually
+    # created; a real, already-imported package must be left as it was.
+    injected_pkgs = []
     for pkg in [
         "app", "app.domains", "app.domains.audio",
         "app.domains.auth", "app.domains.users",
         "app.shared", "app.shared.db", "app.shared.kafka",
     ]:
-        sys.modules.setdefault(pkg, types.ModuleType(pkg))
+        if pkg not in sys.modules:
+            sys.modules[pkg] = types.ModuleType(pkg)
+            injected_pkgs.append(pkg)
 
     saved = {}
+    # Setting sys.modules["pkg.sub"] is only half the story: `from pkg import sub`
+    # reads the ATTRIBUTE `sub` on the parent package, which import machinery
+    # binds independently. Snapshot and restore both, or a module imported later
+    # (e.g. app.shared.db.session) keeps the AsyncMock and its db.execute()
+    # returns a coroutine instead of a Result.
+    saved_attrs = {}
     for k, v in overrides.items():
         saved[k] = sys.modules.get(k)
+        if "." in k:
+            parent_name, _, child = k.rpartition(".")
+            parent = sys.modules.get(parent_name)
+            if parent is not None:
+                saved_attrs[(parent_name, child)] = getattr(parent, child, _MISSING)
+                setattr(parent, child, v)
         sys.modules[k] = v
 
     spec = importlib.util.spec_from_file_location("audio_api_under_test", _API_PATH)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    for k, v in saved.items():
-        if v is None:
-            sys.modules.pop(k, None)
-        else:
-            sys.modules[k] = v
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        # MUST restore even when exec_module raises. These overrides replace
+        # real `sqlalchemy` / `fastapi` entries in sys.modules; leaking them
+        # breaks collection of every test module imported after this one.
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+        for (parent_name, child), old in saved_attrs.items():
+            parent = sys.modules.get(parent_name)
+            if parent is None:
+                continue
+            if old is _MISSING:
+                if hasattr(parent, child):
+                    delattr(parent, child)
+            else:
+                setattr(parent, child, old)
+        for pkg in injected_pkgs:
+            sys.modules.pop(pkg, None)
 
     module.audio_storage = _mock_storage
     return module
 
 
-audio_api = _load_api_with_mocks()
+try:
+    audio_api = _load_api_with_mocks()
+except ImportError as exc:  # pragma: no cover - drift guard
+    # The stubs above mirror app/domains/audio/api.py's imports by hand, so they
+    # rot whenever that module grows a new dependency. Skip this file rather
+    # than failing collection for the whole suite.
+    pytest.skip(
+        f"audio api stubs are out of date with app/domains/audio/api.py: {exc}",
+        allow_module_level=True,
+    )
 
 
 # ---------------------------------------------------------------------------

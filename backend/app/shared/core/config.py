@@ -199,6 +199,14 @@ class Settings(BaseSettings):
     # Set AI_TASK_REVIEW_MODE=false to revert to auto-create (original behaviour).
     AI_TASK_REVIEW_MODE: bool = True
 
+    # Telegram account linking (samaradorlik-47k).
+    # TELEGRAM_BOT_TOKEN is consumed only by the long-poll bot worker; the API
+    # needs just the username to build t.me/<bot>?start=<token> deeplinks.
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = ""
+    # getUpdates long-poll timeout, seconds.
+    TELEGRAM_POLL_TIMEOUT: int = 30
+
     # CORS
     CORS_ORIGINS: List[str] = ["*"]
     # Matches any pinggy ephemeral subdomain (free + pro tiers):

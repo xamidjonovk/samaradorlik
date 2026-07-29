@@ -61,6 +61,8 @@ import uz.hokimiyat.core.i18n.R as I18nR
 fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // samaradorlik-47k: null hides the Telegram entry (e.g. in previews).
+    onLinkTelegram: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -105,6 +107,33 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            // samaradorlik-47k: link/relink entry, parity with the web
+            // Profil → Telegram tab.
+            if (onLinkTelegram != null) {
+                item {
+                    Text(
+                        text = "Telegram",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = biasedWeight(FontWeight.Medium),
+                    )
+                }
+                item {
+                    Surface(
+                        onClick = onLinkTelegram,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Telegramni bog'lash",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            }
+
             item {
                 Text(
                     text = stringResource(I18nR.string.settings_theme),

@@ -8,6 +8,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -44,6 +45,10 @@ class User(Base):
     # 'male' | 'female' (CHECK constraint in DB; validated via Gender enum at edge)
     gender: Mapped[str | None] = mapped_column(String(10))
     telegram: Mapped[str | None] = mapped_column(String(64))
+    # samaradorlik-47k: numeric Telegram account id, bound by the linking
+    # handshake (telegram_link). Distinct from `telegram` above, which is a
+    # free-text @handle typed into the profile and never verified.
+    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, index=True)
     # Structured address: district FK (Toshkent viloyati tumanlar) + free street line.
     address_district_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("districts.id", ondelete="SET NULL"), index=True

@@ -653,6 +653,14 @@ export const createDistrictsApi = (api: AxiosInstance) => ({
   list: () => api.get("/districts/"),
 });
 
+// Telegram account linking (samaradorlik-47k). `init` issues a single-use
+// deeplink; `status` is polled while the user completes the handshake in
+// Telegram. Phone may be sent masked — the server normalizes to +998#########.
+export const createTelegramApi = (api: AxiosInstance) => ({
+  init: (phone: string) => api.post("/telegram/link/init", { phone }),
+  status: () => api.get("/telegram/link/status"),
+});
+
 // Region analytics — Toshkent viloyati hududiy analitik platforma.
 // All endpoints gated server-side by the `region:view` permission.
 export const createRegionApi = (api: AxiosInstance) => ({
@@ -807,6 +815,7 @@ export const adminApi = createAdminApi(api);
 export const adminUsersApi = createAdminUsersApi(api);
 export const auditApi = createAuditApi(api);
 export const districtsApi = createDistrictsApi(api);
+export const telegramApi = createTelegramApi(api);
 export const startupsApi = createStartupsApi(api);
 export const regionApi = createRegionApi(api);
 export const initiativesApi = createInitiativesApi(api);

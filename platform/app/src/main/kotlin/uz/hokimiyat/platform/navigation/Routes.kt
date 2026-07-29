@@ -24,4 +24,5 @@ sealed interface Route {
     @Serializable data object More : Route
     @Serializable data object Settings : Route
     @Serializable data object EditProfile : Route
+    @Serializable data object LinkTelegram : Route
 }

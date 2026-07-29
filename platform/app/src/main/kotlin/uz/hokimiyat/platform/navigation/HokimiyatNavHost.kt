@@ -318,10 +318,16 @@ fun HokimiyatNavHost(
                     composable<Route.Settings> {
                         SettingsScreen(
                             onBack = { navController.popBackStack() },
+                            onLinkTelegram = { navController.navigate(Route.LinkTelegram) },
                         )
                     }
                     composable<Route.EditProfile> {
                         EditProfileScreen(
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable<Route.LinkTelegram> {
+                        LinkTelegramScreen(
                             onBack = { navController.popBackStack() },
                         )
                     }

@@ -17,6 +17,7 @@ import uz.hokimiyat.core.network.api.AuthApi
 import uz.hokimiyat.core.network.api.DepartmentApi
 import uz.hokimiyat.core.network.api.DeviceApi
 import uz.hokimiyat.core.network.api.DistrictApi
+import uz.hokimiyat.core.network.api.TelegramApi
 import uz.hokimiyat.core.network.api.HolidayApi
 import uz.hokimiyat.core.network.api.InitiativeApi
 import uz.hokimiyat.core.network.api.KanbanViewApi
@@ -141,6 +142,10 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideDistrictApi(retrofit: Retrofit): DistrictApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideTelegramApi(retrofit: Retrofit): TelegramApi = retrofit.create()
 
     @Provides
     @Singleton
