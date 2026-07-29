@@ -51,6 +51,7 @@ import uz.hokimiyat.feature.virtualoffice.ui.VirtualOfficeViewModel
 import uz.hokimiyat.feature.initiative.ui.list.InitiativeListRoute
 import uz.hokimiyat.feature.initiative.ui.detail.InitiativeDetailRoute
 import uz.hokimiyat.feature.initiative.ui.create.InitiativeCreateRoute
+import uz.hokimiyat.core.network.api.AuthUser
 
 @Composable
 fun HokimiyatNavHost(
@@ -105,8 +106,8 @@ fun HokimiyatNavHost(
                 ) {
                     composable<Route.Login> {
                         LoginRoute(
-                            onAuthenticated = {
-                                navController.navigate(Route.Tasks) {
+                            onAuthenticated = { user ->
+                                navController.navigate(postAuthDestination(user)) {
                                     popUpTo<Route.Login> { inclusive = true }
                                     launchSingleTop = true
                                 }
@@ -134,8 +135,8 @@ fun HokimiyatNavHost(
                     }
                     composable<Route.Setup2fa> {
                         Setup2faRoute(
-                            onAuthenticated = {
-                                navController.navigate(Route.Tasks) {
+                            onAuthenticated = { user ->
+                                navController.navigate(postAuthDestination(user)) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         inclusive = true
                                     }
@@ -154,8 +155,8 @@ fun HokimiyatNavHost(
                     }
                     composable<Route.ChangePassword> {
                         ChangePasswordRoute(
-                            onAuthenticated = {
-                                navController.navigate(Route.Tasks) {
+                            onAuthenticated = { user ->
+                                navController.navigate(postAuthDestination(user)) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         inclusive = true
                                     }
@@ -328,7 +329,19 @@ fun HokimiyatNavHost(
                     }
                     composable<Route.LinkTelegram> {
                         LinkTelegramScreen(
-                            onBack = { navController.popBackStack() },
+                            // Reached two ways: from Settings (back = pop) and
+                            // as the post-auth gate, where the auth screen was
+                            // popped and the back stack is empty — popping there
+                            // would close the app, so fall through to Tasks
+                            // (samaradorlik-qdt.2).
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate(Route.Tasks) {
+                                        popUpTo<Route.LinkTelegram> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
                         )
                     }
                 }
@@ -404,6 +417,18 @@ private fun ConsumeDeepLink(
         }
     }
 }
+
+/**
+ * Where to land once authentication succeeds (samaradorlik-qdt.2).
+ *
+ * An account with no Telegram binding is sent to the link screen first;
+ * everyone else goes straight to the task list. Shared by all three auth
+ * exits (login, 2FA setup, forced password change) so the gate cannot be
+ * bypassed by taking a different route in. The screen itself is skippable —
+ * this is a prompt, not a hard block.
+ */
+private fun postAuthDestination(user: AuthUser): Route =
+    if (user.telegramLinked) Route.Tasks else Route.LinkTelegram
 
 private fun NavDestination.isPastAuth(): Boolean =
     !hasRoute<Route.Login>() &&

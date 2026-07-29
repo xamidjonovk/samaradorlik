@@ -35,8 +35,34 @@ docker compose -f docker-compose.prod.yml --env-file .env-prod up -d --build
 | Frontend public env | runtime | baked in at **build time** via Docker `ARG`/`ENV` (`frontend/Dockerfile:28-31`) — `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` |
 | Config source | `.env` | `.env-prod` (`env_file` on every service) |
 | Backend image builds | each service builds independently | **only `db-init` builds** (see below) |
+| `telegram-bot` worker | present | **present since samaradorlik-qdt.3** — was missing (see below) |
 | Network | external `hokimiyat_network`, nginx fixed IP `172.21.0.100` | default bridge, **no fixed IP, no named network** (see warning) |
 | nginx port | 80/443 | host `82`/443 (`docker-compose.prod.yml:235`) |
+
+## `telegram-bot` was missing from prod (samaradorlik-qdt.3)
+
+> [!warning] Symptom: linking silently never completes in prod
+> The link screen issued a valid `t.me/<Bot>?start=<token>` deeplink and sat on
+> "kutilmoqda" forever. Nothing was broken in the API or the UI — the long-poll
+> worker that consumes the bot's `/start` payload simply **was not deployed**.
+> `docker-compose.prod.yml` had zero `telegram` references, and unlike
+> `stt-worker` (excluded on purpose, see above) this was an oversight, not a
+> deliberate cut.
+
+Fixed by adding the service, following the prod convention (`image:` + `env_file:`, no `build:`) rather than dev's inline env block:
+
+```yaml
+telegram-bot:
+  image: hokimiyat_backend:prod
+  container_name: hokimiyat_telegram_bot
+  restart: unless-stopped
+  env_file: .env-prod
+  depends_on:
+    - postgres
+  command: python scripts/run_telegram_bot.py
+```
+
+No inbound port and no nginx route — the worker dials **out** to `api.telegram.org`. It needs `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` and `TELEGRAM_POLL_TIMEOUT`, all already present in `.env-prod`; with the token unset it logs an error and exits. See [[Telegram Account Linking — Phase 1 Status]].
 
 ## Single-build image sharing (97fb523)
 

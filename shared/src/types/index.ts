@@ -95,6 +95,12 @@ export interface User {
   telegram?: string | null;
   address_district_id?: string | null;
   address_line?: string | null;
+  // Whether the account is bound to a Telegram account (derived server-side
+  // from users.telegram_user_id). Distinct from `telegram` above, which is
+  // free-text contact info and says nothing about linking. Used only to gate
+  // first-login navigation to /link-telegram; GET /telegram/link/status stays
+  // the source of truth for the link screen's own polling.
+  telegram_linked?: boolean;
 }
 
 export type Gender = "male" | "female";

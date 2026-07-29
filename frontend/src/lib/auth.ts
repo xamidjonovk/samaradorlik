@@ -36,3 +36,22 @@ export function getStoredUser(): User | null {
 export function isAuthenticated(): boolean {
   return !!Cookies.get(ACCESS_KEY);
 }
+
+// ---------------------------------------------------------------------------
+// First-login Telegram prompt (samaradorlik-qdt.2)
+// ---------------------------------------------------------------------------
+
+// sessionStorage, not localStorage: dismissing the prompt should suppress it
+// for this browser session only, so an unlinked user is asked again next
+// sign-in instead of never being prompted again.
+const TELEGRAM_PROMPT_DISMISSED = "telegram_prompt_dismissed";
+
+export function dismissTelegramPrompt() {
+  if (typeof window === "undefined") return;
+  sessionStorage.setItem(TELEGRAM_PROMPT_DISMISSED, "1");
+}
+
+export function isTelegramPromptDismissed(): boolean {
+  if (typeof window === "undefined") return false;
+  return !!sessionStorage.getItem(TELEGRAM_PROMPT_DISMISSED);
+}

@@ -9,7 +9,7 @@ import Cookies from "js-cookie";
 type AxiosError = { response?: { status?: number } };
 import { MSIcon } from "@/components/ui/ms-icon";
 import { usersApi } from "@hokimiyat/shared/api";
-import { clearTokens } from "@/lib/auth";
+import { clearTokens, isTelegramPromptDismissed } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
 import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
@@ -383,8 +383,22 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       .me()
       .then((res) => {
         if (cancelled) return;
-        setUser(res.data as User);
+        const me = res.data as User;
+        setUser(me);
         setAuthStatus("authed");
+        // First-login Telegram gate (samaradorlik-qdt.2). Gating here rather
+        // than in the login page covers every entry path — plain login, the
+        // 2FA setup flow and the forced password change all land in (app).
+        // Soft gate: the link screen has a "Keyinroq" escape, and the prompt
+        // is suppressed for the rest of the browser session once dismissed,
+        // so an unlinked user is never trapped in a redirect loop.
+        if (
+          me.telegram_linked === false &&
+          window.location.pathname !== "/link-telegram" &&
+          !isTelegramPromptDismissed()
+        ) {
+          router.replace("/link-telegram");
+        }
       })
       .catch((err: AxiosError) => {
         if (cancelled) return;

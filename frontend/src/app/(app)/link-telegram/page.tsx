@@ -10,6 +10,7 @@
  */
 
 import { useRouter } from "next/navigation";
+import { dismissTelegramPrompt } from "@/lib/auth";
 import TelegramLinkPanel from "@/components/TelegramLinkPanel";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,12 +37,24 @@ export default function LinkTelegramPage() {
         <CardContent className="space-y-6">
           <TelegramLinkPanel
             onLinked={() => {
+              // Linked now, so the (app) gate will not fire again; the flag is
+              // still set to cover the window before /users/me is re-read.
+              dismissTelegramPrompt();
               // Give the success state a beat to render before moving on.
               setTimeout(() => router.push("/dashboard"), 1200);
             }}
           />
           <div className="border-t pt-4">
-            <Button variant="ghost" onClick={() => router.push("/dashboard")}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                // Suppress the gate for the rest of this browser session —
+                // without it the (app) guard would bounce the user straight
+                // back here on the next full load (samaradorlik-qdt.2).
+                dismissTelegramPrompt();
+                router.push("/dashboard");
+              }}
+            >
               Keyinroq
             </Button>
           </div>

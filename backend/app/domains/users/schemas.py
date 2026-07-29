@@ -3,9 +3,10 @@ from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.shared.core.rbac import Role
+from app.shared.identity import derive_telegram_linked
 
 # Username = login credential. Lowercase ASCII letters/digits/_./-, 3..64
 # chars. Email is contact-only and validated separately.
@@ -130,7 +131,22 @@ class UserOut(BaseModel):
     address_line: Optional[str] = None
     avatar_url: Optional[str] = None
 
+    # Derived from users.telegram_user_id — whether the account is bound to a
+    # Telegram account. Distinct from the legacy free-text `telegram` profile
+    # field above, which is contact info and says nothing about linking.
+    # Only for the first-login gate decision; GET /telegram/link/status stays
+    # the source of truth for the polling link screen (samaradorlik-qdt.1).
+    telegram_linked: bool = False
+
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_telegram_linked(cls, data):
+        # Derived in a validator, not in from_user(), because several call
+        # sites build UserOut via model_validate() directly (admin.py:809,
+        # taskflow/api.py:44) and would otherwise report False.
+        return derive_telegram_linked(data)
 
     @classmethod
     def from_user(cls, user) -> "UserOut":

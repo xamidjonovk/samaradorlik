@@ -198,6 +198,22 @@ services:
       - celery-worker
     command: celery -A app.celery.app beat --loglevel=info -s /tmp/celerybeat-schedule
 
+  # telegram-bot: long-poll getUpdates worker for account linking
+  # (samaradorlik-47k / samaradorlik-qdt.3). No inbound port or public URL —
+  # it dials out to api.telegram.org, so it needs no nginx route.
+  # Without this service the link deeplink renders but never flips to linked,
+  # because nothing consumes the bot's /start payload.
+  # TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_USERNAME / TELEGRAM_POLL_TIMEOUT come
+  # from .env-prod; the worker logs an error and exits when the token is unset.
+  telegram-bot:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_telegram_bot
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - postgres
+    command: python scripts/run_telegram_bot.py
+
   next-app:
     build:
       context: .

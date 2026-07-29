@@ -133,6 +133,11 @@ data class AuthUser(
     @SerialName("avatar_url") val avatarUrl: String? = null,
     @SerialName("address_district_id") val addressDistrictId: String? = null,
     @SerialName("address_line") val addressLine: String? = null,
+    // Whether the account is bound to a Telegram account (derived server-side
+    // from users.telegram_user_id). Distinct from `telegram` above, which is
+    // free-text contact info. Drives the post-login link gate; defaults false
+    // so payloads from an older API still decode (samaradorlik-qdt.2).
+    @SerialName("telegram_linked") val telegramLinked: Boolean = false,
 )
 
 @Serializable

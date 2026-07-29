@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.domains.auth.deps import get_current_user
 from app.domains.telegram import service
@@ -273,3 +273,76 @@ async def test_api_init_503_without_bot_username(users, monkeypatch):
     async with await _client_for(user) as client:
         r = await client.post("/v1/telegram/link/init", json={"phone": PHONE})
     assert r.status_code == 503
+
+
+# ---- telegram_linked gate flag (samaradorlik-qdt.1) ------------------------
+
+
+async def test_me_exposes_telegram_linked_flag(users):
+    """/users/me carries the derived flag the first-login gate reads.
+
+    Distinct from GET /telegram/link/status (asserted above), which stays the
+    source of truth for the link screen's own polling. The bind handshake is
+    covered by test_api_status_lifecycle; here the column is set directly so
+    the assertion is about the schema derivation alone.
+    """
+    user = await _get_user(users["u1"])
+    async with await _client_for(user) as client:
+        r = await client.get("/v1/users/me")
+        assert r.status_code == 200
+        assert r.json()["telegram_linked"] is False
+        # The legacy free-text profile field must not be conflated with it.
+        assert r.json()["telegram"] is None
+
+        async with AsyncSessionLocal() as db:
+            await db.execute(
+                update(User)
+                .where(User.id == users["u1"])
+                .values(telegram_user_id=55508)
+            )
+            await db.commit()
+
+        linked_user = await _get_user(users["u1"])
+        app.dependency_overrides[get_current_user] = lambda: linked_user
+        r = await client.get("/v1/users/me")
+        assert r.json()["telegram_linked"] is True
+
+
+async def test_user_out_derives_linked_on_both_build_paths():
+    """UserOut.from_user and bare model_validate must agree.
+
+    Call sites are split between the two (admin.py and taskflow/api.py use
+    model_validate directly), so deriving the flag in only one would leave
+    those endpoints silently reporting False.
+    """
+    from app.domains.auth.schemas import UserBrief
+    from app.domains.users.schemas import UserOut
+
+    # Built detached, so column defaults that Postgres would supply on flush
+    # are set by hand here — this test is about the derived flag only.
+    row = User(
+        id=uuid.uuid4(),
+        username="probe",
+        email="probe@t.test",
+        full_name="Probe",
+        hashed_password="x",
+        role=Role.XODIM,
+        score=0,
+        level=9,
+        is_active=True,
+        totp_enabled=False,
+        must_change_password=False,
+        can_send_manual_fcm=False,
+        assignment_locked=False,
+        created_at=datetime.now(timezone.utc),
+    )
+
+    row.telegram_user_id = None
+    assert UserOut.from_user(row).telegram_linked is False
+    assert UserOut.model_validate(row).telegram_linked is False
+    assert UserBrief.model_validate(row).telegram_linked is False
+
+    row.telegram_user_id = 4242
+    assert UserOut.from_user(row).telegram_linked is True
+    assert UserOut.model_validate(row).telegram_linked is True
+    assert UserBrief.model_validate(row).telegram_linked is True

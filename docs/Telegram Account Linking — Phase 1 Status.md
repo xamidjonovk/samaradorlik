@@ -126,5 +126,59 @@ sequenceDiagram
 - Pushing notifications to Telegram (reuses this binding).
 - In-bot task CRUD / inline actions.
 - Unlink UX (relink works; there is no explicit "unlink" endpoint).
-- The first-login gate at `/link-telegram` is **skippable** and not yet forced
-  into the post-login redirect chain — reachable via Profil → Telegram.
+
+## Follow-up: the gate was never wired (epic samaradorlik-qdt)
+
+Phase 1 shipped the link screen but left it **orphaned** — reachable only from
+Settings, so a fresh user was never asked to link. Three fixes closed the loop:
+
+**`telegram_linked` on the client (qdt.1).** `users.telegram_user_id` is an
+internal id and was never exposed, so the client had nothing to gate on. Both
+`UserOut` (`/users/me`) and `UserBrief` (`/auth/login`) now carry a derived
+`telegram_linked: bool`.
+
+> [!warning] Do not confuse `telegram_linked` with `telegram`
+> `User.telegram` is a legacy free-text profile/contact field and says nothing
+> about linking. Only `telegram_linked` reflects a completed handshake.
+
+> [!note] Derived in a `mode="before"` model validator, not in `from_user()`
+> Call sites are split: `admin.py:809` and `taskflow/api.py:44` build `UserOut`
+> via bare `model_validate()`, so a flag computed only inside `from_user()`
+> would leave those endpoints silently reporting `false`. Shared helper lives in
+> `app/shared/identity/telegram_linked.py` (pure stdlib/Pydantic, so
+> import-linter contract 1 still holds). The ORM row is wrapped in a
+> read-through proxy rather than mutated — assigning the derived attribute to a
+> SQLAlchemy row would dirty the session.
+
+**Post-login gate (qdt.2).** Web gates in the `(app)` layout guard, which
+already fetches `/users/me` — that one site covers plain login, 2FA setup and
+forced password change alike. Mobile routes through a single
+`postAuthDestination(user)` helper used by all three `onAuthenticated`
+callbacks in `HokimiyatNavHost.kt`.
+
+> [!note] Soft gate, by design
+> Linking is still not a hard blocker. "Keyinroq" sets a **sessionStorage**
+> flag (`dismissTelegramPrompt()` in `frontend/src/lib/auth.ts`) so the prompt
+> is suppressed for the rest of the browser session but returns on next
+> sign-in. Without that flag the guard would bounce a declining user straight
+> back to the link screen on every load.
+
+> [!warning] Mobile back-stack trap
+> `LinkTelegramScreen`'s `onBack` was a bare `popBackStack()`. As the post-auth
+> landing the auth screen is already popped, so the stack is empty and back
+> would **close the app**; it now falls through to `Route.Tasks` when
+> `popBackStack()` returns false.
+
+**Prod worker (qdt.3).** See [[Deploy — Production Compose]] — `telegram-bot`
+was missing from `docker-compose.prod.yml`, so prod deeplinks never flipped to
+linked.
+
+### Verification
+
+- Backend: `tests/test_telegram_link.py` **19 pass** (2 new: `/users/me` flag
+  round-trip, and both `UserOut`/`UserBrief` build paths agreeing).
+- Full suite unchanged vs baseline: **193 failed / 262 passed** before,
+  **193 failed / 264 passed** after (+2 = the new tests). The 193 are the
+  pre-existing isolation failures above, not regressions.
+- Frontend `tsc --noEmit` clean; `:app` + `:core:network` compile clean on JDK 17.
+- `docker compose -f docker-compose.prod.yml config` validates.

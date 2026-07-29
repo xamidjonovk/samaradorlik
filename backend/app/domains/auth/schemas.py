@@ -2,9 +2,10 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.shared.core.rbac import Role
+from app.shared.identity import derive_telegram_linked
 
 
 class LoginRequest(BaseModel):
@@ -41,7 +42,17 @@ class UserBrief(BaseModel):
     score: int
     can_send_manual_fcm: bool = False
 
+    # Derived from users.telegram_user_id. Carried on the login response so the
+    # client can gate an unlinked user to the link screen without a second
+    # round-trip (samaradorlik-qdt.1).
+    telegram_linked: bool = False
+
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_telegram_linked(cls, data):
+        return derive_telegram_linked(data)
 
 
 class Setup2FAResponse(BaseModel):
