@@ -1,12 +1,15 @@
-import asyncio
-import pytest
+"""Shared pytest configuration.
 
+The DB-backed tests import the module-level async engine from
+app.shared.db.session, so every test and every async fixture must run on ONE
+event loop for the whole session — otherwise asyncpg connections created in a
+fixture are used from a different loop and raise:
 
-# Session-scoped loop so asyncpg connections created in fixtures are reusable
-# across test functions. Without this, pytest-asyncio gives each test a fresh
-# loop and asyncpg raises InterfaceError on pooled connections.
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+    RuntimeError: ... got Future ... attached to a different loop
+    asyncpg.exceptions.InterfaceError: another operation is in progress
+
+pytest-asyncio <1.0 got this via a session-scoped `event_loop` fixture
+override. That hook was REMOVED in pytest-asyncio 1.0 — an override is now
+silently ignored, which is why the suite regressed. The supported mechanism is
+the `asyncio_default_*_loop_scope` settings, set in pytest.ini.
+"""

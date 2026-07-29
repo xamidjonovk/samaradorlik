@@ -31,28 +31,29 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
+
+_stubs = StubRecorder()
+
 
 # ---------------------------------------------------------------------------
 # Stub heavy deps before loading ai_analysis_worker
 # ---------------------------------------------------------------------------
 
 def _ensure_package(name: str):
-    if name not in sys.modules:
-        mod = types.ModuleType(name)
-        mod.__path__ = []
-        sys.modules[name] = mod
+    _stubs.ensure_package(name)
 
 
 def _inject_stubs():
     # celery stub
     celery_mod = types.ModuleType("celery")
     celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
-    sys.modules.setdefault("celery", celery_mod)
+    _stubs.set("celery", celery_mod)
 
     # aiokafka stub
     aio_mod = types.ModuleType("aiokafka")
     aio_mod.AIOKafkaConsumer = MagicMock
-    sys.modules.setdefault("aiokafka", aio_mod)
+    _stubs.set("aiokafka", aio_mod)
 
     # anthropic stub — minimal: Anthropic client with messages.create
     anthropic_mod = types.ModuleType("anthropic")
@@ -82,7 +83,7 @@ def _inject_stubs():
             )
 
     anthropic_mod.Anthropic = _FakeAnthropic
-    sys.modules.setdefault("anthropic", anthropic_mod)
+    _stubs.set("anthropic", anthropic_mod)
 
     # httpx stub — AsyncClient that can be monkey-patched per test
     httpx_mod = types.ModuleType("httpx")
@@ -117,7 +118,7 @@ def _inject_stubs():
     httpx_mod.AsyncClient = _FakeAsyncClient
     httpx_mod.ConnectError = type("ConnectError", (Exception,), {})
     httpx_mod.HTTPStatusError = type("HTTPStatusError", (Exception,), {"response": SimpleNamespace(status_code=500)})
-    sys.modules.setdefault("httpx", httpx_mod)
+    _stubs.set("httpx", httpx_mod)
 
     # app.shared.kafka.producer stub
     _ensure_package("app")
@@ -131,7 +132,7 @@ def _inject_stubs():
         AI_TASK_COMMANDS = "ai.task.commands"
 
     producer_mod.Topics = _Topics
-    sys.modules.setdefault("app.shared.kafka.producer", producer_mod)
+    _stubs.set("app.shared.kafka.producer", producer_mod)
 
     # app.shared.core.config stub
     _ensure_package("app.shared.core")
@@ -147,7 +148,7 @@ def _inject_stubs():
         LLAMA_MODEL_PATH = "/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
 
     config_mod.settings = _Settings()
-    sys.modules.setdefault("app.shared.core.config", config_mod)
+    _stubs.set("app.shared.core.config", config_mod)
 
 
 _inject_stubs()
@@ -164,7 +165,20 @@ _worker_path = (
 )
 _spec = importlib.util.spec_from_file_location("ai_analysis_worker_isolated", _worker_path)
 _mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
+try:
+    _spec.loader.exec_module(_mod)
+finally:
+    _stubs.restore()
+
+
+@pytest.fixture(autouse=True)
+def _stub_modules():
+    _stubs.reinstall()
+    try:
+        yield
+    finally:
+        _stubs.restore()
+
 
 _call_claude = _mod._call_claude
 _call_llama = _mod._call_llama

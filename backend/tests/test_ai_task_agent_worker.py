@@ -27,28 +27,29 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
+
+_stubs = StubRecorder()
+
 
 # ---------------------------------------------------------------------------
 # Stub heavy deps before loading ai_task_agent_worker
 # ---------------------------------------------------------------------------
 
 def _ensure_package(name: str):
-    if name not in sys.modules:
-        mod = types.ModuleType(name)
-        mod.__path__ = []
-        sys.modules[name] = mod
+    _stubs.ensure_package(name)
 
 
 def _inject_stubs():
     # celery stub
     celery_mod = types.ModuleType("celery")
     celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
-    sys.modules.setdefault("celery", celery_mod)
+    _stubs.set("celery", celery_mod)
 
     # aiokafka stub
     aio_mod = types.ModuleType("aiokafka")
     aio_mod.AIOKafkaConsumer = MagicMock
-    sys.modules.setdefault("aiokafka", aio_mod)
+    _stubs.set("aiokafka", aio_mod)
 
     # app stubs
     _ensure_package("app")
@@ -65,7 +66,7 @@ def _inject_stubs():
     # app.shared.db.session stub
     db_session_mod = types.ModuleType("app.shared.db.session")
     db_session_mod.AsyncSessionLocal = MagicMock
-    sys.modules.setdefault("app.shared.db.session", db_session_mod)
+    _stubs.set("app.shared.db.session", db_session_mod)
 
     # app.shared.core.config stub
     config_mod = types.ModuleType("app.shared.core.config")
@@ -79,7 +80,7 @@ def _inject_stubs():
         DEFAULT_TASK_PRIORITY = "medium"
 
     config_mod.settings = _Settings()
-    sys.modules.setdefault("app.shared.core.config", config_mod)
+    _stubs.set("app.shared.core.config", config_mod)
 
     # app.shared.core.rbac stub
     import enum as _enum
@@ -93,7 +94,7 @@ def _inject_stubs():
         KUZATUVCHI = "kuzatuvchi"
 
     rbac_mod.Role = _Role
-    sys.modules.setdefault("app.shared.core.rbac", rbac_mod)
+    _stubs.set("app.shared.core.rbac", rbac_mod)
 
     # app.domains.tasks.models stub
     tasks_models_mod = types.ModuleType("app.domains.tasks.models")
@@ -133,7 +134,7 @@ def _inject_stubs():
     tasks_models_mod.TaskPriority = _TaskPriority
     tasks_models_mod.Task = _Task
     tasks_models_mod.TaskAssignee = _TaskAssignee
-    sys.modules.setdefault("app.domains.tasks.models", tasks_models_mod)
+    _stubs.set("app.domains.tasks.models", tasks_models_mod)
 
     # app.domains.audio.models stub
     audio_models_mod = types.ModuleType("app.domains.audio.models")
@@ -158,7 +159,7 @@ def _inject_stubs():
     audio_models_mod.AiMeetingReport = _AiMeetingReport
     audio_models_mod.AiTaskCandidate = _AiTaskCandidate
     audio_models_mod.AiTaskCandidateStatus = _AiTaskCandidateStatus
-    sys.modules.setdefault("app.domains.audio.models", audio_models_mod)
+    _stubs.set("app.domains.audio.models", audio_models_mod)
 
     # app.domains.users.models stub
     users_models_mod = types.ModuleType("app.domains.users.models")
@@ -179,7 +180,7 @@ def _inject_stubs():
                 setattr(self, k, v)
 
     users_models_mod.User = _User
-    sys.modules.setdefault("app.domains.users.models", users_models_mod)
+    _stubs.set("app.domains.users.models", users_models_mod)
 
     # app.domains.departments.models stub
     dept_models_mod = types.ModuleType("app.domains.departments.models")
@@ -197,7 +198,7 @@ def _inject_stubs():
                 setattr(self, k, v)
 
     dept_models_mod.Department = _Department
-    sys.modules.setdefault("app.domains.departments.models", dept_models_mod)
+    _stubs.set("app.domains.departments.models", dept_models_mod)
 
     # app.domains.audit.models stub
     audit_models_mod = types.ModuleType("app.domains.audit.models")
@@ -209,7 +210,7 @@ def _inject_stubs():
                 setattr(self, k, v)
 
     audit_models_mod.AuditLog = _AuditLog
-    sys.modules.setdefault("app.domains.audit.models", audit_models_mod)
+    _stubs.set("app.domains.audit.models", audit_models_mod)
 
     # sqlalchemy stub (select/func used by _resolve_assignees / _process_command)
     sa_mod = types.ModuleType("sqlalchemy")
@@ -222,7 +223,7 @@ def _inject_stubs():
         ))
     ))
     sa_mod.func = MagicMock()
-    sys.modules.setdefault("sqlalchemy", sa_mod)
+    _stubs.set("sqlalchemy", sa_mod)
 
 
 _inject_stubs()
@@ -239,7 +240,20 @@ _worker_path = (
 )
 _spec = importlib.util.spec_from_file_location("ai_task_agent_worker_isolated", _worker_path)
 _mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
+try:
+    _spec.loader.exec_module(_mod)
+finally:
+    _stubs.restore()
+
+
+@pytest.fixture(autouse=True)
+def _stub_modules():
+    _stubs.reinstall()
+    try:
+        yield
+    finally:
+        _stubs.restore()
+
 
 _parse_deadline = _mod._parse_deadline
 _process_command = _mod._process_command

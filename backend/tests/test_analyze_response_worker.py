@@ -26,32 +26,24 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
 
-# Keys this module overwrites in sys.modules. Snapshot + restore per test so we
-# do not poison sibling test files that share the process and rely on the real
-# modules (e.g. test_stt_worker's app.shared.core.config).
-_TOUCHED = [
-    "celery", "sqlalchemy", "sqlalchemy.orm",
-    "app", "app.shared", "app.shared.core", "app.shared.core.config",
-    "app.shared.db", "app.shared.db.session",
-    "app.shared.storage", "app.shared.notifications",
-    "app.domains", "app.domains.task_analysis",
-    "app.domains.task_analysis.relevance_client",
-    "app.domains.tasks", "app.domains.tasks.flags", "app.domains.tasks.models",
-]
+# Each test calls _install() to stub deps, then _load_worker() to exec the
+# module under test. Both happen inside the test body, so a StubRecorder
+# instantiated fresh per test (via the autouse fixture below) is enough to
+# snapshot + restore sys.modules AND parent-package attributes — the gotcha
+# a plain sys.modules dict snapshot misses (see tests/_stub_isolation.py).
+_stubs: StubRecorder = None  # type: ignore[assignment]
 
 
 @pytest.fixture(autouse=True)
 def _restore_sys_modules():
-    saved = {k: sys.modules.get(k) for k in _TOUCHED}
+    global _stubs
+    _stubs = StubRecorder()
     try:
         yield
     finally:
-        for k, v in saved.items():
-            if v is None:
-                sys.modules.pop(k, None)
-            else:
-                sys.modules[k] = v
+        _stubs.restore()
 
 
 # ---------------------------------------------------------------------------
@@ -158,26 +150,23 @@ def _install(flag_spy, notifier_spy, analyze_fn, downloaded_bytes=b"x"):
     for pkg in ("app", "app.shared", "app.shared.core", "app.shared.db",
                 "app.shared.storage", "app.shared.notifications",
                 "app.domains", "app.domains.task_analysis", "app.domains.tasks"):
-        if pkg not in sys.modules:
-            m = types.ModuleType(pkg)
-            m.__path__ = []
-            sys.modules[pkg] = m
+        _stubs.ensure_package(pkg)
 
     # celery stub
     celery_mod = types.ModuleType("celery")
     celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn)
-    sys.modules["celery"] = celery_mod
+    _stubs.force("celery", celery_mod)
 
     # config
     cfg = types.ModuleType("app.shared.core.config")
     cfg.settings = SimpleNamespace(RESPONSE_ANALYSIS_MAX_FILE_MB=20, RELEVANCE_THRESHOLD=50)
-    sys.modules["app.shared.core.config"] = cfg
+    _stubs.force("app.shared.core.config", cfg)
 
     # db session — factory returns a fresh FakeDB bound to the response
     state = {"response": None}
     sess = types.ModuleType("app.shared.db.session")
     sess.AsyncSessionLocal = lambda: FakeDB(state["response"])
-    sys.modules["app.shared.db.session"] = sess
+    _stubs.force("app.shared.db.session", sess)
 
     # storage.get_object_stream — returns a streamable object
     storage = types.ModuleType("app.shared.storage")
@@ -189,7 +178,7 @@ def _install(flag_spy, notifier_spy, analyze_fn, downloaded_bytes=b"x"):
         def release_conn(self): pass
 
     storage.get_object_stream = lambda key: _Stream()
-    sys.modules["app.shared.storage"] = storage
+    _stubs.force("app.shared.storage", storage)
 
     # notifications facade
     notif = types.ModuleType("app.shared.notifications")
@@ -199,7 +188,7 @@ def _install(flag_spy, notifier_spy, analyze_fn, downloaded_bytes=b"x"):
 
     notif.NotificationEvent = _event
     notif.publisher = notifier_spy
-    sys.modules["app.shared.notifications"] = notif
+    _stubs.force("app.shared.notifications", notif)
 
     # relevance client
     rc = types.ModuleType("app.domains.task_analysis.relevance_client")
@@ -207,12 +196,12 @@ def _install(flag_spy, notifier_spy, analyze_fn, downloaded_bytes=b"x"):
     rc.TransientAnalysisError = _TransientAnalysisError
     rc.ResponseFile = _ResponseFile
     rc.analyze_relevance = analyze_fn
-    sys.modules["app.domains.task_analysis.relevance_client"] = rc
+    _stubs.force("app.domains.task_analysis.relevance_client", rc)
 
     # tasks.flags
     flags = types.ModuleType("app.domains.tasks.flags")
     flags.set_flag = flag_spy.set_flag
-    sys.modules["app.domains.tasks.flags"] = flags
+    _stubs.force("app.domains.tasks.flags", flags)
 
     # tasks.models
     models = types.ModuleType("app.domains.tasks.models")
@@ -229,16 +218,16 @@ def _install(flag_spy, notifier_spy, analyze_fn, downloaded_bytes=b"x"):
 
     models.Task = _Task
     models.TaskResponse = _TaskResponse
-    sys.modules["app.domains.tasks.models"] = models
+    _stubs.force("app.domains.tasks.models", models)
 
     # sqlalchemy shims used inside _do_analyze. Always fresh stub modules — never
     # mutate the real sqlalchemy (attribute writes there would leak across tests).
     sa = types.ModuleType("sqlalchemy")
     sa.select = lambda *a, **kw: MagicMock()
-    sys.modules["sqlalchemy"] = sa
+    _stubs.force("sqlalchemy", sa)
     orm = types.ModuleType("sqlalchemy.orm")
     orm.selectinload = lambda *a, **kw: MagicMock()
-    sys.modules["sqlalchemy.orm"] = orm
+    _stubs.force("sqlalchemy.orm", orm)
 
     return state
 

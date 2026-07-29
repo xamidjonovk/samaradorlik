@@ -29,34 +29,43 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
+
 # ---------------------------------------------------------------------------
 # Stub heavy deps before loading stt_worker
+#
+# Every injection goes through this recorder and is undone after the module
+# under test is loaded — otherwise the stubs (notably app.shared.db.session)
+# stay in sys.modules and break every real test module collected afterwards.
 # ---------------------------------------------------------------------------
+
+_stubs = StubRecorder()
+
 
 def _inject_stubs():
     # celery stub — shared_task just returns the function unchanged
     celery_mod = types.ModuleType("celery")
     celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
-    sys.modules.setdefault("celery", celery_mod)
+    _stubs.set("celery", celery_mod)
 
     # aiokafka stub
     aio_mod = types.ModuleType("aiokafka")
     aio_mod.AIOKafkaConsumer = MagicMock
-    sys.modules.setdefault("aiokafka", aio_mod)
+    _stubs.set("aiokafka", aio_mod)
 
     # faster_whisper stub — will be monkeypatched per test
     fw_mod = types.ModuleType("faster_whisper")
     fw_mod.WhisperModel = MagicMock
-    sys.modules.setdefault("faster_whisper", fw_mod)
+    _stubs.set("faster_whisper", fw_mod)
 
     # google.genai stub — used by _transcribe_bytes_gemini
     google_mod = types.ModuleType("google")
     google_mod.__path__ = []
-    sys.modules.setdefault("google", google_mod)
+    _stubs.set("google", google_mod)
 
     genai_mod = types.ModuleType("google.genai")
     genai_mod.Client = MagicMock
-    sys.modules.setdefault("google.genai", genai_mod)
+    _stubs.set("google.genai", genai_mod)
 
     gtypes_mod = types.ModuleType("google.genai.types")
     # Part.from_bytes returns a simple stub
@@ -64,12 +73,12 @@ def _inject_stubs():
     _part_cls = MagicMock()
     _part_cls.from_bytes = MagicMock(return_value=_part_stub)
     gtypes_mod.Part = _part_cls
-    sys.modules.setdefault("google.genai.types", gtypes_mod)
+    _stubs.set("google.genai.types", gtypes_mod)
 
     # minio stub
     minio_mod = types.ModuleType("minio")
     minio_mod.Minio = MagicMock
-    sys.modules.setdefault("minio", minio_mod)
+    _stubs.set("minio", minio_mod)
 
     # app.shared.db.session stub — provides AsyncSessionLocal
     _ensure_package("app")
@@ -79,7 +88,7 @@ def _inject_stubs():
     db_session_mod.AsyncSessionLocal = MagicMock  # overridden per test via patch
     db_session_mod.Base = MagicMock()
     db_session_mod.get_db = MagicMock()
-    sys.modules.setdefault("app.shared.db.session", db_session_mod)
+    _stubs.set("app.shared.db.session", db_session_mod)
 
     # app.shared.kafka.producer stub — provides get_producer and Topics
     _ensure_package("app.shared.kafka")
@@ -92,7 +101,7 @@ def _inject_stubs():
         AUDIO_RAW_CHUNKS_DLQ = "audio.raw.chunks.dlq"
         AI_ANALYSIS_REQUESTS = "ai.analysis.requests"
     producer_mod.Topics = _Topics
-    sys.modules.setdefault("app.shared.kafka.producer", producer_mod)
+    _stubs.set("app.shared.kafka.producer", producer_mod)
 
     # app.shared.core.config stub — provides Settings flags used by stt_worker
     _ensure_package("app.shared.core")
@@ -105,7 +114,7 @@ def _inject_stubs():
         GEMINI_INLINE_AUDIO_MAX_BYTES = 19 * 1024 * 1024
         KAFKA_BOOTSTRAP_SERVERS = "kafka:29092"
     config_mod.settings = _Settings()
-    sys.modules.setdefault("app.shared.core.config", config_mod)
+    _stubs.set("app.shared.core.config", config_mod)
 
 
     # app.domains.audio.models stub — provides AudioTranscript, AudioSession, enums
@@ -169,21 +178,28 @@ def _inject_stubs():
     audio_models_mod.AudioTranscript = AudioTranscript
     audio_models_mod.AudioChunk = AudioChunk
     audio_models_mod.AudioSession = AudioSession
-    sys.modules.setdefault("app.domains.audio.models", audio_models_mod)
+    _stubs.set("app.domains.audio.models", audio_models_mod)
 
     # app.domains.audio.storage stub — provides _audio_client, AUDIO_BUCKET
     audio_storage_mod = types.ModuleType("app.domains.audio.storage")
     audio_storage_mod._audio_client = MagicMock()
     audio_storage_mod.AUDIO_BUCKET = "audio-chunks"
-    sys.modules.setdefault("app.domains.audio.storage", audio_storage_mod)
+    _stubs.set("app.domains.audio.storage", audio_storage_mod)
 
     # sqlalchemy.select stub — stt_worker uses `from sqlalchemy import select`
     # inside the async functions. We override it with a no-op MagicMock so
     # db.execute(select(...).where(...)) never hits real SQLAlchemy coercions.
+    #
+    # This mutates an attribute on the REAL, already-imported sqlalchemy module
+    # (not a sys.modules replacement), so StubRecorder can't track it via
+    # set()/force() — those only snapshot sys.modules entries and parent-package
+    # attribute bindings. Route it through the recorder's attr-patch helper so
+    # it is undone by the same restore()/reinstall() lifecycle as everything
+    # else, instead of leaking into every test module collected afterwards
+    # (this was the actual remaining cause of samaradorlik-u7n's
+    # `sqlalchemy.exc.ArgumentError: ... got <MagicMock ...>` symptom in
+    # test_task_files.py when stt_worker's stubs ran first).
     import sqlalchemy as _sa
-    # Patch select on the real module so runtime `from sqlalchemy import select`
-    # returns a MagicMock that chains .where() / .order_by() calls.
-    _orig_select = _sa.select
 
     def _mock_select(*args, **kwargs):
         m = MagicMock()
@@ -191,14 +207,11 @@ def _inject_stubs():
         m.order_by = MagicMock(return_value=m)
         return m
 
-    _sa.select = _mock_select
+    _stubs.patch_attr(_sa, "select", _mock_select)
 
 
 def _ensure_package(name: str):
-    if name not in sys.modules:
-        mod = types.ModuleType(name)
-        mod.__path__ = []  # mark as package
-        sys.modules[name] = mod
+    _stubs.ensure_package(name)
 
 
 _inject_stubs()
@@ -215,7 +228,31 @@ _stt_path = (
 )
 _spec = importlib.util.spec_from_file_location("stt_worker_isolated", _stt_path)
 _mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
+try:
+    _spec.loader.exec_module(_mod)
+finally:
+    # MUST restore even if exec_module raises, or the leaked stubs take down
+    # collection of every test module imported after this one.
+    _stubs.restore()
+
+
+@pytest.fixture(autouse=True)
+def _stub_modules():
+    """Re-install the stubs for the duration of each test, then remove them.
+
+    The module under test was already loaded above and holds direct references
+    to the stubs, but several tests also reach into sys.modules at runtime —
+    `patch("app.shared.db.session.AsyncSessionLocal")`,
+    `sys.modules["app.shared.core.config"].settings` — so the entries have to
+    be present while a test runs. Scoping them to the test (instead of leaving
+    them installed at import time) keeps them out of the way of every other
+    test module in the session.
+    """
+    _stubs.reinstall()
+    try:
+        yield
+    finally:
+        _stubs.restore()
 
 # Convenience aliases
 _transcribe_bytes = _mod._transcribe_bytes

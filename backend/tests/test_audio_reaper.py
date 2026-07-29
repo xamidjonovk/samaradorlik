@@ -26,27 +26,24 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
+
+_stubs = StubRecorder()
+
 
 # ---------------------------------------------------------------------------
 # Stub heavy deps before loading audio_reaper
 # ---------------------------------------------------------------------------
 
 def _ensure_package(name: str):
-    if name not in sys.modules:
-        mod = types.ModuleType(name)
-        if "." in name:
-            parent_name = name.rsplit(".", 1)[0]
-            _ensure_package(parent_name)
-            parent = sys.modules[parent_name]
-            setattr(parent, name.split(".")[-1], mod)
-        sys.modules[name] = mod
+    _stubs.ensure_package(name)
 
 
 def _inject_stubs():
     # celery stub — shared_task just returns the function unchanged
     celery_mod = sys.modules.get("celery") or types.ModuleType("celery")
     celery_mod.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
-    sys.modules.setdefault("celery", celery_mod)
+    _stubs.set("celery", celery_mod)
 
     # Ensure app package hierarchy
     _ensure_package("app")
@@ -59,7 +56,7 @@ def _inject_stubs():
     db_session_mod = types.ModuleType("app.shared.db.session")
     db_session_mod.AsyncSessionLocal = MagicMock
     db_session_mod.Base = MagicMock()
-    sys.modules["app.shared.db.session"] = db_session_mod
+    _stubs.force("app.shared.db.session", db_session_mod)
 
     # audio models stub
     class AudioSessionStatus(str, enum.Enum):
@@ -95,7 +92,7 @@ def _inject_stubs():
     audio_models_mod.AudioSessionStatus = AudioSessionStatus
     audio_models_mod.AudioChunk = AudioChunk
     audio_models_mod.AudioSession = AudioSession
-    sys.modules["app.domains.audio.models"] = audio_models_mod
+    _stubs.force("app.domains.audio.models", audio_models_mod)
 
 
 _inject_stubs()
@@ -112,7 +109,20 @@ _spec = _ilu.spec_from_file_location(
     ),
 )
 _mod = _ilu.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
+try:
+    _spec.loader.exec_module(_mod)
+finally:
+    _stubs.restore()
+
+
+@pytest.fixture(autouse=True)
+def _stub_modules():
+    _stubs.reinstall()
+    try:
+        yield
+    finally:
+        _stubs.restore()
+
 
 _reap_idle_sessions = _mod._reap_idle_sessions
 _idle_threshold_seconds = _mod._idle_threshold_seconds
