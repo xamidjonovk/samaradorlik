@@ -19,6 +19,7 @@ import app.main as app_main  # noqa: F401
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user
 from app.domains.notifications.models import Notification, NotificationSendLog
+from app.domains.taskflow.models import TaskFlowRule
 from app.domains.tasks import api as tasks_api
 from app.domains.tasks.models import (
     Task,
@@ -37,7 +38,18 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 async def actors(monkeypatch):
-    """Hokim, boshlik, xodim1, xodim2 — minimal four-level user chain."""
+    """Hokim, boshlik, xodim1, xodim2 — minimal four-level user chain.
+
+    Task-flow policy (app/domains/taskflow/service.py) is default-deny: an
+    assigner may only assign users covered by an enabled TaskFlowRule matching
+    their role. The live dev DB seeds exactly one rule ("Hokim":
+    scope_role=RAHBAR, min_level=max_level=2, allow_cross_dept=True), so hokim
+    and hokim's direct assignee (boshlik) are both pinned to level=2 to match
+    it — no new RAHBAR rule needed. boshlik→xodim1 and xodim1→xodim2 each need
+    their own rule since no rule covers BOLIM_BOSHLIGHI or XODIM assigners;
+    those two rules are seeded here and torn down by id so they never leak
+    into other tests/files.
+    """
     hokim_id = uuid.uuid4()
     boshlik_id = uuid.uuid4()
     xodim1_id = uuid.uuid4()
@@ -48,18 +60,45 @@ async def actors(monkeypatch):
 
     monkeypatch.setattr(tasks_api.notifier, "publish", AsyncMock(side_effect=_capture))
 
+    rule_ids: list[uuid.UUID] = []
     async with AsyncSessionLocal() as db:
         db.add_all([
             User(username=f"h_{hokim_id.hex[:6]}", id=hokim_id, email=f"h_{hokim_id.hex[:6]}@t.test",
-                 full_name="Hokim", hashed_password="x", role=Role.RAHBAR, score=100, is_active=True),
+                 full_name="Hokim", hashed_password="x", role=Role.RAHBAR, level=2,
+                 score=100, is_active=True),
             User(username=f"b_{boshlik_id.hex[:6]}", id=boshlik_id, email=f"b_{boshlik_id.hex[:6]}@t.test",
-                 full_name="Boshlik", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, score=100, is_active=True),
+                 full_name="Boshlik", hashed_password="x", role=Role.BOLIM_BOSHLIGHI, level=2,
+                 score=100, is_active=True),
             User(username=f"x1_{xodim1_id.hex[:6]}", id=xodim1_id, email=f"x1_{xodim1_id.hex[:6]}@t.test",
-                 full_name="Xodim1", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
+                 full_name="Xodim1", hashed_password="x", role=Role.XODIM, level=5,
+                 score=50, is_active=True),
             User(username=f"x2_{xodim2_id.hex[:6]}", id=xodim2_id, email=f"x2_{xodim2_id.hex[:6]}@t.test",
-                 full_name="Xodim2", hashed_password="x", role=Role.XODIM, score=50, is_active=True),
+                 full_name="Xodim2", hashed_password="x", role=Role.XODIM, level=5,
+                 score=50, is_active=True),
         ])
+        boshlik_rule = TaskFlowRule(
+            name="test-hierarchy-boshlik-to-xodim",
+            scope_role=Role.BOLIM_BOSHLIGHI,
+            scope_department_id=None,
+            min_level=5, max_level=5,
+            allow_cross_dept=True,
+            allow_assign_creator=False,
+            enabled=True,
+            priority=1,
+        )
+        xodim_rule = TaskFlowRule(
+            name="test-hierarchy-xodim-to-xodim",
+            scope_role=Role.XODIM,
+            scope_department_id=None,
+            min_level=5, max_level=5,
+            allow_cross_dept=True,
+            allow_assign_creator=False,
+            enabled=True,
+            priority=1,
+        )
+        db.add_all([boshlik_rule, xodim_rule])
         await db.commit()
+        rule_ids = [boshlik_rule.id, xodim_rule.id]
     yield {
         "hokim": hokim_id,
         "boshlik": boshlik_id,
@@ -81,6 +120,7 @@ async def actors(monkeypatch):
             await db.execute(delete(TaskAssignee).where(TaskAssignee.task_id == tid))
         await db.execute(delete(Task).where(Task.creator_id.in_(ids)))
         await db.execute(delete(User).where(User.id.in_(ids)))
+        await db.execute(delete(TaskFlowRule).where(TaskFlowRule.id.in_(rule_ids)))
         await db.commit()
 
 
