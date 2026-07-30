@@ -11,6 +11,7 @@ from app.domains.tasks.models import (
     GranteeType,
     TaskApprovalDecision,
     TaskFlagType,
+    TaskFormFieldType,
     TaskPriority,
     TaskStatus,
     TaskType,
@@ -18,6 +19,37 @@ from app.domains.tasks.models import (
 
 
 URGENT_MAX_DEADLINE_HOURS = 24
+
+
+class TaskFormFieldCreate(BaseModel):
+    """Definition of a single structured form field attached to a new task.
+
+    FILE fields may carry sample_file_minio_key/sample_file_name pointing to a
+    file pre-uploaded via POST /tasks/form-fields/upload-sample. NUMBER fields
+    accept those keys too but they are meaningless and ignored at runtime.
+    """
+    field_type: TaskFormFieldType
+    label: str = Field(..., min_length=1, max_length=255)
+    order: int = 0
+    required: bool = True
+    sample_file_minio_key: Optional[str] = Field(None, max_length=512)
+    sample_file_name: Optional[str] = Field(None, max_length=255)
+    instructions: Optional[str] = None
+
+
+class TaskFormFieldOut(BaseModel):
+    id: UUID
+    task_id: UUID
+    field_type: TaskFormFieldType
+    label: str
+    order: int
+    required: bool
+    sample_file_minio_key: Optional[str] = None
+    sample_file_name: Optional[str] = None
+    instructions: Optional[str] = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class TaskCreate(BaseModel):
@@ -40,6 +72,9 @@ class TaskCreate(BaseModel):
     # When provided, type is auto-set to RECURRING and a TaskRecurrence is
     # created in the same DB transaction.
     recurrence: Optional[TaskRecurrenceInline] = None
+    # samaradorlik-3vu.2: optional structured form fields created atomically
+    # with the task in the same DB transaction.
+    form_fields: Optional[List[TaskFormFieldCreate]] = None
 
     @field_validator("assignee_ids")
     @classmethod
@@ -93,14 +128,30 @@ class TaskFileOut(BaseModel):
 
 
 # projects-q7t9.1: executor's work submission while task is IN_PROGRESS.
+
+
+class FieldValueCreate(BaseModel):
+    """Executor's answer to a single structured form field.
+
+    Exactly one of number_value / file_id should be set, matching the
+    field's field_type. The API layer enforces this at submission time.
+    """
+    field_id: UUID
+    number_value: Optional[float] = None
+    file_id: Optional[UUID] = None
+
+
 class TaskResponseCreate(BaseModel):
     comment: Optional[str] = Field(None, max_length=4000)
     attachment_ids: List[UUID] = []
+    # samaradorlik-3vu.3: structured form field answers. Required when the
+    # task has required form fields; ignored when the task has none.
+    field_values: Optional[List[FieldValueCreate]] = None
 
     @model_validator(mode="after")
     def _at_least_one(self):
-        if not self.comment and not self.attachment_ids:
-            raise ValueError("Response must include comment or at least one attachment")
+        if not self.comment and not self.attachment_ids and not self.field_values:
+            raise ValueError("Response must include comment, at least one attachment, or field values")
         return self
 
 
@@ -409,6 +460,8 @@ class TaskOut(BaseModel):
     # subset and left rejected assignees for a REVIEWER to resolve.
     needs_review: bool = False
     review_reason: Optional[str] = None
+    # samaradorlik-3vu: structured form field definitions (may be empty list).
+    form_fields: List[TaskFormFieldOut] = []
 
     model_config = {"from_attributes": True}
 

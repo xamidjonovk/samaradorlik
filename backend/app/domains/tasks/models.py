@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -181,6 +182,12 @@ class Task(Base):
     )
     flags: Mapped[list["TaskFlag"]] = relationship("TaskFlag", back_populates="task", cascade="all, delete-orphan")
     approvals: Mapped[list["TaskApproval"]] = relationship("TaskApproval", back_populates="task", cascade="all, delete-orphan")
+    form_fields: Mapped[list["TaskFormField"]] = relationship(
+        "TaskFormField",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="TaskFormField.order",
+    )
     parent_task: Mapped["Task | None"] = relationship(
         "Task",
         remote_side="Task.id",
@@ -333,6 +340,11 @@ class TaskResponse(Base):
         back_populates="response",
         foreign_keys="TaskFile.response_id",
         order_by="TaskFile.created_at",
+    )
+    form_field_values: Mapped[list["TaskFormFieldValue"]] = relationship(
+        "TaskFormFieldValue",
+        back_populates="response",
+        cascade="all, delete-orphan",
     )
 
 
@@ -554,3 +566,72 @@ class TaskHistoryGlobalGrant(Base):
     )
 
     granter: Mapped["User"] = relationship("User", foreign_keys=[granted_by])
+
+
+# ---------------------------------------------------------------------------
+# Task form fields — samaradorlik-3vu
+# ---------------------------------------------------------------------------
+
+
+class TaskFormFieldType(str, enum.Enum):
+    NUMBER = "number"
+    FILE = "file"
+
+
+class TaskFormField(Base):
+    """Structured input field attached to a task.
+
+    Executors must supply a value for every required field when submitting
+    a TaskResponse. NUMBER fields accept a numeric value; FILE fields
+    require a TaskFile already uploaded to the task.
+    """
+    __tablename__ = "task_form_fields"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    field_type: Mapped[TaskFormFieldType] = mapped_column(
+        SAEnum(TaskFormFieldType, name="taskformfieldtype", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+    )
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Optional sample file — pre-uploaded to MinIO via the staging endpoint.
+    # Only meaningful for FILE-type fields; nullable for NUMBER fields.
+    sample_file_minio_key: Mapped[str | None] = mapped_column(String(512))
+    sample_file_name: Mapped[str | None] = mapped_column(String(255))
+    instructions: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="form_fields")
+    values: Mapped[list["TaskFormFieldValue"]] = relationship(
+        "TaskFormFieldValue", back_populates="field", cascade="all, delete-orphan"
+    )
+
+
+class TaskFormFieldValue(Base):
+    """Executor's answer to a single TaskFormField, linked to their TaskResponse."""
+    __tablename__ = "task_form_field_values"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    field_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_form_fields.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    response_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_responses.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    # Exactly one of number_value / file_id is populated depending on field_type.
+    number_value: Mapped[float | None] = mapped_column(Numeric)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_files.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    field: Mapped["TaskFormField"] = relationship("TaskFormField", back_populates="values")
+    response: Mapped["TaskResponse"] = relationship("TaskResponse", back_populates="form_field_values")
+    file: Mapped["TaskFile | None"] = relationship("TaskFile")

@@ -38,6 +38,8 @@ from app.domains.tasks.models import (
     TaskDependency,
     TaskFile,
     TaskFlagType,
+    TaskFormField,
+    TaskFormFieldValue,
     TaskHistoryGrant,
     TaskResponse,
     TaskStatus,
@@ -56,6 +58,7 @@ from app.domains.tasks.schemas import (
     ExecutorRemovalDecision,
     ExecutorRemovalRequestCreate,
     ExecutorRemovalRequestOut,
+    FieldValueCreate,
     TaskAncestorOut,
     TaskApprovalAction,
     TaskApprovalOut,
@@ -71,6 +74,7 @@ from app.domains.tasks.schemas import (
     TaskCommentOut,
     TaskCommentUpdate,
     TaskFileOut,
+    TaskFormFieldOut,
     TaskResponseCreate,
     TaskResponseOut,
     TaskHistoryCanViewOut,
@@ -432,6 +436,7 @@ def _load_task_query():
     return select(Task).options(
         selectinload(Task.assignees).selectinload(TaskAssignee.user),
         selectinload(Task.blockers),
+        selectinload(Task.form_fields),
     )
 
 
@@ -732,6 +737,20 @@ async def create_task(
             day_of_month=rec_body.day_of_month,
             quarter_start_month=rec_body.quarter_start_month,
         ))
+
+    # samaradorlik-3vu.2: atomic task + form_fields creation in one transaction.
+    if body.form_fields:
+        for ff in body.form_fields:
+            db.add(TaskFormField(
+                task_id=task.id,
+                field_type=ff.field_type,
+                label=ff.label,
+                order=ff.order,
+                required=ff.required,
+                sample_file_minio_key=ff.sample_file_minio_key,
+                sample_file_name=ff.sample_file_name,
+                instructions=ff.instructions,
+            ))
 
     await db.commit()
 
@@ -1582,6 +1601,40 @@ def _can_upload_to_task(task: Task, user: User) -> bool:
     return any(a.user_id == user.id for a in task.assignees)
 
 
+@router.post("/form-fields/upload-sample", status_code=status.HTTP_201_CREATED)
+async def upload_form_field_sample(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """Upload a sample file for a task form field before the task exists.
+
+    samaradorlik-3vu: The existing task-file endpoint (POST /tasks/{id}/files)
+    requires a task to already exist. When a creator is defining form fields
+    during task creation, the task does not exist yet, so sample files must be
+    staged here first. The returned minio_key and filename are passed back in
+    TaskFormFieldCreate.sample_file_minio_key / sample_file_name.
+
+    The staged file is stored at `form-field-samples/{file_id}/{filename}` in
+    MinIO. No DB record is created — the key is just embedded in the
+    task_form_fields row when the task is later created.
+    """
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {MAX_UPLOAD_BYTES} byte limit",
+        )
+
+    file_id = uuid.uuid4()
+    safe_name = (file.filename or "file").replace("/", "_")[:255]
+    key = f"form-field-samples/{file_id}/{safe_name}"
+    put_object(key, data, file.content_type)
+
+    return {"minio_key": key, "filename": safe_name}
+
+
 @router.post("/{task_id}/files", response_model=TaskFileOut, status_code=status.HTTP_201_CREATED)
 async def upload_task_file(
     task_id: UUID,
@@ -1847,6 +1900,47 @@ async def create_task_response(
                 detail=f"attachment_ids not found on this task: {[str(m) for m in missing]}",
             )
 
+    # samaradorlik-3vu.3: validate field_values when the task has form_fields.
+    # This block is skipped entirely when task.form_fields is empty (common case)
+    # so the old submission path is byte-for-byte unchanged.
+    field_value_creates: list[FieldValueCreate] = body.field_values or []
+    if task.form_fields:
+        submitted_by_field: dict[uuid.UUID, FieldValueCreate] = {
+            fv.field_id: fv for fv in field_value_creates
+        }
+        missing_required: list[str] = []
+        for ff in task.form_fields:
+            fv = submitted_by_field.get(ff.id)
+            if ff.required and fv is None:
+                missing_required.append(f"{ff.label} (id={ff.id})")
+                continue
+            if fv is None:
+                continue
+            from app.domains.tasks.models import TaskFormFieldType
+            if ff.field_type == TaskFormFieldType.NUMBER and fv.number_value is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Field '{ff.label}' is a NUMBER field — number_value is required",
+                )
+            if ff.field_type == TaskFormFieldType.FILE:
+                if fv.file_id is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Field '{ff.label}' is a FILE field — file_id is required",
+                    )
+                # Verify the referenced file belongs to this task.
+                file_row = await db.get(TaskFile, fv.file_id)
+                if file_row is None or file_row.task_id != task.id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"file_id {fv.file_id} does not belong to task {task.id}",
+                    )
+        if missing_required:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Missing required form fields: {missing_required}",
+            )
+
     response = TaskResponse(
         task_id=task.id,
         author_id=current_user.id,
@@ -1864,6 +1958,20 @@ async def create_task_response(
             )
             .values(response_id=response.id)
         )
+
+    # samaradorlik-3vu.3: persist field value rows now that response.id exists.
+    if task.form_fields and field_value_creates:
+        field_ids_on_task = {ff.id for ff in task.form_fields}
+        for fv in field_value_creates:
+            if fv.field_id not in field_ids_on_task:
+                # Silently skip field_values that reference fields not on this task.
+                continue
+            db.add(TaskFormFieldValue(
+                field_id=fv.field_id,
+                response_id=response.id,
+                number_value=fv.number_value,
+                file_id=fv.file_id,
+            ))
 
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
