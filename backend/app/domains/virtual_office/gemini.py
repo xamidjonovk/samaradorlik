@@ -96,16 +96,48 @@ def _generate_content_retry(model: str, contents, config, *, attempts: int = 2):
 # ---------------------------------------------------------------------------
 # Topshiriqni belgilash — prompt qurish (ofis turiga qarab)
 # ---------------------------------------------------------------------------
+_DESC_MAX = 300  # prompt-size guard; the DB cap is 2000
+
+
+def _clip(v: str | None) -> str:
+    """Trim + truncate one description for the prompt."""
+    v = (v or "").strip()
+    if len(v) > _DESC_MAX:
+        return v[:_DESC_MAX] + "…"
+    return v
+
+
+def _member_line(m: dict) -> str:
+    """Bitta a'zo satri — vazifa tavsiflari bo'lsa qo'shiladi.
+
+    `Vazifasi` = admin yozgan, `Qo'shimcha` = foydalanuvchi o'zi yozgan.
+    Ikkalasi ham alohida yorliq bilan beriladi (proveniyans modelga ko'rinadi).
+    """
+    line = (
+        f"- ID: {m['id']} | {m['full_name']} ({m.get('role', '')})"
+        f" | Bo'lim: {m.get('department_name') or '—'} | Daraja: {m.get('level', '')}"
+    )
+    admin_desc = _clip(m.get("role_description"))
+    if admin_desc:
+        line += f" | Vazifasi: {admin_desc}"
+    self_desc = _clip(m.get("role_description_self"))
+    if self_desc:
+        line += f" | Qo'shimcha: {self_desc}"
+    return line
+
+
 def _format_members(members: list[dict]) -> tuple[str, str | None]:
     """A'zolar ro'yxati matni + zaxira (fallback) a'zo id."""
     if not members:
         return "", None
-    text = "\n".join(
-        f"- ID: {m['id']} | {m['full_name']} ({m.get('role', '')})"
-        f" | Bo'lim: {m.get('department_name') or '—'} | Daraja: {m.get('level', '')}"
-        for m in members
-    )
-    return text, members[0]["id"]
+    return "\n".join(_member_line(m) for m in members), members[0]["id"]
+
+
+_DESC_RULE = (
+    " Agar nutqda ism aytilmagan bo'lsa, a'zoning `Vazifasi` (rahbariyat "
+    "belgilagan mas'uliyat) va `Qo'shimcha` (a'zo o'zi qo'shgan) tavsiflarini "
+    "topshiriq mazmuni bilan solishtirib, eng mos bajaruvchini tanlang."
+)
 
 
 def _assignment_rule(scope: str) -> str:
@@ -118,14 +150,14 @@ def _assignment_rule(scope: str) -> str:
             "  1) topshiriqda aniq ism aytilgan bo'lsa — o'sha a'zoga;\n"
             "  2) aks holda topshiriq mazmuniga eng mos BO'LIM (department) va "
             "ROL bo'yicha boshliqqa."
-        )
+        ) + _DESC_RULE
     # Bo'lim boshlig'i ofisi — a'zolar bo'lim xodimlari
     return (
         "Bu BO'LIM BOSHLIG'I ofisi. A'zolar — shu bo'lim xodimlari. "
         "Har bir topshiriqni:\n"
         "  1) topshiriqda ism aytilgan bo'lsa — o'sha xodimga;\n"
         "  2) aks holda topshiriq uchun eng mos ROL / mas'uliyatdagi xodimga belgilang."
-    )
+    ) + _DESC_RULE
 
 
 def _date_rule() -> str:
