@@ -633,10 +633,66 @@ async def create_task(
     # TZ §5: soft workload warning — flag assignees already at/above active task threshold
     warnings = await _workload_warnings(db, body.assignee_ids)
 
+    # samaradorlik-5ti.3: the recurrence schedule is resolved BEFORE the
+    # deadline, because a recurring task's default deadline comes from the
+    # recurrence clock time, not from the business calendar.
+    rec_cron_expr: str | None = None
+    rec_next_run: datetime | None = None
+    if body.recurrence is not None:
+        from app.domains.recurrences.models import TaskRecurrence
+        from app.domains.recurrences.service import (
+            build_cron_expr,
+            compute_next,
+            compute_next_structured,
+        )
+        rec_body = body.recurrence
+        try:
+            if rec_body.recurrence_type is not None:
+                rec_cron_expr = build_cron_expr(
+                    rec_body.recurrence_type,
+                    rec_body.time_of_day,
+                    rec_body.day_of_week,
+                    rec_body.day_of_month,
+                    rec_body.quarter_start_month,
+                )
+                _tmp_rec = TaskRecurrence(
+                    timezone=rec_body.timezone,
+                    recurrence_type=rec_body.recurrence_type,
+                    time_of_day=rec_body.time_of_day,
+                    day_of_week=rec_body.day_of_week,
+                    day_of_month=rec_body.day_of_month,
+                    quarter_start_month=rec_body.quarter_start_month,
+                )
+                rec_next_run = compute_next_structured(_tmp_rec)
+            else:
+                rec_cron_expr = rec_body.cron_expr
+                rec_next_run = compute_next(rec_cron_expr, rec_body.timezone)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid recurrence config: {exc}")
+
     # Compute deadline
     deadline = body.deadline
     if not deadline:
-        if body.type.value == "urgent":
+        if rec_next_run is not None and body.recurrence.time_of_day is not None:
+            # Recurring task without an explicit deadline: due at the recurrence
+            # clock time on its first occurrence day — the same instant
+            # materialize_one() will give every later occurrence. The business
+            # calendar default (DEFAULT_DEADLINE_DAYS at end of business day)
+            # would otherwise land on an unrelated date and time.
+            from app.domains.recurrences.service import occurrence_deadline
+            deadline = occurrence_deadline(
+                rec_next_run,
+                body.recurrence.timezone,
+                body.recurrence.time_of_day,
+            )
+        elif rec_next_run is not None:
+            # Legacy raw-cron recurrence (no time_of_day): mirror the legacy
+            # materialization rule — first fire + deadline_offset_hours.
+            from datetime import timedelta
+            deadline = rec_next_run + timedelta(
+                hours=body.recurrence.deadline_offset_hours
+            )
+        elif body.type.value == "urgent":
             from datetime import timedelta
             deadline = datetime.now(timezone.utc) + timedelta(hours=settings.URGENT_TASK_DEADLINE_HOURS)
         else:
@@ -695,49 +751,23 @@ async def create_task(
     ))
 
     # samaradorlik-5ti.3: atomic task + recurrence creation in one transaction.
+    # cron_expr / next_run_at were resolved before the deadline computation
+    # above (the deadline is derived from them), so they are reused verbatim.
     if body.recurrence is not None:
         from app.domains.recurrences.models import TaskRecurrence
-        from app.domains.recurrences.service import (
-            build_cron_expr,
-            compute_next,
-            compute_next_structured,
-        )
         rec_body = body.recurrence
-        try:
-            if rec_body.recurrence_type is not None:
-                cron_expr = build_cron_expr(
-                    rec_body.recurrence_type,
-                    rec_body.time_of_day,
-                    rec_body.day_of_week,
-                    rec_body.day_of_month,
-                    rec_body.quarter_start_month,
-                )
-                _tmp_rec = TaskRecurrence(
-                    timezone=rec_body.timezone,
-                    recurrence_type=rec_body.recurrence_type,
-                    time_of_day=rec_body.time_of_day,
-                    day_of_week=rec_body.day_of_week,
-                    day_of_month=rec_body.day_of_month,
-                    quarter_start_month=rec_body.quarter_start_month,
-                )
-                next_run = compute_next_structured(_tmp_rec)
-            else:
-                cron_expr = rec_body.cron_expr
-                next_run = compute_next(cron_expr, rec_body.timezone)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid recurrence config: {exc}")
 
         rec_name = rec_body.name if rec_body.name else task.title
         db.add(TaskRecurrence(
             name=rec_name,
             description=rec_body.description,
-            cron_expr=cron_expr,
+            cron_expr=rec_cron_expr,
             timezone=rec_body.timezone,
             template_task_id=task.id,
             created_by=current_user.id,
             deadline_offset_hours=rec_body.deadline_offset_hours,
             active=rec_body.active,
-            next_run_at=next_run,
+            next_run_at=rec_next_run,
             recurrence_type=rec_body.recurrence_type,
             time_of_day=rec_body.time_of_day,
             day_of_week=rec_body.day_of_week,

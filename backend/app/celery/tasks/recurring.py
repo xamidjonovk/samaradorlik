@@ -54,12 +54,11 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
 
     # Compute deadline for the materialized task.
     if rec.recurrence_type is not None and rec.time_of_day is not None:
-        # Structured: deadline = today (local) at time_of_day.
-        from zoneinfo import ZoneInfo
-        tz = ZoneInfo(rec.timezone)
-        now_local = now.astimezone(tz)
-        from datetime import date as _date, time as _time
-        deadline = datetime.combine(now_local.date(), rec.time_of_day, tzinfo=tz).astimezone(timezone.utc)
+        # Structured: deadline = today (local) at time_of_day. Same helper the
+        # create endpoint uses for the template task, so the template and its
+        # occurrences are due at the same clock time.
+        from app.domains.recurrences.service import occurrence_deadline
+        deadline = occurrence_deadline(now, rec.timezone, rec.time_of_day)
     else:
         # Legacy: deadline = now + deadline_offset_hours.
         deadline = now + timedelta(hours=rec.deadline_offset_hours)

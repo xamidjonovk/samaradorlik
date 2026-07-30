@@ -117,6 +117,27 @@ def compute_next_structured(
     raise ValueError(f"compute_next_structured: unknown recurrence_type {rtype}")
 
 
+def occurrence_deadline(
+    run_at: datetime,
+    tz_name: str,
+    time_of_day: time,
+) -> datetime:
+    """Deadline of the occurrence that fires on `run_at`'s local day.
+
+    Structured recurrences are generated at local midnight (see build_cron_expr);
+    `time_of_day` is the deadline clock time, not the generation time. So the
+    occurrence generated on a given local day is due that same day at
+    `time_of_day`.
+
+    Used in two places so both agree by construction:
+      • task creation — the template task's own deadline (first occurrence)
+      • recurring.materialize_one — every generated occurrence
+    """
+    tz = ZoneInfo(tz_name)
+    local_day = run_at.astimezone(tz).date()
+    return datetime.combine(local_day, time_of_day, tzinfo=tz).astimezone(timezone.utc)
+
+
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------

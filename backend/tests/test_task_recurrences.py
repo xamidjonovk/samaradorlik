@@ -28,6 +28,7 @@ from app.domains.recurrences.service import (
     _midnight_utc,
     build_cron_expr,
     compute_next_structured,
+    occurrence_deadline,
 )
 
 TZ_NAME = "Asia/Tashkent"
@@ -446,6 +447,72 @@ class TestRecurrenceSchemaValidation:
             cron_expr="0 8 * * 1",
         )
         assert data.cron_expr == "0 8 * * 1"
+
+
+# ---------------------------------------------------------------------------
+# occurrence_deadline — the recurring task's due clock time
+# ---------------------------------------------------------------------------
+
+class TestOccurrenceDeadline:
+    """A recurring task is due at its own recurrence time, not at the business
+    calendar default. The template task (created with the recurrence) and every
+    materialized occurrence must land on the same clock time."""
+
+    def test_daily_uses_recurrence_time_not_business_default(self):
+        # Recurrence created 30 July 13:00 local, daily at 06:30.
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(6, 30))
+        after = datetime(2026, 7, 30, 8, 0, tzinfo=timezone.utc)  # 13:00 Tashkent
+        next_run = compute_next_structured(rec, after)
+
+        deadline = occurrence_deadline(next_run, TZ_NAME, time(6, 30))
+        local = deadline.astimezone(TZ)
+        assert (local.hour, local.minute) == (6, 30)
+        assert local.date() == date(2026, 7, 31)
+
+    def test_weekly_lands_on_target_weekday_at_time(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.WEEKLY,
+            day_of_week=0,  # Monday
+            time_of_day=time(18, 45),
+        )
+        after = datetime(2026, 7, 30, 8, 0, tzinfo=timezone.utc)  # Thursday
+        next_run = compute_next_structured(rec, after)
+
+        local = occurrence_deadline(next_run, TZ_NAME, time(18, 45)).astimezone(TZ)
+        assert local.weekday() == 0
+        assert (local.hour, local.minute) == (18, 45)
+
+    def test_monthly_keeps_day_and_time(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.MONTHLY,
+            day_of_month=10,
+            time_of_day=time(9, 0),
+        )
+        after = datetime(2026, 7, 30, 8, 0, tzinfo=timezone.utc)
+        next_run = compute_next_structured(rec, after)
+
+        local = occurrence_deadline(next_run, TZ_NAME, time(9, 0)).astimezone(TZ)
+        assert local.day == 10
+        assert (local.hour, local.minute) == (9, 0)
+
+    def test_midnight_time_of_day_stays_on_occurrence_day(self):
+        # 00:00 is the boundary case: the generation instant and the deadline
+        # coincide, and must not roll back a day through the UTC conversion.
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(0, 0))
+        after = datetime(2026, 7, 30, 8, 0, tzinfo=timezone.utc)
+        next_run = compute_next_structured(rec, after)
+
+        local = occurrence_deadline(next_run, TZ_NAME, time(0, 0)).astimezone(TZ)
+        assert local.date() == date(2026, 7, 31)
+        assert (local.hour, local.minute) == (0, 0)
+
+    def test_returns_utc_aware(self):
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(6, 30))
+        next_run = compute_next_structured(rec, _utc_dt(2026, 7, 30, 8))
+        result = occurrence_deadline(next_run, TZ_NAME, time(6, 30))
+        assert result.tzinfo == timezone.utc
+        # Tashkent is UTC+5 → 06:30 local = 01:30 UTC
+        assert (result.hour, result.minute) == (1, 30)
 
 
 # ---------------------------------------------------------------------------
