@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -72,6 +73,8 @@ export default function ProfilePage() {
   const [telegram, setTelegram] = useState("");
   const [districtId, setDistrictId] = useState("");
   const [addressLine, setAddressLine] = useState("");
+  // User-owned role description. The admin-owned one is display-only.
+  const [roleDescriptionSelf, setRoleDescriptionSelf] = useState("");
 
   useEffect(() => {
     if (!me) return;
@@ -83,6 +86,7 @@ export default function ProfilePage() {
     setTelegram(me.telegram ?? "");
     setDistrictId(me.address_district_id ?? "");
     setAddressLine(me.address_line ?? "");
+    setRoleDescriptionSelf(me.role_description_self ?? "");
   }, [me]);
 
   const age = useMemo(() => {
@@ -107,6 +111,7 @@ export default function ProfilePage() {
         telegram: telegram.trim() || null,
         address_district_id: districtId || null,
         address_line: addressLine.trim() || null,
+        role_description_self: roleDescriptionSelf.trim() || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["users", "me"] });
@@ -357,6 +362,36 @@ export default function ProfilePage() {
                 onChange={(e) => setAddressLine(e.target.value)}
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Vazifa tavsifi (rahbariyat belgilagan)</Label>
+            <Textarea
+              value={me.role_description ?? ""}
+              rows={3}
+              readOnly
+              disabled
+              className="bg-muted"
+            />
+            <p className="text-muted-foreground text-xs">
+              Bu tavsifni faqat administrator o&apos;zgartiradi.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="role_description_self">Qo&apos;shimcha vazifa tavsifi</Label>
+            <Textarea
+              id="role_description_self"
+              value={roleDescriptionSelf}
+              rows={3}
+              maxLength={2000}
+              placeholder="Masalan: Tender komissiyasi a'zosi"
+              onChange={(e) => setRoleDescriptionSelf(e.target.value)}
+            />
+            <p className="text-muted-foreground text-xs">
+              O&apos;zingiz qo&apos;shgan mas&apos;uliyatlar. AI topshiriq
+              bajaruvchisini tanlashda hisobga oladi.
+            </p>
           </div>
         </CardContent>
       </Card>
