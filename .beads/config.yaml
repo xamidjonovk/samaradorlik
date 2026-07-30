@@ -53,4 +53,4 @@
 # - github.org
 # - github.repo
 
-# sync.remote: ""  # removed — standalone project, no shared remote
+sync.remote: "git+https://github.com/shon-isds-uz/samaradorlik-platform.git"
