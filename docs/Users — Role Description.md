@@ -90,10 +90,10 @@ picks*, never *who is permitted*.
 
 `w1a000roledesc01` — two nullable `TEXT` columns, no backfill. It is also a
 multi-parent merge (`down_revision = ("b5c6d7e8f9a0", "a3b4c5d6e7f8")`) that
-closed the two alembic heads open at the time, restoring the single-head
-invariant for that branch point. (Other unrelated heads introduced by
-concurrent feature branches may still exist in the tree — this migration only
-guarantees convergence of the two parents it names.)
+closed the two alembic heads that were open at the time, restoring the
+project's single-head invariant. Verified after the merge: parsing
+`backend/alembic/versions/*.py` and `alembic heads` inside the `api` container
+both report exactly one head, `w1a000roledesc01`.
 
 ## Scope
 
