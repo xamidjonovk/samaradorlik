@@ -345,6 +345,16 @@ export default function KanbanPage() {
       return;
     }
 
+    // TASK_FLOW.md §7: a late task may only move forward with an overdue
+    // reason, and drag-and-drop has nowhere to type one. Say so in Uzbek
+    // instead of letting the backend answer with its English 400.
+    if ((task.active_flags ?? []).includes("delayed") && targetStatus === "in_review") {
+      setDndError(
+        "Kechikkan topshiriqni bu yerdan ko'chirib bo'lmaydi — uni oching va kechikish sababini kiriting.",
+      );
+      return;
+    }
+
     const prevStatus = task.status;
     updateTaskStatus(taskId, targetStatus);
     try {

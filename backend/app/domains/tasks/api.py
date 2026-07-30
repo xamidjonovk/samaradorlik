@@ -46,6 +46,7 @@ from app.domains.tasks.models import (
     TaskType,
 )
 from app.domains.tasks import aggregation as aggregation_svc
+from app.domains.tasks import overdue as overdue_svc
 from app.domains.tasks import approvals as approval_svc
 from app.domains.tasks import dependencies as dependency_svc
 from app.domains.tasks import flags as flag_svc
@@ -253,7 +254,9 @@ async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> Task
     Read-only decoration so the UI can render flag chips, LOCKED gate hints
     and the approve/reject CTA without extra round-trips.
     """
-    flags = await flag_svc.get_active_flags(db, task.id)
+    flags = overdue_svc.with_derived_flag(
+        await flag_svc.get_active_flags(db, task.id), task
+    )
 
     deps = await db.execute(
         select(TaskDependency.depends_on_id).where(TaskDependency.task_id == task.id)
@@ -412,7 +415,7 @@ async def _attach_flow_state_bulk(
         decorated.append(
             o.model_copy(
                 update={
-                    "active_flags": flags_by.get(t.id, []),
+                    "active_flags": overdue_svc.flags_for(flags_by, t),
                     "depends_on_ids": deps_by.get(t.id, []),
                     "pending_approval": pending_by.get(t.id),
                     "last_rejection": (
@@ -1510,6 +1513,23 @@ async def update_status(
     if not task:
         raise HTTPException(status_code=404)
 
+    # An executor can do the work and hand it over without anyone ever pressing
+    # "Jarayonda", so the task is still ASSIGNED when they submit for review.
+    # ASSIGNED → IN_REVIEW is not a legal single hop, and rejecting it left
+    # such a task permanently unclosable (most visibly for late tasks, where
+    # the "Ko'rikka yuborish" action is the only way past the §7 gate). Walk
+    # the legal path instead: ASSIGNED → IN_PROGRESS → IN_REVIEW.
+    if body.status == TaskStatus.IN_REVIEW and task.status == TaskStatus.ASSIGNED:
+        task.status = TaskStatus.IN_PROGRESS
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(task.id),
+            action="status_changed",
+            old_data={"status": TaskStatus.ASSIGNED.value},
+            new_data={"status": TaskStatus.IN_PROGRESS.value, "via": "implicit_before_review"},
+            user_id=current_user.id, user_email=current_user.email,
+        ))
+        await db.flush()
+
     allowed = STATUS_TRANSITIONS.get(task.status, [])
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
@@ -1555,7 +1575,10 @@ async def update_status(
     # overdue_reason+proposed_deadline in the body OR a pending/approved
     # DeadlineChangeRequest.
     if body.status in (TaskStatus.IN_REVIEW, TaskStatus.COMPLETED) and task.status != body.status:
-        if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
+        # Derived rule, not just the flag row: a task whose deadline passed
+        # minutes ago needs the reason too, even if the periodic job has not
+        # written the row yet.
+        if await overdue_svc.is_delayed(db, task):
             inline = bool(body.overdue_reason) and (body.proposed_deadline is not None)
             if not inline:
                 if not await task_flow.has_pending_or_approved_deadline_request(db, task.id):
@@ -2464,7 +2487,7 @@ async def update_assignee_status(
         body.status == TaskStatus.COMPLETED
         and task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS)
         and await aggregation_svc.all_executors_done(db, task.id)
-        and not await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED)
+        and not await overdue_svc.is_delayed(db, task)
     )
     old_task_status = task.status
     if auto_review:
