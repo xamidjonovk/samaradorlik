@@ -638,6 +638,7 @@ async def create_task(
     # recurrence clock time, not from the business calendar.
     rec_cron_expr: str | None = None
     rec_next_run: datetime | None = None
+    rec_model = None  # structured recurrence, unsaved — used for the deadline
     if body.recurrence is not None:
         from app.domains.recurrences.models import TaskRecurrence
         from app.domains.recurrences.service import (
@@ -655,7 +656,7 @@ async def create_task(
                     rec_body.day_of_month,
                     rec_body.quarter_start_month,
                 )
-                _tmp_rec = TaskRecurrence(
+                rec_model = TaskRecurrence(
                     timezone=rec_body.timezone,
                     recurrence_type=rec_body.recurrence_type,
                     time_of_day=rec_body.time_of_day,
@@ -663,7 +664,7 @@ async def create_task(
                     day_of_month=rec_body.day_of_month,
                     quarter_start_month=rec_body.quarter_start_month,
                 )
-                rec_next_run = compute_next_structured(_tmp_rec)
+                rec_next_run = compute_next_structured(rec_model)
             else:
                 rec_cron_expr = rec_body.cron_expr
                 rec_next_run = compute_next(rec_cron_expr, rec_body.timezone)
@@ -673,18 +674,16 @@ async def create_task(
     # Compute deadline
     deadline = body.deadline
     if not deadline:
-        if rec_next_run is not None and body.recurrence.time_of_day is not None:
+        if rec_model is not None:
             # Recurring task without an explicit deadline: due at the recurrence
-            # clock time on its first occurrence day — the same instant
-            # materialize_one() will give every later occurrence. The business
-            # calendar default (DEFAULT_DEADLINE_DAYS at end of business day)
-            # would otherwise land on an unrelated date and time.
-            from app.domains.recurrences.service import occurrence_deadline
-            deadline = occurrence_deadline(
-                rec_next_run,
-                body.recurrence.timezone,
-                body.recurrence.time_of_day,
-            )
+            # clock time. Today when that time is still ahead (a 20:00 daily
+            # recurrence created at 19:40 is due tonight), otherwise the next
+            # occurrence day — the same instant materialize_one() gives every
+            # later occurrence. The business calendar default
+            # (DEFAULT_DEADLINE_DAYS at end of business day) would otherwise
+            # land on an unrelated date and time.
+            from app.domains.recurrences.service import first_occurrence_deadline
+            deadline = first_occurrence_deadline(rec_model)
         elif rec_next_run is not None:
             # Legacy raw-cron recurrence (no time_of_day): mirror the legacy
             # materialization rule — first fire + deadline_offset_hours.
