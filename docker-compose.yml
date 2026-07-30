@@ -43,6 +43,9 @@ services:
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
+      # Confluent's default INFO level floods startup with per-session/heartbeat
+      # noise — WARN keeps only things that actually need attention.
+      ZOOKEEPER_LOG4J_ROOT_LOGLEVEL: WARN
     ports:
       - "2181:2181"
     volumes:
@@ -73,6 +76,12 @@ services:
 
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+      # Same reasoning as ZOOKEEPER_LOG4J_ROOT_LOGLEVEL above — cp-kafka's default
+      # INFO level is very chatty (controller/replica-fetcher/ISR churn on every
+      # startup and topic creation).
+      KAFKA_LOG4J_ROOT_LOGLEVEL: WARN
+      KAFKA_TOOLS_LOG4J_LOGLEVEL: WARN
 
       # Audio pipeline topics — pre-created so producers/consumers connect without errors.
       # Format: <topic>:<partitions>:<replication-factor>
@@ -188,9 +197,15 @@ services:
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.0-flash}
       STT_PROVIDER: ${STT_PROVIDER:-gemini}
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
-      # samaradorlik-47k: the API only builds t.me/<bot>?start=<token> deeplinks;
-      # the bot token itself is needed solely by the telegram-bot worker.
+      # samaradorlik-47k: the API builds t.me/<bot>?start=<token> deeplinks from
+      # the username. The token is now needed here too — POST
+      # /telegram/miniapp/auth verifies the Mini App initData HMAC with it, and
+      # without the token that endpoint refuses every login.
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # Public HTTPS origin Telegram opens as the Mini App; also the target of
+      # the bot's "open in app" buttons.
+      TELEGRAM_MINIAPP_URL: ${TELEGRAM_MINIAPP_URL:-https://kotibiyat.uz}
     volumes:
       - ./backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -221,6 +236,12 @@ services:
       MINIO_BACKUP_BUCKET: ${MINIO_BACKUP_BUCKET:-backups}
       BACKUP_RETENTION_DAILY: ${BACKUP_RETENTION_DAILY:-30}
       BACKUP_RETENTION_WEEKLY: ${BACKUP_RETENTION_WEEKLY:-12}
+      # Scheduled notifications (deadline reminders, escalation and overdue
+      # sweeps, broadcasts) are mirrored to Telegram from the push task, so the
+      # worker needs the bot token — without it every scheduled notification
+      # silently stops at FCM.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_MINIAPP_URL: ${TELEGRAM_MINIAPP_URL:-https://kotibiyat.uz}
     volumes:
       - ./backend:/app
     command: celery -A app.celery.app worker --loglevel=info --concurrency=4
@@ -402,6 +423,8 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       TELEGRAM_POLL_TIMEOUT: ${TELEGRAM_POLL_TIMEOUT:-30}
+      # Target of the bot's "open in app" buttons and the ☰ Mini App button.
+      TELEGRAM_MINIAPP_URL: ${TELEGRAM_MINIAPP_URL:-https://kotibiyat.uz}
     volumes:
       - ./backend:/app
     command: python scripts/run_telegram_bot.py

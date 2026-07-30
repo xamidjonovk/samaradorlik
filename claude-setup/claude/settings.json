@@ -1,0 +1,48 @@
+{
+  "permissions": {
+    "allow": [
+      "Read", "Edit", "Write", "Glob", "Grep", "TodoWrite", "Task",
+      "Bash(bash .claude/verify.sh)",
+      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
+      "Bash(git add:*)", "Bash(git commit:*)", "Bash(git pull:*)", "Bash(git stash:*)",
+      "Bash(npm run:*)", "Bash(npm test:*)", "Bash(npx:*)", "Bash(pnpm:*)", "Bash(yarn:*)",
+      "Bash(pytest:*)", "Bash(ruff:*)", "Bash(mypy:*)", "Bash(uv run:*)", "Bash(poetry run:*)",
+      "Bash(alembic upgrade:*)", "Bash(alembic revision:*)",
+      "Bash(docker compose:*)", "Bash(make:*)",
+      "Bash(bd:*)", "Bash(graphify:*)",
+      "Bash(ls:*)", "Bash(cat:*)", "Bash(grep:*)", "Bash(find:*)", "Bash(head:*)", "Bash(tail:*)",
+      "Bash(curl -s http://localhost:*)", "Bash(curl -sf http://localhost:*)",
+      "mcp__chrome-devtools"
+    ],
+    "deny": [
+      "Bash(rm -rf:*)", "Bash(sudo:*)",
+      "Bash(git push --force:*)", "Bash(git reset --hard:*)", "Bash(git clean -fd:*)",
+      "Bash(alembic downgrade:*)", "Bash(psql:*)", "Bash(dropdb:*)", "Bash(mysql:*)",
+      "Read(./.env)", "Read(./**/.env*)", "Write(./**/.env*)",
+      "Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/verify-before-stop.sh\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_TOOL_FILE_PATH\"; [ -f \"$f\" ] || exit 0; case \"$f\" in *.py) (command -v ruff >/dev/null && ruff format \"$f\" >/dev/null 2>&1) || true;; *.ts|*.tsx|*.js|*.jsx) (cd \"$CLAUDE_PROJECT_DIR/frontend\" 2>/dev/null && npx --no-install prettier --write \"$f\" >/dev/null 2>&1) || true;; esac; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}
