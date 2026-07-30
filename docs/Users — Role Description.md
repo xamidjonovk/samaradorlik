@@ -71,16 +71,54 @@ Gemini emits a free-text `assignee_role` and Python resolves it in
 0. assignee_name → pg_trgm similarity() on User.full_name
 1. assignee_role → Role enum exact match (lowest level wins ties)
 2. assignee_role → Department.name exact match (head_id, else first active member)
-3. assignee_role → pg_trgm similarity() on role_description + role_description_self   ← added
+3. assignee_role → pg_trgm word_similarity() on role_description + role_description_self   ← added
 4. fallback      → creator_id
 ```
 
 Step 3 uses `func.greatest()` over both description columns with the same
-similarity threshold and ambiguity-delta logic as step 0. It runs after both
-exact matches, so it can only fire where the code previously fell through to
-the creator — it cannot regress a correct resolution. Before it, a spoken role
-like "moliya bo'limi boshlig'i" that was neither a literal `Role` value nor a
+threshold (0.45) and ambiguity-delta (0.05) as step 0. It runs after both exact
+matches, so it can only fire where the code previously fell through to the
+creator — it cannot regress a correct resolution. Before it, a spoken role like
+"moliya bo'limi boshlig'i" that was neither a literal `Role` value nor a
 `Department.name` assigned the task to the **creator**.
+
+> [!warning] `word_similarity()`, not `similarity()` — and the argument order matters
+> Step 3 shipped with `similarity()` first and was **dead code**: `similarity()`
+> is a whole-string trigram ratio, so a short spoken role compared against a long
+> description is penalised in proportion to that description's length. The richer
+> the description, the worse it scored. Measured against live data,
+> `"moliya bo'limi boshlig'i"` vs a one-line finance description scored **0.324** —
+> under the 0.45 gate. Every semantically correct pairing failed; only near-verbatim
+> equality passed, and that case is already handled by steps 1-2.
+>
+> `word_similarity(needle, description)` scores the best-matching *window* inside
+> the description instead, so it is length-insensitive: the same pair scores
+> **1.000**. It is **asymmetric** — the short needle goes FIRST, the long
+> description second. Reversing the arguments silently degrades matching back
+> toward the broken behaviour.
+>
+> The threshold was never the problem and was not changed. The lesson: step 0's
+> constant was tuned for name-vs-`full_name`, two strings of comparable length,
+> and that metric does not transfer to phrase-vs-paragraph.
+
+> [!note] The default-on review path
+> `AI_TASK_REVIEW_MODE` defaults to **true**, so the `review_mode` branch — not the
+> auto-create branch — is what runs in production. It stages a candidate with a
+> `suggested_assignee_id` for a human reviewer. It matches on `full_name` first and
+> only calls `_resolve_assignees` when that yields no confident winner, passing
+> `allow_creator_fallback=False`. That flag exists because `audio/api.py` uses
+> `suggested_assignee_id` **directly as the final assignee** when a reviewer approves
+> without an override — so "nothing matched" must stay `NULL` rather than becoming a
+> confident-looking suggestion of the creator. The flag defaults to `True`, leaving
+> both older call sites unchanged.
+
+Both description columns carry GIN `gin_trgm_ops` indexes
+(`ix_users_role_description_trgm`, `ix_users_role_description_self_trgm`, migration
+`y1a000roledesc02`); without them step 3 sequential-scans `users`.
+
+A `NULL` or empty description scores exactly `0` under `coalesce(col, '')`, and the
+gate is strictly `> 0.45`, so legacy rows with no description provably cannot match
+or hijack an assignment.
 
 The task-flow gate (`split_assignees`) still runs after resolution on every
 path — see [[Task Flow — Assignment Rules]]. Descriptions influence *who the AI
@@ -88,12 +126,23 @@ picks*, never *who is permitted*.
 
 ## Migration
 
-`w1a000roledesc01` — two nullable `TEXT` columns, no backfill. It is also a
-multi-parent merge (`down_revision = ("b5c6d7e8f9a0", "a3b4c5d6e7f8")`) that
-closed the two alembic heads that were open at the time, restoring the
-project's single-head invariant. Verified after the merge: parsing
-`backend/alembic/versions/*.py` and `alembic heads` inside the `api` container
-both report exactly one head, `w1a000roledesc01`.
+Two migrations, applied in order:
+
+- **`w1a000roledesc01`** — adds the two nullable `TEXT` columns, no backfill and no
+  default. It is also a multi-parent merge
+  (`down_revision = ("b5c6d7e8f9a0", "a3b4c5d6e7f8")`) that closed the two alembic
+  heads open at the time, restoring the project's single-head invariant.
+- **`y1a000roledesc02`** — adds the two GIN `gin_trgm_ops` indexes that step 3 needs.
+
+Verified after both: parsing `backend/alembic/versions/*.py` and running
+`alembic heads` inside the `api` container each report exactly one head,
+`y1a000roledesc02`.
+
+> [!warning] Counting alembic heads
+> A naive regex over the version files reports the wrong count — it silently skips
+> type-annotated `down_revision: Union[str, Sequence[str], None] = ...` lines and
+> multi-parent tuple forms. Two separate agents hit this and reported phantom extra
+> heads. Parse with AST, or handle both forms explicitly.
 
 ## Scope
 
