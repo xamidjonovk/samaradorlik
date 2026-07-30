@@ -52,6 +52,19 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
         return None  # type: ignore
 
     now = datetime.now(timezone.utc)
+
+    # Compute deadline for the materialized task.
+    if rec.recurrence_type is not None and rec.time_of_day is not None:
+        # Structured: deadline = today (local) at time_of_day.
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(rec.timezone)
+        now_local = now.astimezone(tz)
+        from datetime import date as _date, time as _time
+        deadline = datetime.combine(now_local.date(), rec.time_of_day, tzinfo=tz).astimezone(timezone.utc)
+    else:
+        # Legacy: deadline = now + deadline_offset_hours.
+        deadline = now + timedelta(hours=rec.deadline_offset_hours)
+
     new_task = Task(
         title=template.title,
         description=template.description,
@@ -59,7 +72,7 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
         priority=template.priority,
         creator_id=rec.created_by,
         department_id=template.department_id,
-        deadline=now + timedelta(hours=rec.deadline_offset_hours),
+        deadline=deadline,
         tags=list(template.tags or []),
         parent_recurring_id=rec.template_task_id,
         status=TaskStatus.ASSIGNED,
@@ -106,7 +119,15 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
 
     rec.last_run_at = now
     if advance_schedule:
-        rec.next_run_at = _next_after(rec.cron_expr, rec.timezone, now)
+        if rec.recurrence_type is not None:
+            # Structured recurrence: use calendar-aware helper with month-end
+            # clamping instead of raw croniter (handles e.g. day_of_month=31
+            # in February).
+            from app.domains.recurrences.service import compute_next_structured
+            rec.next_run_at = compute_next_structured(rec, now)
+        else:
+            # Legacy raw-cron row: unchanged path.
+            rec.next_run_at = _next_after(rec.cron_expr, rec.timezone, now)
 
     await db.flush()
 
