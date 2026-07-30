@@ -1030,7 +1030,14 @@ async def update_task(
         user_id=current_user.id, user_email=current_user.email,
     ))
     await db.commit()
-    await db.refresh(task)
+
+    # Re-read through the eager-loading query before serializing. `db.refresh()`
+    # only reloads column attributes, so TaskOut's `assignees` / `form_fields`
+    # would be lazy-loaded during validation — which raises MissingGreenlet on
+    # the async engine and turned every PATCH into a 500. Same pattern as every
+    # other write endpoint here.
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
