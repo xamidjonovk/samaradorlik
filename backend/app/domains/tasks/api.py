@@ -2471,7 +2471,47 @@ async def update_assignee_status(
         new_data={"user_id": str(user_id), "status": body.status.value},
         user_id=current_user.id, user_email=current_user.email,
     ))
+
+    # TASK_FLOW.md §5: "Men bajardim" from the LAST remaining executor closes
+    # the work, so the task moves itself to IN_REVIEW and opens the approval
+    # round — otherwise it sat in IN_PROGRESS with every executor done and the
+    # creator had nothing to approve. While peers are still working nothing
+    # happens here, which is the existing gate.
+    #
+    # A DELAYED task is deliberately excluded: TASK_FLOW.md §7 requires an
+    # overdue reason with the forward transition, and that can only come from
+    # the explicit "Ko'rikka yuborish" action.
+    auto_review = (
+        body.status == TaskStatus.COMPLETED
+        and task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS)
+        and await aggregation_svc.all_executors_done(db, task.id)
+        and not await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED)
+    )
+    old_task_status = task.status
+    if auto_review:
+        # ASSIGNED → IN_REVIEW is not a legal single hop (STATUS_TRANSITIONS),
+        # and an executor can finish without anyone flipping the task to
+        # IN_PROGRESS first, so walk the legal path.
+        task.status = TaskStatus.IN_REVIEW
+        await approval_svc.start_approval_round(db, task)
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(task.id),
+            action="status_changed",
+            old_data={"status": old_task_status.value},
+            new_data={"status": TaskStatus.IN_REVIEW.value, "via": "last_executor_completed"},
+            user_id=current_user.id, user_email=current_user.email,
+        ))
+
     await db.commit()
+
+    if auto_review:
+        await publish_task_status_changed(
+            task_id=str(task.id),
+            old_status=old_task_status.value,
+            new_status=TaskStatus.IN_REVIEW.value,
+            changed_by=str(current_user.id),
+            dept_id=str(task.department_id) if task.department_id else None,
+        )
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
