@@ -28,6 +28,7 @@ from app.domains.recurrences.service import (
     _midnight_utc,
     build_cron_expr,
     compute_next_structured,
+    first_occurrence_deadline,
     occurrence_deadline,
 )
 
@@ -513,6 +514,122 @@ class TestOccurrenceDeadline:
         assert result.tzinfo == timezone.utc
         # Tashkent is UTC+5 → 06:30 local = 01:30 UTC
         assert (result.hour, result.minute) == (1, 30)
+
+
+# ---------------------------------------------------------------------------
+# first_occurrence_deadline — today when its clock time has not passed
+# ---------------------------------------------------------------------------
+
+def _local(y, m, d, h, minute=0):
+    """Tashkent local wall clock -> UTC-aware datetime."""
+    return datetime(y, m, d, h, minute, tzinfo=TZ).astimezone(timezone.utc)
+
+
+class TestFirstOccurrenceDeadline:
+    """The template task is due at the next time_of_day that is still ahead —
+    including today. compute_next_structured() answers a different question
+    (when the generator fires) and always skips today."""
+
+    def test_daily_time_still_ahead_today(self):
+        # 30 July 19:40 local, daily at 20:00 -> due tonight, not tomorrow.
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(20, 0))
+        result = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40))
+        local = result.astimezone(TZ)
+        assert local.date() == date(2026, 7, 30)
+        assert (local.hour, local.minute) == (20, 0)
+
+    def test_daily_time_already_passed_rolls_to_tomorrow(self):
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(6, 30))
+        result = first_occurrence_deadline(rec, _local(2026, 7, 30, 13, 0))
+        local = result.astimezone(TZ)
+        assert local.date() == date(2026, 7, 31)
+        assert (local.hour, local.minute) == (6, 30)
+
+    def test_daily_exactly_now_rolls_to_tomorrow(self):
+        # Equal, not ahead — a deadline of "right now" is useless.
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(20, 0))
+        result = first_occurrence_deadline(rec, _local(2026, 7, 30, 20, 0))
+        assert result.astimezone(TZ).date() == date(2026, 7, 31)
+
+    def test_weekly_today_is_target_day_and_time_ahead(self):
+        # 30 July 2026 is a Thursday (weekday 3).
+        rec = _rec(
+            recurrence_type=RecurrenceType.WEEKLY,
+            day_of_week=3,
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 7, 30)
+        assert (local.hour, local.minute) == (20, 0)
+
+    def test_weekly_today_is_target_day_but_time_passed(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.WEEKLY,
+            day_of_week=3,
+            time_of_day=time(9, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 8, 6)  # next Thursday
+        assert (local.hour, local.minute) == (9, 0)
+
+    def test_weekly_other_weekday_uses_next_occurrence(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.WEEKLY,
+            day_of_week=0,  # Monday
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40)).astimezone(TZ)
+        assert local.weekday() == 0
+        assert local.date() == date(2026, 8, 3)
+
+    def test_monthly_today_is_target_day_and_time_ahead(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.MONTHLY,
+            day_of_month=30,
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 7, 30)
+
+    def test_monthly_day31_clamped_month_counts_as_match(self):
+        # April has 30 days: day_of_month=31 means the 30th, so 30 April 19:40
+        # with a 20:00 time is due tonight.
+        rec = _rec(
+            recurrence_type=RecurrenceType.MONTHLY,
+            day_of_month=31,
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 4, 30, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 4, 30)
+
+    def test_monthly_other_day_uses_next_occurrence(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.MONTHLY,
+            day_of_month=10,
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 30, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 8, 10)
+
+    def test_quarterly_today_matches_month_and_day(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.QUARTERLY,
+            day_of_month=10,
+            quarter_start_month=[1, 4, 7, 10],
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 7, 10, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 7, 10)
+
+    def test_quarterly_off_month_uses_next_occurrence(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.QUARTERLY,
+            day_of_month=10,
+            quarter_start_month=[1, 4, 7, 10],
+            time_of_day=time(20, 0),
+        )
+        local = first_occurrence_deadline(rec, _local(2026, 8, 10, 19, 40)).astimezone(TZ)
+        assert local.date() == date(2026, 10, 10)
 
 
 # ---------------------------------------------------------------------------

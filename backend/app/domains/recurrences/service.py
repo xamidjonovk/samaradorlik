@@ -138,9 +138,65 @@ def occurrence_deadline(
     return datetime.combine(local_day, time_of_day, tzinfo=tz).astimezone(timezone.utc)
 
 
+def first_occurrence_deadline(
+    rec: TaskRecurrence,
+    after: Optional[datetime] = None,
+) -> datetime:
+    """Deadline of the FIRST occurrence — today when its clock time is still ahead.
+
+    compute_next_structured() answers "when does the generator next fire", and it
+    deliberately skips today (generation happens at local midnight, so today's
+    midnight is already gone). That is the wrong question for the template task's
+    deadline: a daily 20:00 recurrence created at 19:40 is due tonight, not
+    tomorrow night.
+
+    So: if today still matches the recurrence pattern AND time_of_day has not
+    passed yet, the first deadline is today. Otherwise fall back to the next
+    generated occurrence's day.
+
+    The recurrence's own next_run_at is untouched — this only decides the
+    deadline of the task created alongside it.
+    """
+    tz = ZoneInfo(rec.timezone)
+    now_local = (after or datetime.now(timezone.utc)).astimezone(tz)
+    today = now_local.date()
+
+    candidate = datetime.combine(today, rec.time_of_day, tzinfo=tz)
+    if candidate > now_local and _day_matches(rec, today):
+        return candidate.astimezone(timezone.utc)
+
+    return occurrence_deadline(
+        compute_next_structured(rec, after), rec.timezone, rec.time_of_day
+    )
+
+
 # ---------------------------------------------------------------------------
 # Private helpers
 # ---------------------------------------------------------------------------
+
+def _day_matches(rec: TaskRecurrence, d: date) -> bool:
+    """Does local date `d` fall on the recurrence pattern?
+
+    Month-end clamping matches compute_next_structured: day_of_month=31 in a
+    30-day month means the 30th.
+    """
+    rtype = rec.recurrence_type
+
+    if rtype == RecurrenceType.DAILY:
+        return True
+
+    if rtype == RecurrenceType.WEEKLY:
+        return d.weekday() == rec.day_of_week
+
+    if rtype in (RecurrenceType.MONTHLY, RecurrenceType.QUARTERLY):
+        if rtype == RecurrenceType.QUARTERLY:
+            months = sorted(rec.quarter_start_month or [1, 4, 7, 10])
+            if d.month not in months:
+                return False
+        _, days_in = calendar.monthrange(d.year, d.month)
+        return d.day == min(rec.day_of_month, days_in)
+
+    return False
 
 def _midnight_utc(d: date, tz: ZoneInfo) -> datetime:
     """Return midnight of date d in the given timezone as UTC-aware datetime."""
