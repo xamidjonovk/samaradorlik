@@ -849,6 +849,8 @@ export interface KanbanViewConfig {
   sort?: KanbanSort;
 }
 
+export type RecurrenceType = "daily" | "weekly" | "monthly" | "quarterly";
+
 export interface TaskRecurrence {
   id: string;
   name: string;
@@ -863,6 +865,12 @@ export interface TaskRecurrence {
   next_run_at?: string;
   created_at: string;
   updated_at: string;
+  // Structured recurrence fields (null on legacy rows)
+  recurrence_type?: RecurrenceType | null;
+  time_of_day?: string | null;
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  quarter_start_month?: number[] | null;
 }
 
 export interface WorkConfig {

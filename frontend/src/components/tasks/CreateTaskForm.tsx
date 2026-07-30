@@ -14,6 +14,7 @@ import type {
   WorkloadWarning,
   CalendarOverlap,
   CalendarOverlapSummary,
+  RecurrenceType,
 } from "@hokimiyat/shared/types";
 import {
   Dialog,
@@ -34,8 +35,36 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MSIcon } from "@/components/ui/ms-icon";
+import { cn } from "@/lib/utils";
 
 type FormValues = CreateTaskInput;
+
+// ─── Recurrence sub-form ─────────────────────────────────────────────────────
+
+interface RecurrenceSubForm {
+  recurrence_type: RecurrenceType;
+  time_of_day: string;   // "HH:MM" — appended with ":00" when sent to API
+  day_of_week: number;   // 0=Mon..6=Sun, only used for weekly
+  day_of_month: number;  // 1-31, only used for monthly/quarterly
+  name: string;          // defaults to task title when blank
+}
+
+const DEFAULT_RECURRENCE: RecurrenceSubForm = {
+  recurrence_type: "daily",
+  time_of_day: "09:00",
+  day_of_week: 0,
+  day_of_month: 1,
+  name: "",
+};
+
+const RECURRENCE_TYPE_OPTIONS: { value: RecurrenceType; label: string }[] = [
+  { value: "daily", label: "Kunlik" },
+  { value: "weekly", label: "Haftalik" },
+  { value: "monthly", label: "Oylik" },
+  { value: "quarterly", label: "Choraklik" },
+];
+
+const DAY_OF_WEEK_LABELS = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
 
 // TZ: <input type="datetime-local"> reads/writes LOCAL wall-clock. Convert a
 // UTC/ISO instant to a "YYYY-MM-DDTHH:mm" local string so the max= clamp lines
@@ -85,6 +114,8 @@ export function CreateTaskForm({
   const [calendarWarnings, setCalendarWarnings] = useState<CalendarOverlapSummary[]>([]);
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [isPreflighting, setIsPreflighting] = useState(false);
+  const [recurrenceSub, setRecurrenceSub] = useState<RecurrenceSubForm>(DEFAULT_RECURRENCE);
+  const [recurrenceError, setRecurrenceError] = useState<string | null>(null);
 
   // projects-o9i1: assignee options are gated by the admin task-flow policy
   // (department-head scoping, level band, creator exclusion). Backend
@@ -137,6 +168,32 @@ export function CreateTaskForm({
           : [],
       };
       if (parentTaskId) payload.parent_task_id = parentTaskId;
+
+      if (body.type === "recurring") {
+        // Format time_of_day as "HH:MM:SS" — Pydantic `time` requires seconds.
+        const tod = recurrenceSub.time_of_day.length === 5
+          ? `${recurrenceSub.time_of_day}:00`
+          : recurrenceSub.time_of_day;
+
+        const recurrence: Record<string, unknown> = {
+          name: recurrenceSub.name.trim() || body.title,
+          timezone: "Asia/Tashkent",
+          active: true,
+          recurrence_type: recurrenceSub.recurrence_type,
+          time_of_day: tod,
+        };
+        if (recurrenceSub.recurrence_type === "weekly") {
+          recurrence.day_of_week = recurrenceSub.day_of_week;
+        }
+        if (
+          recurrenceSub.recurrence_type === "monthly" ||
+          recurrenceSub.recurrence_type === "quarterly"
+        ) {
+          recurrence.day_of_month = recurrenceSub.day_of_month;
+        }
+        payload.recurrence = recurrence;
+      }
+
       return tasksApi.create(payload);
     },
     onSuccess: () => {
@@ -148,6 +205,8 @@ export function CreateTaskForm({
       setPendingValues(null);
       setWorkloadWarnings([]);
       setCalendarWarnings([]);
+      setRecurrenceSub(DEFAULT_RECURRENCE);
+      setRecurrenceError(null);
       reset();
       onClose();
     },
@@ -155,6 +214,30 @@ export function CreateTaskForm({
 
   const runPreflight = async (values: FormValues) => {
     setPreflightError(null);
+    setRecurrenceError(null);
+
+    if (values.type === "recurring") {
+      if (!recurrenceSub.time_of_day) {
+        setRecurrenceError("Vaqtni kiriting");
+        return;
+      }
+      if (
+        recurrenceSub.recurrence_type === "weekly" &&
+        (recurrenceSub.day_of_week < 0 || recurrenceSub.day_of_week > 6)
+      ) {
+        setRecurrenceError("Hafta kunini tanlang");
+        return;
+      }
+      if (
+        (recurrenceSub.recurrence_type === "monthly" ||
+          recurrenceSub.recurrence_type === "quarterly") &&
+        (recurrenceSub.day_of_month < 1 || recurrenceSub.day_of_month > 31)
+      ) {
+        setRecurrenceError("Oyning sanasini kiriting (1—31)");
+        return;
+      }
+    }
+
     setIsPreflighting(true);
     try {
       const workloadPromise = tasksApi
@@ -371,6 +454,128 @@ export function CreateTaskForm({
               </p>
             )}
           </div>
+
+          {currentType === "recurring" && (
+            <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                Takrorlanish sozlamalari
+              </p>
+
+              {/* Recurrence type — segmented control */}
+              <div className="space-y-1.5">
+                <Label className="text-xs">Tur</Label>
+                <div className="flex rounded-md border overflow-hidden">
+                  {RECURRENCE_TYPE_OPTIONS.map(({ value, label }) => (
+                    <label
+                      key={value}
+                      className={cn(
+                        "flex-1 text-center text-xs font-medium py-2 cursor-pointer transition-colors select-none",
+                        recurrenceSub.recurrence_type === value
+                          ? "bg-primary text-primary-foreground"
+                          : "hover:bg-muted/60",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="recurrence_type"
+                        value={value}
+                        checked={recurrenceSub.recurrence_type === value}
+                        onChange={() =>
+                          setRecurrenceSub({ ...recurrenceSub, recurrence_type: value })
+                        }
+                        className="sr-only"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              {/* Weekly: day-of-week picker */}
+              {recurrenceSub.recurrence_type === "weekly" && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Kun</Label>
+                  <div className="flex gap-1">
+                    {DAY_OF_WEEK_LABELS.map((day, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() =>
+                          setRecurrenceSub({ ...recurrenceSub, day_of_week: i })
+                        }
+                        className={cn(
+                          "flex-1 text-xs py-1.5 rounded border font-medium transition-colors",
+                          recurrenceSub.day_of_week === i
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "hover:bg-muted/60 border-input",
+                        )}
+                      >
+                        {day}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Monthly / quarterly: day-of-month picker */}
+              {(recurrenceSub.recurrence_type === "monthly" ||
+                recurrenceSub.recurrence_type === "quarterly") && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="rec-day-of-month" className="text-xs">
+                    Oyning sanasi (1—31)
+                  </Label>
+                  <Input
+                    id="rec-day-of-month"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={recurrenceSub.day_of_month}
+                    onChange={(e) =>
+                      setRecurrenceSub({
+                        ...recurrenceSub,
+                        day_of_month: Math.min(31, Math.max(1, parseInt(e.target.value || "1", 10))),
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {/* Time of day — always shown */}
+              <div className="space-y-1.5">
+                <Label htmlFor="rec-time" className="text-xs">Vaqt</Label>
+                <Input
+                  id="rec-time"
+                  type="time"
+                  value={recurrenceSub.time_of_day}
+                  onChange={(e) =>
+                    setRecurrenceSub({ ...recurrenceSub, time_of_day: e.target.value })
+                  }
+                />
+              </div>
+
+              {/* Optional recurrence name */}
+              <div className="space-y-1.5">
+                <Label htmlFor="rec-name" className="text-xs">
+                  Takrorlanish nomi{" "}
+                  <span className="text-muted-foreground font-normal">(bo'sh qoldirilsa, sarlavhadan olinadi)</span>
+                </Label>
+                <Input
+                  id="rec-name"
+                  placeholder="Masalan: Haftalik hisobot"
+                  value={recurrenceSub.name}
+                  onChange={(e) =>
+                    setRecurrenceSub({ ...recurrenceSub, name: e.target.value })
+                  }
+                />
+              </div>
+
+              {recurrenceError && (
+                <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+                  {recurrenceError}
+                </p>
+              )}
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="tags">Teglar (vergul bilan)</Label>
