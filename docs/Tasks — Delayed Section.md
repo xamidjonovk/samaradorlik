@@ -13,18 +13,21 @@ bo'limida to'planadi.
 
 ## Tuzilishi
 
+Filtrlar qatorida, "Barcha muhimlik" yonida — **"Kechikkan topshiriqlar"**
+tugmasi (boshqa filtrlar bilan bir xil `Select`):
+
 ```
-Kechikkan topshiriqlar  [4]        Bajarilmagan: 3 · Bajarilgan: 1   ⌃
-├─ Bajarilmagan (3)   ← hali yakunlanmagan kechikkanlar
-└─ Bajarilgan  (1)    ← yakunlangan, lekin "Kechikdi" bayrog'i saqlanadi
-────────────────────────────────────────────────
-oddiy ro'yxat (kechikmaganlar)
+[Qidiruv] [Barcha holat] [Barcha muhimlik] [🕘 Kechikkan topshiriqlar] [Barcha bo'lim] ...
+                                              ├─ Kechikkan topshiriqlar   (o'chiq — sukut)
+                                              ├─ Bajarilmagan (2)
+                                              └─ Bajarilgan (0)
 ```
 
-- Bo'lim sarlavhasi bosilsa yig'iladi/ochiladi (`aria-expanded`), sukut
-  bo'yicha **ochiq** — aks holda topshiriqlar yo'qolgandek ko'rinadi.
-- Topshiriq bajarilganda **Bajarilmagan → Bajarilgan** ga o'tadi, lekin
-  ro'yxatdan yo'qolmaydi va "Kechikdi" chipi qoladi.
+- **O'chiq holatda** kechikkanlar oddiy ro'yxatga umuman tushmaydi.
+- Guruh tanlansa ro'yxat faqat o'sha kechikkanlarni ko'rsatadi; ustida sariq
+  chiziq + "Filtrni olib tashlash" tugmasi turadi.
+- Topshiriq bajarilganda **Bajarilmagan → Bajarilgan** ga o'tadi, "Kechikdi"
+  chipi esa qoladi.
 
 ## Nega bayroq saqlanadi
 
@@ -47,9 +50,12 @@ qolishi shart emas: `task.active_flags` ichida `delayed` bor-yo'qligi yetarli.
 
 - `isDelayedTask` / `isDoneTask` / `isOverdueTask` — sof yordamchilar
 - `delayedTasks` / `normalTasks` / `delayedPending` / `delayedDone` — `useMemo`
-- `TaskRow`, `TaskMobileCard` — satr/karta renderi uch joyda ishlatilgani uchun
-  alohida komponentga chiqarildi (nusxa ko'chirish yo'q)
-- `DelayedGroup` — guruh sarlavhasi + jadval (desktop) / kartalar (mobil)
+- `delayedView` (`DELAYED_OFF` | `DELAYED_PENDING` | `DELAYED_DONE`) —
+  filtr holati; `visibleTasks` shu asosda tanlanadi
+- `TaskRow`, `TaskMobileCard` — satr/karta renderi qayta ishlatiladi
+  (desktop jadval + mobil kartalar), nusxa ko'chirilmagan
+- Filtr `resetFilters()` va `activeFilters` hisobiga ham qo'shilgan —
+  "Tozalash" uni ham o'chiradi
 
 > [!note] Ajratish joriy sahifa ichida
 > Bo'lish server sahifalashdan keyin, mijoz tomonda bo'ladi — filtrlar va
