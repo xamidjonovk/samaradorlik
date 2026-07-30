@@ -378,6 +378,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
     role?: string;
     department_id?: string | null;
     level?: number;
+    role_description: string;
   }) => api.post("/users", data),
   update: (
     userId: string,
@@ -388,6 +389,8 @@ export const createUsersApi = (api: AxiosInstance) => ({
       department_id?: string | null;
       role?: string;
       level?: number;
+      role_description?: string;
+      role_description_self?: string | null;
     },
   ) => api.patch(`/users/${userId}`, data),
   setActive: (userId: string, isActive: boolean) =>
@@ -412,6 +415,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
     telegram?: string | null;
     address_district_id?: string | null;
     address_line?: string | null;
+    role_description_self?: string | null;
   }) => api.patch("/users/me/profile", data),
   uploadAvatar: (formData: FormData) =>
     api.post("/users/me/avatar", formData, {
