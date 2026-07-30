@@ -153,8 +153,15 @@ export const createTasksApi = (api: AxiosInstance) => ({
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
-  updateStatus: (id: string, status: string) =>
-    api.post(`/tasks/${id}/status`, { status }),
+  // TASK_FLOW.md §7: a task carrying the DELAYED flag may only move forward
+  // when the caller supplies overdue_reason + proposed_deadline in THIS body
+  // (or a deadline-change request already exists). Storing the reason on the
+  // task via PATCH does not satisfy the backend gate — it reads the body.
+  updateStatus: (
+    id: string,
+    status: string,
+    extra?: { overdue_reason?: string; proposed_deadline?: string },
+  ) => api.post(`/tasks/${id}/status`, { status, ...(extra ?? {}) }),
   // samaradorlik voice-task: convert an audio Blob to a pre-filled task draft.
   // multipart/form-data field "file" carries the webm/opus blob.
   voiceDraft: (blob: Blob) => {
