@@ -121,7 +121,10 @@ async def _resolve_assignees(
        that role (lowest level = most senior) in any department.
     2. If assignee_role matches a Department.name (case-insensitive) →
        department head, or first active member.
-    3. Fall back to creator_id.
+    3. If assignee_role matches neither → pg_trgm similarity() match against
+       User.role_description / role_description_self (admin- and
+       user-authored free text). Same threshold/ambiguity logic as step 0.
+    4. Fall back to creator_id.
     """
     from sqlalchemy import func, select
     from app.domains.users.models import User
@@ -236,7 +239,50 @@ async def _resolve_assignees(
         if member:
             return [member.id]
 
-    # 3. Fall back to creator
+    # 3. assignee_role → fuzzy match against the role descriptions. Gemini
+    #    emits free text ("moliya bo'limi boshlig'i"), which is often neither a
+    #    literal Role enum value nor a Department.name — before this step those
+    #    landed on the creator. Same threshold/ambiguity logic as step 0.
+    if assignee_role and assignee_role.strip():
+        needle = assignee_role.strip()
+        desc_expr = func.greatest(
+            func.similarity(func.coalesce(User.role_description, ""), needle),
+            func.similarity(func.coalesce(User.role_description_self, ""), needle),
+        )
+        rows = (
+            await db.execute(
+                select(User, desc_expr.label("score"))
+                .where(
+                    desc_expr > _SIMILARITY_THRESHOLD,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+                .order_by(desc_expr.desc())
+                .limit(2)
+            )
+        ).all()
+
+        if len(rows) == 1:
+            logger.info(
+                "Description-based assignee resolved: %r → user=%s (score=%.3f)",
+                needle, rows[0][0].id, float(rows[0][1]),
+            )
+            return [rows[0][0].id]
+        if len(rows) >= 2:
+            top_score = float(rows[0][1])
+            second_score = float(rows[1][1])
+            if top_score - second_score > _AMBIGUITY_DELTA:
+                logger.info(
+                    "Description-based assignee resolved: %r → user=%s (score=%.3f, delta=%.3f)",
+                    needle, rows[0][0].id, top_score, top_score - second_score,
+                )
+                return [rows[0][0].id]
+            logger.info(
+                "Description match ambiguous for %r (%.3f vs %.3f) — falling back",
+                needle, top_score, second_score,
+            )
+
+    # 4. Fall back to creator
     logger.warning(
         "Could not resolve assignee_role=%r — falling back to creator %s",
         assignee_role,
