@@ -329,6 +329,7 @@ async def create_user(
         role=body.role,
         department_id=body.department_id,
         level=body.level,
+        role_description=body.role_description,
     )
     require_dept_for_head(user.role, user.department_id)
     db.add(user)
@@ -353,7 +354,14 @@ async def update_user(
     if not user:
         raise HTTPException(status_code=404)
     # Only super_admin can change roles; reject loudly for non-privileged callers.
+    # exclude_none would drop an explicit null, but an admin clearing the
+    # user-owned description sends exactly that. Take that one field from an
+    # exclude_unset dump; every other field keeps exclude_none semantics so a
+    # stray null cannot wipe role/department_id.
     payload = body.model_dump(exclude_none=True)
+    unset_aware = body.model_dump(exclude_unset=True)
+    if "role_description_self" in unset_aware:
+        payload["role_description_self"] = unset_aware["role_description_self"]
     if "role" in payload and current_user.role != Role.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="Only super_admin can change roles")
     for field, value in payload.items():

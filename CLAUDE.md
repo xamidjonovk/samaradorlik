@@ -63,4 +63,5 @@ QOLGAN RISK: <bor bo'lsa>
 - Kod izlash: `graphify query "<savol>"`. `GRAPH_REPORT.md`ni o'qima. Kod o'zgargach `graphify update .`
 - 3+ fayl tegiladigan ish: avval Plan mode.
 - `docs/` — faqat arxitektura qarori yoki faza tugaganda nota. Har task uchun emas.
+  Mavjud notalar: `Audio System — *.md`, `Users — Role Description.md`.
 - Kunlik hisobot: `/day-report`.

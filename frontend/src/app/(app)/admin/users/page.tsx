@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -681,6 +682,7 @@ function CreateUserDialog({
     role: "xodim" as Role,
     department_id: "",
     level: 9,
+    role_description: "",
   });
   const [err, setErr] = useState<string | null>(null);
 
@@ -694,6 +696,7 @@ function CreateUserDialog({
       role: "xodim",
       department_id: "",
       level: 9,
+      role_description: "",
     });
 
   const create = useMutation({
@@ -707,6 +710,7 @@ function CreateUserDialog({
         role: form.role,
         department_id: form.department_id || undefined,
         level: form.level,
+        role_description: form.role_description.trim(),
       }),
     onSuccess: () => {
       onCreated();
@@ -727,6 +731,7 @@ function CreateUserDialog({
     /^[a-z0-9._-]{3,64}$/.test(form.username.trim().toLowerCase()) &&
     form.email.trim() &&
     form.password.length >= 8 &&
+    form.role_description.trim() &&
     !create.isPending;
 
   return (
@@ -873,6 +878,22 @@ function CreateUserDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1">
+            <Label>Vazifa tavsifi *</Label>
+            <Textarea
+              value={form.role_description}
+              rows={3}
+              maxLength={2000}
+              placeholder="Masalan: Byudjet rejalashtirish va moliyaviy hisobotlar"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, role_description: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Majburiy. Bu tavsif AI topshiriq bajaruvchisini tanlashda
+              ishlatiladi.
+            </p>
+          </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
 
@@ -882,7 +903,7 @@ function CreateUserDialog({
           </Button>
           <Button
             loading={create.isPending}
-            disabled={!(form.full_name.trim() && /^[a-z0-9._-]{3,64}$/.test(form.username.trim().toLowerCase()) && form.email.trim() && form.password.length >= 8)}
+            disabled={!canSubmit}
             onClick={() => create.mutate()}
           >
             {create.isPending ? "Yaratilmoqda…" : "Yaratish"}
@@ -910,6 +931,8 @@ function EditUserDialog({
     role: "xodim" as Role,
     department_id: "",
     level: 9,
+    role_description: "",
+    role_description_self: "",
   });
   const [err, setErr] = useState<string | null>(null);
 
@@ -921,6 +944,8 @@ function EditUserDialog({
         role: user.role,
         department_id: user.department_id ?? "",
         level: user.level ?? 9,
+        role_description: user.role_description ?? "",
+        role_description_self: user.role_description_self ?? "",
       });
       setErr(null);
     }
@@ -934,6 +959,10 @@ function EditUserDialog({
         role: form.role,
         department_id: form.department_id || null,
         level: form.level,
+        role_description: form.role_description.trim(),
+        // Admin may clear the user-owned field — send explicit null, which the
+        // backend keeps via its exclude_unset carve-out. It stays user-owned.
+        role_description_self: form.role_description_self.trim() || null,
       }),
     onSuccess: () => {
       onUpdated();
@@ -1044,6 +1073,39 @@ function EditUserDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1">
+            <Label>Vazifa tavsifi *</Label>
+            <Textarea
+              value={form.role_description}
+              rows={3}
+              maxLength={2000}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, role_description: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Rahbariyat belgilagan mas&apos;uliyat. Bo&apos;sh qoldirib
+              saqlanmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <Label>Qo&apos;shimcha tavsif (foydalanuvchi kiritgan)</Label>
+            <Textarea
+              value={form.role_description_self}
+              rows={2}
+              maxLength={2000}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  role_description_self: e.target.value,
+                }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Foydalanuvchi o&apos;zi qo&apos;shgan. Tahrirlash va
+              o&apos;chirish mumkin — egaligi foydalanuvchida qoladi.
+            </p>
+          </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
         <DialogFooter>
@@ -1052,7 +1114,7 @@ function EditUserDialog({
           </Button>
           <Button
             loading={update.isPending}
-            disabled={!form.full_name.trim()}
+            disabled={!form.full_name.trim() || !form.role_description.trim() || update.isPending}
             onClick={() => update.mutate()}
           >
             {update.isPending ? "Saqlanmoqda…" : "Saqlash"}

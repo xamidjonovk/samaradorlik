@@ -95,6 +95,11 @@ export interface User {
   telegram?: string | null;
   address_district_id?: string | null;
   address_line?: string | null;
+  // Role descriptions — what this person is responsible for. Fed to the AI
+  // executor-selection paths. `role_description` is admin-owned (read-only for
+  // the user); `role_description_self` is user-owned and admin-editable.
+  role_description?: string | null;
+  role_description_self?: string | null;
   // Whether the account is bound to a Telegram account (derived server-side
   // from users.telegram_user_id). Distinct from `telegram` above, which is
   // free-text contact info and says nothing about linking. Used only to gate
@@ -142,6 +147,7 @@ export interface ProfileSelfUpdate {
   telegram?: string | null;
   address_district_id?: string | null;
   address_line?: string | null;
+  role_description_self?: string | null;
 }
 
 export interface Department {

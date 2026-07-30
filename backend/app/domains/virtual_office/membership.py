@@ -35,6 +35,9 @@ def _member_dict(u: User, dept_name: str | None) -> dict:
         "username": u.username,
         "department_id": str(u.department_id) if u.department_id else None,
         "department_name": dept_name,
+        # AI executor selection — see gemini._member_line.
+        "role_description": u.role_description,
+        "role_description_self": u.role_description_self,
         # Bo'lim boshlig'i — ofisda ustiga bosilsa bo'lim tuzilmasi ochiladi
         "has_department_view": bool(u.department_id) and u.level <= 2,
     }

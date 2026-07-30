@@ -145,6 +145,9 @@ async def process_assignment(
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "level": m.level,
             "department_name": dept_names.get(m.department_id),
+            # Must mirror membership._member_dict — both feed the same prompt.
+            "role_description": m.role_description,
+            "role_description_self": m.role_description_self,
         }
         for m in members
     ]
