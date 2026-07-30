@@ -90,6 +90,28 @@ const PRIORITY_LABEL: Record<TaskPriority, string> = {
 
 const PRIORITY_ORDER: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 };
 
+// Kechikkan topshiriqlar alohida bo'limda turadi — oddiy ro'yxatda ko'rinmaydi.
+// DELAYED bayrog'i hech qachon o'chirilmaydi (backend faqat qo'yadi, tozalamaydi:
+// app/domains/tasks/flags.py), shuning uchun topshiriq bajarilgandan keyin ham
+// shu bo'limda qoladi — faqat "Bajarilmagan" dan "Bajarilgan" ga o'tadi.
+function isDelayedTask(task: Task): boolean {
+  return (task.active_flags ?? []).includes("delayed");
+}
+
+// "Bajarilgan" = yakunlangan yoki arxivlangan. Bekor qilingani bajarilgan emas,
+// shuning uchun u "Bajarilmagan" tomonda qoladi.
+function isDoneTask(task: Task): boolean {
+  return task.status === "completed" || task.status === "archived";
+}
+
+function isTerminalTask(task: Task): boolean {
+  return isDoneTask(task) || task.status === "cancelled";
+}
+
+function isOverdueTask(task: Task): boolean {
+  return !!task.deadline && new Date(task.deadline) < new Date() && !isTerminalTask(task);
+}
+
 type SortKey = "title" | "status" | "priority" | "deadline" | "created_at";
 type SortDir = "asc" | "desc";
 
@@ -120,6 +142,9 @@ export default function TasksPage() {
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  // Kechikkanlar bo'limi — ochiq holatda boshlanadi, aks holda topshiriqlar
+  // yo'qolgandek ko'rinadi.
+  const [delayedOpen, setDelayedOpen] = useState(true);
   const { hasUnread, markSeen } = useCommentSeen();
 
   // projects-raq5: opening a task drawer clears its unread-comment indicator —
@@ -194,6 +219,25 @@ export default function TasksPage() {
     });
   }, [data, priority, tag, deadlineFrom, deadlineTo, sortKey, sortDir]);
 
+  // Kechikkanlarni oddiy ro'yxatdan ajratamiz: ular yuqoridagi alohida
+  // bo'limda ko'rsatiladi, bu yerda takrorlanmaydi.
+  const delayedTasks = useMemo(
+    () => filteredSorted.filter(isDelayedTask),
+    [filteredSorted],
+  );
+  const normalTasks = useMemo(
+    () => filteredSorted.filter((t) => !isDelayedTask(t)),
+    [filteredSorted],
+  );
+  const delayedPending = useMemo(
+    () => delayedTasks.filter((t) => !isDoneTask(t)),
+    [delayedTasks],
+  );
+  const delayedDone = useMemo(
+    () => delayedTasks.filter(isDoneTask),
+    [delayedTasks],
+  );
+
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -235,6 +279,7 @@ export default function TasksPage() {
           <h1 className="text-xl sm:text-2xl font-bold">Topshiriqlar</h1>
           <p className="text-xs text-muted-foreground">
             Jami: {total} · Ko'rsatildi: {filteredSorted.length}
+            {delayedTasks.length > 0 && ` · Kechikkan: ${delayedTasks.length}`}
           </p>
         </div>
         <Button onClick={() => setShowCreate(true)} className="min-h-11">
@@ -383,6 +428,65 @@ export default function TasksPage() {
         )}
       </MobileFilterBar>
 
+      {delayedTasks.length > 0 && (
+        <Card className="overflow-hidden border-amber-300 bg-amber-50/40">
+          <button
+            type="button"
+            onClick={() => setDelayedOpen((o) => !o)}
+            aria-expanded={delayedOpen}
+            className="flex w-full items-center gap-2 px-4 py-3 text-left min-h-11 hover:bg-amber-100/50 transition-colors"
+          >
+            <MSIcon name="schedule" className="h-5 w-5 shrink-0 text-amber-700" />
+            <span className="font-semibold text-sm text-amber-900">
+              Kechikkan topshiriqlar
+            </span>
+            <Badge variant="secondary" className="bg-amber-200 text-amber-900 hover:bg-amber-200">
+              {delayedTasks.length}
+            </Badge>
+            <span className="ml-auto flex items-center gap-3 text-xs text-amber-800">
+              <span className="hidden sm:inline">
+                Bajarilmagan: {delayedPending.length} · Bajarilgan: {delayedDone.length}
+              </span>
+              <MSIcon
+                name={delayedOpen ? "expand_less" : "expand_more"}
+                className="h-4 w-4 shrink-0"
+              />
+            </span>
+          </button>
+
+          {delayedOpen && (
+            <div className="border-t border-amber-200 bg-background">
+              <DelayedGroup
+                title="Bajarilmagan"
+                icon="pending_actions"
+                tone="text-amber-800"
+                tasks={delayedPending}
+                emptyText="Bajarilmagan kechikkan topshiriq yo'q"
+                meId={me?.id}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+                hasUnread={hasUnread}
+                onOpen={openTask}
+              />
+              <DelayedGroup
+                title="Bajarilgan"
+                icon="task_alt"
+                tone="text-emerald-700"
+                tasks={delayedDone}
+                emptyText="Hali bajarilgani yo'q"
+                meId={me?.id}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSort={toggleSort}
+                hasUnread={hasUnread}
+                onOpen={openTask}
+              />
+            </div>
+          )}
+        </Card>
+      )}
+
       <Card className="hidden md:block overflow-hidden">
         <Table>
           <TableHeader>
@@ -408,111 +512,24 @@ export default function TasksPage() {
                   ))}
                 </TableRow>
               ))
-            ) : filteredSorted.length === 0 ? (
+            ) : normalTasks.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
-                  Topshiriq topilmadi
+                  {delayedTasks.length > 0
+                    ? "Kechikmagan topshiriq yo'q"
+                    : "Topshiriq topilmadi"}
                 </TableCell>
               </TableRow>
             ) : (
-              filteredSorted.map((task) => {
-                const isTerminal =
-                  task.status === "completed" ||
-                  task.status === "cancelled" ||
-                  task.status === "archived";
-                const isOverdue =
-                  task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
-                return (
-                  <TableRow
-                    key={task.id}
-                    onClick={() => openTask(task)}
-                    className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
-                  >
-                    <TableCell className="font-medium max-w-[320px]">
-                      <div className="flex items-start gap-1.5">
-                        <DirectionBadge
-                          direction={taskDirection(task, me?.id)}
-                        />
-                        <span className="line-clamp-2">{task.title}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex gap-1 flex-wrap items-center">
-                        <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
-                          {STATUS_LABEL[task.status]}
-                        </Badge>
-                        {(task.active_flags ?? []).map((f) => (
-                          <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
-                            {FLAG_LABEL[f]}
-                          </Badge>
-                        ))}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
-                        {PRIORITY_LABEL[task.priority]}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex -space-x-1">
-                        {task.assignees.slice(0, 3).map((a) => (
-                          <div
-                            key={a.user_id}
-                            title={a.full_name}
-                            className="w-6 h-6 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center border-2 border-background"
-                          >
-                            {a.full_name[0]}
-                          </div>
-                        ))}
-                        {task.assignees.length > 3 && (
-                          <div className="w-6 h-6 rounded-full bg-muted text-foreground text-xs flex items-center justify-center border-2 border-background">
-                            +{task.assignees.length - 3}
-                          </div>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {task.deadline ? (
-                        <span className={cn(isOverdue && "text-destructive font-bold")}>
-                          {formatUzDate(task.deadline, { year: true })}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex gap-1 flex-wrap">
-                        {task.tags.slice(0, 2).map((t) => (
-                          <Badge key={t} variant="secondary" className="text-xs font-normal">
-                            {t}
-                          </Badge>
-                        ))}
-                        {task.tags.length > 2 && (
-                          <Badge variant="outline" className="text-xs font-normal">
-                            +{task.tags.length - 2}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <CommentBadge
-                        count={task.comment_count ?? 0}
-                        unread={hasUnread(task.id, task.last_comment_at)}
-                      />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {task.active_blocker_count > 0 ? (
-                        <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
-                          <MSIcon name="report" className="h-3 w-3" />
-                          {task.active_blocker_count}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs">—</span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+              normalTasks.map((task) => (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  meId={me?.id}
+                  unread={hasUnread(task.id, task.last_comment_at)}
+                  onOpen={openTask}
+                />
+              ))
             )}
           </TableBody>
         </Table>
@@ -523,87 +540,22 @@ export default function TasksPage() {
           Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))
-        ) : filteredSorted.length === 0 ? (
+        ) : normalTasks.length === 0 ? (
           <Card className="p-8 text-center text-sm text-muted-foreground">
-            Topshiriq topilmadi
+            {delayedTasks.length > 0
+              ? "Kechikmagan topshiriq yo'q"
+              : "Topshiriq topilmadi"}
           </Card>
         ) : (
-          filteredSorted.map((task) => {
-            const isTerminal =
-              task.status === "completed" ||
-              task.status === "cancelled" ||
-              task.status === "archived";
-            const isOverdue =
-              task.deadline && new Date(task.deadline) < new Date() && !isTerminal;
-            return (
-              <Card
-                key={task.id}
-                onClick={() => openTask(task)}
-                className={cn(
-                  "p-3 cursor-pointer active:bg-muted/50",
-                  isOverdue && "border-destructive/40 bg-destructive/5"
-                )}
-              >
-                <p className="font-medium text-sm leading-snug mb-2 line-clamp-2 flex items-start gap-1.5">
-                  <DirectionBadge direction={taskDirection(task, me?.id)} />
-                  <span>{task.title}</span>
-                </p>
-                <div className="flex items-center gap-1.5 flex-wrap mb-2">
-                  <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
-                    {STATUS_LABEL[task.status]}
-                  </Badge>
-                  {(task.active_flags ?? []).map((f) => (
-                    <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
-                      {FLAG_LABEL[f]}
-                    </Badge>
-                  ))}
-                  <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
-                    {PRIORITY_LABEL[task.priority]}
-                  </Badge>
-                  {task.active_blocker_count > 0 && (
-                    <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
-                      <MSIcon name="report" className="h-3 w-3" />
-                      {task.active_blocker_count}
-                    </span>
-                  )}
-                  <CommentBadge
-                    count={task.comment_count ?? 0}
-                    unread={hasUnread(task.id, task.last_comment_at)}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex -space-x-1">
-                    {task.assignees.slice(0, 3).map((a) => (
-                      <div
-                        key={a.user_id}
-                        title={a.full_name}
-                        className="w-6 h-6 rounded-full bg-blue-500 text-white text-[10px] flex items-center justify-center border-2 border-background"
-                      >
-                        {a.full_name[0]}
-                      </div>
-                    ))}
-                    {task.assignees.length > 3 && (
-                      <div className="w-6 h-6 rounded-full bg-muted text-foreground text-[10px] flex items-center justify-center border-2 border-background">
-                        +{task.assignees.length - 3}
-                      </div>
-                    )}
-                  </div>
-                  {task.deadline ? (
-                    <span
-                      className={cn(
-                        "font-mono",
-                        isOverdue ? "text-destructive font-bold" : "text-muted-foreground"
-                      )}
-                    >
-                      {formatUzDate(task.deadline)}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </div>
-              </Card>
-            );
-          })
+          normalTasks.map((task) => (
+            <TaskMobileCard
+              key={task.id}
+              task={task}
+              meId={me?.id}
+              unread={hasUnread(task.id, task.last_comment_at)}
+              onOpen={openTask}
+            />
+          ))
         )}
       </div>
 
@@ -637,6 +589,271 @@ export default function TasksPage() {
       {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
       {openTaskId && <TaskDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />}
     </div>
+  );
+}
+
+// ─── Bitta topshiriq satri (desktop jadval) ─────────────────────────────────
+// Uchta joyda ishlatiladi: oddiy ro'yxat, kechikkan-bajarilmagan,
+// kechikkan-bajarilgan. Shu sababli alohida komponent — nusxa ko'chirilmaydi.
+function TaskRow({
+  task,
+  meId,
+  unread,
+  onOpen,
+}: {
+  task: Task;
+  meId: string | undefined;
+  unread: boolean;
+  onOpen: (t: Task) => void;
+}) {
+  const isOverdue = isOverdueTask(task);
+  return (
+    <TableRow
+      onClick={() => onOpen(task)}
+      className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
+    >
+      <TableCell className="font-medium max-w-[320px]">
+        <div className="flex items-start gap-1.5">
+          <DirectionBadge direction={taskDirection(task, meId)} />
+          <span className="line-clamp-2">{task.title}</span>
+        </div>
+      </TableCell>
+      <TableCell>
+        <div className="flex gap-1 flex-wrap items-center">
+          <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+            {STATUS_LABEL[task.status]}
+          </Badge>
+          {(task.active_flags ?? []).map((f) => (
+            <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
+              {FLAG_LABEL[f]}
+            </Badge>
+          ))}
+        </div>
+      </TableCell>
+      <TableCell>
+        <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+          {PRIORITY_LABEL[task.priority]}
+        </Badge>
+      </TableCell>
+      <TableCell>
+        <div className="flex -space-x-1">
+          {task.assignees.slice(0, 3).map((a) => (
+            <div
+              key={a.user_id}
+              title={a.full_name}
+              className="w-6 h-6 rounded-full bg-blue-500 text-white text-xs flex items-center justify-center border-2 border-background"
+            >
+              {a.full_name[0]}
+            </div>
+          ))}
+          {task.assignees.length > 3 && (
+            <div className="w-6 h-6 rounded-full bg-muted text-foreground text-xs flex items-center justify-center border-2 border-background">
+              +{task.assignees.length - 3}
+            </div>
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="font-mono text-xs">
+        {task.deadline ? (
+          <span className={cn(isOverdue && "text-destructive font-bold")}>
+            {formatUzDate(task.deadline, { year: true })}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </TableCell>
+      <TableCell>
+        <div className="flex gap-1 flex-wrap">
+          {task.tags.slice(0, 2).map((t) => (
+            <Badge key={t} variant="secondary" className="text-xs font-normal">
+              {t}
+            </Badge>
+          ))}
+          {task.tags.length > 2 && (
+            <Badge variant="outline" className="text-xs font-normal">
+              +{task.tags.length - 2}
+            </Badge>
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="text-right">
+        <CommentBadge count={task.comment_count ?? 0} unread={unread} />
+      </TableCell>
+      <TableCell className="text-right">
+        {task.active_blocker_count > 0 ? (
+          <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
+            <MSIcon name="report" className="h-3 w-3" />
+            {task.active_blocker_count}
+          </span>
+        ) : (
+          <span className="text-muted-foreground text-xs">—</span>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+// ─── Bitta topshiriq kartasi (mobil) ────────────────────────────────────────
+function TaskMobileCard({
+  task,
+  meId,
+  unread,
+  onOpen,
+}: {
+  task: Task;
+  meId: string | undefined;
+  unread: boolean;
+  onOpen: (t: Task) => void;
+}) {
+  const isOverdue = isOverdueTask(task);
+  return (
+    <Card
+      onClick={() => onOpen(task)}
+      className={cn(
+        "p-3 cursor-pointer active:bg-muted/50",
+        isOverdue && "border-destructive/40 bg-destructive/5"
+      )}
+    >
+      <p className="font-medium text-sm leading-snug mb-2 line-clamp-2 flex items-start gap-1.5">
+        <DirectionBadge direction={taskDirection(task, meId)} />
+        <span>{task.title}</span>
+      </p>
+      <div className="flex items-center gap-1.5 flex-wrap mb-2">
+        <Badge variant="secondary" className={STATUS_CLASS[task.status]}>
+          {STATUS_LABEL[task.status]}
+        </Badge>
+        {(task.active_flags ?? []).map((f) => (
+          <Badge key={f} variant="secondary" className={FLAG_CLASS[f]}>
+            {FLAG_LABEL[f]}
+          </Badge>
+        ))}
+        <Badge variant="secondary" className={PRIORITY_CLASS[task.priority]}>
+          {PRIORITY_LABEL[task.priority]}
+        </Badge>
+        {task.active_blocker_count > 0 && (
+          <span className="inline-flex items-center gap-1 text-destructive font-semibold text-xs">
+            <MSIcon name="report" className="h-3 w-3" />
+            {task.active_blocker_count}
+          </span>
+        )}
+        <CommentBadge count={task.comment_count ?? 0} unread={unread} />
+      </div>
+      <div className="flex items-center justify-between text-xs">
+        <div className="flex -space-x-1">
+          {task.assignees.slice(0, 3).map((a) => (
+            <div
+              key={a.user_id}
+              title={a.full_name}
+              className="w-6 h-6 rounded-full bg-blue-500 text-white text-[10px] flex items-center justify-center border-2 border-background"
+            >
+              {a.full_name[0]}
+            </div>
+          ))}
+          {task.assignees.length > 3 && (
+            <div className="w-6 h-6 rounded-full bg-muted text-foreground text-[10px] flex items-center justify-center border-2 border-background">
+              +{task.assignees.length - 3}
+            </div>
+          )}
+        </div>
+        {task.deadline ? (
+          <span
+            className={cn(
+              "font-mono",
+              isOverdue ? "text-destructive font-bold" : "text-muted-foreground"
+            )}
+          >
+            {formatUzDate(task.deadline)}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+// ─── Kechikkanlar ichidagi guruh: Bajarilmagan / Bajarilgan ─────────────────
+function DelayedGroup({
+  title,
+  icon,
+  tone,
+  tasks,
+  emptyText,
+  meId,
+  sortKey,
+  sortDir,
+  onSort,
+  hasUnread,
+  onOpen,
+}: {
+  title: string;
+  icon: string;
+  tone: string;
+  tasks: Task[];
+  emptyText: string;
+  meId: string | undefined;
+  sortKey: SortKey;
+  sortDir: SortDir;
+  onSort: (k: SortKey) => void;
+  hasUnread: (id: string, at?: string | null) => boolean;
+  onOpen: (t: Task) => void;
+}) {
+  return (
+    <section className="border-b border-border last:border-b-0">
+      <div className="flex items-center gap-2 px-4 py-2.5 bg-muted/40">
+        <MSIcon name={icon} className={cn("h-4 w-4 shrink-0", tone)} />
+        <h2 className="text-[13px] font-semibold">{title}</h2>
+        <Badge variant="outline" className="text-xs font-normal">
+          {tasks.length}
+        </Badge>
+      </div>
+
+      {tasks.length === 0 ? (
+        <p className="px-4 py-6 text-center text-xs text-muted-foreground">{emptyText}</p>
+      ) : (
+        <>
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <SortableHeader sortKey="title" label="Sarlavha" active={sortKey} dir={sortDir} onClick={onSort} />
+                  <SortableHeader sortKey="status" label="Holat" active={sortKey} dir={sortDir} onClick={onSort} />
+                  <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={onSort} />
+                  <TableHead>Ijrochilar</TableHead>
+                  <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={onSort} />
+                  <TableHead>Teglar</TableHead>
+                  <TableHead className="text-right">Izoh</TableHead>
+                  <TableHead className="text-right">Blokerlar</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tasks.map((task) => (
+                  <TaskRow
+                    key={task.id}
+                    task={task}
+                    meId={meId}
+                    unread={hasUnread(task.id, task.last_comment_at)}
+                    onOpen={onOpen}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+
+          <div className="md:hidden space-y-2 p-3">
+            {tasks.map((task) => (
+              <TaskMobileCard
+                key={task.id}
+                task={task}
+                meId={meId}
+                unread={hasUnread(task.id, task.last_comment_at)}
+                onOpen={onOpen}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
