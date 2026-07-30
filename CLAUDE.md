@@ -106,6 +106,7 @@ Project knowledge base lives in `./docs/` as Obsidian Flavored Markdown.
 - `Audio System — Phase 1 Status.md` — what shipped, BD↔code map, gotchas
 - `Audio System — Docker Services.md` — services, env vars, topics, buckets, volumes
 - `Audio System — Operations.md` — bring-up runbook, troubleshooting matrix, reset commands
+- `Users — Role Description.md` — two owned description columns, ownership rules, AI injection points
 
 ## Conventions & Patterns
 
