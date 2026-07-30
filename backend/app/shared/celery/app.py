@@ -67,6 +67,24 @@ celery_app.conf.beat_schedule = {
         "schedule": 60 * 30,
         "kwargs": {"hours_before": 24},
     },
+    # Send 2h deadline reminders — every 10 min; ±5-min window keeps ticks non-overlapping
+    "send-2h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 10,  # every 10 min
+        "kwargs": {"hours_before": 2, "window_half_hours": 1 / 12},  # 5-min half-window
+    },
+    # Send 1h deadline reminders — every 10 min; ±5-min window
+    "send-1h-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 10,  # every 10 min
+        "kwargs": {"hours_before": 1, "window_half_hours": 1 / 12},  # 5-min half-window
+    },
+    # Send 30-min deadline reminders — every 5 min; ±2.5-min window
+    "send-30m-reminders": {
+        "task": "app.celery.tasks.notifications.send_deadline_reminders",
+        "schedule": 60 * 5,  # every 5 min
+        "kwargs": {"hours_before": 0.5, "window_half_hours": 1 / 24},  # 2.5-min half-window
+    },
     # Weekly digest — Monday 09:00 Tashkent time
     "weekly-digest": {
         "task": "app.celery.tasks.notifications.send_weekly_digest",
