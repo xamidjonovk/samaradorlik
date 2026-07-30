@@ -46,10 +46,7 @@ def test_create_rejects_over_2000_chars():
 
 def test_create_ignores_self_column():
     """The user-owned column is not settable through admin create."""
-    assert not hasattr(
-        UserCreate(**_create_payload(role_description_self="qo'shimcha")),
-        "role_description_self",
-    )
+    assert "role_description_self" not in UserCreate.model_fields
 
 
 def test_update_rejects_blank_role_description():
