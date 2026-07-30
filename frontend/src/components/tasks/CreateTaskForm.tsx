@@ -66,6 +66,7 @@ export function CreateTaskForm({
   onClose,
   parentTaskId,
   parentDeadline,
+  initialValues,
 }: {
   open: boolean;
   onClose: () => void;
@@ -74,6 +75,9 @@ export function CreateTaskForm({
   // clamped client-side so the user can't pick beyond the parent window.
   parentTaskId?: string;
   parentDeadline?: string | null;
+  // Voice pre-fill: caller must normalize deadline to "YYYY-MM-DDTHH:mm"
+  // local format before passing — the input binds directly to datetime-local.
+  initialValues?: Partial<CreateTaskInput>;
 }) {
   const qc = useQueryClient();
   const [pendingValues, setPendingValues] = useState<FormValues | null>(null);
@@ -109,6 +113,7 @@ export function CreateTaskForm({
       priority: "medium",
       assignee_ids: [],
       department_id: "",
+      ...initialValues,
     },
   });
 

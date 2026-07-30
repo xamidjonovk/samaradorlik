@@ -84,6 +84,7 @@ from app.domains.tasks.schemas import (
     TaskReviewSubmit,
     TaskStatusUpdate,
     TaskUpdate,
+    VoiceTaskDraftOut,
     WorkloadCheckOut,
     WorkloadWarning,
 )
@@ -102,6 +103,7 @@ from app.shared.storage import (
     get_object_stream,
     put_object,
 )
+from app.domains.virtual_office import gemini as vo_gemini
 
 
 TASK_ASSIGNED_EVENT = "task.assigned"
@@ -805,6 +807,54 @@ async def workload_check(
     """Return assignees already at/above active-task threshold (TZ §5)."""
     entries = await _workload_warnings(db, user_ids, exclude_task_id=exclude_task_id)
     return WorkloadCheckOut(threshold=settings.WORKLOAD_WARNING_THRESHOLD, entries=entries)
+
+
+_VOICE_PRIORITY_MAP = {
+    "yuqori": "high",
+    "o'rta": "medium",
+    "past": "low",
+}
+
+
+@router.post("/voice-draft", response_model=VoiceTaskDraftOut, status_code=status.HTTP_200_OK)
+async def voice_draft(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
+):
+    """Ovozdan bitta topshiriq qoralama maydonlarini ajratib beradi.
+
+    Audio transkripsiya qilinadi va Gemini title/description/priority/deadline
+    maydonlarini qaytaradi. Hech qanday Task yoki belgilash yaratilmaydi —
+    foydalanuvchi natijani ko'rib chiqib, qo'lda tasdiqlaydi.
+    """
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Audio bo'sh")
+
+    mime = file.content_type or "audio/webm"
+
+    try:
+        transcript = await vo_gemini.transcribe(data, mime)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
+
+    if not transcript.strip():
+        raise HTTPException(status_code=400, detail="Nutq aniqlanmadi")
+
+    try:
+        extracted = await vo_gemini.extract_single_task(transcript)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
+
+    priority = _VOICE_PRIORITY_MAP.get(extracted.get("priority", ""), "medium")
+
+    return VoiceTaskDraftOut(
+        transcript=transcript,
+        title=extracted.get("title", ""),
+        description=extracted.get("description", ""),
+        priority=priority,
+        deadline=extracted.get("due_date") or None,
+    )
 
 
 @router.get("/{task_id}", response_model=TaskOut)

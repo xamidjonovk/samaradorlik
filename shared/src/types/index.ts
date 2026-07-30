@@ -826,6 +826,16 @@ export interface InitiativeKpi {
   trend: InitiativeKpiMonth[];
 }
 
+// samaradorlik voice-task: response shape from POST /tasks/voice-draft.
+// `deadline` is a bare ISO date "YYYY-MM-DD" when present, never a datetime.
+export interface VoiceTaskDraft {
+  transcript: string;
+  title: string;
+  description: string;
+  priority: "high" | "medium" | "low";
+  deadline: string | null;
+}
+
 export type KanbanSort = "deadline" | "priority" | "created_at";
 
 export interface KanbanViewConfig {
