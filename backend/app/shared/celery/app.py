@@ -90,10 +90,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.celery.tasks.notifications.send_weekly_digest",
         "schedule": crontab(hour=9, minute=0, day_of_week=1),
     },
-    # TZ §4: materialize recurring tasks hourly
+    # TZ §4: materialize recurring tasks. Generation fires when an occurrence's
+    # deadline passes, so the scan runs every 15 min — an hourly scan left the
+    # next occurrence missing for up to an hour after the previous one expired.
     "generate-recurring-tasks": {
         "task": "app.celery.tasks.recurring.generate_recurring_tasks",
-        "schedule": 60 * 60,
+        "schedule": 60 * 15,
     },
     # Reap audio sessions stuck in status=recording (tab closed / network drop)
     "reap-stuck-audio-sessions": {

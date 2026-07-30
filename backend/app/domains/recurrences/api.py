@@ -18,7 +18,7 @@ from app.domains.recurrences.service import (
     build_cron_expr,
     can_manage,
     compute_next,
-    compute_next_structured,
+    next_generation_at,
 )
 from app.domains.audit.models import AuditLog
 from app.domains.tasks.models import Task
@@ -82,7 +82,7 @@ async def create_recurrence(
                 body.day_of_month,
                 body.quarter_start_month,
             )
-            # Build a temporary rec-like object so compute_next_structured can read fields.
+            # Build a temporary rec-like object so the schedule helper can read fields.
             _tmp = TaskRecurrence(
                 timezone=body.timezone,
                 recurrence_type=body.recurrence_type,
@@ -91,7 +91,8 @@ async def create_recurrence(
                 day_of_month=body.day_of_month,
                 quarter_start_month=body.quarter_start_month,
             )
-            next_run = compute_next_structured(_tmp)
+            # Generate the next occurrence as soon as the current one is due.
+            next_run = next_generation_at(_tmp)
         else:
             # Legacy path: caller-supplied cron_expr.
             cron_expr = body.cron_expr
@@ -162,7 +163,14 @@ async def update_recurrence(
 
     if "cron_expr" in updates or "timezone" in updates or updates.get("active") is True:
         try:
-            rec.next_run_at = compute_next(rec.cron_expr, rec.timezone)
+            if rec.recurrence_type is not None:
+                # Structured row: the schedule comes from time_of_day, not from
+                # the stored cron_expr (which is midnight-based and kept only
+                # for legacy display). Recomputing from cron here would move
+                # generation back to midnight and lose the chosen clock time.
+                rec.next_run_at = next_generation_at(rec)
+            else:
+                rec.next_run_at = compute_next(rec.cron_expr, rec.timezone)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid cron/timezone: {exc}")
 

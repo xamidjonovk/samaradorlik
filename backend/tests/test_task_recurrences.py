@@ -29,6 +29,7 @@ from app.domains.recurrences.service import (
     build_cron_expr,
     compute_next_structured,
     first_occurrence_deadline,
+    next_generation_at,
     occurrence_deadline,
 )
 
@@ -630,6 +631,54 @@ class TestFirstOccurrenceDeadline:
         )
         local = first_occurrence_deadline(rec, _local(2026, 8, 10, 19, 40)).astimezone(TZ)
         assert local.date() == date(2026, 10, 10)
+
+
+# ---------------------------------------------------------------------------
+# next_generation_at — when the following occurrence is created
+# ---------------------------------------------------------------------------
+
+class TestNextGenerationAt:
+    """Generation fires when the current occurrence's deadline passes, so the
+    assignee always has the upcoming occurrence. The old rule generated at local
+    midnight, which left a gap between "today is overdue" and "tomorrow exists"."""
+
+    def test_generation_equals_current_deadline(self):
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(20, 0))
+        now = _local(2026, 7, 30, 19, 40)
+        assert next_generation_at(rec, now) == first_occurrence_deadline(rec, now)
+
+    def test_daily_chain_advances_one_day(self):
+        """Firing at the scheduled instant produces the NEXT day, never a repeat."""
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(20, 0))
+        first = next_generation_at(rec, _local(2026, 7, 30, 19, 40))
+        assert first.astimezone(TZ).date() == date(2026, 7, 30)
+
+        # The generator wakes up at (or just after) `first` and schedules again.
+        second = next_generation_at(rec, first)
+        assert second.astimezone(TZ).date() == date(2026, 7, 31)
+        assert second.astimezone(TZ).hour == 20
+
+        third = next_generation_at(rec, second)
+        assert third.astimezone(TZ).date() == date(2026, 8, 1)
+
+    def test_late_scan_does_not_backfill(self):
+        """Worker down for two days: the next occurrence is the next FUTURE one,
+        not a queue of missed days."""
+        rec = _rec(recurrence_type=RecurrenceType.DAILY, time_of_day=time(20, 0))
+        result = next_generation_at(rec, _local(2026, 8, 2, 3, 0)).astimezone(TZ)
+        assert result.date() == date(2026, 8, 2)
+        assert result.hour == 20
+
+    def test_weekly_chain_advances_one_week(self):
+        rec = _rec(
+            recurrence_type=RecurrenceType.WEEKLY,
+            day_of_week=3,  # Thursday
+            time_of_day=time(20, 0),
+        )
+        first = next_generation_at(rec, _local(2026, 7, 30, 19, 40))
+        assert first.astimezone(TZ).date() == date(2026, 7, 30)
+        second = next_generation_at(rec, first)
+        assert second.astimezone(TZ).date() == date(2026, 8, 6)
 
 
 # ---------------------------------------------------------------------------
