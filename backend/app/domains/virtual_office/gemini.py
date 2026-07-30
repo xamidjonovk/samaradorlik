@@ -334,6 +334,78 @@ async def summarize_document_and_assign(
     return await asyncio.get_event_loop().run_in_executor(None, _generate_json, prompt)
 
 
+# ---------------------------------------------------------------------------
+# Bitta topshiriq ajratish — manba (audio draft) uchun sodda yo'l
+# ---------------------------------------------------------------------------
+_SINGLE_TASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string", "description": "Topshiriq sarlavhasi"},
+        "description": {"type": "string", "description": "Topshiriq tavsifi"},
+        "priority": {
+            "type": "string",
+            "enum": ["yuqori", "o'rta", "past"],
+            "description": "Topshiriq ustuvorligi",
+        },
+        "due_date": {
+            "type": "string",
+            "nullable": True,
+            "description": (
+                "Muddat FAQAT ISO sana formatida: YYYY-MM-DD. Nutqda "
+                "nisbiy muddat aytilsa (masalan 'ertaga', 'dushanbagacha', "
+                "'3 kun ichida', 'shu hafta oxirigacha') uni bugungi sanaga "
+                "nisbatan aniq YYYY-MM-DD ga aylantiring. Muddat aytilmagan "
+                "bo'lsa null qaytaring — o'zingizdan to'qib chiqarmang."
+            ),
+        },
+    },
+    "required": ["title", "description", "priority"],
+}
+
+
+def _build_single_task_prompt(transcript: str) -> str:
+    return f"""Siz Toshkent viloyati hokimiyatining aqlli kotibisiz.
+
+Quyida rahbar tomonidan aytilgan qisqa nutq matni. Nutqdan BITTA topshiriqning
+asosiy maydonlarini ajratib oling: sarlavha, tavsif, ustuvorlik va muddat.
+Belgilash (a'zo/ijrochi) kerak emas — faqat topshiriq mazmunini ajrating.
+Barcha natijalar O'zbek tilida bo'lishi shart.
+
+{_date_rule()}
+
+=== NUTQ MATNI ===
+{transcript}
+
+=== KO'RSATMA ===
+Faqat JSON qaytaring, boshqa hech narsa yozmang."""
+
+
+def _generate_single_task_json(prompt: str) -> dict[str, Any]:
+    from google.genai import types
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=_SINGLE_TASK_SCHEMA,
+        temperature=0.2,
+        max_output_tokens=512,
+    )
+    last_err: Exception | None = None
+    for model in _TASK_MODELS:
+        try:
+            resp = _generate_content_retry(model, prompt, config)
+            return json.loads(resp.text or "{}")
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            continue
+    raise RuntimeError(f"Gemini bitta topshiriq ajratish ishlamadi: {last_err}")
+
+
+async def extract_single_task(transcript: str) -> dict[str, Any]:
+    prompt = _build_single_task_prompt(transcript)
+    return await asyncio.get_event_loop().run_in_executor(
+        None, _generate_single_task_json, prompt
+    )
+
+
 def extract_pdf_text(data: bytes) -> str:
     """PDF baytlaridan matn ajratish (pypdf)."""
     import io

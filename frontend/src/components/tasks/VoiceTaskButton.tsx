@@ -1,0 +1,304 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { tasksApi } from "@hokimiyat/shared/api";
+import type { VoiceTaskDraft } from "@hokimiyat/shared/types";
+import type { CreateTaskInput } from "@hokimiyat/shared/validators/task";
+import { useHasPermission } from "@/hooks/use-permissions";
+import { RecorderService } from "@/vo/lib/recorder";
+import { MSIcon } from "@/components/ui/ms-icon";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
+
+// ─── Deadline normalisation ──────────────────────────────────────────────────
+// The API returns a bare ISO date "YYYY-MM-DD". The datetime-local input needs
+// "YYYY-MM-DDTHH:mm" in local wall-clock time. We pin 18:00 as the sensible
+// end-of-day default; no timezone library required.
+function normaliseBareDate(dateStr: string | null): string | undefined {
+  if (!dateStr) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return `${dateStr}T18:00`;
+  }
+  // Already contains time component — pass through (shouldn't happen per spec)
+  return dateStr.slice(0, 16);
+}
+
+// ─── Elapsed timer ───────────────────────────────────────────────────────────
+function useElapsed(running: boolean) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setElapsed(0);
+      return;
+    }
+    const id = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  const m = String(Math.floor(elapsed / 60)).padStart(2, "0");
+  const s = String(elapsed % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+// ─── Waveform bars ───────────────────────────────────────────────────────────
+function WaveformBars({ analyser }: { analyser: AnalyserNode | null }) {
+  const barCount = 20;
+  const [levels, setLevels] = useState<number[]>(Array(barCount).fill(0));
+  const rafRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!analyser) {
+      setLevels(Array(barCount).fill(0));
+      return;
+    }
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      analyser.getByteFrequencyData(buf);
+      const step = Math.floor(buf.length / barCount);
+      setLevels(
+        Array.from({ length: barCount }, (_, i) => buf[i * step] / 255),
+      );
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [analyser]);
+
+  return (
+    <div className="flex items-end justify-center gap-1 h-10">
+      {levels.map((l, i) => (
+        <div
+          key={i}
+          className="w-1.5 rounded-full bg-red-500 transition-all duration-75"
+          style={{ height: `${Math.max(12, l * 40)}px`, opacity: 0.7 + l * 0.3 }}
+        />
+      ))}
+    </div>
+  );
+}
+
+// ─── Dialog state machine ────────────────────────────────────────────────────
+type RecorderState = "recording" | "processing" | "error";
+
+// ─── Main component ──────────────────────────────────────────────────────────
+export function VoiceTaskButton() {
+  const canCreate = useHasPermission("task:create");
+
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  const [state, setState] = useState<RecorderState>("recording");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+
+  // Prefilled values for CreateTaskForm after a successful draft
+  const [draftValues, setDraftValues] = useState<
+    Partial<CreateTaskInput> | null
+  >(null);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const recorderRef = useRef<RecorderService | null>(null);
+  const isRecordingRef = useRef(false);
+
+  const elapsed = useElapsed(state === "recording");
+
+  // ── Cleanup helper — always safe to call ─────────────────────────────────
+  const destroyRecorder = useCallback(() => {
+    recorderRef.current?.destroy();
+    recorderRef.current = null;
+    isRecordingRef.current = false;
+    setAnalyser(null);
+  }, []);
+
+  // ── Start recording when dialog opens ────────────────────────────────────
+  useEffect(() => {
+    if (!recorderOpen) return;
+
+    let cancelled = false;
+    setState("recording");
+    setErrorMsg(null);
+
+    const svc = new RecorderService();
+    recorderRef.current = svc;
+
+    (async () => {
+      try {
+        await svc.init();
+        if (cancelled) { svc.destroy(); return; }
+        svc.start();
+        isRecordingRef.current = true;
+        setAnalyser(svc.getAnalyser());
+      } catch {
+        if (cancelled) return;
+        setErrorMsg("Mikrofonga ruxsat berilmadi. Brauzer sozlamalarini tekshiring.");
+        setState("error");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [recorderOpen]);
+
+  // ── Stop + upload ─────────────────────────────────────────────────────────
+  const handleStop = useCallback(async () => {
+    if (!recorderRef.current || !isRecordingRef.current) return;
+    isRecordingRef.current = false;
+    setState("processing");
+    setAnalyser(null);
+
+    try {
+      const blob = await recorderRef.current.stop();
+      recorderRef.current = null;
+
+      if (blob.size === 0) {
+        throw new Error("Ovoz yozilmadi. Mikrofon ishlamoqdami?");
+      }
+
+      const res = await tasksApi.voiceDraft(blob);
+      const draft = res.data as VoiceTaskDraft;
+
+      const values: Partial<CreateTaskInput> = {
+        title: draft.title,
+        description: draft.description,
+        priority: draft.priority,
+        deadline: normaliseBareDate(draft.deadline),
+      };
+
+      setDraftValues(values);
+      setRecorderOpen(false);
+      setCreateOpen(true);
+    } catch (err: unknown) {
+      destroyRecorder();
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Ovozni tahlil qilib bo'lmadi, qaytadan urinib ko'ring";
+      setErrorMsg(msg);
+      setState("error");
+    }
+  }, [destroyRecorder]);
+
+  // ── Cancel / close recorder dialog ───────────────────────────────────────
+  const handleCloseRecorder = useCallback(() => {
+    destroyRecorder();
+    setRecorderOpen(false);
+    setState("recording");
+    setErrorMsg(null);
+  }, [destroyRecorder]);
+
+  // ── Retry (error → recording) ─────────────────────────────────────────────
+  const handleRetry = useCallback(() => {
+    destroyRecorder();
+    setState("recording");
+    setErrorMsg(null);
+
+    const svc = new RecorderService();
+    recorderRef.current = svc;
+
+    (async () => {
+      try {
+        await svc.init();
+        svc.start();
+        isRecordingRef.current = true;
+        setAnalyser(svc.getAnalyser());
+      } catch {
+        setErrorMsg("Mikrofonga ruxsat berilmadi. Brauzer sozlamalarini tekshiring.");
+        setState("error");
+      }
+    })();
+  }, [destroyRecorder]);
+
+  // ── Cleanup on unmount ───────────────────────────────────────────────────
+  useEffect(() => {
+    return () => { destroyRecorder(); };
+  }, [destroyRecorder]);
+
+  if (!canCreate) return null;
+
+  return (
+    <>
+      {/* ── Mic trigger button — D2b navy palette, sits in light header row ── */}
+      <button
+        type="button"
+        onClick={() => setRecorderOpen(true)}
+        title="Ovoz bilan topshiriq qo'shish"
+        className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
+        style={{ background: "linear-gradient(135deg,#1E5590 0%,#0D2E51 100%)" }}
+        aria-label="Ovoz bilan topshiriq yaratish"
+      >
+        <MSIcon name="mic" className="w-5 h-5" />
+      </button>
+
+      {/* ── Recorder dialog ── */}
+      <Dialog open={recorderOpen} onOpenChange={(open) => { if (!open) handleCloseRecorder(); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Ovoz bilan topshiriq</DialogTitle>
+          </DialogHeader>
+
+          {state === "recording" && (
+            <div className="flex flex-col items-center gap-5 py-4">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                Yozilmoqda — {elapsed}
+              </div>
+              <WaveformBars analyser={analyser} />
+              <p className="text-xs text-center text-muted-foreground px-4">
+                Topshiriqni gapiring, keyin to'xtatish tugmasini bosing.
+              </p>
+              <Button
+                variant="destructive"
+                onClick={handleStop}
+                className="gap-2"
+              >
+                <MSIcon name="stop-circle" className="w-4 h-4" />
+                To'xtatish va yuborish
+              </Button>
+            </div>
+          )}
+
+          {state === "processing" && (
+            <div className="flex flex-col items-center gap-4 py-8">
+              <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+              <p className="text-sm text-muted-foreground">Aniqlanmoqda...</p>
+            </div>
+          )}
+
+          {state === "error" && (
+            <div className="flex flex-col items-center gap-4 py-6 text-center">
+              <MSIcon name="error-outline" className="w-10 h-10 text-destructive" />
+              <p className="text-sm text-destructive">
+                {errorMsg ?? "Noma'lum xatolik"}
+              </p>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={handleCloseRecorder}>
+                  Yopish
+                </Button>
+                <Button onClick={handleRetry} className="gap-2">
+                  <MSIcon name="refresh" className="w-4 h-4" />
+                  Qayta urinish
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── CreateTaskForm pre-filled from voice draft ── */}
+      {createOpen && draftValues && (
+        <CreateTaskForm
+          open={createOpen}
+          onClose={() => {
+            setCreateOpen(false);
+            setDraftValues(null);
+          }}
+          initialValues={draftValues}
+        />
+      )}
+    </>
+  );
+}

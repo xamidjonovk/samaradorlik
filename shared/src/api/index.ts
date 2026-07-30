@@ -155,6 +155,15 @@ export const createTasksApi = (api: AxiosInstance) => ({
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
   updateStatus: (id: string, status: string) =>
     api.post(`/tasks/${id}/status`, { status }),
+  // samaradorlik voice-task: convert an audio Blob to a pre-filled task draft.
+  // multipart/form-data field "file" carries the webm/opus blob.
+  voiceDraft: (blob: Blob) => {
+    const fd = new FormData();
+    fd.append("file", blob, "voice-task.webm");
+    return api.post("/tasks/voice-draft", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
   // projects-q7t9.1: standalone file uploads on a task. Group them into a
   // TaskResponse via createResponse() while task.status === IN_PROGRESS.
   uploadFile: (id: string, file: File) => {

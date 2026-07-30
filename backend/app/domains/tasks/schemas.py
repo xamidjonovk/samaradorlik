@@ -555,3 +555,12 @@ class TaskHistoryGlobalGrantOut(BaseModel):
     granter_email: Optional[str] = None
     granter_name: Optional[str] = None
     granted_at: datetime
+
+
+class VoiceTaskDraftOut(BaseModel):
+    """Ovozdan ajratilgan topshiriq qoralama maydonlari — POST /tasks/voice-draft."""
+    transcript: str
+    title: str
+    description: str
+    priority: str
+    deadline: Optional[str] = None
