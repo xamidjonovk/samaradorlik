@@ -69,3 +69,19 @@ def test_update_may_clear_self_column():
 def test_self_update_has_no_admin_column():
     """A user can never reach the admin-owned column."""
     assert "role_description" not in ProfileSelfUpdate.model_fields
+
+
+def test_self_update_accepts_self_column():
+    body = ProfileSelfUpdate(role_description_self="Tender komissiyasi a'zosi")
+    assert body.role_description_self == "Tender komissiyasi a'zosi"
+
+
+def test_self_update_may_clear_self_column():
+    body = ProfileSelfUpdate(role_description_self=None)
+    assert "role_description_self" in body.model_dump(exclude_unset=True)
+    assert body.model_dump(exclude_unset=True)["role_description_self"] is None
+
+
+def test_self_update_rejects_over_2000_chars():
+    with pytest.raises(ValidationError):
+        ProfileSelfUpdate(role_description_self="x" * 2001)

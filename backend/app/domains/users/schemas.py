@@ -124,6 +124,10 @@ class ProfileSelfUpdate(BaseModel):
     telegram: Optional[str] = Field(default=None, max_length=64)
     address_district_id: Optional[UUID] = None
     address_line: Optional[str] = Field(default=None, max_length=255)
+    # User-owned role description. The admin-owned `role_description` is
+    # deliberately absent — this whitelist IS the enforcement, same as for
+    # role/level/department_id above.
+    role_description_self: Optional[str] = Field(default=None, max_length=2000)
 
 
 class UserOut(BaseModel):
