@@ -178,6 +178,19 @@ export function TaskDrawer({
   >([]);
   const [responseUploading, setResponseUploading] = useState(false);
   const responseFileInput = useRef<HTMLInputElement | null>(null);
+  // samaradorlik-3vu.5: per-field value state for form_fields on the task.
+  // Key: field id (UUID), value: number or uploaded file id.
+  const [fieldNumberValues, setFieldNumberValues] = useState<
+    Record<string, string>
+  >({});
+  const [fieldFileValues, setFieldFileValues] = useState<
+    Record<string, { id: string; filename: string; size_bytes: number }>
+  >({});
+  const [fieldFileUploading, setFieldFileUploading] = useState<
+    Record<string, boolean>
+  >({});
+  const [fieldErrors, setFieldErrors] = useState<string | null>(null);
+  const fieldFileInputRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
@@ -285,6 +298,10 @@ export function TaskDrawer({
     setResponseComment("");
     setResponseFiles([]);
     setResponseUploading(false);
+    setFieldNumberValues({});
+    setFieldFileValues({});
+    setFieldFileUploading({});
+    setFieldErrors(null);
     qc.invalidateQueries({ queryKey: ["task", taskId, "responses"] });
   }
 
@@ -312,10 +329,17 @@ export function TaskDrawer({
     onError: (err) => setMutationError(asDetail(err)),
   });
 
-  // projects-q7t9.2: executor response submission while task is IN_PROGRESS.
+  // projects-q7t9.2 + samaradorlik-3vu.5: executor response submission.
   const responseMutation = useMutation({
-    mutationFn: (args: { comment?: string | null; attachment_ids: string[] }) =>
-      tasksApi.createResponse(taskId, args),
+    mutationFn: (args: {
+      comment?: string | null;
+      attachment_ids: string[];
+      field_values?: Array<{
+        field_id: string;
+        number_value?: number | null;
+        file_id?: string | null;
+      }> | null;
+    }) => tasksApi.createResponse(taskId, args),
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
@@ -427,12 +451,103 @@ export function TaskDrawer({
     }
   }
 
+  // samaradorlik-3vu.5: upload a file for a specific FILE-type form field.
+  // Uses the same task-file-upload endpoint as generic attachments; the
+  // returned file id goes into field_values for that field.
+  async function onFieldFilePicked(fieldId: string, file: File | null) {
+    if (!file || !task) return;
+    setMutationError(null);
+    setFieldFileUploading((prev) => ({ ...prev, [fieldId]: true }));
+    try {
+      const res = await tasksApi.uploadFile(task.id, file);
+      const row = res.data as { id: string; filename: string; size_bytes: number };
+      setFieldFileValues((prev) => ({
+        ...prev,
+        [fieldId]: { id: row.id, filename: row.filename, size_bytes: row.size_bytes },
+      }));
+    } catch (err) {
+      setMutationError(asDetail(err));
+    } finally {
+      setFieldFileUploading((prev) => ({ ...prev, [fieldId]: false }));
+      const inp = fieldFileInputRefs.current.get(fieldId);
+      if (inp) inp.value = "";
+    }
+  }
+
+  async function downloadSampleFile(minioKey: string, filename: string) {
+    try {
+      const res = await tasksApi.downloadSampleFile(minioKey, filename);
+      const blob = res.data as Blob;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err) {
+      setMutationError(asDetail(err));
+    }
+  }
+
   function submitResponse() {
     const comment = responseComment.trim();
-    if (!comment && responseFiles.length === 0) return;
+    const hasFormFields = (task?.form_fields?.length ?? 0) > 0;
+
+    // samaradorlik-3vu.5: validate required form fields.
+    if (hasFormFields) {
+      for (const field of task!.form_fields!) {
+        if (!field.required) continue;
+        if (field.field_type === "number") {
+          const val = fieldNumberValues[field.id];
+          if (!val || val.trim() === "") {
+            setFieldErrors(
+              `"${field.label}" — raqam kiritilishi shart`,
+            );
+            return;
+          }
+        } else if (field.field_type === "file") {
+          if (!fieldFileValues[field.id]) {
+            setFieldErrors(`"${field.label}" — fayl yuklash shart`);
+            return;
+          }
+        }
+      }
+    }
+
+    setFieldErrors(null);
+
+    // Any field file still uploading? Block submit.
+    if (Object.values(fieldFileUploading).some(Boolean)) {
+      setFieldErrors("Fayl yuklanishini kuting");
+      return;
+    }
+
+    if (!comment && responseFiles.length === 0 && !hasFormFields) return;
+
+    const fieldValues = hasFormFields
+      ? task!.form_fields!.map((field) => {
+          if (field.field_type === "number") {
+            const raw = fieldNumberValues[field.id];
+            return {
+              field_id: field.id,
+              number_value: raw !== undefined && raw !== "" ? parseFloat(raw) : null,
+            };
+          } else {
+            return {
+              field_id: field.id,
+              file_id: fieldFileValues[field.id]?.id ?? null,
+            };
+          }
+        })
+      : null;
+
     responseMutation.mutate({
       comment: comment || null,
       attachment_ids: responseFiles.map((f) => f.id),
+      field_values: fieldValues,
     });
   }
 
@@ -1233,6 +1348,124 @@ export function TaskDrawer({
                       <MSIcon name="add_comment" className="h-3.5 w-3.5" />
                       Javob qo'shish
                     </h3>
+
+                    {/* samaradorlik-3vu.5: render shablon forma fields when present */}
+                    {(task.form_fields?.length ?? 0) > 0 && (
+                      <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                          Shablon forma
+                        </p>
+                        {task.form_fields!.map((field) => (
+                          <div key={field.id} className="space-y-1.5">
+                            <Label className="text-xs">
+                              {field.label}
+                              {field.required && (
+                                <span className="text-destructive ml-0.5">*</span>
+                              )}
+                            </Label>
+
+                            {field.field_type === "number" ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fieldNumberValues[field.id] ?? ""}
+                                onChange={(e) =>
+                                  setFieldNumberValues((prev) => ({
+                                    ...prev,
+                                    [field.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Raqam kiriting"
+                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              />
+                            ) : (
+                              <div className="space-y-1.5">
+                                {field.instructions && (
+                                  <p className="text-[11px] text-muted-foreground whitespace-pre-wrap">
+                                    {field.instructions}
+                                  </p>
+                                )}
+                                {field.sample_file_minio_key && (
+                                  <button
+                                    type="button"
+                                    className="flex items-center gap-1.5 text-xs text-primary hover:underline"
+                                    onClick={() =>
+                                      downloadSampleFile(
+                                        field.sample_file_minio_key!,
+                                        field.sample_file_name ?? "namuna",
+                                      )
+                                    }
+                                  >
+                                    <MSIcon name="download" className="h-3.5 w-3.5" />
+                                    {field.sample_file_name ?? "Namuna yuklab olish"}
+                                  </button>
+                                )}
+                                {fieldFileValues[field.id] ? (
+                                  <div className="flex items-center gap-2 text-xs border rounded px-2 py-1.5">
+                                    <MSIcon name="attach_file" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                    <span className="flex-1 truncate">
+                                      {fieldFileValues[field.id].filename}
+                                    </span>
+                                    <span className="text-muted-foreground shrink-0">
+                                      {formatBytes(fieldFileValues[field.id].size_bytes)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="text-muted-foreground hover:text-destructive shrink-0"
+                                      onClick={() =>
+                                        setFieldFileValues((prev) => {
+                                          const next = { ...prev };
+                                          delete next[field.id];
+                                          return next;
+                                        })
+                                      }
+                                      aria-label="O'chirish"
+                                    >
+                                      <MSIcon name="close" className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="gap-1 text-xs"
+                                    loading={fieldFileUploading[field.id]}
+                                    onClick={() =>
+                                      fieldFileInputRefs.current.get(field.id)?.click()
+                                    }
+                                  >
+                                    <MSIcon name="attach_file" className="h-3.5 w-3.5" />
+                                    {fieldFileUploading[field.id]
+                                      ? "Yuklanmoqda…"
+                                      : "Fayl biriktirish"}
+                                  </Button>
+                                )}
+                                <input
+                                  type="file"
+                                  className="hidden"
+                                  ref={(el) => {
+                                    fieldFileInputRefs.current.set(field.id, el);
+                                  }}
+                                  onChange={(e) =>
+                                    onFieldFilePicked(
+                                      field.id,
+                                      e.currentTarget.files?.[0] ?? null,
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {fieldErrors && (
+                          <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+                            {fieldErrors}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <Textarea
                       value={responseComment}
                       onChange={(e) => setResponseComment(e.target.value)}
@@ -1298,8 +1531,16 @@ export function TaskDrawer({
                     <Button
                       variant="default"
                       className="w-full"
-                      loading={responseUploading || responseMutation.isPending}
-                      disabled={!responseComment.trim() && responseFiles.length === 0}
+                      loading={
+                        responseUploading ||
+                        responseMutation.isPending ||
+                        Object.values(fieldFileUploading).some(Boolean)
+                      }
+                      disabled={
+                        !responseComment.trim() &&
+                        responseFiles.length === 0 &&
+                        (task.form_fields?.length ?? 0) === 0
+                      }
                       onClick={submitResponse}
                     >
                       Yuborish

@@ -1635,6 +1635,41 @@ async def upload_form_field_sample(
     return {"minio_key": key, "filename": safe_name}
 
 
+@router.get("/form-fields/download-sample")
+async def download_form_field_sample(
+    key: str,
+    filename: str,
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """samaradorlik-3vu: stream a form-field sample document by its MinIO key.
+
+    Sample docs have no task_files row (staged before the task exists — see
+    upload_form_field_sample above), so unlike download_task_file this can't
+    authorize via a DB row. Restrict to the `form-field-samples/` prefix that
+    the upload endpoint writes to, so this can't be used to fetch arbitrary
+    MinIO objects by guessing a key.
+    """
+    if not key.startswith("form-field-samples/"):
+        raise HTTPException(status_code=404)
+
+    try:
+        upstream = get_object_stream(key)
+    except Exception as exc:  # noqa: BLE001 — surface as 404 to the client
+        raise HTTPException(status_code=404, detail="File missing in storage") from exc
+
+    def _iter_and_release():
+        try:
+            for chunk in upstream.stream(64 * 1024):
+                yield chunk
+        finally:
+            upstream.close()
+            upstream.release_conn()
+
+    quoted = quote(filename, safe="")
+    headers = {"Content-Disposition": f"inline; filename*=UTF-8''{quoted}"}
+    return StreamingResponse(_iter_and_release(), headers=headers)
+
+
 @router.post("/{task_id}/files", response_model=TaskFileOut, status_code=status.HTTP_201_CREATED)
 async def upload_task_file(
     task_id: UUID,

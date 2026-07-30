@@ -269,6 +269,9 @@ export interface Task {
   // against a locally-stored last-seen-at — backend has no read tracking.
   comment_count?: number;
   last_comment_at?: string | null;
+  // samaradorlik-3vu: optional dynamic form fields the creator defined.
+  // Empty / absent → no form (old behaviour unchanged).
+  form_fields?: TaskFormFieldOut[] | null;
 }
 
 // projects-l350: latest REJECTED approval surfaced on the Task — persists
@@ -834,6 +837,33 @@ export interface VoiceTaskDraft {
   description: string;
   priority: "high" | "medium" | "low";
   deadline: string | null;
+}
+
+// samaradorlik-3vu: dynamic form fields attached to a task by the creator.
+// Executors fill these in when submitting a TaskResponse.
+export type TaskFormFieldType = "number" | "file";
+
+export interface TaskFormFieldCreate {
+  field_type: TaskFormFieldType;
+  label: string;              // 1-255 chars
+  order: number;               // array index on create
+  required: boolean;           // default true
+  sample_file_minio_key?: string | null;  // FILE fields only
+  sample_file_name?: string | null;
+  instructions?: string | null;  // guidance shown to executor
+}
+
+export interface TaskFormFieldOut extends TaskFormFieldCreate {
+  id: string;   // UUID
+  task_id: string;
+  created_at: string;
+}
+
+// Executor's per-field submission value.
+export interface FieldValueCreate {
+  field_id: string;  // UUID of TaskFormFieldOut.id
+  number_value?: number | null;   // for number fields
+  file_id?: string | null;        // for file fields — a TaskFile already uploaded to this task
 }
 
 export type KanbanSort = "deadline" | "priority" | "created_at";
