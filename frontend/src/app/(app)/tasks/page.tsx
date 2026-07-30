@@ -118,6 +118,11 @@ type SortDir = "asc" | "desc";
 const ALL = "__all__";
 const PAGE_SIZE = 50;
 
+// Kechikkanlar filtri: o'chiq bo'lsa kechikkanlar ro'yxatda umuman ko'rinmaydi.
+const DELAYED_OFF = "__delayed_off__";
+const DELAYED_PENDING = "__delayed_pending__";
+const DELAYED_DONE = "__delayed_done__";
+
 interface TasksResponse {
   total: number;
   page: number;
@@ -142,9 +147,9 @@ export default function TasksPage() {
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  // Kechikkanlar bo'limi — ochiq holatda boshlanadi, aks holda topshiriqlar
-  // yo'qolgandek ko'rinadi.
-  const [delayedOpen, setDelayedOpen] = useState(true);
+  // Kechikkanlar filtri — "Barcha muhimlik" yonidagi tugma. O'chiq holatda
+  // kechikkan topshiriqlar oddiy ro'yxatga tushmaydi.
+  const [delayedView, setDelayedView] = useState<string>(DELAYED_OFF);
   const { hasUnread, markSeen } = useCommentSeen();
 
   // projects-raq5: opening a task drawer clears its unread-comment indicator —
@@ -238,6 +243,24 @@ export default function TasksPage() {
     [delayedTasks],
   );
 
+  // Ro'yxatda nima ko'rinadi: filtr o'chiq bo'lsa kechikmaganlar, yoqilgan
+  // bo'lsa faqat tanlangan kechikkanlar guruhi.
+  const visibleTasks =
+    delayedView === DELAYED_PENDING
+      ? delayedPending
+      : delayedView === DELAYED_DONE
+        ? delayedDone
+        : normalTasks;
+
+  const emptyText =
+    delayedView === DELAYED_PENDING
+      ? "Bajarilmagan kechikkan topshiriq yo'q"
+      : delayedView === DELAYED_DONE
+        ? "Bajarilgan kechikkan topshiriq yo'q"
+        : delayedTasks.length > 0
+          ? "Kechikmagan topshiriq yo'q"
+          : "Topshiriq topilmadi";
+
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -253,6 +276,7 @@ export default function TasksPage() {
   function resetFilters() {
     setStatus(ALL);
     setPriority(ALL);
+    setDelayedView(DELAYED_OFF);
     setDepartment(ALL);
     setAssignee(ALL);
     setTag("");
@@ -265,6 +289,7 @@ export default function TasksPage() {
   const activeFilters =
     (status !== ALL ? 1 : 0) +
     (priority !== ALL ? 1 : 0) +
+    (delayedView !== DELAYED_OFF ? 1 : 0) +
     (department !== ALL ? 1 : 0) +
     (assignee !== ALL ? 1 : 0) +
     (tag.trim() ? 1 : 0) +
@@ -278,7 +303,7 @@ export default function TasksPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold">Topshiriqlar</h1>
           <p className="text-xs text-muted-foreground">
-            Jami: {total} · Ko'rsatildi: {filteredSorted.length}
+            Jami: {total} · Ko'rsatildi: {visibleTasks.length}
             {delayedTasks.length > 0 && ` · Kechikkan: ${delayedTasks.length}`}
           </p>
         </div>
@@ -333,6 +358,36 @@ export default function TasksPage() {
                 {o.label}
               </SelectItem>
             ))}
+          </SelectContent>
+        </Select>
+
+        {/* Kechikkanlar — oddiy ro'yxatda ko'rinmaydi, faqat shu filtr orqali
+            ochiladi. Ichida ikki holat: bajarilmagan va bajarilgan. */}
+        <Select
+          value={delayedView}
+          onValueChange={(v) => {
+            setDelayedView(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger
+            className={cn(
+              "w-auto min-w-[190px] h-9 text-sm",
+              delayedView !== DELAYED_OFF &&
+                "border-amber-400 bg-amber-50 text-amber-900",
+            )}
+          >
+            <MSIcon name="schedule" className="h-4 w-4 mr-1 shrink-0" />
+            <SelectValue placeholder="Kechikkan topshiriqlar" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={DELAYED_OFF}>Kechikkan topshiriqlar</SelectItem>
+            <SelectItem value={DELAYED_PENDING}>
+              Bajarilmagan ({delayedPending.length})
+            </SelectItem>
+            <SelectItem value={DELAYED_DONE}>
+              Bajarilgan ({delayedDone.length})
+            </SelectItem>
           </SelectContent>
         </Select>
 
@@ -428,63 +483,24 @@ export default function TasksPage() {
         )}
       </MobileFilterBar>
 
-      {delayedTasks.length > 0 && (
-        <Card className="overflow-hidden border-amber-300 bg-amber-50/40">
-          <button
-            type="button"
-            onClick={() => setDelayedOpen((o) => !o)}
-            aria-expanded={delayedOpen}
-            className="flex w-full items-center gap-2 px-4 py-3 text-left min-h-11 hover:bg-amber-100/50 transition-colors"
+      {delayedView !== DELAYED_OFF && (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
+          <MSIcon name="schedule" className="h-4 w-4 shrink-0 text-amber-700" />
+          <p className="text-xs font-medium text-amber-900">
+            Kechikkan topshiriqlar —{" "}
+            {delayedView === DELAYED_PENDING ? "bajarilmagan" : "bajarilgan"} (
+            {visibleTasks.length})
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDelayedView(DELAYED_OFF)}
+            className="ml-auto h-7 text-xs text-amber-900 hover:bg-amber-100"
           >
-            <MSIcon name="schedule" className="h-5 w-5 shrink-0 text-amber-700" />
-            <span className="font-semibold text-sm text-amber-900">
-              Kechikkan topshiriqlar
-            </span>
-            <Badge variant="secondary" className="bg-amber-200 text-amber-900 hover:bg-amber-200">
-              {delayedTasks.length}
-            </Badge>
-            <span className="ml-auto flex items-center gap-3 text-xs text-amber-800">
-              <span className="hidden sm:inline">
-                Bajarilmagan: {delayedPending.length} · Bajarilgan: {delayedDone.length}
-              </span>
-              <MSIcon
-                name={delayedOpen ? "expand_less" : "expand_more"}
-                className="h-4 w-4 shrink-0"
-              />
-            </span>
-          </button>
-
-          {delayedOpen && (
-            <div className="border-t border-amber-200 bg-background">
-              <DelayedGroup
-                title="Bajarilmagan"
-                icon="pending_actions"
-                tone="text-amber-800"
-                tasks={delayedPending}
-                emptyText="Bajarilmagan kechikkan topshiriq yo'q"
-                meId={me?.id}
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onSort={toggleSort}
-                hasUnread={hasUnread}
-                onOpen={openTask}
-              />
-              <DelayedGroup
-                title="Bajarilgan"
-                icon="task_alt"
-                tone="text-emerald-700"
-                tasks={delayedDone}
-                emptyText="Hali bajarilgani yo'q"
-                meId={me?.id}
-                sortKey={sortKey}
-                sortDir={sortDir}
-                onSort={toggleSort}
-                hasUnread={hasUnread}
-                onOpen={openTask}
-              />
-            </div>
-          )}
-        </Card>
+            <MSIcon name="close" className="h-3.5 w-3.5 mr-1" />
+            Filtrni olib tashlash
+          </Button>
+        </div>
       )}
 
       <Card className="hidden md:block overflow-hidden">
@@ -512,16 +528,14 @@ export default function TasksPage() {
                   ))}
                 </TableRow>
               ))
-            ) : normalTasks.length === 0 ? (
+            ) : visibleTasks.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={8} className="text-center text-sm text-muted-foreground py-10">
-                  {delayedTasks.length > 0
-                    ? "Kechikmagan topshiriq yo'q"
-                    : "Topshiriq topilmadi"}
+                  {emptyText}
                 </TableCell>
               </TableRow>
             ) : (
-              normalTasks.map((task) => (
+              visibleTasks.map((task) => (
                 <TaskRow
                   key={task.id}
                   task={task}
@@ -540,14 +554,12 @@ export default function TasksPage() {
           Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-24 w-full" />
           ))
-        ) : normalTasks.length === 0 ? (
+        ) : visibleTasks.length === 0 ? (
           <Card className="p-8 text-center text-sm text-muted-foreground">
-            {delayedTasks.length > 0
-              ? "Kechikmagan topshiriq yo'q"
-              : "Topshiriq topilmadi"}
+            {emptyText}
           </Card>
         ) : (
-          normalTasks.map((task) => (
+          visibleTasks.map((task) => (
             <TaskMobileCard
               key={task.id}
               task={task}
@@ -769,91 +781,6 @@ function TaskMobileCard({
         )}
       </div>
     </Card>
-  );
-}
-
-// ─── Kechikkanlar ichidagi guruh: Bajarilmagan / Bajarilgan ─────────────────
-function DelayedGroup({
-  title,
-  icon,
-  tone,
-  tasks,
-  emptyText,
-  meId,
-  sortKey,
-  sortDir,
-  onSort,
-  hasUnread,
-  onOpen,
-}: {
-  title: string;
-  icon: string;
-  tone: string;
-  tasks: Task[];
-  emptyText: string;
-  meId: string | undefined;
-  sortKey: SortKey;
-  sortDir: SortDir;
-  onSort: (k: SortKey) => void;
-  hasUnread: (id: string, at?: string | null) => boolean;
-  onOpen: (t: Task) => void;
-}) {
-  return (
-    <section className="border-b border-border last:border-b-0">
-      <div className="flex items-center gap-2 px-4 py-2.5 bg-muted/40">
-        <MSIcon name={icon} className={cn("h-4 w-4 shrink-0", tone)} />
-        <h2 className="text-[13px] font-semibold">{title}</h2>
-        <Badge variant="outline" className="text-xs font-normal">
-          {tasks.length}
-        </Badge>
-      </div>
-
-      {tasks.length === 0 ? (
-        <p className="px-4 py-6 text-center text-xs text-muted-foreground">{emptyText}</p>
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <SortableHeader sortKey="title" label="Sarlavha" active={sortKey} dir={sortDir} onClick={onSort} />
-                  <SortableHeader sortKey="status" label="Holat" active={sortKey} dir={sortDir} onClick={onSort} />
-                  <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={onSort} />
-                  <TableHead>Ijrochilar</TableHead>
-                  <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={onSort} />
-                  <TableHead>Teglar</TableHead>
-                  <TableHead className="text-right">Izoh</TableHead>
-                  <TableHead className="text-right">Blokerlar</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {tasks.map((task) => (
-                  <TaskRow
-                    key={task.id}
-                    task={task}
-                    meId={meId}
-                    unread={hasUnread(task.id, task.last_comment_at)}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <div className="md:hidden space-y-2 p-3">
-            {tasks.map((task) => (
-              <TaskMobileCard
-                key={task.id}
-                task={task}
-                meId={meId}
-                unread={hasUnread(task.id, task.last_comment_at)}
-                onOpen={onOpen}
-              />
-            ))}
-          </div>
-        </>
-      )}
-    </section>
   );
 }
 
