@@ -64,6 +64,18 @@ class User(Base):
     )
     address_line: Mapped[str | None] = mapped_column(String(255))
 
+    # Role descriptions — what this person is responsible for. Fed to the AI
+    # executor-selection paths (VO Gemini prompt + _resolve_assignees).
+    # Ownership is the column identity, not a flag:
+    #   role_description      — written by an admin, admin-editable only.
+    #   role_description_self — written by the user; user AND admin may edit or
+    #                           clear it, and it stays user-owned after an
+    #                           admin edit (no ownership flip).
+    # Nullable so pre-existing rows stay valid; required-on-create applies to
+    # new accounts only.
+    role_description: Mapped[str | None] = mapped_column(Text)
+    role_description_self: Mapped[str | None] = mapped_column(Text)
+
     role: Mapped[Role] = mapped_column(SAEnum(Role), nullable=False, default=Role.XODIM)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
 
