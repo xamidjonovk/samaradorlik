@@ -5,7 +5,11 @@ import { tasksApi } from "@hokimiyat/shared/api";
 import type { VoiceTaskDraft } from "@hokimiyat/shared/types";
 import type { CreateTaskInput } from "@hokimiyat/shared/validators/task";
 import { useHasPermission } from "@/hooks/use-permissions";
-import { RecorderService } from "@/vo/lib/recorder";
+import {
+  MAX_RECORDING_SECONDS,
+  RECORDING_WARN_SECONDS,
+  RecorderService,
+} from "@/vo/lib/recorder";
 import { MSIcon } from "@/components/ui/ms-icon";
 import {
   Dialog,
@@ -30,6 +34,7 @@ function normaliseBareDate(dateStr: string | null): string | undefined {
 }
 
 // ─── Elapsed timer ───────────────────────────────────────────────────────────
+/** Returns mm:ss for display plus the raw second count for the cap countdown. */
 function useElapsed(running: boolean) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -42,7 +47,7 @@ function useElapsed(running: boolean) {
   }, [running]);
   const m = String(Math.floor(elapsed / 60)).padStart(2, "0");
   const s = String(elapsed % 60).padStart(2, "0");
-  return `${m}:${s}`;
+  return { label: `${m}:${s}`, seconds: elapsed };
 }
 
 // ─── Waveform bars ───────────────────────────────────────────────────────────
@@ -102,8 +107,15 @@ export function VoiceTaskButton() {
 
   const recorderRef = useRef<RecorderService | null>(null);
   const isRecordingRef = useRef(false);
+  // handleStop is declared below but the start effect needs it as the auto-stop
+  // callback — go through a ref so neither has to move.
+  const handleStopRef = useRef<() => void>(() => {});
 
-  const elapsed = useElapsed(state === "recording");
+  const { label: elapsed, seconds: elapsedSeconds } = useElapsed(
+    state === "recording",
+  );
+  const remaining = Math.max(0, MAX_RECORDING_SECONDS - elapsedSeconds);
+  const nearLimit = state === "recording" && remaining <= RECORDING_WARN_SECONDS;
 
   // ── Cleanup helper — always safe to call ─────────────────────────────────
   const destroyRecorder = useCallback(() => {
@@ -128,7 +140,9 @@ export function VoiceTaskButton() {
       try {
         await svc.init();
         if (cancelled) { svc.destroy(); return; }
-        svc.start();
+        // Auto-stop at the cap submits what was captured — same path as a
+        // manual stop, so nothing recorded is lost.
+        svc.start(() => handleStopRef.current());
         isRecordingRef.current = true;
         setAnalyser(svc.getAnalyser());
       } catch {
@@ -182,6 +196,11 @@ export function VoiceTaskButton() {
     }
   }, [destroyRecorder]);
 
+  // Keep the auto-stop callback pointed at the current handleStop closure.
+  useEffect(() => {
+    handleStopRef.current = handleStop;
+  }, [handleStop]);
+
   // ── Cancel / close recorder dialog ───────────────────────────────────────
   const handleCloseRecorder = useCallback(() => {
     destroyRecorder();
@@ -202,7 +221,7 @@ export function VoiceTaskButton() {
     (async () => {
       try {
         await svc.init();
-        svc.start();
+        svc.start(() => handleStopRef.current());
         isRecordingRef.current = true;
         setAnalyser(svc.getAnalyser());
       } catch {
@@ -247,9 +266,22 @@ export function VoiceTaskButton() {
                 Yozilmoqda — {elapsed}
               </div>
               <WaveformBars analyser={analyser} />
-              <p className="text-xs text-center text-muted-foreground px-4">
-                Topshiriqni gapiring, keyin to'xtatish tugmasini bosing.
-              </p>
+              {nearLimit ? (
+                <p
+                  className="text-xs text-center px-4 font-medium text-amber-600"
+                  role="status"
+                  aria-live="polite"
+                >
+                  Yozuv {remaining} soniyadan so'ng avtomatik to'xtaydi va
+                  yuboriladi.
+                </p>
+              ) : (
+                <p className="text-xs text-center text-muted-foreground px-4">
+                  Topshiriqni gapiring, keyin to'xtatish tugmasini bosing.
+                  <br />
+                  Eng ko'pi {Math.floor(MAX_RECORDING_SECONDS / 60)} daqiqa.
+                </p>
+              )}
               <Button
                 variant="destructive"
                 onClick={handleStop}
