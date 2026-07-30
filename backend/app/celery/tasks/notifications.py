@@ -1,11 +1,11 @@
 """
 Celery tasks: deadline reminders and weekly digest.
 """
-import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 
 from celery import shared_task
+from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +21,9 @@ _REMINDER_META: dict[float, tuple[str, list[str]]] = {
 }
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+# Shared runner: disposes the connection pool before the loop closes, so a
+# pooled asyncpg connection is never reused from a different event loop.
+_run_async = run_async
 
 
 @shared_task(name="app.celery.tasks.notifications.send_deadline_reminders")

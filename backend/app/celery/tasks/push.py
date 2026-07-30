@@ -7,22 +7,19 @@ called as a Celery task. Autoretry on transient FCM 5xx only — hard errors
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 
 from celery import shared_task
 from celery.exceptions import Ignore
+from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+# Shared runner: disposes the connection pool before the loop closes, so a
+# pooled asyncpg connection is never reused from a different event loop.
+_run_async = run_async
 
 
 def _retryable_exceptions() -> tuple:

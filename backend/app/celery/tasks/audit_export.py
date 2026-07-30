@@ -1,7 +1,6 @@
 """TZ §4 — async audit log export (PDF/xlsx) → MinIO → notification."""
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta
@@ -12,6 +11,7 @@ from celery import shared_task
 from minio import Minio
 
 from app.shared.core.config import settings
+from app.shared.celery.asyncio_runner import run_async
 from app.domains.reports.audit_export import (
     AuditExportFilters,
     MAX_ROWS,
@@ -49,12 +49,9 @@ def _parse_dt(value: Optional[str]) -> Optional[datetime]:
     return datetime.fromisoformat(value)
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+# Shared runner: disposes the connection pool before the loop closes, so a
+# pooled asyncpg connection is never reused from a different event loop.
+_run_async = run_async
 
 
 @shared_task(

@@ -12,7 +12,6 @@ tasks are skipped to avoid re-notifying.
 
 Runs every ESCALATION_SCAN_INTERVAL_MIN minutes via Celery Beat.
 """
-import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -20,16 +19,14 @@ from datetime import datetime, timedelta, timezone
 from celery import shared_task
 from sqlalchemy import and_, select
 from sqlalchemy.orm import selectinload
+from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+# Shared runner: disposes the connection pool before the loop closes, so a
+# pooled asyncpg connection is never reused from a different event loop.
+_run_async = run_async
 
 
 @shared_task(

@@ -12,12 +12,12 @@ Transient/permanent split mirrors stt_worker:
 On an "irrelevant" verdict (score < RELEVANCE_THRESHOLD) it raises a TaskFlag
 IRRELEVANT_RESPONSE and notifies the executor to add detail and resubmit.
 """
-import asyncio
 import logging
 import os
 import tempfile
 
 from celery import shared_task
+from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +26,9 @@ _NOTIF_RESPONSE_IRRELEVANT = "response_irrelevant"
 _RESPONSE_IRRELEVANT_EVENT = "task.response_irrelevant"
 
 
-def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+# Shared runner: disposes the connection pool before the loop closes, so a
+# pooled asyncpg connection is never reused from a different event loop.
+_run_async = run_async
 
 
 @shared_task(

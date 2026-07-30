@@ -57,14 +57,9 @@ def _run(coro):
     before it closes — clears those stale connections; the engine itself
     stays usable and lazily reconnects on the next tick.
     """
-    from app.shared.db.session import engine
+    from app.shared.celery.asyncio_runner import run_async
 
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.run_until_complete(engine.dispose())
-        loop.close()
+    return run_async(coro)
 
 
 def _idle_threshold_seconds() -> int:
