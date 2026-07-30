@@ -313,8 +313,21 @@ export function TaskDrawer({
   }
 
   const statusMutation = useMutation({
-    mutationFn: (args: { next: TaskStatus }) =>
-      tasksApi.updateStatus(taskId, args.next),
+    mutationFn: (args: {
+      next: TaskStatus;
+      overdueReason?: string;
+      proposedDeadline?: string;
+    }) =>
+      tasksApi.updateStatus(
+        taskId,
+        args.next,
+        args.overdueReason
+          ? {
+              overdue_reason: args.overdueReason,
+              proposed_deadline: args.proposedDeadline,
+            }
+          : undefined,
+      ),
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
@@ -402,11 +415,19 @@ export function TaskDrawer({
     } else if (prompt.kind === "removal") {
       removalMutation.mutate(reason);
     } else if (prompt.kind === "delayed" && prompt.next) {
-      // Reason is recorded as task overdue_reason via PATCH so the backend's
-      // DELAYED flag validator passes; status flip then proceeds.
+      // The PATCH stores the reason on the task so it shows in the detail
+      // panel. The backend gate (TASK_FLOW.md §7) reads the STATUS body, not
+      // the stored field, so the reason travels with the transition too —
+      // together with a proposed deadline of "now", i.e. the moment the work
+      // is actually being handed over. Without both, the transition 400s and
+      // the executor can never close an overdue task.
       try {
         await tasksApi.update(taskId, { overdue_reason: reason });
-        statusMutation.mutate({ next: prompt.next });
+        statusMutation.mutate({
+          next: prompt.next,
+          overdueReason: reason,
+          proposedDeadline: new Date().toISOString(),
+        });
       } catch (err) {
         setMutationError(asDetail(err));
       }
