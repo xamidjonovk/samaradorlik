@@ -183,10 +183,37 @@ export const createTasksApi = (api: AxiosInstance) => ({
     api.delete(`/tasks/${id}/files/${fileId}`),
   // projects-q7t9.1: executor work submission. Server validates
   // status===IN_PROGRESS and that the caller is an assignee.
+  // samaradorlik-3vu: field_values carries per-field answers when the task
+  // has form_fields defined by the creator.
   createResponse: (
     id: string,
-    body: { comment?: string | null; attachment_ids?: string[] },
+    body: {
+      comment?: string | null;
+      attachment_ids?: string[];
+      field_values?: Array<{
+        field_id: string;
+        number_value?: number | null;
+        file_id?: string | null;
+      }> | null;
+    },
   ) => api.post(`/tasks/${id}/responses`, body),
+  // samaradorlik-3vu: upload a sample document for a FILE-type form field
+  // at task-creation time (before the task exists). Returns {minio_key, filename}.
+  uploadSampleFile: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return api.post("/tasks/form-fields/upload-sample", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+  // samaradorlik-3vu: download a sample doc by its MinIO key so the executor
+  // can read the template before filling in their answer. Streams via the API
+  // like downloadFile — callers consume `data` as a Blob.
+  downloadSampleFile: (minioKey: string, filename: string) =>
+    api.get("/tasks/form-fields/download-sample", {
+      params: { key: minioKey, filename },
+      responseType: "blob",
+    }),
   listResponses: (id: string) => api.get(`/tasks/${id}/responses`),
   // samaradorlik-6fo.4: reviewer manual re-run of the Gemini relevance
   // analysis. Resets the verdict to pending and re-enqueues the worker.

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
@@ -15,6 +15,7 @@ import type {
   CalendarOverlap,
   CalendarOverlapSummary,
   RecurrenceType,
+  TaskFormFieldType,
 } from "@hokimiyat/shared/types";
 import {
   Dialog,
@@ -63,6 +64,37 @@ const RECURRENCE_TYPE_OPTIONS: { value: RecurrenceType; label: string }[] = [
   { value: "monthly", label: "Oylik" },
   { value: "quarterly", label: "Choraklik" },
 ];
+
+// ─── Form-field builder (samaradorlik-3vu.4) ─────────────────────────────────
+
+type SampleUploadState =
+  | { status: "idle" }
+  | { status: "uploading" }
+  | { status: "done"; minio_key: string; filename: string }
+  | { status: "error"; message: string };
+
+interface FormFieldRow {
+  /** Stable local key for React list rendering */
+  _key: number;
+  field_type: TaskFormFieldType;
+  label: string;
+  required: boolean;
+  instructions: string;
+  sample: SampleUploadState;
+}
+
+let _fieldKeyCounter = 0;
+
+function makeFieldRow(): FormFieldRow {
+  return {
+    _key: ++_fieldKeyCounter,
+    field_type: "number",
+    label: "",
+    required: true,
+    instructions: "",
+    sample: { status: "idle" },
+  };
+}
 
 const DAY_OF_WEEK_LABELS = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
 
@@ -116,6 +148,11 @@ export function CreateTaskForm({
   const [isPreflighting, setIsPreflighting] = useState(false);
   const [recurrenceSub, setRecurrenceSub] = useState<RecurrenceSubForm>(DEFAULT_RECURRENCE);
   const [recurrenceError, setRecurrenceError] = useState<string | null>(null);
+  // samaradorlik-3vu.4: optional shablon forma state.
+  const [formFieldsEnabled, setFormFieldsEnabled] = useState(false);
+  const [formFields, setFormFields] = useState<FormFieldRow[]>([]);
+  const [formFieldsError, setFormFieldsError] = useState<string | null>(null);
+  const sampleFileInputRefs = useRef<Map<number, HTMLInputElement | null>>(new Map());
 
   // projects-o9i1: assignee options are gated by the admin task-flow policy
   // (department-head scoping, level band, creator exclusion). Backend
@@ -194,6 +231,23 @@ export function CreateTaskForm({
         payload.recurrence = recurrence;
       }
 
+      // samaradorlik-3vu.4: include form_fields when the creator defined them.
+      if (formFieldsEnabled && formFields.length > 0) {
+        payload.form_fields = formFields.map((row, idx) => ({
+          field_type: row.field_type,
+          label: row.label.trim(),
+          order: idx,
+          required: row.required,
+          ...(row.field_type === "file" && row.sample.status === "done"
+            ? {
+                sample_file_minio_key: row.sample.minio_key,
+                sample_file_name: row.sample.filename,
+              }
+            : {}),
+          instructions: row.instructions.trim() || undefined,
+        }));
+      }
+
       return tasksApi.create(payload);
     },
     onSuccess: () => {
@@ -207,14 +261,70 @@ export function CreateTaskForm({
       setCalendarWarnings([]);
       setRecurrenceSub(DEFAULT_RECURRENCE);
       setRecurrenceError(null);
+      setFormFieldsEnabled(false);
+      setFormFields([]);
+      setFormFieldsError(null);
       reset();
       onClose();
     },
   });
 
+  // samaradorlik-3vu.4: eagerly upload a sample file for a FILE-type field.
+  async function onSampleFilePicked(rowKey: number, file: File | null) {
+    if (!file) return;
+    setFormFields((prev) =>
+      prev.map((r) =>
+        r._key === rowKey ? { ...r, sample: { status: "uploading" } } : r,
+      ),
+    );
+    try {
+      const res = await tasksApi.uploadSampleFile(file);
+      const { minio_key, filename } = res.data as { minio_key: string; filename: string };
+      setFormFields((prev) =>
+        prev.map((r) =>
+          r._key === rowKey
+            ? { ...r, sample: { status: "done", minio_key, filename } }
+            : r,
+        ),
+      );
+    } catch (err) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Fayl yuklanmadi";
+      setFormFields((prev) =>
+        prev.map((r) =>
+          r._key === rowKey
+            ? { ...r, sample: { status: "error", message: msg } }
+            : r,
+        ),
+      );
+    } finally {
+      // Clear the file input so the same file can be re-selected after an error.
+      const inp = sampleFileInputRefs.current.get(rowKey);
+      if (inp) inp.value = "";
+    }
+  }
+
   const runPreflight = async (values: FormValues) => {
     setPreflightError(null);
     setRecurrenceError(null);
+    setFormFieldsError(null);
+
+    // samaradorlik-3vu.4: validate form fields before preflight.
+    if (formFieldsEnabled && formFields.length > 0) {
+      for (const row of formFields) {
+        if (!row.label.trim()) {
+          setFormFieldsError("Barcha field'larga nom kiriting");
+          return;
+        }
+        if (row.field_type === "file" && row.sample.status === "uploading") {
+          setFormFieldsError(
+            "Namuna fayl yuklanishini kuting yoki olib tashlang",
+          );
+          return;
+        }
+      }
+    }
 
     if (values.type === "recurring") {
       if (!recurrenceSub.time_of_day) {
@@ -582,6 +692,75 @@ export function CreateTaskForm({
             <Input id="tags" placeholder="hujjat, muhim, 2026" {...register("tags_csv")} />
           </div>
 
+          {/* samaradorlik-3vu.4: optional shablon forma section */}
+          <div className="space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={formFieldsEnabled}
+                onChange={(e) => {
+                  setFormFieldsEnabled(e.target.checked);
+                  if (!e.target.checked) {
+                    setFormFields([]);
+                    setFormFieldsError(null);
+                  }
+                }}
+                className="h-4 w-4 rounded border-input text-primary focus:ring-ring"
+              />
+              <span className="text-sm font-medium">
+                Natija uchun shablon forma qo'shish
+              </span>
+            </label>
+
+            {formFieldsEnabled && (
+              <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                  Shablon forma field'lari
+                </p>
+
+                {formFields.map((row) => (
+                  <FormFieldBuilderRow
+                    key={row._key}
+                    row={row}
+                    sampleInputRef={(el) =>
+                      sampleFileInputRefs.current.set(row._key, el)
+                    }
+                    onChange={(patch) =>
+                      setFormFields((prev) =>
+                        prev.map((r) =>
+                          r._key === row._key ? { ...r, ...patch } : r,
+                        ),
+                      )
+                    }
+                    onSampleFilePicked={(file) =>
+                      onSampleFilePicked(row._key, file)
+                    }
+                    onRemove={() =>
+                      setFormFields((prev) =>
+                        prev.filter((r) => r._key !== row._key),
+                      )
+                    }
+                  />
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => setFormFields((prev) => [...prev, makeFieldRow()])}
+                  className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline py-1"
+                >
+                  <MSIcon name="add" className="h-3.5 w-3.5" />
+                  Field qo'shish
+                </button>
+
+                {formFieldsError && (
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+                    {formFieldsError}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           {mutation.isError && (
             <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
               Xatolik: {(mutation.error as Error)?.message ?? "noma'lum"}
@@ -696,5 +875,177 @@ export function CreateTaskForm({
         </DialogContent>
       </Dialog>
     </Dialog>
+  );
+}
+
+// ─── FormFieldBuilderRow (samaradorlik-3vu.4) ────────────────────────────────
+// Renders a single row in the shablon forma builder. Extracted as a component
+// to keep the parent's JSX readable and to scope the hidden file input.
+
+const FIELD_TYPE_OPTIONS: { value: TaskFormFieldType; label: string }[] = [
+  { value: "number", label: "Raqamli" },
+  { value: "file", label: "Fayl" },
+];
+
+function FormFieldBuilderRow({
+  row,
+  sampleInputRef,
+  onChange,
+  onSampleFilePicked,
+  onRemove,
+}: {
+  row: FormFieldRow;
+  sampleInputRef: (el: HTMLInputElement | null) => void;
+  onChange: (patch: Partial<FormFieldRow>) => void;
+  onSampleFilePicked: (file: File | null) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-md border bg-background/60 p-3 relative">
+      {/* Remove row */}
+      <button
+        type="button"
+        onClick={onRemove}
+        className="absolute top-2 right-2 text-muted-foreground hover:text-destructive"
+        aria-label="Olib tashlash"
+      >
+        <MSIcon name="delete" className="h-3.5 w-3.5" />
+      </button>
+
+      {/* Type segmented control — same pattern as recurrence type */}
+      <div className="space-y-1.5">
+        <Label className="text-xs">Tur</Label>
+        <div className="flex rounded-md border overflow-hidden w-fit">
+          {FIELD_TYPE_OPTIONS.map(({ value, label }) => (
+            <label
+              key={value}
+              className={cn(
+                "px-3 text-xs font-medium py-1.5 cursor-pointer transition-colors select-none",
+                row.field_type === value
+                  ? "bg-primary text-primary-foreground"
+                  : "hover:bg-muted/60",
+              )}
+            >
+              <input
+                type="radio"
+                name={`field-type-${row._key}`}
+                value={value}
+                checked={row.field_type === value}
+                onChange={() => onChange({ field_type: value })}
+                className="sr-only"
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {/* Label input */}
+      <div className="space-y-1.5 pr-6">
+        <Label htmlFor={`field-label-${row._key}`} className="text-xs">
+          Nom *
+        </Label>
+        <Input
+          id={`field-label-${row._key}`}
+          value={row.label}
+          onChange={(e) => onChange({ label: e.target.value })}
+          placeholder="Masalan: Soliq summasi"
+          className="text-sm"
+        />
+      </div>
+
+      {/* Required checkbox */}
+      <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
+        <input
+          type="checkbox"
+          checked={row.required}
+          onChange={(e) => onChange({ required: e.target.checked })}
+          className="h-3.5 w-3.5 rounded border-input text-primary focus:ring-ring"
+        />
+        Majburiy
+      </label>
+
+      {/* FILE-specific: sample file + instructions */}
+      {row.field_type === "file" && (
+        <div className="space-y-2 pt-1">
+          {/* Sample file upload */}
+          <div className="space-y-1.5">
+            <Label className="text-xs">
+              Namuna fayl{" "}
+              <span className="text-muted-foreground font-normal">(ixtiyoriy)</span>
+            </Label>
+            {row.sample.status === "idle" && (
+              <button
+                type="button"
+                className="flex items-center gap-1.5 text-xs text-primary hover:underline"
+                onClick={() => {
+                  const el = document.getElementById(`sample-input-${row._key}`) as HTMLInputElement | null;
+                  el?.click();
+                }}
+              >
+                <MSIcon name="upload_file" className="h-3.5 w-3.5" />
+                Yuklash
+              </button>
+            )}
+            {row.sample.status === "uploading" && (
+              <span className="text-xs text-muted-foreground">Yuklanmoqda…</span>
+            )}
+            {row.sample.status === "done" && (
+              <div className="flex items-center gap-2 text-xs">
+                <MSIcon name="description" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <span className="truncate flex-1">{row.sample.filename}</span>
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-destructive shrink-0"
+                  onClick={() => onChange({ sample: { status: "idle" } })}
+                  aria-label="O'chirish"
+                >
+                  <MSIcon name="close" className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+            {row.sample.status === "error" && (
+              <div className="space-y-1">
+                <p className="text-xs text-destructive">{row.sample.message}</p>
+                <button
+                  type="button"
+                  className="text-xs text-primary hover:underline"
+                  onClick={() => {
+                    onChange({ sample: { status: "idle" } });
+                    const el = document.getElementById(`sample-input-${row._key}`) as HTMLInputElement | null;
+                    el?.click();
+                  }}
+                >
+                  Qayta urinish
+                </button>
+              </div>
+            )}
+            <input
+              id={`sample-input-${row._key}`}
+              ref={sampleInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => onSampleFilePicked(e.currentTarget.files?.[0] ?? null)}
+            />
+          </div>
+
+          {/* Instructions textarea */}
+          <div className="space-y-1.5">
+            <Label htmlFor={`field-instr-${row._key}`} className="text-xs">
+              Instruksiya{" "}
+              <span className="text-muted-foreground font-normal">(xodimga ko'rsatiladigan yo'riqnoma)</span>
+            </Label>
+            <Textarea
+              id={`field-instr-${row._key}`}
+              value={row.instructions}
+              onChange={(e) => onChange({ instructions: e.target.value })}
+              rows={2}
+              placeholder="Masalan: A ustuniga oy, B ustuniga summani kiriting..."
+              className="text-xs"
+            />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
