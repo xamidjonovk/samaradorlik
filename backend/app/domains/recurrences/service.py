@@ -138,6 +138,24 @@ def occurrence_deadline(
     return datetime.combine(local_day, time_of_day, tzinfo=tz).astimezone(timezone.utc)
 
 
+def next_generation_at(
+    rec: TaskRecurrence,
+    after: Optional[datetime] = None,
+) -> datetime:
+    """When the NEXT occurrence must be created — i.e. the current one's deadline.
+
+    A daily 20:00 task is generated the moment 20:00 passes, and the generated
+    task is due at the following 20:00. So the assignee always has the upcoming
+    occurrence in their list instead of waiting for local midnight (the old
+    rule, which left a gap between "today's occurrence is overdue" and
+    "tomorrow's occurrence exists").
+
+    Same instant as first_occurrence_deadline() by construction: the occurrence
+    created at generation time is due at the next time_of_day after it.
+    """
+    return first_occurrence_deadline(rec, after)
+
+
 def first_occurrence_deadline(
     rec: TaskRecurrence,
     after: Optional[datetime] = None,

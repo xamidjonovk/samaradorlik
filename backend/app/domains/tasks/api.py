@@ -644,7 +644,7 @@ async def create_task(
         from app.domains.recurrences.service import (
             build_cron_expr,
             compute_next,
-            compute_next_structured,
+            next_generation_at,
         )
         rec_body = body.recurrence
         try:
@@ -664,7 +664,9 @@ async def create_task(
                     day_of_month=rec_body.day_of_month,
                     quarter_start_month=rec_body.quarter_start_month,
                 )
-                rec_next_run = compute_next_structured(rec_model)
+                # The template task covers the first occurrence, so the next
+                # generation is due when that occurrence's deadline passes.
+                rec_next_run = next_generation_at(rec_model)
             else:
                 rec_cron_expr = rec_body.cron_expr
                 rec_next_run = compute_next(rec_cron_expr, rec_body.timezone)

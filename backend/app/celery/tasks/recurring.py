@@ -54,11 +54,13 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
 
     # Compute deadline for the materialized task.
     if rec.recurrence_type is not None and rec.time_of_day is not None:
-        # Structured: deadline = today (local) at time_of_day. Same helper the
-        # create endpoint uses for the template task, so the template and its
-        # occurrences are due at the same clock time.
-        from app.domains.recurrences.service import occurrence_deadline
-        deadline = occurrence_deadline(now, rec.timezone, rec.time_of_day)
+        # Structured: this occurrence is due at the next time_of_day that is
+        # still ahead. Generation fires when the previous occurrence's deadline
+        # passes, so "next" is normally tomorrow (daily), next week (weekly)...
+        # Same helper the create endpoint uses, so template and occurrences
+        # always agree.
+        from app.domains.recurrences.service import first_occurrence_deadline
+        deadline = first_occurrence_deadline(rec, now)
     else:
         # Legacy: deadline = now + deadline_offset_hours.
         deadline = now + timedelta(hours=rec.deadline_offset_hours)
@@ -119,11 +121,11 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
     rec.last_run_at = now
     if advance_schedule:
         if rec.recurrence_type is not None:
-            # Structured recurrence: use calendar-aware helper with month-end
-            # clamping instead of raw croniter (handles e.g. day_of_month=31
-            # in February).
-            from app.domains.recurrences.service import compute_next_structured
-            rec.next_run_at = compute_next_structured(rec, now)
+            # Structured recurrence: the next generation happens when THIS
+            # occurrence's deadline passes, so the schedule and the deadline are
+            # the same instant. Month-end clamping is handled inside the helper
+            # (day_of_month=31 in February means the 28th/29th).
+            rec.next_run_at = deadline
         else:
             # Legacy raw-cron row: unchanged path.
             rec.next_run_at = _next_after(rec.cron_expr, rec.timezone, now)

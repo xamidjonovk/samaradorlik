@@ -92,8 +92,50 @@ Yaratilgan vaqt: 30-iyul (payshanba) 14:43 Tashkent.
 | aniq deadline berilgan | 15-avgust 15:00 | o'zgarmadi ✅ |
 | takrorlanmaydigan (regressiya) | 4-avgust 18:00 | ish kalendari, avvalgidek ✅ |
 
-`task_recurrences.next_run_at` = mahalliy yarim tun (generatsiya vaqti),
-`tasks.deadline` = o'sha kun `time_of_day` — ikkisi mos.
+## Generatsiya vaqti — yarim tundan muddat vaqtiga
+
+Yuqoridagi tuzatishlardan keyin yana bir kamchilik chiqdi: kunlik topshiriqning
+muddati o'tib, "kechikdi" bayrog'i tushgach ham **ertangi topshiriq
+yaratilmasdi**. Sabab — `next_run_at` mahalliy **yarim tun**ga qo'yilardi
+(`build_cron_expr` → `0 0 * * *`), ya'ni yangi nusxa faqat 00:00 dan keyin
+paydo bo'lardi. Muddat o'tgan payt bilan yarim tun orasida ijrochida
+"keyingi" topshiriq umuman yo'q edi.
+
+Endi: **generatsiya vaqti = joriy nusxaning muddati**.
+
+```
+kunlik 20:00:
+  30-iyul 20:00 muddati o'tdi  →  darhol 31-iyul 20:00 li topshiriq yaratiladi
+  next_run_at = 31-iyul 20:00  →  o'sha payt 1-avgust nusxasi yaratiladi ...
+```
+
+`next_generation_at()` = `first_occurrence_deadline()` (bir xil moment,
+nom orqali maqsad ajratilgan). O'zgargan joylar:
+
+| Joy | Ilgari | Endi |
+|---|---|---|
+| `tasks/api.py` (task + recurrence) | `compute_next_structured` (yarim tun) | `next_generation_at` |
+| `recurrences/api.py` (yaratish) | `compute_next_structured` | `next_generation_at` |
+| `recurrences/api.py` (yangilash) | `compute_next(cron_expr)` — strukturali qatorni yarim tunga qaytarardi | strukturali bo'lsa `next_generation_at` |
+| `recurring.py` (materializatsiya) | deadline = bugungi kun `time_of_day` | `first_occurrence_deadline(rec, now)` = keyingi kelasi vaqt |
+| beat jadvali | soatiga bir marta | **15 daqiqada bir** |
+
+> [!note] Kechikkan skanerlash to'planib qolmaydi
+> Worker 2 kun o'chiq tursa ham, uyg'onganda faqat **keyingi kelasi** nusxa
+> yaratiladi (o'tkazib yuborilgan kunlar navbati emas) — `first_occurrence_deadline`
+> har doim hozirgi vaqtdan keyingi momentni beradi.
+
+Jonli tekshiruv (30-iyul 20:29 muddat):
+
+| Topshiriq | Muddati | Avtomatik |
+|---|---|---|
+| shablon | 30-iyul 20:29 | yo'q |
+| yangi nusxa | **31-iyul 20:29** | ha ✅ |
+
+`next_run_at` → 31-iyul 20:29 ga siljidi, zanjir davom etadi.
+
+`task_recurrences.next_run_at` = joriy nusxaning muddati (generatsiya vaqti),
+`tasks.deadline` = o'sha nusxaning muddati — ikkisi bir xil moment.
 
 Testlar: `backend/tests/test_task_recurrences.py::TestOccurrenceDeadline`
 (5 ta test) va `TestFirstOccurrenceDeadline` (11 ta test), jami 57 passed.
