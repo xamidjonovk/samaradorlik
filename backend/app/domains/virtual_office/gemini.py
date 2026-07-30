@@ -386,7 +386,11 @@ def _generate_single_task_json(prompt: str) -> dict[str, Any]:
         response_mime_type="application/json",
         response_schema=_SINGLE_TASK_SCHEMA,
         temperature=0.2,
-        max_output_tokens=512,
+        # 512 was too tight — an unremarkable title+description alone can
+        # exceed it and truncate the JSON mid-string (json.loads then raises
+        # "Unterminated string..."). 1024 leaves real headroom for one task's
+        # fields without the multi-task/summary budget of _generate_json's 2048.
+        max_output_tokens=1024,
     )
     last_err: Exception | None = None
     for model in _TASK_MODELS:

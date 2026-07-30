@@ -906,6 +906,7 @@ async def voice_draft(
     try:
         transcript = await vo_gemini.transcribe(data, mime)
     except Exception as exc:
+        logger.exception("voice-draft: transcribe failed")
         raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
 
     if not transcript.strip():
@@ -914,6 +915,7 @@ async def voice_draft(
     try:
         extracted = await vo_gemini.extract_single_task(transcript)
     except Exception as exc:
+        logger.exception("voice-draft: extract_single_task failed")
         raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
 
     priority = _VOICE_PRIORITY_MAP.get(extracted.get("priority", ""), "medium")
