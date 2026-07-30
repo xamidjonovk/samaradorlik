@@ -178,6 +178,13 @@ class Settings(BaseSettings):
     # via the Files API. Gemini's documented cap is 20 MB; leave 1 MB headroom.
     GEMINI_INLINE_AUDIO_MAX_BYTES: int = 19 * 1024 * 1024
 
+    # Server-side ceiling for a single voice-task / VO recording upload. The
+    # browser caps recording at 5 min (MAX_RECORDING_SECONDS), but that is UX
+    # only — the endpoint accepts whatever a client posts. 5 min of Opus is
+    # ~1 MB; 8 MB leaves room for higher-bitrate codecs (mp4/aac) while still
+    # rejecting the runaway uploads that overflow Gemini's output budget.
+    VOICE_UPLOAD_MAX_BYTES: int = 8 * 1024 * 1024
+
     # Pre-flight silence check (bd samaradorlik-2v5): ffmpeg silencedetect noise
     # floor and minimum silence-ratio before a session is short-circuited to
     # ERROR/audio_silent WITHOUT ever calling Gemini. Avoids burning 5 retried

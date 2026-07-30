@@ -901,6 +901,14 @@ async def voice_draft(
     if not data:
         raise HTTPException(status_code=400, detail="Audio bo'sh")
 
+    # Brauzerdagi 5-daqiqalik chegara faqat UX — endpoint har qanday blobni
+    # qabul qilaverardi. Juda uzun yozuv Gemini javob budjetini to'ldiradi.
+    if len(data) > settings.VOICE_UPLOAD_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Ovoz yozuvi juda uzun — qisqaroq yozib qayta urinib ko'ring",
+        )
+
     mime = file.content_type or "audio/webm"
 
     try:
@@ -914,6 +922,12 @@ async def voice_draft(
 
     try:
         extracted = await vo_gemini.extract_single_task(transcript)
+    except vo_gemini.GeminiOutputTooLong as exc:
+        logger.warning("voice-draft: Gemini javobi MAX_TOKENS ga tiqildi")
+        raise HTTPException(
+            status_code=413,
+            detail="Nutq juda uzun — qisqaroq yozib qayta urinib ko'ring",
+        ) from exc
     except Exception as exc:
         logger.exception("voice-draft: extract_single_task failed")
         raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
