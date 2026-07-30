@@ -61,6 +61,10 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
         data={**event.data, "id": str(notif_id)},
         source=NotificationSendSource(event.source),
         sender_id=event.sender_id,
+        # The telegram domain subscribes to this same publisher, so this event
+        # is already on its way to the chat; the push task must not send a
+        # second copy.
+        telegram_mirrored=True,
     )
 
 

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -9,6 +9,7 @@ import {
 } from "@hokimiyat/shared/validators/auth";
 import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
+import { isMiniApp, miniAppLogin } from "@/lib/telegram";
 import { useAuthStore } from "@/store/authStore";
 import type { TokenResponse, User } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
@@ -27,11 +28,65 @@ export default function LoginPage() {
   // few seconds to render — without this the button would look idle ("stuck").
   const [redirecting, setRedirecting] = useState(false);
 
+  // Inside Telegram, seeing this form at all is a failure mode: the Mini App
+  // carries a signed identity, so the credentials step should be skipped.
+  // Starts true only in the Mini App so the browser form is never hidden.
+  const [tgAuthPending, setTgAuthPending] = useState(false);
+
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<FormData>({ resolver: zodResolver(loginSchema) });
+
+  // Telegram Mini App auto-login. Also runs in TelegramProvider at the app
+  // root; whichever wins the race, the other finds tokens already set. Kept
+  // here as well because an auth-gated route redirects here the instant it
+  // sees no refresh cookie, which can preempt the root-level attempt.
+  useEffect(() => {
+    if (!isMiniApp()) return;
+    let cancelled = false;
+    setTgAuthPending(true);
+
+    void miniAppLogin()
+      .then((tokens) => {
+        if (cancelled) return;
+        if (!tokens) {
+          // Account not linked yet, 2FA enabled, or a password rotation is
+          // pending — all of which the ordinary form below can resolve.
+          setTgAuthPending(false);
+          return;
+        }
+        setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
+        setUser(tokens.user);
+        useAuthStore.getState().scheduleRefresh(tokens.expires_in);
+        setRedirecting(true);
+        router.replace("/dashboard");
+      })
+      .catch(() => {
+        if (!cancelled) setTgAuthPending(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router, setUser]);
+
+  if (tgAuthPending) {
+    return (
+      <section
+        role="status"
+        aria-live="polite"
+        className="bg-white border border-[#d8d8d8] shadow-sm px-8 py-12 flex flex-col items-center gap-3"
+      >
+        <div
+          aria-hidden
+          className="h-10 w-10 animate-spin rounded-full border-2 border-[#d8d8d8] border-t-[#154273]"
+        />
+        <p className="text-sm text-[#535353]">Telegram orqali kirilmoqda...</p>
+      </section>
+    );
+  }
 
   async function onSubmit(data: FormData) {
     setServerError("");

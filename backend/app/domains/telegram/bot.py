@@ -10,19 +10,26 @@ Telegram sender to a platform user and calls the existing backend handler as
 that user (see `actions`), so RBAC and task rules are never re-implemented
 here.
 
-All handshake logic lives in `service`; this module only translates Telegram
-updates into service calls and service outcomes into user-facing replies.
+Phase 3 turns it into a full client: a persistent inline menu, a paginated task
+list, and a three-step task-creation draft — plus a Mini App button that opens
+the real web UI inside Telegram. The rule from phase 2 is unchanged: the bot
+translates taps into calls on `tasks_api`, and owns no task logic of its own.
+
+All handshake logic lives in `service`; all presentation lives in `format` and
+`keyboards`; this module only routes updates and holds the per-chat state a
+chat conversation needs.
 
 Update flow:
+    /start          -> linked users get the menu, unlinked get the link prompt
     /start <token>  -> resolve_token -> reply asking for the contact, with a
                        one-tap `request_contact` keyboard.
     contact message -> verify_and_bind(token, tg_user_id, shared_phone)
-    callback_query  -> `handle_callback` (phase 2)
-    voice / files   -> task creation & response submission (phase 2)
+    callback_query  -> `handle_callback`
+    voice / files   -> task creation & response submission
 
-The pending token is held per Telegram chat in memory between the two steps.
-That state is intentionally ephemeral: on restart the user simply taps the
-deeplink again, and the token itself is still validated server-side.
+The pending token and every conversation step are held per Telegram chat in
+memory. That state is intentionally ephemeral: on restart the user simply taps
+the button again, and the token itself is still validated server-side.
 """
 from __future__ import annotations
 
@@ -35,8 +42,23 @@ import httpx
 import app.shared.db.registry  # noqa: F401  — configure all ORM mappers
 from app.domains.tasks import api as tasks_api
 from app.domains.tasks.models import TaskFile, TaskStatus
-from app.domains.telegram import actions, service, voice_tasks
-from app.domains.telegram.identity import NotLinked, resolve_telegram_user
+from app.domains.telegram import actions, format as fmt, keyboards, service, task_create, voice_tasks
+from app.domains.telegram.identity import NotLinked, find_telegram_user, resolve_telegram_user
+from app.domains.telegram.keyboards import (
+    CB_APPROVE,
+    CB_CANCEL,
+    CB_LIST,
+    CB_MENU,
+    CB_NEW,
+    CB_PICK,
+    CB_REJECT,
+    CB_RESPOND,
+    CB_STATUS,
+    CB_VIEW,
+    STATUS_LABELS,
+    build_task_keyboard,
+)
+from app.domains.telegram.task_create import Draft, STEP_ASSIGNEE, STEP_DEADLINE, STEP_TITLE
 from app.shared.core.config import settings
 from app.shared.db.session import AsyncSessionLocal
 from app.shared.storage import put_object
@@ -44,6 +66,10 @@ from app.shared.storage import put_object
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.telegram.org"
+
+#: Tasks per page in the bot's task list. Five keeps the numbered button row to
+#: a single line and the message body scannable without scrolling.
+PAGE_SIZE = 5
 
 #: chat_id -> token awaiting a contact share.
 _pending: dict[int, str] = {}
@@ -55,6 +81,22 @@ _awaiting_response: dict[int, uuid.UUID] = {}
 #: chat_id -> task awaiting a typed rejection reason (the backend requires one).
 _awaiting_reject: dict[int, uuid.UUID] = {}
 
+#: chat_id -> in-flight new-task draft (phase 3).
+_drafts: dict[int, Draft] = {}
+
+
+def _reset_chat(chat_id: int) -> None:
+    """Drop every conversation state for a chat.
+
+    Called whenever a new flow starts, so a half-finished draft or an armed
+    "type your response" prompt cannot swallow the next unrelated message —
+    that silent capture was the single most confusing bot behaviour to debug.
+    """
+    _awaiting_response.pop(chat_id, None)
+    _awaiting_reject.pop(chat_id, None)
+    _drafts.pop(chat_id, None)
+
+
 # ---- user-facing copy (Uzbek latin, matching the product language) ---------
 
 MSG_ASK_CONTACT = (
@@ -62,18 +104,20 @@ MSG_ASK_CONTACT = (
     "Quyidagi «📱 Raqamni ulashish» tugmasini bosing."
 )
 MSG_NO_TOKEN = (
-    "Bogʻlash havolasi topilmadi.\n"
-    "Iltimos, tizimdagi «Telegramni bogʻlash» sahifasidan havolani oching."
+    "👋 <b>Assalomu alaykum!</b>\n"
+    "Bu — <b>Kotibiyat</b> topshiriqlar boshqaruvi boti.\n\n"
+    "Hisobingiz hali bogʻlanmagan. Tizimga kiring va "
+    "«Telegramni bogʻlash» sahifasidagi havolani oching."
 )
-MSG_INVALID = "Havola notoʻgʻri. Iltimos, tizimdan yangi havola oling."
-MSG_EXPIRED = "Havola muddati tugagan. Iltimos, tizimdan yangi havola oling."
-MSG_USED = "Bu havola allaqachon ishlatilgan. Yangi havola oling."
+MSG_INVALID = "❌ Havola notoʻgʻri. Iltimos, tizimdan yangi havola oling."
+MSG_EXPIRED = "⌛️ Havola muddati tugagan. Iltimos, tizimdan yangi havola oling."
+MSG_USED = "♻️ Bu havola allaqachon ishlatilgan. Yangi havola oling."
 MSG_MISMATCH = (
-    "Ulashilgan raqam tizimga kiritgan raqamingizga mos kelmadi.\n"
+    "⚠️ Ulashilgan raqam tizimga kiritgan raqamingizga mos kelmadi.\n"
     "Iltimos, toʻgʻri raqamni ulashing."
 )
-MSG_ALREADY_LINKED = "Bu Telegram hisobi boshqa foydalanuvchiga bogʻlangan."
-MSG_LINKED = "✅ Telegram hisobingiz muvaffaqiyatli bogʻlandi."
+MSG_ALREADY_LINKED = "🔒 Bu Telegram hisobi boshqa foydalanuvchiga bogʻlangan."
+MSG_LINKED = "✅ <b>Telegram hisobingiz muvaffaqiyatli bogʻlandi.</b>"
 MSG_CONTACT_NOT_OWN = "Iltimos, oʻzingizning kontaktingizni ulashing."
 MSG_ERROR = "Kutilmagan xatolik. Keyinroq qayta urinib koʻring."
 
@@ -96,21 +140,54 @@ MSG_ASK_REJECT_REASON = "Rad etish sababini yozing (kamida 3 belgi)."
 MSG_APPROVED = "✅ Topshiriq tasdiqlandi."
 MSG_REJECTED = "↩️ Topshiriq qayta ishlashga qaytarildi."
 
-#: Human labels for the status moves the bot offers as buttons.
-STATUS_LABELS: dict[TaskStatus, str] = {
-    TaskStatus.IN_PROGRESS: "▶️ Boshlash",
-    TaskStatus.IN_REVIEW: "📤 Koʻrikka yuborish",
-}
+# ---- phase 3 copy (menu, list, creation) -----------------------------------
 
+MSG_MENU = (
+    "🏠 <b>Kotibiyat</b>\n"
+    f"{fmt.RULE}\n"
+    "Quyidagi tugmalardan birini tanlang."
+)
+MSG_NO_TASKS = "📭 Sizda faol topshiriqlar yoʻq."
+MSG_LIST_HEADER = "📋 <b>Topshiriqlarim</b>"
+MSG_CANCELLED = "✖️ Bekor qilindi."
+MSG_NEW_ASK_TITLE = (
+    "➕ <b>Yangi topshiriq</b>\n"
+    f"{fmt.RULE}\n"
+    "1/3 — Topshiriq <b>nomini</b> yozing."
+)
+MSG_NEW_ASK_ASSIGNEE = "2/3 — <b>Ijrochini</b> tanlang."
+MSG_NEW_ASK_DEADLINE = "3/3 — <b>Muddatni</b> tanlang."
+MSG_NEW_TITLE_TOO_SHORT = "Nom juda qisqa — kamida 3 belgi yozing."
+MSG_NEW_NO_MEMBERS = "Sizga biriktirilgan ijrochilar yoʻq — topshiriq belgilab boʻlmaydi."
+MSG_NEW_FORBIDDEN = "Sizda topshiriq yaratish huquqi yoʻq."
+MSG_NEW_CREATED = "🎉 <b>Topshiriq yaratildi!</b>"
+MSG_DRAFT_LOST = "Qoralama topilmadi. Menyudan qaytadan boshlang."
+
+#: Commands registered with Telegram, so the "/" menu in the chat is populated
+#: instead of showing "no commands".
+BOT_COMMANDS = [
+    {"command": "start", "description": "Botni ishga tushirish"},
+    {"command": "menu", "description": "Asosiy menyu"},
+    {"command": "tasks", "description": "Topshiriqlarim"},
+    {"command": "new", "description": "Yangi topshiriq"},
+    {"command": "help", "description": "Yordam"},
+]
+
+MSG_HELP = (
+    "ℹ️ <b>Yordam</b>\n"
+    f"{fmt.RULE}\n"
+    "/menu — asosiy menyu\n"
+    "/tasks — topshiriqlaringiz roʻyxati\n"
+    "/new — yangi topshiriq yaratish\n\n"
+    "🎤 Ovozli xabar yuborsangiz, undan avtomatik topshiriqlar tayyorlanadi "
+    "(ruxsat mavjud boʻlsa).\n"
+    "🌐 Toʻliq imkoniyatlar uchun «Tizimni ochish» tugmasini bosing."
+)
+
+#: Retained for compatibility with `format.STATUS_NAMES`, which is now the
+#: single source. Keyed by TaskStatus so existing callers keep working.
 STATUS_NAMES: dict[TaskStatus, str] = {
-    TaskStatus.CREATED: "Yaratilgan",
-    TaskStatus.LOCKED: "Bloklangan",
-    TaskStatus.ASSIGNED: "Tayinlangan",
-    TaskStatus.IN_PROGRESS: "Bajarilmoqda",
-    TaskStatus.IN_REVIEW: "Koʻrikda",
-    TaskStatus.COMPLETED: "Yakunlangan",
-    TaskStatus.CANCELLED: "Bekor qilingan",
-    TaskStatus.ARCHIVED: "Arxivlangan",
+    status: fmt.STATUS_NAMES.get(status.value, status.value) for status in TaskStatus
 }
 
 _CONTACT_KEYBOARD = {
@@ -120,31 +197,12 @@ _CONTACT_KEYBOARD = {
 }
 
 # ---- callback payloads -----------------------------------------------------
-# Telegram caps callback_data at 64 bytes, so a compact "verb:task_id[:arg]"
-# encoding is used rather than JSON. A bare uuid.hex is 32 chars, leaving room
-# for the verb and one short argument.
+# Encoding and keyboard construction live in `keyboards`; these aliases keep
+# the historical `bot._cb` / `bot._parse_cb` entry points working.
 
-CB_VIEW = "v"
-CB_STATUS = "s"
-CB_RESPOND = "r"
-CB_APPROVE = "a"
-CB_REJECT = "x"
-
-
-def _cb(verb: str, task_id: uuid.UUID, arg: str | None = None) -> str:
-    return f"{verb}:{task_id.hex}" + (f":{arg}" if arg else "")
-
-
-def _parse_cb(data: str) -> tuple[str, uuid.UUID, str | None] | None:
-    """Decode `verb:task_hex[:arg]`; None when malformed."""
-    parts = (data or "").split(":")
-    if len(parts) < 2:
-        return None
-    try:
-        task_id = uuid.UUID(hex=parts[1])
-    except ValueError:
-        return None
-    return parts[0], task_id, parts[2] if len(parts) > 2 else None
+_cb = keyboards.cb
+_parse_cb = keyboards.parse_cb
+_nav = keyboards.nav
 
 
 class TelegramClient:
@@ -168,13 +226,29 @@ class TelegramClient:
     async def send_message(
         self, chat_id: int, text: str, reply_markup: dict | None = None
     ) -> None:
-        payload: dict[str, object] = {"chat_id": chat_id, "text": text}
+        payload: dict[str, object] = {
+            "chat_id": chat_id,
+            "text": text,
+            # Every outbound string is built by `format`, which escapes the
+            # three HTML entities. HTML rather than Markdown because a task
+            # title containing `_` or `*` would otherwise 400 the whole send.
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         else:
             # Drop the contact keyboard once the handshake is over.
             payload["reply_markup"] = {"remove_keyboard": True}
+
         r = await self._client.post(f"{self._base}/sendMessage", json=payload)
+        if r.status_code == 400:
+            # Same fallback as the notification sender: an unparseable entity
+            # must cost the formatting, not the whole reply.
+            logger.warning("telegram HTML reply rejected, retrying as plain text")
+            payload.pop("parse_mode", None)
+            payload["text"] = fmt.strip_html(text)
+            r = await self._client.post(f"{self._base}/sendMessage", json=payload)
         r.raise_for_status()
 
     async def answer_callback_query(
@@ -204,6 +278,19 @@ class TelegramClient:
         r.raise_for_status()
         return r.content
 
+    async def set_my_commands(self, commands: list[dict]) -> None:
+        r = await self._client.post(
+            f"{self._base}/setMyCommands", json={"commands": commands}
+        )
+        r.raise_for_status()
+
+    async def set_chat_menu_button(self, menu_button: dict) -> None:
+        """Set the global (no chat_id) menu button — the ☰ next to the input."""
+        r = await self._client.post(
+            f"{self._base}/setChatMenuButton", json={"menu_button": menu_button}
+        )
+        r.raise_for_status()
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
@@ -216,9 +303,56 @@ def _extract_token(text: str) -> str | None:
     return parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
 
 
-async def handle_start(client: TelegramClient, chat_id: int, text: str) -> None:
+# ---------------------------------------------------------------------------
+# Menu
+# ---------------------------------------------------------------------------
+
+
+async def send_menu(client: TelegramClient, chat_id: int, user, db) -> None:
+    """Render the home screen for an already-resolved user."""
+    can_create = False
+    try:
+        can_create = await task_create.can_create(db, user)
+    except Exception:  # noqa: BLE001 — a permission-cache outage must not hide the menu
+        logger.warning("task_create permission check failed", exc_info=True)
+    greeting = (
+        f"👋 <b>{fmt.esc(user.full_name)}</b>\n{MSG_MENU}"
+        if getattr(user, "full_name", None)
+        else MSG_MENU
+    )
+    await client.send_message(
+        chat_id, greeting, keyboards.main_menu(can_create=can_create)
+    )
+
+
+async def handle_menu(client: TelegramClient, chat_id: int, from_user_id: int) -> None:
+    """`/menu` and the 🏠 button. Unlinked users get the link prompt instead."""
+    _reset_chat(chat_id)
+    async with AsyncSessionLocal() as db:
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is None:
+            await client.send_message(chat_id, MSG_NOT_LINKED)
+            return
+        await send_menu(client, chat_id, user, db)
+
+
+async def handle_start(client: TelegramClient, chat_id: int, text: str, from_user_id: int) -> None:
+    """`/start`, with or without a linking token.
+
+    A bare `/start` from a *linked* account is the common case — the user
+    reopened the chat, or tapped "Start" after a notification — and must show
+    the menu. Answering it with "your account is not linked" was the bot's most
+    reported bug: the reply was chosen from the absence of a deeplink token,
+    which says nothing about whether the account is linked.
+    """
     token = _extract_token(text)
     if token is None:
+        _reset_chat(chat_id)
+        async with AsyncSessionLocal() as db:
+            user = await find_telegram_user(db, int(from_user_id))
+            if user is not None:
+                await send_menu(client, chat_id, user, db)
+                return
         await client.send_message(chat_id, MSG_NO_TOKEN)
         return
 
@@ -280,8 +414,203 @@ async def handle_contact(
             await client.send_message(chat_id, MSG_INVALID)
             return
 
-    _pending.pop(chat_id, None)
-    await client.send_message(chat_id, MSG_LINKED)
+        _pending.pop(chat_id, None)
+        await client.send_message(chat_id, MSG_LINKED)
+        # Straight into the menu — a freshly linked user with no next step is
+        # the same dead end the bare `/start` used to produce.
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is not None:
+            await send_menu(client, chat_id, user, db)
+
+
+# ---------------------------------------------------------------------------
+# Task list
+# ---------------------------------------------------------------------------
+
+
+async def _fetch_tasks(db, user, page: int) -> tuple[list, bool]:
+    """One page of the caller's tasks, plus whether another page follows.
+
+    Delegates to `tasks_api.list_tasks` rather than querying `Task` directly,
+    so the bot inherits its `scope="mine"` visibility rule verbatim. Every
+    `Query(...)`-defaulted parameter is passed explicitly: called outside
+    FastAPI those defaults are `Query` objects, not `None`, and would be
+    spliced into the WHERE clause as filters.
+    """
+    result = await tasks_api.list_tasks(
+        status_filter=None,
+        priority_filter=None,
+        type_filter=None,
+        department_id=None,
+        assignee_id=None,
+        search=None,
+        deadline_from=None,
+        deadline_to=None,
+        needs_review=None,
+        scope="mine",
+        page=page + 1,
+        page_size=PAGE_SIZE,
+        db=db,
+        current_user=user,
+    )
+    items = result.get("items", [])
+    total = result.get("total") or 0
+    return items, (page + 1) * PAGE_SIZE < total
+
+
+async def handle_list(
+    client: TelegramClient, chat_id: int, from_user_id: int, page: int
+) -> None:
+    _reset_chat(chat_id)
+    async with AsyncSessionLocal() as db:
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is None:
+            await client.send_message(chat_id, MSG_NOT_LINKED)
+            return
+
+        tasks, has_next = await _fetch_tasks(db, user, page)
+        if not tasks:
+            await client.send_message(chat_id, MSG_NO_TASKS, keyboards.back_to_menu())
+            return
+
+        lines = [MSG_LIST_HEADER, fmt.RULE]
+        offset = page * PAGE_SIZE
+        lines += [fmt.task_row(t, offset + i) for i, t in enumerate(tasks, start=1)]
+        await client.send_message(
+            chat_id,
+            fmt.fit("\n".join(lines)),
+            keyboards.task_list_keyboard(tasks, page, has_next),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Task creation draft
+# ---------------------------------------------------------------------------
+
+
+async def handle_new_task(client: TelegramClient, chat_id: int, from_user_id: int) -> None:
+    """Open a new draft, after checking the user may create tasks at all."""
+    _reset_chat(chat_id)
+    async with AsyncSessionLocal() as db:
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is None:
+            await client.send_message(chat_id, MSG_NOT_LINKED)
+            return
+        if not await task_create.can_create(db, user):
+            await client.send_message(chat_id, MSG_NEW_FORBIDDEN, keyboards.back_to_menu())
+            return
+
+    _drafts[chat_id] = Draft(step=STEP_TITLE)
+    await client.send_message(chat_id, MSG_NEW_ASK_TITLE, keyboards.cancel_only())
+
+
+async def handle_draft_title(
+    client: TelegramClient, chat_id: int, from_user_id: int, text: str
+) -> None:
+    draft = _drafts.get(chat_id)
+    if draft is None:  # pragma: no cover — guarded by the caller
+        return
+
+    title = (text or "").strip()
+    if len(title) < 3:
+        # Keep the draft armed so the user just types a longer title.
+        await client.send_message(chat_id, MSG_NEW_TITLE_TOO_SHORT, keyboards.cancel_only())
+        return
+
+    async with AsyncSessionLocal() as db:
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is None:
+            _drafts.pop(chat_id, None)
+            await client.send_message(chat_id, MSG_NOT_LINKED)
+            return
+        members = await task_create.assignable(db, user)
+
+    if not members:
+        _drafts.pop(chat_id, None)
+        await client.send_message(chat_id, MSG_NEW_NO_MEMBERS, keyboards.back_to_menu())
+        return
+
+    draft.title = title
+    draft.members = [(m.id, m.full_name or m.username) for m in members]
+    draft.step = STEP_ASSIGNEE
+
+    lines = [MSG_NEW_ASK_ASSIGNEE, fmt.RULE, f"📌 {fmt.esc(fmt.clip(title, 120))}"]
+    await client.send_message(
+        chat_id, "\n".join(lines), keyboards.assignee_keyboard(members)
+    )
+
+
+async def _draft_pick(
+    client: TelegramClient, chat_id: int, from_user_id: int, arg: str | None
+) -> None:
+    """Handle a numbered pick in whichever draft step is active."""
+    draft = _drafts.get(chat_id)
+    if draft is None or arg is None:
+        await client.send_message(chat_id, MSG_DRAFT_LOST, keyboards.back_to_menu())
+        return
+    try:
+        index = int(arg)
+    except ValueError:
+        await client.send_message(chat_id, MSG_DRAFT_LOST, keyboards.back_to_menu())
+        return
+
+    if draft.step == STEP_ASSIGNEE:
+        if not 0 <= index < len(draft.members):
+            await client.send_message(chat_id, MSG_DRAFT_LOST, keyboards.back_to_menu())
+            return
+        draft.assignee_id, name = draft.members[index]
+        draft.step = STEP_DEADLINE
+        lines = [
+            MSG_NEW_ASK_DEADLINE,
+            fmt.RULE,
+            f"📌 {fmt.esc(fmt.clip(draft.title or '', 120))}",
+            f"👤 {fmt.esc(name)}",
+        ]
+        await client.send_message(
+            chat_id, "\n".join(lines), keyboards.deadline_keyboard()
+        )
+        return
+
+    if draft.step == STEP_DEADLINE:
+        # In this step the callback arg is a preset in hours, not a list index.
+        if draft.title is None or draft.assignee_id is None:
+            await client.send_message(chat_id, MSG_DRAFT_LOST, keyboards.back_to_menu())
+            return
+        deadline = task_create.deadline_from_hours(index)
+        async with AsyncSessionLocal() as db:
+            user = await find_telegram_user(db, int(from_user_id))
+            if user is None:
+                _drafts.pop(chat_id, None)
+                await client.send_message(chat_id, MSG_NOT_LINKED)
+                return
+            try:
+                task_id = await task_create.create(
+                    db,
+                    user=user,
+                    title=draft.title,
+                    assignee_id=draft.assignee_id,
+                    deadline=deadline,
+                )
+            except actions.ActionError as exc:
+                _drafts.pop(chat_id, None)
+                await client.send_message(
+                    chat_id, fmt.esc(exc.detail), keyboards.back_to_menu()
+                )
+                return
+
+            _drafts.pop(chat_id, None)
+            task = await actions.load_task(db, task_id)
+            if task is None:  # pragma: no cover — just created
+                await client.send_message(chat_id, MSG_NEW_CREATED, keyboards.back_to_menu())
+                return
+            await client.send_message(
+                chat_id,
+                f"{MSG_NEW_CREATED}\n{fmt.task_card(task)}",
+                keyboards.build_task_keyboard(task),
+            )
+        return
+
+    await client.send_message(chat_id, MSG_DRAFT_LOST, keyboards.back_to_menu())
 
 
 # ---------------------------------------------------------------------------
@@ -349,54 +678,8 @@ async def _store_attachment(
 
 
 def render_task(task) -> str:
-    """Task detail message body."""
-    lines = [f"📌 {task.title}", f"Holat: {STATUS_NAMES.get(task.status, task.status)}"]
-    if task.description:
-        desc = task.description
-        lines.append("")
-        lines.append(desc[:600] + ("…" if len(desc) > 600 else ""))
-    if task.deadline:
-        lines.append("")
-        lines.append(f"⏰ Muddat: {task.deadline:%Y-%m-%d %H:%M}")
-    return "\n".join(lines)
-
-
-def build_task_keyboard(task) -> dict | None:
-    """Inline buttons for the actions currently legal on `task`.
-
-    Status buttons come from STATUS_TRANSITIONS via `allowed_status_targets`,
-    so a task that has already moved on simply stops offering them. Review
-    buttons appear only in IN_REVIEW; the reviewer permission itself is
-    enforced by the backend when the button is pressed, not here — this only
-    decides what is worth showing.
-    """
-    rows: list[list[dict]] = []
-
-    status_row = [
-        {
-            "text": STATUS_LABELS[target],
-            "callback_data": _cb(CB_STATUS, task.id, target.value),
-        }
-        for target in actions.allowed_status_targets(task)
-        if target in STATUS_LABELS
-    ]
-    if status_row:
-        rows.append(status_row)
-
-    if task.status == TaskStatus.IN_PROGRESS:
-        rows.append(
-            [{"text": "💬 Javob yuborish", "callback_data": _cb(CB_RESPOND, task.id)}]
-        )
-
-    if task.status == TaskStatus.IN_REVIEW:
-        rows.append(
-            [
-                {"text": "✅ Tasdiqlash", "callback_data": _cb(CB_APPROVE, task.id)},
-                {"text": "↩️ Rad etish", "callback_data": _cb(CB_REJECT, task.id)},
-            ]
-        )
-
-    return {"inline_keyboard": rows} if rows else None
+    """Task detail message body (delegates to the shared renderer)."""
+    return fmt.task_card(task)
 
 
 async def _send_task(client: TelegramClient, chat_id: int, task) -> None:
@@ -427,6 +710,34 @@ async def handle_callback(client: TelegramClient, query: dict) -> None:
         return
 
     verb, task_id, arg = parsed
+
+    # Navigation verbs carry no task, so they are dispatched before the task
+    # lookup that every task verb below depends on.
+    if verb == CB_MENU:
+        await _ack()
+        await handle_menu(client, chat_id, from_user_id)
+        return
+    if verb == CB_LIST:
+        await _ack()
+        try:
+            page = max(0, int(arg or "0"))
+        except ValueError:
+            page = 0
+        await handle_list(client, chat_id, from_user_id, page)
+        return
+    if verb == CB_NEW:
+        await _ack()
+        await handle_new_task(client, chat_id, from_user_id)
+        return
+    if verb == CB_CANCEL:
+        _reset_chat(chat_id)
+        await _ack()
+        await client.send_message(chat_id, MSG_CANCELLED, keyboards.back_to_menu())
+        return
+    if verb == CB_PICK:
+        await _ack()
+        await _draft_pick(client, chat_id, from_user_id, arg)
+        return
 
     async with AsyncSessionLocal() as db:
         try:
@@ -467,16 +778,17 @@ async def handle_callback(client: TelegramClient, query: dict) -> None:
                 )
             except actions.ActionError as exc:
                 await _ack()
-                await client.send_message(chat_id, exc.detail)
+                await client.send_message(chat_id, fmt.esc(exc.detail))
                 return
             await _ack()
             await _send_task(client, chat_id, updated)
             return
 
         if verb == CB_RESPOND:
+            _reset_chat(chat_id)
             _awaiting_response[chat_id] = task_id
             await _ack()
-            await client.send_message(chat_id, MSG_ASK_RESPONSE)
+            await client.send_message(chat_id, MSG_ASK_RESPONSE, keyboards.cancel_only())
             return
 
         if verb == CB_APPROVE:
@@ -484,16 +796,17 @@ async def handle_callback(client: TelegramClient, query: dict) -> None:
                 await actions.approve(db, user=user, task_id=task_id)
             except actions.ActionError as exc:
                 await _ack()
-                await client.send_message(chat_id, exc.detail)
+                await client.send_message(chat_id, fmt.esc(exc.detail))
                 return
             await _ack()
-            await client.send_message(chat_id, MSG_APPROVED)
+            await client.send_message(chat_id, MSG_APPROVED, keyboards.back_to_menu())
             return
 
         if verb == CB_REJECT:
+            _reset_chat(chat_id)
             _awaiting_reject[chat_id] = task_id
             await _ack()
-            await client.send_message(chat_id, MSG_ASK_REJECT_REASON)
+            await client.send_message(chat_id, MSG_ASK_REJECT_REASON, keyboards.cancel_only())
             return
 
     await _ack()
@@ -514,7 +827,7 @@ async def handle_reject_reason(
     reason = (text or "").strip()
     if len(reason) < 3:
         # Keep the chat armed so the user can simply type a longer reason.
-        await client.send_message(chat_id, MSG_ASK_REJECT_REASON)
+        await client.send_message(chat_id, MSG_ASK_REJECT_REASON, keyboards.cancel_only())
         return
 
     _awaiting_reject.pop(chat_id, None)
@@ -528,10 +841,10 @@ async def handle_reject_reason(
         try:
             await actions.reject(db, user=user, task_id=task_id, reason=reason)
         except actions.ActionError as exc:
-            await client.send_message(chat_id, exc.detail)
+            await client.send_message(chat_id, fmt.esc(exc.detail))
             return
 
-    await client.send_message(chat_id, MSG_REJECTED)
+    await client.send_message(chat_id, MSG_REJECTED, keyboards.back_to_menu())
 
 
 async def _download(client: TelegramClient, file_id: str) -> bytes | None:
@@ -584,7 +897,7 @@ async def handle_response_message(
     file_info = _message_file(message)
 
     if comment is None and file_info is None:
-        await client.send_message(chat_id, MSG_ASK_RESPONSE)
+        await client.send_message(chat_id, MSG_ASK_RESPONSE, keyboards.cancel_only())
         return
 
     async with AsyncSessionLocal() as db:
@@ -621,7 +934,7 @@ async def handle_response_message(
                     )
                 )
             except actions.ActionError as exc:
-                await client.send_message(chat_id, exc.detail)
+                await client.send_message(chat_id, fmt.esc(exc.detail))
                 return
 
         try:
@@ -633,11 +946,11 @@ async def handle_response_message(
                 attachment_ids=attachment_ids,
             )
         except actions.ActionError as exc:
-            await client.send_message(chat_id, exc.detail)
+            await client.send_message(chat_id, fmt.esc(exc.detail))
             return
 
     _awaiting_response.pop(chat_id, None)
-    await client.send_message(chat_id, MSG_RESPONSE_SENT)
+    await client.send_message(chat_id, MSG_RESPONSE_SENT, keyboards.back_to_menu())
 
 
 async def handle_voice(
@@ -684,7 +997,7 @@ async def handle_voice(
         try:
             await voice_tasks.start_session(db, user=user, audio=data, mime=mime)
         except voice_tasks.VoiceError as exc:
-            await client.send_message(chat_id, str(exc))
+            await client.send_message(chat_id, fmt.esc(str(exc)))
             return
         except Exception:  # noqa: BLE001 — pipeline kickoff failure
             logger.exception("telegram voice session failed")
@@ -714,18 +1027,39 @@ async def handle_update(client: TelegramClient, update: dict) -> None:
         return
 
     text = message.get("text") or ""
-    if text.startswith("/start"):
-        await handle_start(client, chat_id, text)
+    # `/cmd@botname` is what Telegram delivers in groups; split it off so the
+    # command still matches.
+    command = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+
+    if command == "/start":
+        await handle_start(client, chat_id, text, from_user_id)
         return
 
     # Linking always wins: a half-finished handshake must not be hijacked by a
-    # phase-2 flow, and the contact step is the only way out of `_pending`.
+    # later flow, and the contact step is the only way out of `_pending`.
     if chat_id in _pending:
         await client.send_message(chat_id, MSG_ASK_CONTACT, reply_markup=_CONTACT_KEYBOARD)
         return
 
+    if command in ("/menu", "/help"):
+        if command == "/help":
+            await client.send_message(chat_id, MSG_HELP, keyboards.back_to_menu())
+            return
+        await handle_menu(client, chat_id, from_user_id)
+        return
+    if command == "/tasks":
+        await handle_list(client, chat_id, from_user_id, 0)
+        return
+    if command == "/new":
+        await handle_new_task(client, chat_id, from_user_id)
+        return
+
     if chat_id in _awaiting_reject:
         await handle_reject_reason(client, chat_id, from_user_id, text)
+        return
+
+    if chat_id in _drafts and _drafts[chat_id].step == STEP_TITLE:
+        await handle_draft_title(client, chat_id, from_user_id, text)
         return
 
     if message.get("voice") or message.get("audio"):
@@ -736,7 +1070,37 @@ async def handle_update(client: TelegramClient, update: dict) -> None:
         await handle_response_message(client, chat_id, from_user_id, message)
         return
 
+    # Anything else from a linked user is treated as "show me what I can do".
+    # Unlinked users get the onboarding text — note this is decided by an
+    # actual lookup, never inferred from the absence of a deeplink token.
+    async with AsyncSessionLocal() as db:
+        user = await find_telegram_user(db, int(from_user_id))
+        if user is not None:
+            await send_menu(client, chat_id, user, db)
+            return
     await client.send_message(chat_id, MSG_NO_TOKEN)
+
+
+async def _configure(client: TelegramClient) -> None:
+    """Publish the command list and the ☰ Mini App button.
+
+    Both are global bot settings, so this runs once at startup and is
+    best-effort: a failure here degrades the chrome, not the bot.
+    """
+    try:
+        await client.set_my_commands(BOT_COMMANDS)
+    except Exception:  # noqa: BLE001 — cosmetic
+        logger.warning("setMyCommands failed", exc_info=True)
+
+    url = keyboards.miniapp_url()
+    if not url:
+        return
+    try:
+        await client.set_chat_menu_button(
+            {"type": "web_app", "text": "Kotibiyat", "web_app": {"url": url}}
+        )
+    except Exception:  # noqa: BLE001 — cosmetic
+        logger.warning("setChatMenuButton failed", exc_info=True)
 
 
 async def run_bot_loop() -> None:
@@ -754,6 +1118,7 @@ async def run_bot_loop() -> None:
     logger.info("Telegram bot worker started (long-poll)")
 
     try:
+        await _configure(client)
         while True:
             try:
                 updates = await client.get_updates(offset)

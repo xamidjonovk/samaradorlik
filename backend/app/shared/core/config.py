@@ -225,6 +225,13 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_USERNAME: str = ""
     # getUpdates long-poll timeout, seconds.
     TELEGRAM_POLL_TIMEOUT: int = 30
+    # Public HTTPS origin of the web app, used as the Telegram Mini App URL.
+    # Telegram refuses to open a `web_app` button on a non-HTTPS or
+    # non-resolvable host, so when this is empty the bot simply omits the
+    # "open in app" buttons instead of rendering ones that fail on tap.
+    TELEGRAM_MINIAPP_URL: str = "https://kotibiyat.uz"
+    # Max age of a Mini App `initData` payload accepted by /telegram/miniapp/auth.
+    TELEGRAM_INITDATA_MAX_AGE_SEC: int = 86400
 
     # CORS
     CORS_ORIGINS: List[str] = ["*"]

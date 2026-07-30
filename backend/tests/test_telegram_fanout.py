@@ -100,10 +100,15 @@ async def test_each_event_type_fans_out(linked_user, sent, event_type, notif_typ
 
 
 async def test_unlisted_event_is_not_mirrored(linked_user, sent):
-    """Telegram is an allowlist — an unlisted event stays off the chat."""
+    """Telegram is an allowlist — an unlisted event stays off the chat.
+
+    The allowlist now covers every event type the domains emit, so this uses a
+    synthetic one: the property under test is that opting in is explicit, not
+    that any particular product event is excluded.
+    """
     async with AsyncSessionLocal() as db:
         await consumer._handle(
-            db, _event(linked_user, "task.comment_created", "new_comment")
+            db, _event(linked_user, "task.not_a_real_event", "new_comment")
         )
     assert sent == []
 

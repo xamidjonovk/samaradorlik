@@ -59,3 +59,14 @@ class LinkStatusResponse(BaseModel):
     linked: bool = False
     phone: str | None = None
     expires_at: datetime | None = None
+
+
+class MiniAppAuthRequest(BaseModel):
+    """Raw `window.Telegram.WebApp.initData` query string, verbatim.
+
+    Not parsed client-side on purpose: the signature covers the exact bytes
+    Telegram produced, so any re-serialisation on the way here would invalidate
+    a legitimate payload.
+    """
+
+    init_data: str = Field(..., min_length=1, max_length=8192)
