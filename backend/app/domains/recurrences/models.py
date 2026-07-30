@@ -1,16 +1,31 @@
+import enum
 import uuid
-from datetime import datetime
+from datetime import datetime, time
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Boolean, DateTime, Enum as SAEnum, ForeignKey, Integer, String, Text, Time
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.db.session import Base
 
 
+class RecurrenceType(str, enum.Enum):
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+    QUARTERLY = "quarterly"
+
+
 class TaskRecurrence(Base):
     """TZ §4: recurring task generator. Hourly Celery job materializes a Task
-    when next_run_at <= now, then advances next_run_at via cron_expr."""
+    when next_run_at <= now, then advances next_run_at via cron_expr.
+
+    Two modes:
+    - Legacy (recurrence_type IS NULL): caller supplies cron_expr and
+      deadline_offset_hours. Unchanged behaviour.
+    - Structured (recurrence_type IS NOT NULL): backend derives cron_expr from
+      the structured fields; deadline = same day at time_of_day (local).
+    """
 
     __tablename__ = "task_recurrences"
 
@@ -37,6 +52,24 @@ class TaskRecurrence(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+    # --- Structured recurrence fields (samaradorlik-5ti.1) ---
+    # All nullable so legacy raw-cron rows are unaffected.
+    recurrence_type: Mapped[RecurrenceType | None] = mapped_column(
+        SAEnum(
+            RecurrenceType,
+            name="recurrencetype",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=True,
+    )
+    time_of_day: Mapped[time | None] = mapped_column(Time, nullable=True)
+    # 0=Monday..6=Sunday (spec convention; same as Python weekday())
+    day_of_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 1-31
+    day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # JSONB list of months, e.g. [1, 4, 7, 10] for quarterly
+    quarter_start_month: Mapped[list | None] = mapped_column(JSONB, nullable=True)
 
     template_task = relationship("Task", foreign_keys=[template_task_id])
     creator = relationship("User", foreign_keys=[created_by])

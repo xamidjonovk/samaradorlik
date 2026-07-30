@@ -682,6 +682,57 @@ async def create_task(
         user_id=current_user.id, user_email=current_user.email,
     ))
 
+    # samaradorlik-5ti.3: atomic task + recurrence creation in one transaction.
+    if body.recurrence is not None:
+        from app.domains.recurrences.models import TaskRecurrence
+        from app.domains.recurrences.service import (
+            build_cron_expr,
+            compute_next,
+            compute_next_structured,
+        )
+        rec_body = body.recurrence
+        try:
+            if rec_body.recurrence_type is not None:
+                cron_expr = build_cron_expr(
+                    rec_body.recurrence_type,
+                    rec_body.time_of_day,
+                    rec_body.day_of_week,
+                    rec_body.day_of_month,
+                    rec_body.quarter_start_month,
+                )
+                _tmp_rec = TaskRecurrence(
+                    timezone=rec_body.timezone,
+                    recurrence_type=rec_body.recurrence_type,
+                    time_of_day=rec_body.time_of_day,
+                    day_of_week=rec_body.day_of_week,
+                    day_of_month=rec_body.day_of_month,
+                    quarter_start_month=rec_body.quarter_start_month,
+                )
+                next_run = compute_next_structured(_tmp_rec)
+            else:
+                cron_expr = rec_body.cron_expr
+                next_run = compute_next(cron_expr, rec_body.timezone)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid recurrence config: {exc}")
+
+        rec_name = rec_body.name if rec_body.name else task.title
+        db.add(TaskRecurrence(
+            name=rec_name,
+            description=rec_body.description,
+            cron_expr=cron_expr,
+            timezone=rec_body.timezone,
+            template_task_id=task.id,
+            created_by=current_user.id,
+            deadline_offset_hours=rec_body.deadline_offset_hours,
+            active=rec_body.active,
+            next_run_at=next_run,
+            recurrence_type=rec_body.recurrence_type,
+            time_of_day=rec_body.time_of_day,
+            day_of_week=rec_body.day_of_week,
+            day_of_month=rec_body.day_of_month,
+            quarter_start_month=rec_body.quarter_start_month,
+        ))
+
     await db.commit()
 
     # Re-fetch with eager loads so TaskOut serialization has relationships without lazy IO

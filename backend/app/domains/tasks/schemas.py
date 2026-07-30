@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.domains.recurrences.schemas import TaskRecurrenceInline  # noqa: F401 — re-exported for convenience
 from app.domains.tasks.models import (
     EffortRange,
     ExecutorRemovalRequestStatus,
@@ -35,6 +36,10 @@ class TaskCreate(BaseModel):
     # projects-rl1p: when set, this task is a sub-task. Creator must be an
     # assignee on the parent task; deadline must be ≤ parent.deadline.
     parent_task_id: Optional[UUID] = None
+    # samaradorlik-5ti.3: optional recurrence config for atomic creation.
+    # When provided, type is auto-set to RECURRING and a TaskRecurrence is
+    # created in the same DB transaction.
+    recurrence: Optional[TaskRecurrenceInline] = None
 
     @field_validator("assignee_ids")
     @classmethod
@@ -45,6 +50,10 @@ class TaskCreate(BaseModel):
 
     @model_validator(mode="after")
     def _validate_urgent_deadline(self):
+        # When a recurrence config is supplied, force type=RECURRING.
+        if self.recurrence is not None:
+            self.type = TaskType.RECURRING
+
         if self.type == TaskType.URGENT and self.deadline is not None:
             now = datetime.now(timezone.utc)
             dl = self.deadline if self.deadline.tzinfo else self.deadline.replace(tzinfo=timezone.utc)
