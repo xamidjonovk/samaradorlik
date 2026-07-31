@@ -267,4 +267,5 @@ skills/
 !tools/skillgen/fragments/core/
 !tools/skillgen/fragments/core/**
 region_analyzer
-kotibiyat_uz
+kotibiyat_uz.claude/.verify-blocks
+.claude/settings.local.json

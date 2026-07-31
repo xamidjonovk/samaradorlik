@@ -97,12 +97,8 @@ class _PermanentSTTError(Exception):
 # ---------------------------------------------------------------------------
 
 def _run(coro):
-    """Run a coroutine in a fresh event loop (Celery task context).
-
-    Shared runner: disposes the connection pool before the loop closes, so a
-    pooled asyncpg connection is never reused from a different event loop.
-    """
-    from app.shared.celery.asyncio_runner import run_async
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
 
     return run_async(coro)
 

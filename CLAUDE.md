@@ -1,152 +1,67 @@
-# Project Instructions for AI Agents
+# CLAUDE.md — KOTIBIYAT (hokimlik task management)
 
-This file provides instructions and context for AI coding agents working on this project.
+## Faktlar
 
-<!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
+<!-- FILL-ONCE: `???` bo'lsa, boshqa ishdan OLDIN shu buyruqlarni ishlat:
+     ls -la; cat pyproject.toml frontend/package.json docker-compose.y*ml 2>/dev/null;
+     ls backend/app/domains frontend/app
+     `???` larni haqiqiy qiymat bilan almashtir va shu faylni saqla. Taxmin yozma. -->
 
-## Beads Issue Tracker
+- Dev ko'tarish: `docker compose up -d` (butun stack: postgres/redis/kafka/minio/api/celery/frontend/nginx; `api` va `frontend` `./backend` va `./frontend`ni bind-mount qilib `--reload`/`next dev` bilan ishlaydi — lokal o'zgarish darhol qo'llanadi)
+- **Tekshirish: `bash .claude/verify.sh`** ← o'zgartirilmaydi; ichidagi bosqichlar yetarli emas bo'lsa shu skript to'ldiriladi
+- Bitta test: `docker compose exec api pytest backend/tests/<fayl>.py::<test_nomi> -v`
+- URL: api `http://localhost:8080/api` (nginx → backend, ichkarida `/v1` prefiksi bilan, masalan `/api/v1/tasks`) | web `http://localhost:8080`
+- **Etalon backend modul:** `backend/app/domains/calendar/` (models.py + schemas.py + service.py + api.py, testlar: `backend/tests/test_calendar_*.py`) ← yangi domain aynan shu strukturani ko'chiradi
+- **Etalon frontend sahifa:** `frontend/src/app/(app)/calendar/page.tsx`
 
-This project uses **bd (beads)** for issue tracking. Run `bd prime` to see full workflow context and commands.
+## Mustaqillik (asosiy qoida)
 
-### Quick Reference
+**Ishni boshdan oxir o'zim olib boraman. Oraliq hisobot bermayman, ruxsat so'ramayman.**
 
-```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --claim  # Claim work
-bd close <id>         # Complete work
-```
+- Talab to'liq aniq bo'lmasa: kodni va etalon modulni o'qib, **eng ehtimolli qarorni
+  qabul qilib davom etaman.** To'xtamayman — farazni oxirgi xulosaning `FARAZLAR:`
+  bo'limida yozaman, foydalanuvchi bir marta ko'rib chiqadi.
+- Tekshiruv yiqilsa: xatoni o'zim tuzatib, `bash .claude/verify.sh` ni qaytadan
+  ishlataman. **3 tsiklga qadar** o'zim kurashaman.
+- **Faqat shu 4 holatda to'xtab so'rayman:**
+  1. Qaytarilmas amal (ma'lumot o'chirish, `alembic downgrade`, auth/rol modelini o'zgartirish)
+  2. Tashqi ta'sir (xodimlarga ketadigan notification, public matn, tashqi integratsiya)
+  3. 3 tsikldan keyin ham tekshiruv PASS bo'lmasa — nima to'sib turganini aniq aytib
+  4. Talab ikki bir-biriga zid natijani talab qilsa
+- Boshqa hamma holatda: qaror qabul qil, davom et, oxirida bitta xulosa ber.
 
-### Rules
+## Qoidalar
 
-- Use `bd` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
-- Brainstorming/planning output goes into bd as an epic + tasks,
-  not into docs/superpowers/specs/\*.md.
-- Run `bd prime` for detailed command reference and session close protocol
-- Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
+1. **Faqat so'ralganini qil.** So'ralmagan refactor, "yaxshilash", yangi dependency,
+   stack o'zgarishi — yo'q. Diff so'rov hajmiga teng bo'lsin.
+2. **Etalon fayl strukturasini ko'chir**, yangi pattern o'ylab topma.
+3. Biznes logika `service`da, SQL faqat `repository`da, `router`da logika yo'q.
+   DB schema faqat migratsiya bilan. Uzbek matn i18n'da. `.env`/secret commit qilinmaydi.
+4. Shell: `cp -f`, `mv -f`, `rm -f`, `apt-get -y` (interaktiv prompt agentni muzlatadi).
 
-## Session Completion
+## Bajarildi (Definition of Done)
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
+- `bash .claude/verify.sh` → PASS (Stop hook buni majburlaydi)
+- UI tegilsa: `ui-verifier` subagent PASS (console'da error yo'q, mobil 390px butun)
+- API tegilsa: real javob ko'rsatilgan (`curl` yoki test)
+- `reviewer` subagent → MERGE OK (bloker qolmagan)
+- `bd close` + commit
 
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **Update `./docs/`** - MANDATORY before closing/pushing. Create or update the relevant Obsidian note for every completed task. No push without docs updated.
-5. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd dolt push
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-6. **Clean up** - Clear stashes, prune remote branches
-7. **Verify** - All changes committed AND pushed
-8. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
-<!-- END BEADS INTEGRATION -->
-
-## Build & Test
-
-_Add your build and test commands here_
-
-```bash
-# Example:
-# npm install
-# npm test
-```
-
-## Architecture Overview
-
-### Government task management system for hokimiyat efficiency tracking:
-
-- Task lifecycle management
-- Deadline control
-- Employee performance analytics
-- Real-time monitoring dashboard
-- Task flow by role
-
-### Core Modules
-
-- Task Management (CRUD + assignment)
-- Deadline & Delay Tracking
-- Blocker System
-- Notification Engine
-- Calendar & Planning
-- Dashboard & Analytics
-- Admin Panel
-
-## Knowledge Base (Obsidian Vault)
-
-Project knowledge base lives in `./docs/` as Obsidian Flavored Markdown.
-
-**When to read:** Before starting any feature — check `./docs/` for existing design notes, decisions, architecture docs relevant to the task.
-
-**When to write:** After planning a new feature, making an architecture decision, or completing a phase — create or update a note in `./docs/`.
-
-**Format rules:**
-
-- Use Obsidian frontmatter (`title`, `tags`, `date`, `status`)
-- Link related notes with wikilinks `[[Note Name]]`
-- Use callouts for warnings/decisions: `> [!warning]`, `> [!success]`, `> [!note]`
-- Use Mermaid for flow diagrams
-
-**Current notes:**
-
-- `Audio System — Plan.md` — audio pipeline architecture, stack decisions, zero data loss pattern
-- `Audio System — Tasks.md` — all 27 bd tasks across 4 phases with outcomes
-- `Audio System — Phase 1 Status.md` — what shipped, BD↔code map, gotchas
-- `Audio System — Docker Services.md` — services, env vars, topics, buckets, volumes
-- `Audio System — Operations.md` — bring-up runbook, troubleshooting matrix, reset commands
-
-## Conventions & Patterns
-
-- Backend logic in `backend/app/domains/<modules>`
-- Front End in `frontend` in nextjs framework
-- Mobile version in `platform` with Kotlin
-
-## Quick Memo
-
-### `DAY_REPORT` trigger
-
-When the user types **`DAY_REPORT`**, generate a daily report for that day (today by default, unless the user specifies a date) and save it to `./day_by_day/{YYYY-MM-DD}.txt`.
-
-**Source of truth:** that day's `git log` commits + relevant `bd` closed/updated issues.
-
-**Language:** Uzbek (latin).
-
-**Format (template):**
+## Yakuniy xulosa formati (faqat ish tugagach, bir marta)
 
 ```
-Sana: {YYYY-MM-DD}
-Kunlik hisobot
-
-{ Summirize what have been done and summiraize in pure humman readable language in Uzbek }
-
-Bajarilgan ishlar:
-{ module | example: On dashboard } - { Describe from todays tasks that relevant on module  }
-
-**Rules:**
-
-- One file per day, overwrite if exists.
-- Act as a developer that report daily works on development
+BAJARILDI: <1-2 gap>
+FAYLLAR: <o'zgargan fayllar>
+TEKSHIRUV: verify PASS | browser PASS | review MERGE OK
+FARAZLAR: <so'ramasdan qabul qilingan qarorlar — foydalanuvchi shu joyni o'qiydi>
+QOLGAN RISK: <bor bo'lsa>
 ```
 
-## graphify
+## Ish tartibi
 
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
-
-Rules:
-
-- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+- Issue: `bd ready`, `bd show <id>`, `bd close <id>`. Sessiya ichidagi qadamlar — TodoWrite.
+- Kod izlash: `graphify query "<savol>"`. `GRAPH_REPORT.md`ni o'qima. Kod o'zgargach `graphify update .`
+- 3+ fayl tegiladigan ish: avval Plan mode.
+- `docs/` — faqat arxitektura qarori yoki faza tugaganda nota. Har task uchun emas.
+  Mavjud notalar: `Audio System — *.md`, `Users — Role Description.md`.
+- Kunlik hisobot: `/day-report`.

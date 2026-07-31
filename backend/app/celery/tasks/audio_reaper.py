@@ -45,19 +45,16 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def _run(coro):
-    """Run a coroutine in a fresh event loop (Celery task context).
-
-    Mirrors the same helper in stt_worker.py — kept local to avoid coupling.
+    """Run on the worker's persistent loop — see app.shared.celery.loop.
 
     The shared `app.shared.db.session.engine` is a module-level singleton
     whose asyncpg pool caches connections bound to whichever loop created
-    them. This task gets a brand-new loop every Beat tick, so a connection
-    pooled on a previous tick raises "Future ... attached to a different
-    loop" once checked out again here. Disposing the pool — in the same loop,
-    before it closes — clears those stale connections; the engine itself
-    stays usable and lazily reconnects on the next tick.
+    them. A fresh loop per Beat tick made a connection pooled on an earlier
+    tick raise "Future ... attached to a different loop" once checked out
+    again, leaking the open transaction. Reusing one loop per worker process
+    keeps every pooled connection on the loop that created it.
     """
-    from app.shared.celery.asyncio_runner import run_async
+    from app.shared.celery.loop import run_async
 
     return run_async(coro)
 

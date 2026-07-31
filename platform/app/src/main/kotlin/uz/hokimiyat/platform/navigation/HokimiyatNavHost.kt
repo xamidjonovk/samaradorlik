@@ -84,10 +84,17 @@ fun HokimiyatNavHost(
     val voiceState by voiceViewModel.state.collectAsStateWithLifecycle()
 
     HokimiyatTheme(darkTheme = darkTheme, customization = uiCustomization) {
-        ApplySystemBarsAppearance(darkTheme = darkTheme)
         Surface(modifier = Modifier.fillMaxSize()) {
             val backStackEntry by navController.currentBackStackEntryAsState()
             val destination = backStackEntry?.destination
+
+            // Login paints a dark purple hero band edge-to-edge under the status
+            // bar, so it opts out of the global status-bar inset padding and forces
+            // light status-bar icons regardless of the app light/dark theme —
+            // otherwise dark icons would vanish on the dark hero and the strip
+            // above the hero would not match it.
+            val isLogin = destination?.hasRoute<Route.Login>() == true
+            ApplySystemBarsAppearance(lightStatusBarIcons = !darkTheme && !isLogin, darkTheme = darkTheme)
 
             ConsumeDeepLink(
                 navController = navController,
@@ -98,7 +105,10 @@ fun HokimiyatNavHost(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars),
+                    .then(
+                        if (isLogin) Modifier
+                        else Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                    ),
             ) {
                 NavHost(
                     navController = navController,
@@ -371,13 +381,15 @@ fun HokimiyatNavHost(
 }
 
 @Composable
-private fun ApplySystemBarsAppearance(darkTheme: Boolean) {
+private fun ApplySystemBarsAppearance(lightStatusBarIcons: Boolean, darkTheme: Boolean) {
     val view = LocalView.current
     if (view.isInEditMode) return
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = !darkTheme
+        // Status bar tracks the content beneath it (dark hero on login forces
+        // light icons); nav bar keeps following the app theme.
+        controller.isAppearanceLightStatusBars = lightStatusBarIcons
         controller.isAppearanceLightNavigationBars = !darkTheme
     }
 }

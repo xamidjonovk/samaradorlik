@@ -26,6 +26,7 @@ from app.domains.virtual_office import api as virtual_office
 from app.domains.reports import api as reports
 from app.domains.saved_views import api as saved_views
 from app.domains.initiative import api as initiative
+from app.domains.staff import api as staff
 from app.domains.startups import api as startups
 from app.domains.taskflow import api as taskflow
 from app.domains.tasks import api as tasks
@@ -33,6 +34,7 @@ from app.domains.telegram import api as telegram
 from app.domains.users import api as users
 from app.shared.core.config import settings
 from app.shared.kafka.producer import stop_producer
+import app.shared.db.registry  # noqa: F401 — registers domains with no api.py (e.g. staff)
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +113,7 @@ api_router.include_router(permissions.router)
 api_router.include_router(taskflow.router)
 api_router.include_router(region_analytics.router)
 api_router.include_router(virtual_office.router)
+api_router.include_router(staff.router)
 api_router.include_router(telegram.router)
 api_router.include_router(assistant.router)
 

@@ -5,15 +5,18 @@ in-app/push consumer. Emitting domains stay untouched: anything already
 publishing a `NotificationEvent` reaches Telegram automatically once its
 event_type is listed in `TELEGRAM_EVENTS`.
 
-Only actionable, time-sensitive events are routed. Telegram is a chat surface,
-so mirroring every in-app notification there would be spam; the list matches
-the spec's four categories — assigned, deadline, at-risk (samaradorlik-hpj)
-and irrelevant-response (samaradorlik-6fo).
+Every platform notification is mirrored. The earlier build routed only four
+categories and left users watching two inboxes to be sure they had seen
+everything; Telegram is now the primary surface, so the allowlist enumerates
+every event type the domains emit. It stays an *allowlist* rather than becoming
+"send everything": a brand-new event type reaching users before anyone has
+written its Uzbek headline would arrive as a raw title, so opting in is a
+deliberate one-line step.
 
-Where the event carries a `task_id`, the message gets an inline keyboard so
-the user can act on it without leaving the chat — the buttons are built by the
-bot module from the task's real current state, so they can never offer an
-illegal transition.
+Where the event carries a `task_id`, the task is loaded once and used for both
+halves of the message: the card body (status, priority, deadline) and an inline
+keyboard built from the task's real current state, so the buttons can never
+offer an illegal transition.
 """
 from __future__ import annotations
 
@@ -28,10 +31,22 @@ from app.shared.notifications.events import NotificationEvent
 
 logger = logging.getLogger(__name__)
 
-#: event_type values mirrored to Telegram. Deliberately a allowlist — a new
-#: platform event stays off Telegram until someone opts it in here.
+#: event_type values mirrored to Telegram — every type the domains emit today.
+#: Deliberately an allowlist: a new platform event stays off Telegram until
+#: someone opts it in here (and gives it a headline in `format`).
 TELEGRAM_EVENTS: frozenset[str] = frozenset({
+    # assignment & lifecycle
     "task.assigned",
+    "task.status_changed",
+    "task.completed",
+    "task.cancelled",
+    "task.escalated",
+    "task.reassignment_locked",
+    "task.dependent_cancelled",
+    "task.unlocked",
+    "task.executor_removal_requested",
+    "task.executor_removal_decided",
+    # deadlines
     "task.deadline_48h",
     "task.deadline_24h",
     "task.deadline_2h",
@@ -40,8 +55,26 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "task.deadline_missed",
     "task.at_risk_unstarted",
     "task.estimate_exceeds_deadline",
+    # review & approval
     "task.review_requested",
+    "task.needs_review",
+    "task.approval_rejected",
+    "task.approval_level_decided",
+    # collaboration
+    "task.response_created",
     "task.response_irrelevant",
+    "task.comment_created",
+    # blockers
+    "task.auto_blocker",
+    "blocker.created",
+    "blocker.resolved",
+    # deadline change requests
+    "deadline_request.submitted",
+    "deadline_request.decided",
+    # reporting & announcements
+    "report.ready",
+    "kpi.weekly",
+    "manual.broadcast",
 })
 
 
@@ -69,8 +102,8 @@ async def _channel_enabled(
     return True if pref is None else bool(pref.enabled)
 
 
-async def _build_markup(db: AsyncSession, event: NotificationEvent) -> dict | None:
-    """Inline keyboard for the task this event refers to, when there is one."""
+async def _event_task(db: AsyncSession, event: NotificationEvent):
+    """The Task this event refers to, or None when it names none / it is gone."""
     raw_task_id = (event.data or {}).get("task_id")
     if not raw_task_id:
         return None
@@ -79,14 +112,11 @@ async def _build_markup(db: AsyncSession, event: NotificationEvent) -> dict | No
     except (ValueError, TypeError):
         return None
 
-    # Imported lazily: the bot module pulls in the tasks API, and importing it
-    # at module scope would create an import cycle through the domains.
-    from app.domains.telegram import actions, bot
+    # Imported lazily: `actions` pulls in the tasks API, and importing it at
+    # module scope would create an import cycle through the domains.
+    from app.domains.telegram import actions
 
-    task = await actions.load_task(db, task_id)
-    if task is None:
-        return None
-    return bot.build_task_keyboard(task)
+    return await actions.load_task(db, task_id)
 
 
 async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
@@ -98,9 +128,17 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
         if not await _channel_enabled(db, event.user_id, event.notif_type):
             return
 
-        markup = await _build_markup(db, event)
+        task = await _event_task(db, event)
 
-        from app.domains.telegram import sender
+        from app.domains.telegram import keyboards, sender
+
+        markup = keyboards.build_task_keyboard(task) if task is not None else None
+        if markup is None:
+            # No task, or a task with no legal action left: still give the user
+            # one tap into the web UI rather than a dead-end message.
+            app_button = keyboards.miniapp_button("🌐 Tizimni ochish")
+            if app_button:
+                markup = {"inline_keyboard": [[app_button]]}
 
         await sender.send_to_user(
             db,
@@ -109,6 +147,7 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
             title=event.title,
             body=event.body,
             reply_markup=markup,
+            task=task,
         )
     except Exception:  # noqa: BLE001 — delivery must not fail the caller's txn
         logger.warning(

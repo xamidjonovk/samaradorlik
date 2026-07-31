@@ -5,7 +5,6 @@ import logging
 from datetime import datetime, timezone, timedelta
 
 from celery import shared_task
-from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
@@ -21,9 +20,11 @@ _REMINDER_META: dict[float, tuple[str, list[str]]] = {
 }
 
 
-# Shared runner: disposes the connection pool before the loop closes, so a
-# pooled asyncpg connection is never reused from a different event loop.
-_run_async = run_async
+def _run_async(coro):
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(name="app.celery.tasks.notifications.send_deadline_reminders")

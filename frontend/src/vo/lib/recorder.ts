@@ -1,6 +1,21 @@
 /**
+ * Hard recording cap. Long recordings produce more tasks than Gemini can emit
+ * inside max_output_tokens (the JSON truncated mid-string and task splitting
+ * failed). 5 min of Opus is also ~1 MB, comfortably under the backend's
+ * GEMINI_INLINE_AUDIO_MAX_BYTES, so every capture stays on the fast inline
+ * STT path instead of the slower Files-API upload.
+ */
+export const MAX_RECORDING_SECONDS = 300;
+
+/** Warn this many seconds before the cap so the user can wrap up. */
+export const RECORDING_WARN_SECONDS = 30;
+
+/**
  * RecorderService encapsulates MediaRecorder + Web Audio API for capturing
  * audio with real-time waveform analysis.
+ *
+ * Recording auto-stops at MAX_RECORDING_SECONDS. Auto-stop is a normal stop —
+ * audio captured so far is kept and handed to onAutoStop, never discarded.
  */
 export class RecorderService {
   private mediaRecorder: MediaRecorder | null = null;
@@ -9,6 +24,13 @@ export class RecorderService {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
+  private limitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Wall-clock ms when the current limit window was armed. */
+  private limitStartedAt = 0;
+  /** Seconds of recording budget left when the window was armed. */
+  private limitRemaining = MAX_RECORDING_SECONDS;
+  /** Fired when the cap is reached; the consumer runs its normal stop path. */
+  private onAutoStop: (() => void) | null = null;
 
   /** Preferred MIME type, with fallback */
   private static getMimeType(): string {
@@ -51,11 +73,15 @@ export class RecorderService {
 
   /**
    * Start recording. Requires init() to have been called.
+   *
+   * @param onAutoStop Called once when MAX_RECORDING_SECONDS is hit. The
+   *   consumer should run its usual stop+submit path — the audio is intact.
    */
-  start(): void {
+  start(onAutoStop?: () => void): void {
     if (!this.stream) throw new Error("init() ni avval chaqiring");
 
     this.chunks = [];
+    this.onAutoStop = onAutoStop ?? null;
     const mimeType = RecorderService.getMimeType();
     const options: MediaRecorderOptions = mimeType ? { mimeType } : {};
 
@@ -65,14 +91,39 @@ export class RecorderService {
     };
     // Collect data every 250ms for streaming-friendly chunking
     this.mediaRecorder.start(250);
+    this.armLimit(MAX_RECORDING_SECONDS);
+  }
+
+  /** (Re)arm the auto-stop timer for `seconds` of further recording. */
+  private armLimit(seconds: number): void {
+    this.clearLimit();
+    this.limitStartedAt = Date.now();
+    this.limitRemaining = seconds;
+    this.limitTimer = setTimeout(() => {
+      this.limitTimer = null;
+      this.onAutoStop?.();
+    }, seconds * 1000);
+  }
+
+  private clearLimit(): void {
+    if (this.limitTimer !== null) {
+      clearTimeout(this.limitTimer);
+      this.limitTimer = null;
+    }
   }
 
   /**
    * Pause recording (browser must support it — most do).
+   *
+   * Paused time must not burn the cap, so the timer is suspended and the
+   * unused remainder is carried over to resume().
    */
   pause(): void {
     if (this.mediaRecorder?.state === "recording") {
       this.mediaRecorder.pause();
+      const usedMs = Date.now() - this.limitStartedAt;
+      this.limitRemaining = Math.max(0, this.limitRemaining - usedMs / 1000);
+      this.clearLimit();
     }
   }
 
@@ -82,6 +133,7 @@ export class RecorderService {
   resume(): void {
     if (this.mediaRecorder?.state === "paused") {
       this.mediaRecorder.resume();
+      this.armLimit(this.limitRemaining);
     }
   }
 
@@ -133,6 +185,10 @@ export class RecorderService {
    * Release all resources.
    */
   private cleanup(): void {
+    // Before anything else — a surviving timer would fire onAutoStop after
+    // teardown and drive a stop() on a dead MediaRecorder.
+    this.clearLimit();
+    this.onAutoStop = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.sourceNode?.disconnect();
     this.audioContext?.close();

@@ -64,8 +64,34 @@ class User(Base):
     )
     address_line: Mapped[str | None] = mapped_column(String(255))
 
+    # Role descriptions — what this person is responsible for. Fed to the AI
+    # executor-selection paths (VO Gemini prompt + _resolve_assignees).
+    # Ownership is the column identity, not a flag:
+    #   role_description      — written by an admin, admin-editable only.
+    #   role_description_self — written by the user; user AND admin may edit or
+    #                           clear it, and it stays user-owned after an
+    #                           admin edit (no ownership flip).
+    # Nullable so pre-existing rows stay valid; required-on-create applies to
+    # new accounts only.
+    role_description: Mapped[str | None] = mapped_column(Text)
+    role_description_self: Mapped[str | None] = mapped_column(Text)
+
+    # Lavozim nomi — display-only job position (e.g. "Bosh mutaxassis"), set by
+    # an admin. Deliberately NOT part of any AI prompt or assignee-matching
+    # query: unlike role_description above it is never fed to the LLM, so it
+    # cannot be used as a prompt-injection surface. Shown in the UI only.
+    job_title: Mapped[str | None] = mapped_column(String(255))
+
     role: Mapped[Role] = mapped_column(SAEnum(Role), nullable=False, default=Role.XODIM)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
+
+    # Reporting line WITHIN a department. NULL = reports to nobody inside the
+    # dept, i.e. renders as a department-level head. Multiple heads per dept are
+    # expressed as multiple members with manager_id IS NULL. Independent of
+    # Department.head_id, which stays role-derived via users/head_sync.py.
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
 
     score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     # Seniority level 1=highest .. 9=lowest. Used to group users in admin lists

@@ -1,0 +1,66 @@
+# CLAUDE.md — KOTIBIYAT (hokimlik task management)
+
+## Faktlar
+
+<!-- FILL-ONCE: `???` bo'lsa, boshqa ishdan OLDIN shu buyruqlarni ishlat:
+     ls -la; cat pyproject.toml frontend/package.json docker-compose.y*ml 2>/dev/null;
+     ls backend/app/domains frontend/app
+     `???` larni haqiqiy qiymat bilan almashtir va shu faylni saqla. Taxmin yozma. -->
+
+- Dev ko'tarish: `???`
+- **Tekshirish: `bash .claude/verify.sh`** ← o'zgartirilmaydi; ichidagi bosqichlar yetarli emas bo'lsa shu skript to'ldiriladi
+- Bitta test: `???`
+- URL: api `???` | web `???`
+- **Etalon backend modul:** `???`   ← yangi domain aynan shu strukturani ko'chiradi
+- **Etalon frontend sahifa:** `???`
+
+## Mustaqillik (asosiy qoida)
+
+**Ishni boshdan oxir o'zim olib boraman. Oraliq hisobot bermayman, ruxsat so'ramayman.**
+
+- Talab to'liq aniq bo'lmasa: kodni va etalon modulni o'qib, **eng ehtimolli qarorni
+  qabul qilib davom etaman.** To'xtamayman — farazni oxirgi xulosaning `FARAZLAR:`
+  bo'limida yozaman, foydalanuvchi bir marta ko'rib chiqadi.
+- Tekshiruv yiqilsa: xatoni o'zim tuzatib, `bash .claude/verify.sh` ni qaytadan
+  ishlataman. **3 tsiklga qadar** o'zim kurashaman.
+- **Faqat shu 4 holatda to'xtab so'rayman:**
+  1. Qaytarilmas amal (ma'lumot o'chirish, `alembic downgrade`, auth/rol modelini o'zgartirish)
+  2. Tashqi ta'sir (xodimlarga ketadigan notification, public matn, tashqi integratsiya)
+  3. 3 tsikldan keyin ham tekshiruv PASS bo'lmasa — nima to'sib turganini aniq aytib
+  4. Talab ikki bir-biriga zid natijani talab qilsa
+- Boshqa hamma holatda: qaror qabul qil, davom et, oxirida bitta xulosa ber.
+
+## Qoidalar
+
+1. **Faqat so'ralganini qil.** So'ralmagan refactor, "yaxshilash", yangi dependency,
+   stack o'zgarishi — yo'q. Diff so'rov hajmiga teng bo'lsin.
+2. **Etalon fayl strukturasini ko'chir**, yangi pattern o'ylab topma.
+3. Biznes logika `service`da, SQL faqat `repository`da, `router`da logika yo'q.
+   DB schema faqat migratsiya bilan. Uzbek matn i18n'da. `.env`/secret commit qilinmaydi.
+4. Shell: `cp -f`, `mv -f`, `rm -f`, `apt-get -y` (interaktiv prompt agentni muzlatadi).
+
+## Bajarildi (Definition of Done)
+
+- `bash .claude/verify.sh` → PASS (Stop hook buni majburlaydi)
+- UI tegilsa: `ui-verifier` subagent PASS (console'da error yo'q, mobil 390px butun)
+- API tegilsa: real javob ko'rsatilgan (`curl` yoki test)
+- `reviewer` subagent → MERGE OK (bloker qolmagan)
+- `bd close` + commit
+
+## Yakuniy xulosa formati (faqat ish tugagach, bir marta)
+
+```
+BAJARILDI: <1-2 gap>
+FAYLLAR: <o'zgargan fayllar>
+TEKSHIRUV: verify PASS | browser PASS | review MERGE OK
+FARAZLAR: <so'ramasdan qabul qilingan qarorlar — foydalanuvchi shu joyni o'qiydi>
+QOLGAN RISK: <bor bo'lsa>
+```
+
+## Ish tartibi
+
+- Issue: `bd ready`, `bd show <id>`, `bd close <id>`. Sessiya ichidagi qadamlar — TodoWrite.
+- Kod izlash: `graphify query "<savol>"`. `GRAPH_REPORT.md`ni o'qima. Kod o'zgargach `graphify update .`
+- 3+ fayl tegiladigan ish: avval Plan mode.
+- `docs/` — faqat arxitektura qarori yoki faza tugaganda nota. Har task uchun emas.
+- Kunlik hisobot: `/day-report`.

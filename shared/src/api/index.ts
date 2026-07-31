@@ -385,6 +385,9 @@ export const createUsersApi = (api: AxiosInstance) => ({
     role?: string;
     department_id?: string | null;
     level?: number;
+    role_description: string;
+    // Lavozim nomi — display-only, never reaches the LLM.
+    job_title?: string | null;
   }) => api.post("/users", data),
   update: (
     userId: string,
@@ -395,6 +398,9 @@ export const createUsersApi = (api: AxiosInstance) => ({
       department_id?: string | null;
       role?: string;
       level?: number;
+      role_description?: string;
+      role_description_self?: string | null;
+      job_title?: string | null;
     },
   ) => api.patch(`/users/${userId}`, data),
   setActive: (userId: string, isActive: boolean) =>
@@ -419,12 +425,20 @@ export const createUsersApi = (api: AxiosInstance) => ({
     telegram?: string | null;
     address_district_id?: string | null;
     address_line?: string | null;
+    role_description_self?: string | null;
   }) => api.patch("/users/me/profile", data),
   uploadAvatar: (formData: FormData) =>
     api.post("/users/me/avatar", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     }),
   deleteAvatar: () => api.delete("/users/me/avatar"),
+
+  // Admin-side avatar management for an arbitrary user (admin user panel).
+  uploadUserAvatar: (userId: string, formData: FormData) =>
+    api.post(`/users/${userId}/avatar`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  deleteUserAvatar: (userId: string) => api.delete(`/users/${userId}/avatar`),
 });
 
 export const createDepartmentsApi = (api: AxiosInstance) => ({

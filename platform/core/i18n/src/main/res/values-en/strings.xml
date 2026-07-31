@@ -117,9 +117,11 @@
     <string name="common_offline_hint">Check your connection and try again.</string>
 
     <!-- ===== Auth — Login ===== -->
-    <string name="auth_login_title">Sign in</string>
-    <string name="auth_login_subtitle">Hokimiyat Efficiency System</string>
+    <string name="auth_login_title">Welcome</string>
+    <string name="auth_login_subtitle">Sign in to your efficiency account</string>
     <string name="auth_login_2fa_note">2FA is required for managers and admins</string>
+    <string name="auth_login_locale_uzbek_full">O\'zbekcha (lotin)</string>
+    <string name="auth_login_locale_english_full">English</string>
     <string name="auth_login_username">Username</string>
     <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Password</string>

@@ -305,7 +305,9 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     const recorder = new RecorderService();
     try {
       await recorder.init();
-      recorder.start();
+      // Auto-stop at the cap runs the normal stop+submit path, so the audio
+      // captured so far is uploaded rather than dropped.
+      recorder.start(() => { void get().stopRecording(); });
 
       const timer = setInterval(() => {
         set((s) => ({ elapsedSeconds: s.elapsedSeconds + 1 }));

@@ -27,6 +27,11 @@ class UserCreate(BaseModel):
     role: Role = Role.XODIM
     department_id: Optional[UUID] = None
     level: int = Field(default=9, ge=1, le=9)
+    # Admin-owned role description — REQUIRED at account creation. What this
+    # person is responsible for; fed to the AI executor-selection paths.
+    role_description: str = Field(min_length=1, max_length=2000)
+    # Lavozim nomi — display-only, never sent to the LLM. Optional.
+    job_title: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("username")
     @classmethod
@@ -40,6 +45,14 @@ class UserCreate(BaseModel):
             )
         return v
 
+    @field_validator("role_description")
+    @classmethod
+    def _require_non_blank_role_description(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("role_description must not be blank")
+        return v
+
 
 class UserUpdate(BaseModel):
     email: Optional[EmailStr] = None
@@ -48,6 +61,23 @@ class UserUpdate(BaseModel):
     department_id: Optional[UUID] = None
     role: Optional[Role] = None
     level: Optional[int] = Field(default=None, ge=1, le=9)
+    # Admin-owned: may be changed, never blanked (see validator below).
+    role_description: Optional[str] = Field(default=None, max_length=2000)
+    # User-owned: an admin may set OR clear it. Passing an explicit null
+    # clears; it stays user-owned afterwards (no ownership flip).
+    role_description_self: Optional[str] = Field(default=None, max_length=2000)
+    # Lavozim nomi — admin-owned, display-only, clearable with an explicit null.
+    job_title: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("role_description")
+    @classmethod
+    def _no_blank_role_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        v = v.strip()
+        if not v:
+            raise ValueError("role_description must not be blank")
+        return v
 
 
 class UserActiveUpdate(BaseModel):
@@ -98,6 +128,10 @@ class ProfileSelfUpdate(BaseModel):
     telegram: Optional[str] = Field(default=None, max_length=64)
     address_district_id: Optional[UUID] = None
     address_line: Optional[str] = Field(default=None, max_length=255)
+    # User-owned role description. The admin-owned `role_description` is
+    # deliberately absent — this whitelist IS the enforcement, same as for
+    # role/level/department_id above.
+    role_description_self: Optional[str] = Field(default=None, max_length=2000)
 
 
 class UserOut(BaseModel):
@@ -130,6 +164,10 @@ class UserOut(BaseModel):
     address_district_id: Optional[UUID] = None
     address_line: Optional[str] = None
     avatar_url: Optional[str] = None
+    role_description: Optional[str] = None
+    role_description_self: Optional[str] = None
+    # Display-only job position. Never reaches the LLM (see models.User).
+    job_title: Optional[str] = None
 
     # Derived from users.telegram_user_id — whether the account is bound to a
     # Telegram account. Distinct from the legacy free-text `telegram` profile

@@ -6,6 +6,7 @@ import { wsClient } from "@/lib/ws";
 import { useTaskStore } from "@/store/taskStore";
 import { useAuthStore } from "@/store/authStore";
 import { PERMISSIONS_QUERY_KEY } from "@/hooks/use-permissions";
+import { TelegramProvider } from "@/components/telegram/TelegramProvider";
 import type { WsEvent } from "@hokimiyat/shared/types";
 
 /**
@@ -149,6 +150,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <TelegramProvider />
       <PermissionsAuthSync />
       <WsProvider>{children}</WsProvider>
     </QueryClientProvider>

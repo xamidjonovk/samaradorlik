@@ -14,14 +14,15 @@ from datetime import datetime, timezone
 from celery import shared_task
 from sqlalchemy import and_, select
 from sqlalchemy.orm import selectinload
-from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
 
-# Shared runner: disposes the connection pool before the loop closes, so a
-# pooled asyncpg connection is never reused from a different event loop.
-_run_async = run_async
+def _run_async(coro):
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(name="app.celery.tasks.deadline_check.check_overdue_tasks", bind=True, max_retries=3)

@@ -26,6 +26,7 @@ import app.domains.permissions.models  # noqa: F401
 import app.domains.recurrences.models  # noqa: F401
 import app.domains.region_analytics.models  # noqa: F401
 import app.domains.saved_views.models  # noqa: F401
+import app.domains.staff.models  # noqa: F401
 import app.domains.startups.models  # noqa: F401
 import app.domains.taskflow.models  # noqa: F401
 import app.domains.tasks.models  # noqa: F401

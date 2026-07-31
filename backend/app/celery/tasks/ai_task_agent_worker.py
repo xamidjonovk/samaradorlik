@@ -110,7 +110,8 @@ async def _resolve_assignees(
     assignee_role: str | None,
     creator_id: uuid.UUID,
     assignee_name: str | None = None,
-) -> list[uuid.UUID]:
+    allow_creator_fallback: bool = True,
+) -> list[uuid.UUID] | None:
     """Return a list of active user UUIDs for the requested role/department/name.
 
     Resolution order:
@@ -121,7 +122,17 @@ async def _resolve_assignees(
        that role (lowest level = most senior) in any department.
     2. If assignee_role matches a Department.name (case-insensitive) →
        department head, or first active member.
-    3. Fall back to creator_id.
+    3. If assignee_role matches neither → pg_trgm word_similarity() match
+       against User.role_description / role_description_self (admin- and
+       user-authored free text). word_similarity() scores the best-matching
+       WINDOW inside the (long) description against the (short) needle, so
+       unlike similarity() it isn't penalized by description length. Same
+       threshold/ambiguity logic as step 0.
+    4. Fall back to creator_id — unless allow_creator_fallback=False, in which
+       case return None so the caller can distinguish "nothing resolved" from
+       "resolved to the creator". Used by the review-suggestion path, which
+       must not silently manufacture a confident-looking suggestion out of a
+       pure fallback.
     """
     from sqlalchemy import func, select
     from app.domains.users.models import User
@@ -167,7 +178,7 @@ async def _resolve_assignees(
                 )
 
     if not assignee_role:
-        return [creator_id]
+        return [creator_id] if allow_creator_fallback else None
 
     # 1. Try Role enum match
     normalized = assignee_role.strip().lower()
@@ -236,7 +247,68 @@ async def _resolve_assignees(
         if member:
             return [member.id]
 
-    # 3. Fall back to creator
+    # 3. assignee_role → fuzzy match against the role descriptions. Gemini
+    #    emits free text ("moliya bo'limi boshlig'i"), which is often neither a
+    #    literal Role enum value nor a Department.name — before this step those
+    #    landed on the creator. Same threshold/ambiguity logic as step 0.
+    #
+    #    Uses word_similarity(), NOT similarity(): similarity() is a whole-
+    #    string trigram ratio, so a short spoken role compared against a long
+    #    free-text description is penalized in proportion to the description's
+    #    length — the richer the description, the worse it scores, making this
+    #    step dead code in practice. word_similarity() instead scores the
+    #    best-matching WINDOW inside the description, which is length-
+    #    insensitive. word_similarity() is ASYMMETRIC — the short needle is the
+    #    FIRST argument, the long description is the SECOND
+    #    (word_similarity(needle, description)); reversing the order silently
+    #    degrades matching back toward similarity()'s behavior.
+    if assignee_role and assignee_role.strip():
+        needle = assignee_role.strip()
+        desc_expr = func.greatest(
+            func.word_similarity(needle, func.coalesce(User.role_description, "")),
+            func.word_similarity(needle, func.coalesce(User.role_description_self, "")),
+        )
+        rows = (
+            await db.execute(
+                select(User, desc_expr.label("score"))
+                .where(
+                    desc_expr > _SIMILARITY_THRESHOLD,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+                .order_by(desc_expr.desc())
+                .limit(2)
+            )
+        ).all()
+
+        if len(rows) == 1:
+            logger.info(
+                "Description-based assignee resolved: %r → user=%s (score=%.3f)",
+                needle, rows[0][0].id, float(rows[0][1]),
+            )
+            return [rows[0][0].id]
+        if len(rows) >= 2:
+            top_score = float(rows[0][1])
+            second_score = float(rows[1][1])
+            if top_score - second_score > _AMBIGUITY_DELTA:
+                logger.info(
+                    "Description-based assignee resolved: %r → user=%s (score=%.3f, delta=%.3f)",
+                    needle, rows[0][0].id, top_score, top_score - second_score,
+                )
+                return [rows[0][0].id]
+            logger.info(
+                "Description match ambiguous for %r (%.3f vs %.3f) — falling back",
+                needle, top_score, second_score,
+            )
+
+    # 4. Fall back to creator
+    if not allow_creator_fallback:
+        logger.info(
+            "Could not resolve assignee_role=%r — no creator fallback requested, "
+            "returning None",
+            assignee_role,
+        )
+        return None
     logger.warning(
         "Could not resolve assignee_role=%r — falling back to creator %s",
         assignee_role,
@@ -405,6 +477,26 @@ async def _process_command(msg_value: dict[str, Any]) -> None:
                                 "Ambiguous trgm assignee_name=%r scores=[%.3f, %.3f] — leaving null",
                                 assignee_name, top_score, second_score,
                             )
+
+                # No confident name-based winner (no assignee_name at all, no
+                # match, or ambiguous) → fall back to the same role/department/
+                # description resolution used by the auto-create path, so the
+                # reviewer still gets a suggestion when assignee_name is absent
+                # (exactly the case role_description exists to solve). Call the
+                # existing helper rather than re-inlining its logic a third
+                # time. allow_creator_fallback=False: a pure "nothing resolved"
+                # must stay a NULL suggestion, not silently become the creator
+                # — the creator is not a real candidate, just this function's
+                # historical last resort for the auto-create path.
+                if suggested_assignee_id is None and assignee_role:
+                    resolved = await _resolve_assignees(
+                        db,
+                        assignee_role,
+                        creator_id,
+                        allow_creator_fallback=False,
+                    )
+                    if resolved:
+                        suggested_assignee_id = resolved[0]
 
                 candidate = AiTaskCandidate(
                     session_id=uuid.UUID(session_id) if session_id else None,
@@ -633,12 +725,10 @@ async def _consume_commands_loop() -> None:
 
 
 def _run(coro):
-    """Run a coroutine in a fresh event loop (Celery task context)."""
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 # ---------------------------------------------------------------------------

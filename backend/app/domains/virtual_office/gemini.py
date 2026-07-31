@@ -96,16 +96,48 @@ def _generate_content_retry(model: str, contents, config, *, attempts: int = 2):
 # ---------------------------------------------------------------------------
 # Topshiriqni belgilash — prompt qurish (ofis turiga qarab)
 # ---------------------------------------------------------------------------
+_DESC_MAX = 300  # prompt-size guard; the DB cap is 2000
+
+
+def _clip(v: str | None) -> str:
+    """Trim + truncate one description for the prompt."""
+    v = (v or "").strip()
+    if len(v) > _DESC_MAX:
+        return v[:_DESC_MAX] + "…"
+    return v
+
+
+def _member_line(m: dict) -> str:
+    """Bitta a'zo satri — vazifa tavsiflari bo'lsa qo'shiladi.
+
+    `Vazifasi` = admin yozgan, `Qo'shimcha` = foydalanuvchi o'zi yozgan.
+    Ikkalasi ham alohida yorliq bilan beriladi (proveniyans modelga ko'rinadi).
+    """
+    line = (
+        f"- ID: {m['id']} | {m['full_name']} ({m.get('role', '')})"
+        f" | Bo'lim: {m.get('department_name') or '—'} | Daraja: {m.get('level', '')}"
+    )
+    admin_desc = _clip(m.get("role_description"))
+    if admin_desc:
+        line += f" | Vazifasi: {admin_desc}"
+    self_desc = _clip(m.get("role_description_self"))
+    if self_desc:
+        line += f" | Qo'shimcha: {self_desc}"
+    return line
+
+
 def _format_members(members: list[dict]) -> tuple[str, str | None]:
     """A'zolar ro'yxati matni + zaxira (fallback) a'zo id."""
     if not members:
         return "", None
-    text = "\n".join(
-        f"- ID: {m['id']} | {m['full_name']} ({m.get('role', '')})"
-        f" | Bo'lim: {m.get('department_name') or '—'} | Daraja: {m.get('level', '')}"
-        for m in members
-    )
-    return text, members[0]["id"]
+    return "\n".join(_member_line(m) for m in members), members[0]["id"]
+
+
+_DESC_RULE = (
+    " Agar nutqda ism aytilmagan bo'lsa, a'zoning `Vazifasi` (rahbariyat "
+    "belgilagan mas'uliyat) va `Qo'shimcha` (a'zo o'zi qo'shgan) tavsiflarini "
+    "topshiriq mazmuni bilan solishtirib, eng mos bajaruvchini tanlang."
+)
 
 
 def _assignment_rule(scope: str) -> str:
@@ -118,14 +150,14 @@ def _assignment_rule(scope: str) -> str:
             "  1) topshiriqda aniq ism aytilgan bo'lsa — o'sha a'zoga;\n"
             "  2) aks holda topshiriq mazmuniga eng mos BO'LIM (department) va "
             "ROL bo'yicha boshliqqa."
-        )
+        ) + _DESC_RULE
     # Bo'lim boshlig'i ofisi — a'zolar bo'lim xodimlari
     return (
         "Bu BO'LIM BOSHLIG'I ofisi. A'zolar — shu bo'lim xodimlari. "
         "Har bir topshiriqni:\n"
         "  1) topshiriqda ism aytilgan bo'lsa — o'sha xodimga;\n"
         "  2) aks holda topshiriq uchun eng mos ROL / mas'uliyatdagi xodimga belgilang."
-    )
+    ) + _DESC_RULE
 
 
 def _date_rule() -> str:
@@ -187,19 +219,61 @@ member_id aniq ro'yxatdagi UUID bo'lsin. Faqat JSON qaytaring.
 Summary da hujjatning viloyat uchun mohiyatini 2-3 jumlada yozing."""
 
 
+class GeminiOutputTooLong(RuntimeError):
+    """Model javobi max_output_tokens ga tiqilib, JSON yarim uzildi.
+
+    Alohida tur — chaqiruvchi buni foydalanuvchiga tushunarli xabar bilan
+    ("nutq juda uzun") ko'rsatishi kerak, xom JSON xatosi bilan emas.
+    """
+
+
+def _finish_reason(resp) -> str:
+    """Nomzodning finish_reason i katta harfda ('' — agar yo'q bo'lsa).
+
+    `audio`/`task_analysis` domenlaridagi bir xil tekshiruv bilan mos.
+    """
+    candidates = getattr(resp, "candidates", None) or []
+    if not candidates:
+        return ""
+    fr = getattr(candidates[0], "finish_reason", None)
+    return str(fr).upper() if fr is not None else ""
+
+
+def _loads_checked(resp) -> dict[str, Any]:
+    """finish_reason ni tekshirib, keyin JSON ni o'qiydi.
+
+    MAX_TOKENS da json.loads "Unterminated string ..." beradi — bu sababni
+    yashiradi. Shuning uchun .text ga tegishdan OLDIN tekshiramiz.
+    """
+    if _finish_reason(resp).endswith("MAX_TOKENS"):
+        raise GeminiOutputTooLong(
+            "gemini_max_tokens: model javobi chegaradan oshdi (nutq juda uzun)"
+        )
+    return json.loads(resp.text or "{}")
+
+
 def _generate_json(prompt: str) -> dict[str, Any]:
     from google.genai import types
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=_RESPONSE_SCHEMA,
         temperature=0.2,
-        max_output_tokens=2048,
+        # Uzun nutq → ko'p topshiriq, har biri 36-belgili UUID + o'zbekcha
+        # title/description (~2-3 token/so'z). 2048 da JSON satr o'rtasida
+        # uzilib, json.loads "Unterminated string ..." berardi. 5 daqiqalik
+        # yozuv (~12 topshiriq ≈ 2-3k token) uchun 8192 zaxira qoldiradi.
+        max_output_tokens=8192,
     )
     last_err: Exception | None = None
     for model in _TASK_MODELS:  # 503 da keyingi modelga ham o'tadi (har biri retry bilan)
         try:
             resp = _generate_content_retry(model, prompt, config)
-            return json.loads(resp.text or "{}")
+            return _loads_checked(resp)
+        except GeminiOutputTooLong:
+            # Determinstik: cap `config` da — barcha _TASK_MODELS uchun bir xil.
+            # Keyingi modelga o'tish aynan shu joyda yana uziladi, shuning uchun
+            # bekorga chaqirmasdan darhol chiqamiz.
+            raise
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             continue
@@ -396,7 +470,9 @@ def _generate_single_task_json(prompt: str) -> dict[str, Any]:
     for model in _TASK_MODELS:
         try:
             resp = _generate_content_retry(model, prompt, config)
-            return json.loads(resp.text or "{}")
+            return _loads_checked(resp)
+        except GeminiOutputTooLong:
+            raise  # cap `config` da — keyingi model ham xuddi shu joyda uziladi
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             continue

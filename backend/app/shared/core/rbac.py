@@ -77,6 +77,9 @@ class Permission(str, Enum):
     # Org tree (tashkiliy daraxt — bo'lim → xodim → joriy ish hajmi)
     ORG_TREE_VIEW = "org_tree:view"  # view the org/department employee tree; default admin-only
 
+    # Staff monitoring (xodimlar nazorati — bo'lim → rahbar → xodim faolligi)
+    STAFF_VIEW = "staff:view"  # view staff activity heatmaps; default-deny, per-user grant only
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"

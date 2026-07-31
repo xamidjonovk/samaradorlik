@@ -172,6 +172,19 @@ async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends
     policy = await get_token_policy(db)
 
     user.last_login_at = datetime.now(timezone.utc)
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="auth",
+            entity_id=str(user.id),
+            action="login",
+            user_id=user.id,
+            user_email=user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={"method": "password"},
+        ),
+    )
     await db.commit()
 
     return await _issue_session_tokens(redis_client, user, policy, mobile=body.mobile)
@@ -234,6 +247,7 @@ async def setup_2fa(
 
 @router.post("/2fa/verify")
 async def verify_2fa(
+    request: Request,
     body: Verify2FARequest,
     setup_ctx: tuple[User, Optional[str]] = Depends(get_setup_user),
     db: AsyncSession = Depends(get_db),
@@ -247,6 +261,19 @@ async def verify_2fa(
 
     current_user.totp_enabled = True
     current_user.last_login_at = datetime.now(timezone.utc)
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="auth",
+            entity_id=str(current_user.id),
+            action="login",
+            user_id=current_user.id,
+            user_email=current_user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={"method": "totp"},
+        ),
+    )
     await db.commit()
 
     redis_client = _get_redis()

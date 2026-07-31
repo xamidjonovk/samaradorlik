@@ -145,6 +145,9 @@ async def process_assignment(
             "role": m.role.value if hasattr(m.role, "value") else str(m.role),
             "level": m.level,
             "department_name": dept_names.get(m.department_id),
+            # Must mirror membership._member_dict — both feed the same prompt.
+            "role_description": m.role_description,
+            "role_description_self": m.role_description_self,
         }
         for m in members
     ]
@@ -155,6 +158,18 @@ async def process_assignment(
             result = await gemini.summarize_document_and_assign(transcript, member_payload, scope=scope)
         else:
             result = await gemini.summarize_and_assign(transcript, member_payload, scope=scope)
+    except gemini.GeminiOutputTooLong:
+        # Xom "Unterminated string ..." o'rniga sababni aytadigan xabar.
+        logger.warning(
+            "virtual_office: Gemini javobi MAX_TOKENS ga tiqildi, session %s", sess.id
+        )
+        sess.status = "failed"
+        sess.error_message = (
+            "Nutq juda uzun — topshiriqlarni ajratib bo'lmadi. "
+            "Yozuvni qisqaroq qismlarga bo'lib qayta yuboring."
+        )
+        await db.commit()
+        return sess
     except Exception as exc:  # noqa: BLE001
         logger.exception("virtual_office: Gemini assignment failed for session %s", sess.id)
         sess.status = "failed"

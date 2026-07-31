@@ -20,6 +20,12 @@ const PriceTickerWidget = dynamic(
   () => import("@/components/region/PriceTickerWidget"),
   { ssr: false, loading: () => <Skeleton className="h-10 flex-1 min-w-0" /> },
 );
+// Staff monitoring → lazy, so the summary request and its chunk never load for
+// the (default-deny) majority without the staff:view grant.
+const StaffMonitorWidget = dynamic(
+  () => import("@/components/staff/StaffMonitorWidget"),
+  { ssr: false, loading: () => <Skeleton className="h-[420px] rounded-[20px]" /> },
+);
 import type {
   Task,
   TaskFlagType,
@@ -103,6 +109,9 @@ export default function DashboardPage() {
   // report:view gates the org-wide performance leaderboard, matching the
   // permission-based widget pattern already used for the region widgets.
   const canLeaderboard = useHasPermission("report:view");
+  // staff:view is default-deny (seeded with no role_permissions rows), so the
+  // widget stays hidden until an admin grants it per user.
+  const canStaffMonitor = useHasPermission("staff:view");
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks", "all"],
@@ -503,6 +512,10 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* staff monitoring — default-deny widget, granted per user in the admin
+          permission manager (staff:view). */}
+      {canStaffMonitor && <StaffMonitorWidget />}
 
       {/* permission-gated region widget — sits beneath the task blocks; its
           "Hududiy tahlil" title lives inside the card (before the selects). */}

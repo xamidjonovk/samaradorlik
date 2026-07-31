@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.auth.deps import require_permission
 from app.domains.users.models import User
+from app.shared.core.config import settings
 from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
 from app.shared.storage import put_object
@@ -108,6 +109,12 @@ async def create_audio_session(
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="Audio bo'sh")
+    # Brauzerdagi 5-daqiqalik chegara faqat UX — bu yerda ham tekshiramiz.
+    if len(data) > settings.VOICE_UPLOAD_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Ovoz yozuvi juda uzun — qisqaroq yozib qayta urinib ko'ring",
+        )
     members = await membership.assignable_members(db, user)
     if not members:
         raise HTTPException(status_code=409, detail="Ofisda a'zo yo'q")

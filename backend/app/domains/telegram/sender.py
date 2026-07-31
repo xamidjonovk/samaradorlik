@@ -32,6 +32,7 @@ from app.domains.notifications.policy import (
     load_policy,
     load_user_prefs,
 )
+from app.domains.telegram import format as fmt
 from app.domains.users.models import User
 from app.shared.core.config import settings
 
@@ -40,7 +41,7 @@ logger = logging.getLogger(__name__)
 API_BASE = "https://api.telegram.org"
 
 #: Telegram rejects sendMessage bodies over 4096 UTF-16 code units.
-MAX_MESSAGE_CHARS = 4096
+MAX_MESSAGE_CHARS = fmt.MAX_MESSAGE_CHARS
 
 
 async def _chat_id_for(db: AsyncSession, user_id: uuid.UUID) -> int | None:
@@ -62,22 +63,34 @@ async def _chat_id_for(db: AsyncSession, user_id: uuid.UUID) -> int | None:
 async def _post_message(
     chat_id: int, text: str, reply_markup: dict | None
 ) -> None:
-    payload: dict[str, object] = {"chat_id": chat_id, "text": text}
+    payload: dict[str, object] = {
+        "chat_id": chat_id,
+        "text": text,
+        # `format` produces HTML and escapes the three entities in every
+        # user-supplied fragment. Without a parse_mode the tags would render
+        # literally; with Markdown, a task title containing `_` would 400.
+        "parse_mode": "HTML",
+        # A task title that happens to contain a URL should not drag a link
+        # card into a notification.
+        "disable_web_page_preview": True,
+    }
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
+
+    url = f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage"
     async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.post(
-            f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/sendMessage", json=payload
-        )
+        r = await client.post(url, json=payload)
+        if r.status_code == 400:
+            # Telegram answers 400 for an entity it cannot parse. The renderer
+            # escapes everything it interpolates, so this should not happen —
+            # but "should not" is not "cannot", and a notification lost to a
+            # formatting bug is worse than one delivered unformatted. Retry
+            # once as plain text before giving up.
+            logger.warning("telegram HTML send rejected, retrying as plain text")
+            payload.pop("parse_mode", None)
+            payload["text"] = fmt.strip_html(text)
+            r = await client.post(url, json=payload)
         r.raise_for_status()
-
-
-def _render(title: str, body: str) -> str:
-    """One message from a notification's title+body, truncated to the API cap."""
-    text = f"{title}\n\n{body}" if body else title
-    if len(text) > MAX_MESSAGE_CHARS:
-        text = text[: MAX_MESSAGE_CHARS - 1] + "…"
-    return text
 
 
 async def send_to_user(
@@ -89,8 +102,13 @@ async def send_to_user(
     body: str,
     reply_markup: dict | None = None,
     skip_quiet_hours: bool = False,
+    task=None,
 ) -> dict:
     """Deliver one notification to `user_id` over Telegram.
+
+    `task`, when the event refers to one, is rendered into the card as a
+    status/priority/deadline block — so the message answers "which task, how
+    urgent" without the user tapping anything.
 
     Returns `{"skipped": bool, "reason"?: str, "sent"?: bool}` mirroring the
     FCM sender's shape so fan-out callers can treat both channels alike.
@@ -115,8 +133,11 @@ async def send_to_user(
     if chat_id is None:
         return {"skipped": True, "reason": "not_linked"}
 
+    text = fmt.notification_card(
+        event_type=event_type, title=title, body=body, task=task
+    )
     try:
-        await _post_message(chat_id, _render(title, body), reply_markup)
+        await _post_message(chat_id, text, reply_markup)
     except Exception as exc:  # noqa: BLE001 — delivery must not break callers
         logger.warning(
             "telegram send failed user=%s event=%s: %s", user_id, event_type, exc

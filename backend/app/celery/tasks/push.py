@@ -12,14 +12,15 @@ import uuid
 
 from celery import shared_task
 from celery.exceptions import Ignore
-from app.shared.celery.asyncio_runner import run_async
 
 logger = logging.getLogger(__name__)
 
 
-# Shared runner: disposes the connection pool before the loop closes, so a
-# pooled asyncpg connection is never reused from a different event loop.
-_run_async = run_async
+def _run_async(coro):
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 def _retryable_exceptions() -> tuple:
@@ -59,6 +60,7 @@ def send_push_task(
     _bypass_quiet_hours: bool = False,
     source: str | None = None,
     sender_id: str | None = None,
+    _telegram_mirrored: bool = False,
 ):
     try:
         return _run_async(
@@ -71,6 +73,7 @@ def send_push_task(
                 bypass_quiet_hours=_bypass_quiet_hours,
                 source=source,
                 sender_id=uuid.UUID(sender_id) if sender_id else None,
+                telegram_mirrored=_telegram_mirrored,
             )
         )
     except Exception as exc:
@@ -94,6 +97,7 @@ async def _do_send(
     bypass_quiet_hours: bool,
     source: str | None,
     sender_id: uuid.UUID | None,
+    telegram_mirrored: bool = False,
 ):
     # Celery prefork + fresh asyncio loop per task means the module-level
     # engine's asyncpg pool is pinned to the wrong loop. Build a task-local
@@ -115,7 +119,7 @@ async def _do_send(
             except ValueError:
                 src = NotificationSendSource.SYSTEM
         async with Session() as db:
-            return await push_svc.send_to_user(
+            result = await push_svc.send_to_user(
                 db,
                 user_id=user_id,
                 event_type=event_type,
@@ -126,5 +130,69 @@ async def _do_send(
                 source=src,
                 sender_id=sender_id,
             )
+            if not telegram_mirrored:
+                await _mirror_to_telegram(
+                    db,
+                    user_id=user_id,
+                    event_type=event_type,
+                    title=title,
+                    body=body,
+                    data=data,
+                    sender_id=sender_id,
+                    source=src.value,
+                )
+            return result
     finally:
         await engine.dispose()
+
+
+async def _mirror_to_telegram(
+    db,
+    *,
+    user_id: uuid.UUID,
+    event_type: str,
+    title: str,
+    body: str,
+    data: dict,
+    sender_id: uuid.UUID | None,
+    source: str,
+) -> None:
+    """Also deliver this notification over Telegram.
+
+    Request-path notifications reach Telegram through
+    `shared.notifications.publisher`, which the telegram domain subscribes to
+    on import. Scheduled ones do not: Celery beat calls `enqueue_push`, which
+    lands here and historically ended at FCM — so the deadline reminders (48h,
+    24h, 2h, 1h, 30m) were the one family of notifications that never appeared
+    in the chat. This closes that gap at the single point both paths share.
+
+    The Telegram consumer re-applies policy, per-user mutes, quiet hours and
+    the channel toggle itself, so nothing is duplicated here — and it swallows
+    its own failures, so a Telegram outage cannot fail the push task.
+
+    `notif_type` is derived from the event key (`task.deadline_2h` →
+    `deadline_2h`) because the push contract carries only `event_type`; the
+    consumer treats an unrecognised value as "not opted out", which is the same
+    default a missing preference row gets.
+    """
+    from app.domains.telegram import consumer as tg_consumer
+    from app.shared.notifications.events import NotificationEvent
+
+    try:
+        await tg_consumer._handle(
+            db,
+            NotificationEvent(
+                user_id=user_id,
+                notif_type=event_type.split(".", 1)[-1],
+                event_type=event_type,
+                title=title,
+                body=body,
+                data=data or {},
+                sender_id=sender_id,
+                source=source,
+            ),
+        )
+    except Exception:  # noqa: BLE001 — mirroring must never fail the push task
+        logger.warning(
+            "telegram mirror failed user=%s event=%s", user_id, event_type, exc_info=True
+        )

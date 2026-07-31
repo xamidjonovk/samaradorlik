@@ -11,7 +11,6 @@ from celery import shared_task
 from minio import Minio
 
 from app.shared.core.config import settings
-from app.shared.celery.asyncio_runner import run_async
 from app.domains.reports.audit_export import (
     AuditExportFilters,
     MAX_ROWS,
@@ -49,9 +48,11 @@ def _parse_dt(value: Optional[str]) -> Optional[datetime]:
     return datetime.fromisoformat(value)
 
 
-# Shared runner: disposes the connection pool before the loop closes, so a
-# pooled asyncpg connection is never reused from a different event loop.
-_run_async = run_async
+def _run_async(coro):
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(
