@@ -309,6 +309,8 @@ export interface DraftGroup {
   tasks: DraftTask[];
   /** Tahlil tugadi, lekin birorta topshiriq ajratilmadi. */
   no_tasks: boolean;
+  /** Tahlil topshiriq topgan, lekin xodim hammasini o'chirgan. */
+  all_deleted: boolean;
   /** So'ralgan bucketdan qat'i nazar — guruhdagi jami holat. */
   pending_count: number;
   routed_count: number;

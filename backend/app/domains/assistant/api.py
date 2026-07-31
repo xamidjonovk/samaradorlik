@@ -730,9 +730,17 @@ async def _group_out(
         created_at=draft.created_at,
         updated_at=draft.updated_at,
         tasks=[await _task_out(db, r, names=names) for r in shown],
-        # "Topshiriq aniqlanmadi" is only true when the analysis produced
-        # nothing at all — not when this particular bucket happens to be empty.
-        no_tasks=not live and draft.state != DraftState.FAILED.value,
+        # "Topshiriq aniqlanmadi" means the ANALYSIS produced nothing — never
+        # that this bucket happens to be empty, and never that the reviewer
+        # deleted the rows. Telling a reviewer who just deleted three tasks
+        # that none was identified is a lie, and it offers them "re-run the
+        # analysis" for a run that actually worked.
+        #
+        # `rows` includes soft-deleted ones on purpose: their existence proves
+        # the analysis did extract something.
+        no_tasks=not rows and draft.state != DraftState.FAILED.value,
+        # Rows existed but the reviewer removed every one of them.
+        all_deleted=bool(rows) and not live,
         pending_count=len(pending),
         routed_count=len(routed),
     )
@@ -865,7 +873,7 @@ async def list_draft_groups(
     # except a genuinely empty analysis, which the pending tab must still show
     # so the reviewer can retry it or add a task by hand.
     if bucket == "pending":
-        items = [g for g in items if g.tasks or g.no_tasks]
+        items = [g for g in items if g.tasks or g.no_tasks or g.all_deleted]
     elif bucket == "routed":
         items = [g for g in items if g.tasks]
     return DraftGroupListOut(total=len(items), items=items, truncated=truncated)
@@ -1138,13 +1146,32 @@ async def route_draft_task(
             detail="Ijrochi tanlanmagan — topshiriqni yo'naltirib bo'lmaydi",
         )
 
+    # SAVE-THEN-ROUTE, in that order. The row is updated FIRST and the Task is
+    # then minted FROM THE ROW, so the executor can never receive a value the
+    # draft no longer holds.
+    #
+    # `model_fields_set` — not `is not None` — because those two mean opposite
+    # things here: an omitted field must keep the stored value, while an
+    # explicit `null` must CLEAR it. Checking `is not None` collapsed both into
+    # "keep", so a reviewer who deleted the AI's invented deadline still sent
+    # that deadline to the executor.
+    sent = body.model_fields_set
+    row.title = title
+    if "description" in sent:
+        row.description = body.description
+    if "deadline" in sent:
+        row.deadline = body.deadline
+    if body.priority:
+        row.priority = body.priority
+    row.assignee_ids = [str(i) for i in body.assignee_ids]
+
     task = await _mint_task(
         db,
         actor=current_user,
         title=title,
-        description=body.description if body.description is not None else row.description,
-        priority=body.priority or row.priority or "medium",
-        deadline=body.deadline or row.deadline,
+        description=row.description,
+        priority=row.priority or "medium",
+        deadline=row.deadline,
         assignee_ids=list(body.assignee_ids),
         department_id=body.department_id,
     )
@@ -1156,18 +1183,6 @@ async def route_draft_task(
     # has to answer "who sent this out, and when".
     row.routed_by = current_user.id
     row.routed_at = datetime.now(timezone.utc)
-    # Persist EVERY edit the reviewer sent, not just the title. Previously
-    # `description`, `deadline` and `priority` reached the minted Task but were
-    # never written back to the row, so the routed tab showed the old text
-    # while the executor had the corrected one.
-    row.title = title
-    if body.description is not None:
-        row.description = body.description
-    if body.deadline is not None:
-        row.deadline = body.deadline
-    if body.priority:
-        row.priority = body.priority
-    row.assignee_ids = [str(i) for i in body.assignee_ids]
     # The reviewer confirmed the executor by pressing route, so this is no
     # longer an unreviewed AI proposal.
     row.suggested_by_ai = False
@@ -1227,11 +1242,15 @@ async def route_all_draft_tasks(
             # SAVE-THEN-ROUTE: apply the reviewer's pending edits to the row
             # first, then mint the Task from the row. Routing must never send
             # text the reviewer believes they corrected.
-            if item.title is not None:
+            # Omitted vs explicit-null, same rule as the single-row route
+            # above: only a field the caller actually sent may overwrite, and
+            # an explicit null clears.
+            item_sent = item.model_fields_set
+            if "title" in item_sent and item.title is not None:
                 row.title = item.title.strip()[:500] or None
-            if item.description is not None:
+            if "description" in item_sent:
                 row.description = item.description
-            if item.deadline is not None:
+            if "deadline" in item_sent:
                 row.deadline = item.deadline
             if item.priority:
                 row.priority = item.priority

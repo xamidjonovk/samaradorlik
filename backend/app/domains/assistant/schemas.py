@@ -249,6 +249,10 @@ class DraftGroupOut(BaseModel):
     # True when the analysis finished but found no task at all (§10). The card
     # shows a calm empty state instead of inventing a task.
     no_tasks: bool = False
+    # The analysis DID extract tasks, but the reviewer deleted every one of
+    # them. Distinct from `no_tasks`: the card must not claim nothing was
+    # identified when the reviewer is the one who removed the rows.
+    all_deleted: bool = False
     # How many rows of this group are still unrouted, regardless of which
     # bucket the caller asked for — lets the routed tab say "2 ta hali navbatda"
     # without a second request.

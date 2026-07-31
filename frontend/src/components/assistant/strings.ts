@@ -171,6 +171,9 @@ export const S = {
   noTasksBody:
     "Yuborilgan murojaatdan aniq topshiriq ajratib olinmadi. Asl murojaat quyida turibdi — qayta tahlil qildiring yoki topshiriqni o'zingiz yozing.",
   noTasksAddManual: "Topshiriqni qo'lda qo'shish",
+  allDeletedTitle: "Barcha topshiriqlar o'chirildi",
+  allDeletedBody:
+    "Bu murojaatdan ajratilgan topshiriqlarni siz o'chirgansiz. Asl murojaat saqlanib qoldi — kerak bo'lsa topshiriqni qo'lda qo'shing yoki qayta tahlil qildiring.",
   manualTitle: "Yangi topshiriq",
   manualTitlePlaceholder: "Topshiriq sarlavhasi",
   manualCancel: "Bekor qilish",

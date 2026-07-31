@@ -235,7 +235,10 @@ function GroupCard({
           title: e ? e.title.trim() || null : undefined,
           description: e ? e.description.trim() || null : undefined,
           priority: e ? e.priority : undefined,
-          deadline: e && e.deadline ? new Date(e.deadline).toISOString() : undefined,
+          // `undefined` EMAS, `null`: bo'shatilgan muddat serverga "tozala"
+          // deb yetib borishi kerak. `undefined` JSON dan tushib qolardi va
+          // server eski muddatni saqlab qolardi.
+          deadline: e ? (e.deadline ? new Date(e.deadline).toISOString() : null) : undefined,
         };
       });
     if (items.length === 0) {
@@ -304,7 +307,24 @@ function GroupCard({
                   assignees={picks[t.id] ?? []}
               onAssignees={(ids) => setPicks((p) => ({ ...p, [t.id]: ids }))}
               onEdits={(e) => {
-                setEdits((prev) => ({ ...prev, [t.id]: e }));
+                // Qiymat chindan o'zgarmagan bo'lsa AYNAN o'sha obyektni
+                // qaytaramiz — React holatni o'zgarmagan deb biladi va
+                // qayta render qilmaydi. Har safar yangi obyekt qaytarish
+                // keraksiz render zanjirini boshlab yuborardi.
+                setEdits((prev) => {
+                  const old = prev[t.id];
+                  if (
+                    old &&
+                    old.title === e.title &&
+                    old.description === e.description &&
+                    old.priority === e.priority &&
+                    old.deadline === e.deadline &&
+                    old.dirty === e.dirty
+                  ) {
+                    return prev;
+                  }
+                  return { ...prev, [t.id]: e };
+                });
                 onDirtyChange(t.id, e.dirty);
               }}
               onTaskChanged={replaceTask}
@@ -315,6 +335,7 @@ function GroupCard({
       ) : (
         <NoTasksBlock
           group={group}
+          allDeleted={group.all_deleted}
           adding={adding}
           busy={busy}
           onAdding={setAdding}
@@ -411,6 +432,7 @@ function GroupCard({
  */
 function NoTasksBlock({
   group,
+  allDeleted,
   adding,
   busy,
   onAdding,
@@ -419,6 +441,7 @@ function NoTasksBlock({
   onChanged,
 }: {
   group: DraftGroup;
+  allDeleted: boolean;
   adding: boolean;
   busy: boolean;
   onAdding: (v: boolean) => void;
@@ -429,13 +452,15 @@ function NoTasksBlock({
   return (
     <div className="rounded-lg border border-dashed p-5 text-center">
       <MSIcon
-        name="search_off"
+        name={allDeleted ? "delete_sweep" : "search_off"}
         className="mx-auto h-7 w-7 text-muted-foreground"
         aria-hidden="true"
       />
-      <p className="mt-2 text-sm font-semibold">{S.noTasksTitle}</p>
+      <p className="mt-2 text-sm font-semibold">
+        {allDeleted ? S.allDeletedTitle : S.noTasksTitle}
+      </p>
       <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-        {S.noTasksBody}
+        {allDeleted ? S.allDeletedBody : S.noTasksBody}
       </p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         <button

@@ -15,7 +15,7 @@
  * topshiriqqa emas, shuning uchun guruh boshida bir marta turadi.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { MSIcon } from "@/components/ui/ms-icon";
 import {
@@ -98,9 +98,30 @@ export function DraftTaskRow({
     priority !== (task.priority || "medium") ||
     deadline !== toLocalInput(task.deadline);
 
+  /**
+   * Tahrirlarni guruhga bildirish.
+   *
+   * `onEdits` ni REF orqali o'qiymiz va bog'liqliklardan CHIQARAMIZ. Ota
+   * komponent uni JSX ichида inline strelka funksiya sifatida uzatadi, ya'ni
+   * u har renderda yangi qiymat bo'ladi. Agar u bog'liqlik bo'lsa:
+   *
+   *   effekt ishlaydi -> onEdits -> setEdits (har safar YANGI obyekt)
+   *   -> guruh qayta render -> yangi onEdits -> effekt yana ishlaydi -> ...
+   *
+   * Bu cheksiz sikl. U "Maximum update depth exceeded" xatosini BERMAYDI,
+   * chunki passiv effekt ichida yuz beradi — shunchaki sahifa jimgina
+   * qotadi. O'lchangan holat: tegilmagan sahifada 2 soniyada ~39 000 DOM
+   * mutatsiyasi va `setTimeout` o'tkazuvchanligi 231 ga tushishi; sahifadan
+   * chiqish uchun bosilgan havola ham ishlamay qolgan.
+   */
+  const onEditsRef = useRef(onEdits);
   useEffect(() => {
-    onEdits({ title, description, priority, deadline, dirty });
-  }, [title, description, priority, deadline, dirty, onEdits]);
+    onEditsRef.current = onEdits;
+  });
+
+  useEffect(() => {
+    onEditsRef.current({ title, description, priority, deadline, dirty });
+  }, [title, description, priority, deadline, dirty]);
 
   const run = useCallback(async (fn: () => Promise<void>, okMessage?: string) => {
     setBusy(true);
