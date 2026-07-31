@@ -66,6 +66,9 @@ class StaffRankedUser(BaseModel):
     department_id: uuid.UUID | None = None
     department_name: str | None = None
     avatar_key: str | None = None
+    # Stream-proxy path, same convention as StaffMember/UserOut — minio:9000 is
+    # internal-only, so a raw key or presigned URL would not load in a browser.
+    avatar_url: str | None = None
     score: int = 0
     count: int = 0
     active_days: int = 0

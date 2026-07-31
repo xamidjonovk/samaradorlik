@@ -298,6 +298,7 @@ async def build_summary(
                 department_id=u.department_id,
                 department_name=dept.name if dept else None,
                 avatar_key=u.avatar_key,
+                avatar_url=f"/api/v1/users/{u.id}/avatar" if u.avatar_key else None,
                 score=sum(by_day.values()),
                 count=per_user_count.get(u.id, 0),
                 active_days=len([v for v in by_day.values() if v > 0]),

@@ -485,8 +485,19 @@ export default function DashboardPage() {
                     >
                       {i + 1}
                     </div>
-                    <div className="w-9 h-9 shrink-0 rounded-full bg-[linear-gradient(135deg,#16DBCC,#396AFF)] text-white flex items-center justify-center text-[13px] font-bold">
-                      {initials(u.full_name)}
+                    <div className="w-9 h-9 shrink-0 overflow-hidden rounded-full bg-[linear-gradient(135deg,#16DBCC,#396AFF)] text-white flex items-center justify-center text-[13px] font-bold">
+                      {u.avatar_url ? (
+                        // UserOut already carries avatar_url (stream proxy); the
+                        // leaderboard was dropping it and always showed initials.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={u.avatar_url}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        initials(u.full_name)
+                      )}
                     </div>
                     <div className="w-32 sm:w-40 shrink-0 min-w-0">
                       <div className="text-sm font-semibold text-[#343C6A] dark:text-foreground truncate">
