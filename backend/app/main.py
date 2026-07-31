@@ -32,6 +32,7 @@ from app.domains.telegram import api as telegram
 from app.domains.users import api as users
 from app.shared.core.config import settings
 from app.shared.kafka.producer import stop_producer
+import app.shared.db.registry  # noqa: F401 — registers domains with no api.py (e.g. staff)
 
 logger = logging.getLogger(__name__)
 
