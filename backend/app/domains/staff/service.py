@@ -380,17 +380,31 @@ async def build_summary(
     )
 
 
+def _to_staff_member(u: User, *, is_dept_head: bool) -> StaffMember:
+    """Project a User row onto the API shape.
+
+    avatar_url points at the API stream proxy rather than a presigned MinIO
+    URL, mirroring users/schemas.py UserOut.from_user(): minio:9000 is
+    internal-only and unreachable from the browser.
+    """
+    return StaffMember(
+        id=u.id,
+        full_name=u.full_name,
+        job_title=u.job_title,
+        role=u.role.value if hasattr(u.role, "value") else str(u.role),
+        avatar_key=u.avatar_key,
+        avatar_url=f"/api/v1/users/{u.id}/avatar" if u.avatar_key else None,
+        is_dept_head=is_dept_head,
+    )
+
+
 def _attach_reports(member: StaffMember, by_manager: dict[uuid.UUID, list[User]], depth: int = 0) -> StaffMember:
     """Recursively hang a user's reports beneath them, depth-capped."""
     if depth >= MAX_CHAIN_DEPTH:
         return member
     member.reports = [
         _attach_reports(
-            StaffMember(
-                id=u.id, full_name=u.full_name, job_title=u.job_title,
-                role=u.role.value if hasattr(u.role, "value") else str(u.role),
-                avatar_key=u.avatar_key, is_dept_head=False,
-            ),
+            _to_staff_member(u, is_dept_head=False),
             by_manager,
             depth + 1,
         )
@@ -430,11 +444,7 @@ async def build_hierarchy(db: AsyncSession, viewer: User) -> StaffTreeResponse:
         members = by_dept.get(d.id, [])
         heads = [
             _attach_reports(
-                StaffMember(
-                    id=u.id, full_name=u.full_name, job_title=u.job_title,
-                    role=u.role.value if hasattr(u.role, "value") else str(u.role),
-                    avatar_key=u.avatar_key, is_dept_head=u.id in dept_head_ids,
-                ),
+                _to_staff_member(u, is_dept_head=u.id in dept_head_ids),
                 by_manager,
             )
             for u in members

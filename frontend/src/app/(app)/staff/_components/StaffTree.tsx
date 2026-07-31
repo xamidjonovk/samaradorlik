@@ -11,6 +11,33 @@ import {
 } from "@/lib/staffApi";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+/** Photo when uploaded, initials circle otherwise — matches admin/users and org-tree. */
+function MemberAvatar({ member }: { member: StaffMember }) {
+  return (
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-[11px] font-semibold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+      {member.avatar_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={member.avatar_url}
+          alt=""
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span>{initials(member.full_name)}</span>
+      )}
+    </div>
+  );
+}
+
 function MemberRow({
   member,
   range,
@@ -44,6 +71,7 @@ function MemberRow({
         ) : (
           <span className="w-3" />
         )}
+        <MemberAvatar member={member} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-medium">{member.full_name}</div>
           {member.job_title ? (

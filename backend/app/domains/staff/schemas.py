@@ -15,6 +15,9 @@ class StaffMember(BaseModel):
     job_title: str | None = None
     role: str
     avatar_key: str | None = None
+    # Stream-proxy path, not a presigned MinIO URL: minio:9000 is internal-only
+    # and unreachable from the browser. Mirrors users/schemas.py UserOut.
+    avatar_url: str | None = None
     is_dept_head: bool = False
     reports: list["StaffMember"] = []
 

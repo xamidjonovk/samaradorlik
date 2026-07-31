@@ -8,6 +8,8 @@ export type StaffMember = {
   job_title: string | null;
   role: string;
   avatar_key: string | null;
+  /** Stream-proxy path (/api/v1/users/{id}/avatar), null when no photo uploaded. */
+  avatar_url: string | null;
   is_dept_head: boolean;
   reports: StaffMember[];
 };
