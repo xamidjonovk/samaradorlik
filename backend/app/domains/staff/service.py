@@ -86,13 +86,10 @@ class DayPoint:
     category: str
 
 
-async def _department_subtree(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.UUID]:
-    """All department ids at or below `root_id`, walking parent_id downward."""
-    rows = (await db.execute(select(Department.id, Department.parent_id))).all()
-    children: dict[uuid.UUID | None, list[uuid.UUID]] = {}
-    for dept_id, parent_id in rows:
-        children.setdefault(parent_id, []).append(dept_id)
-
+def _subtree_from_children(
+    children: dict[uuid.UUID | None, list[uuid.UUID]], root_id: uuid.UUID
+) -> set[uuid.UUID]:
+    """All ids at or below `root_id`, walking a precomputed parent->children map."""
     seen: set[uuid.UUID] = set()
     stack = [root_id]
     while stack:
@@ -102,6 +99,22 @@ async def _department_subtree(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.
         seen.add(current)
         stack.extend(children.get(current, []))
     return seen
+
+
+async def _department_children_map(db: AsyncSession) -> dict[uuid.UUID | None, list[uuid.UUID]]:
+    """parent_id -> [child dept ids], loaded once so callers can walk multiple
+    subtrees without re-scanning `departments` per root."""
+    rows = (await db.execute(select(Department.id, Department.parent_id))).all()
+    children: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+    for dept_id, parent_id in rows:
+        children.setdefault(parent_id, []).append(dept_id)
+    return children
+
+
+async def _department_subtree(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.UUID]:
+    """All department ids at or below `root_id`, walking parent_id downward."""
+    children = await _department_children_map(db)
+    return _subtree_from_children(children, root_id)
 
 
 async def _report_subtree(db: AsyncSession, root_user_id: uuid.UUID) -> set[uuid.UUID]:
@@ -137,11 +150,18 @@ async def resolve_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None
         await db.execute(select(Department.id).where(Department.head_id == viewer.id))
     ).scalars().all()
     if headed:
+        children = await _department_children_map(db)
         dept_ids: set[uuid.UUID] = set()
         for dept_id in headed:
-            dept_ids |= await _department_subtree(db, dept_id)
+            dept_ids |= _subtree_from_children(children, dept_id)
         member_ids = (
-            await db.execute(select(User.id).where(User.department_id.in_(dept_ids)))
+            await db.execute(
+                select(User.id).where(
+                    User.department_id.in_(dept_ids),
+                    User.is_active == True,  # noqa: E712 — matches org_tree/api.py:41 precedent
+                    User.deleted_at.is_(None),
+                )
+            )
         ).scalars().all()
         return set(member_ids) | {viewer.id}
 
@@ -160,15 +180,22 @@ async def activity_series(
     The INNER JOIN against activity_weights is load-bearing: an action with no
     weight row contributes nothing, which is how system-generated events
     (`*_auto`, `ai_created`) stay out without a blocklist.
+
+    Days are bucketed in Asia/Tashkent (UTC+5), matching the repo-wide local
+    time convention (notifications/policy.py, calendar/service.py). Bucketing
+    by UTC day would misattribute local evening activity (~19:00-24:00) to
+    the previous day, since `created_at` is stored in UTC. The same local-day
+    expression is used for both the GROUP BY label and the range predicates
+    so the grouping and the window agree.
     """
     if not user_ids:
         return []
 
-    day = cast(AuditLog.created_at, Date).label("day")
+    local_day = cast(AuditLog.created_at.op("AT TIME ZONE")("Asia/Tashkent"), Date).label("day")
     stmt = (
         select(
             AuditLog.user_id,
-            day,
+            local_day,
             ActivityWeight.category,
             func.sum(ActivityWeight.weight).label("score"),
             func.count().label("cnt"),
@@ -177,10 +204,10 @@ async def activity_series(
         .where(
             AuditLog.user_id.in_(user_ids),
             ActivityWeight.is_active.is_(True),
-            cast(AuditLog.created_at, Date) >= date_from,
-            cast(AuditLog.created_at, Date) <= date_to,
+            local_day >= date_from,
+            local_day <= date_to,
         )
-        .group_by(AuditLog.user_id, day, ActivityWeight.category)
+        .group_by(AuditLog.user_id, local_day, ActivityWeight.category)
     )
     rows = (await db.execute(stmt)).all()
     return [

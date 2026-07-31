@@ -29,53 +29,65 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture
 async def tree():
-    """parent dept (head=boss) -> child dept (member=worker); plus an unrelated dept."""
+    """parent dept (head=boss) -> child dept (member=worker, ex_worker); plus an unrelated dept.
+
+    `ex_worker` is deactivated (is_active=False, deleted_at set) — it exists
+    to prove resolve_scope excludes offboarded staff from a head's scope.
+    """
     parent_id, child_id, far_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    boss_id, worker_id, mid_id, far_user_id, admin_id = (uuid.uuid4() for _ in range(5))
+    boss_id, worker_id, mid_id, far_user_id, admin_id, ex_worker_id = (
+        uuid.uuid4() for _ in range(6)
+    )
 
     async with AsyncSessionLocal() as db:
-        db.add_all([
-            Department(id=parent_id, name=f"SS_P_{parent_id.hex[:4]}", code=f"SP{parent_id.hex[:4]}"),
-            Department(id=child_id, name=f"SS_C_{child_id.hex[:4]}", code=f"SC{child_id.hex[:4]}", parent_id=parent_id),
-            Department(id=far_id, name=f"SS_F_{far_id.hex[:4]}", code=f"SF{far_id.hex[:4]}"),
-        ])
-        await db.flush()
-        db.add_all([
-            User(id=boss_id, username=f"ss_b_{boss_id.hex[:6]}", email=f"ss_b_{boss_id.hex[:6]}@t.test",
-                 full_name="Boss", hashed_password="x",
-                 role=Role.BOLIM_BOSHLIGHI, department_id=parent_id),
-            User(id=mid_id, username=f"ss_m_{mid_id.hex[:6]}", email=f"ss_m_{mid_id.hex[:6]}@t.test",
-                 full_name="Mid", hashed_password="x",
-                 role=Role.XODIM, department_id=parent_id),
-            User(id=worker_id, username=f"ss_w_{worker_id.hex[:6]}", email=f"ss_w_{worker_id.hex[:6]}@t.test",
-                 full_name="Worker", hashed_password="x",
-                 role=Role.XODIM, department_id=child_id),
-            User(id=far_user_id, username=f"ss_f_{far_user_id.hex[:6]}", email=f"ss_f_{far_user_id.hex[:6]}@t.test",
-                 full_name="Far", hashed_password="x",
-                 role=Role.XODIM, department_id=far_id),
-            User(id=admin_id, username=f"ss_a_{admin_id.hex[:6]}", email=f"ss_a_{admin_id.hex[:6]}@t.test",
-                 full_name="Admin", hashed_password="x",
-                 role=Role.SUPER_ADMIN, department_id=parent_id),
-        ])
-        await db.flush()
-        parent = await db.get(Department, parent_id)
-        parent.head_id = boss_id
-        await db.commit()
+        try:
+            db.add_all([
+                Department(id=parent_id, name=f"SS_P_{parent_id.hex[:4]}", code=f"SP{parent_id.hex[:4]}"),
+                Department(id=child_id, name=f"SS_C_{child_id.hex[:4]}", code=f"SC{child_id.hex[:4]}", parent_id=parent_id),
+                Department(id=far_id, name=f"SS_F_{far_id.hex[:4]}", code=f"SF{far_id.hex[:4]}"),
+            ])
+            await db.flush()
+            db.add_all([
+                User(id=boss_id, username=f"ss_b_{boss_id.hex[:6]}", email=f"ss_b_{boss_id.hex[:6]}@t.test",
+                     full_name="Boss", hashed_password="x",
+                     role=Role.BOLIM_BOSHLIGHI, department_id=parent_id),
+                User(id=mid_id, username=f"ss_m_{mid_id.hex[:6]}", email=f"ss_m_{mid_id.hex[:6]}@t.test",
+                     full_name="Mid", hashed_password="x",
+                     role=Role.XODIM, department_id=parent_id),
+                User(id=worker_id, username=f"ss_w_{worker_id.hex[:6]}", email=f"ss_w_{worker_id.hex[:6]}@t.test",
+                     full_name="Worker", hashed_password="x",
+                     role=Role.XODIM, department_id=child_id),
+                User(id=far_user_id, username=f"ss_f_{far_user_id.hex[:6]}", email=f"ss_f_{far_user_id.hex[:6]}@t.test",
+                     full_name="Far", hashed_password="x",
+                     role=Role.XODIM, department_id=far_id),
+                User(id=admin_id, username=f"ss_a_{admin_id.hex[:6]}", email=f"ss_a_{admin_id.hex[:6]}@t.test",
+                     full_name="Admin", hashed_password="x",
+                     role=Role.SUPER_ADMIN, department_id=parent_id),
+                User(id=ex_worker_id, username=f"ss_x_{ex_worker_id.hex[:6]}", email=f"ss_x_{ex_worker_id.hex[:6]}@t.test",
+                     full_name="Ex Worker", hashed_password="x",
+                     role=Role.XODIM, department_id=child_id,
+                     is_active=False, deleted_at=datetime.now(timezone.utc)),
+            ])
+            await db.flush()
+            parent = await db.get(Department, parent_id)
+            parent.head_id = boss_id
+            await db.commit()
 
-    yield {"parent": parent_id, "child": child_id, "far": far_id,
-           "boss": boss_id, "mid": mid_id, "worker": worker_id, "far_user": far_user_id, "admin": admin_id}
-
-    async with AsyncSessionLocal() as db:
-        ids = [boss_id, mid_id, worker_id, far_user_id, admin_id]
-        await db.execute(delete(AuditLog).where(AuditLog.user_id.in_(ids)))
-        for d in (parent_id, child_id, far_id):
-            dept = await db.get(Department, d)
-            if dept:
-                dept.head_id = None
-        await db.flush()
-        await db.execute(delete(User).where(User.id.in_(ids)))
-        await db.execute(delete(Department).where(Department.id.in_([parent_id, child_id, far_id])))
-        await db.commit()
+            yield {"parent": parent_id, "child": child_id, "far": far_id,
+                   "boss": boss_id, "mid": mid_id, "worker": worker_id, "far_user": far_user_id,
+                   "admin": admin_id, "ex_worker": ex_worker_id}
+        finally:
+            async with AsyncSessionLocal() as cleanup_db:
+                ids = [boss_id, mid_id, worker_id, far_user_id, admin_id, ex_worker_id]
+                await cleanup_db.execute(delete(AuditLog).where(AuditLog.user_id.in_(ids)))
+                for d in (parent_id, child_id, far_id):
+                    dept = await cleanup_db.get(Department, d)
+                    if dept:
+                        dept.head_id = None
+                await cleanup_db.flush()
+                await cleanup_db.execute(delete(User).where(User.id.in_(ids)))
+                await cleanup_db.execute(delete(Department).where(Department.id.in_([parent_id, child_id, far_id])))
+                await cleanup_db.commit()
 
 
 async def _user(db, uid):
@@ -95,6 +107,13 @@ async def test_dept_head_sees_own_subtree(tree):
     assert tree["mid"] in scope
     assert tree["worker"] in scope, "child-department members must be in the subtree"
     assert tree["far_user"] not in scope, "unrelated department must not leak"
+
+
+async def test_dept_head_scope_excludes_deactivated_member(tree):
+    """Offboarded staff (is_active=False, deleted_at set) must not appear in a head's scope."""
+    async with AsyncSessionLocal() as db:
+        scope = await resolve_scope(db, await _user(db, tree["boss"]))
+    assert tree["ex_worker"] not in scope, "deactivated/deleted user leaked into department scope"
 
 
 async def test_plain_employee_sees_only_self(tree):
