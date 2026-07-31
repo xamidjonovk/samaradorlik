@@ -257,6 +257,12 @@ export default function ProfilePage() {
             <span className="text-muted-foreground">Rol</span>
             <div className="font-medium">{ROLE_LABELS[me.role] ?? me.role}</div>
           </div>
+          {me.job_title && (
+            <div>
+              <span className="text-muted-foreground">Lavozim</span>
+              <div className="font-medium">{me.job_title}</div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

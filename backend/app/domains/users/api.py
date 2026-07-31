@@ -171,12 +171,8 @@ async def update_my_profile(
     return await _build_profile(current_user, db)
 
 
-@router.post("/me/avatar", response_model=UserOut)
-async def upload_my_avatar(
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
+async def _store_avatar(user: User, file: UploadFile, db: AsyncSession) -> User:
+    """Validate + upload an avatar for `user` and point avatar_key at it."""
     ext = _AVATAR_EXT.get((file.content_type or "").lower())
     if not ext:
         raise HTTPException(status_code=400, detail="Avatar must be JPEG, PNG or WebP")
@@ -186,20 +182,41 @@ async def upload_my_avatar(
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
 
-    key = f"avatars/{current_user.id}.{ext}"
+    key = f"avatars/{user.id}.{ext}"
     put_object(key=key, data=data, content_type=file.content_type)
 
     # Drop a previous avatar that used a different extension, if any.
-    if current_user.avatar_key and current_user.avatar_key != key:
+    if user.avatar_key and user.avatar_key != key:
         try:
-            delete_object(current_user.avatar_key)
+            delete_object(user.avatar_key)
         except Exception:
             pass
 
-    current_user.avatar_key = key
+    user.avatar_key = key
     await db.commit()
-    await db.refresh(current_user)
-    return UserOut.from_user(current_user)
+    await db.refresh(user)
+    return user
+
+
+async def _clear_avatar(user: User, db: AsyncSession) -> User:
+    if user.avatar_key:
+        try:
+            delete_object(user.avatar_key)
+        except Exception:
+            pass
+        user.avatar_key = None
+        await db.commit()
+        await db.refresh(user)
+    return user
+
+
+@router.post("/me/avatar", response_model=UserOut)
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return UserOut.from_user(await _store_avatar(current_user, file, db))
 
 
 @router.delete("/me/avatar", response_model=UserOut)
@@ -207,15 +224,44 @@ async def delete_my_avatar(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if current_user.avatar_key:
-        try:
-            delete_object(current_user.avatar_key)
-        except Exception:
-            pass
-        current_user.avatar_key = None
-        await db.commit()
-        await db.refresh(current_user)
-    return UserOut.from_user(current_user)
+    return UserOut.from_user(await _clear_avatar(current_user, db))
+
+
+# ---------------------------------------------------------------------------
+# Admin-side avatar management — same rules as the self-service endpoints,
+# but targeting an arbitrary user from the admin user panel.
+# ---------------------------------------------------------------------------
+
+
+async def _get_admin_target(user_id: UUID, db: AsyncSession) -> User:
+    result = await db.execute(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404)
+    return user
+
+
+@router.post("/{user_id}/avatar", response_model=UserOut)
+async def upload_user_avatar(
+    user_id: UUID,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_admin_target(user_id, db)
+    return UserOut.from_user(await _store_avatar(user, file, db))
+
+
+@router.delete("/{user_id}/avatar", response_model=UserOut)
+async def delete_user_avatar(
+    user_id: UUID,
+    current_user: User = Depends(require_permission(Permission.ADMIN_USERS)),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_admin_target(user_id, db)
+    return UserOut.from_user(await _clear_avatar(user, db))
 
 
 _AVATAR_MIME = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -330,6 +376,7 @@ async def create_user(
         department_id=body.department_id,
         level=body.level,
         role_description=body.role_description,
+        job_title=(body.job_title or "").strip() or None,
     )
     require_dept_for_head(user.role, user.department_id)
     db.add(user)
@@ -355,13 +402,16 @@ async def update_user(
         raise HTTPException(status_code=404)
     # Only super_admin can change roles; reject loudly for non-privileged callers.
     # exclude_none would drop an explicit null, but an admin clearing the
-    # user-owned description sends exactly that. Take that one field from an
-    # exclude_unset dump; every other field keeps exclude_none semantics so a
-    # stray null cannot wipe role/department_id.
+    # user-owned description (or the job title) sends exactly that. Take those
+    # fields from an exclude_unset dump; every other field keeps exclude_none
+    # semantics so a stray null cannot wipe role/department_id.
     payload = body.model_dump(exclude_none=True)
     unset_aware = body.model_dump(exclude_unset=True)
-    if "role_description_self" in unset_aware:
-        payload["role_description_self"] = unset_aware["role_description_self"]
+    for clearable in ("role_description_self", "job_title"):
+        if clearable in unset_aware:
+            payload[clearable] = unset_aware[clearable]
+    if "job_title" in payload and payload["job_title"] is not None:
+        payload["job_title"] = payload["job_title"].strip() or None
     if "role" in payload and current_user.role != Role.SUPER_ADMIN:
         raise HTTPException(status_code=403, detail="Only super_admin can change roles")
     for field, value in payload.items():

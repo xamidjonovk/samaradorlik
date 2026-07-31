@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
@@ -61,6 +61,45 @@ const LEVELS: { value: number; label: string }[] = [
   { value: 8, label: "8" },
   { value: 9, label: "9 — eng past" },
 ];
+
+// Same limits the backend enforces on /users/{id}/avatar.
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+// Ro'yxat qatoridagi kichik avatar. Rasm yo'q bo'lsa — initsiallar.
+function UserAvatar({
+  user,
+  className = "h-8 w-8 text-[11px]",
+}: {
+  user: Pick<User, "full_name" | "avatar_url">;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`${className} shrink-0 overflow-hidden rounded-full bg-muted flex items-center justify-center font-semibold text-muted-foreground`}
+    >
+      {user.avatar_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={user.avatar_url}
+          alt=""
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span>{initials(user.full_name)}</span>
+      )}
+    </div>
+  );
+}
 
 function levelBadgeClass(level: number): string {
   if (level <= 2) return "bg-red-100 text-red-700 hover:bg-red-100";
@@ -352,7 +391,7 @@ export default function AdminUsersPage() {
                         className="grid grid-cols-[40px_1fr_120px_100px_60px_40px] items-center gap-2 px-3 py-2 hover:bg-muted/20"
                         style={{ paddingLeft: `${12 + group.depth * 20}px` }}
                       >
-                        <span />
+                        <UserAvatar user={u} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="font-medium text-sm truncate">
@@ -363,6 +402,11 @@ export default function AdminUsersPage() {
                                 className="h-3.5 w-3.5 text-emerald-600"
                                 aria-label="2FA yoqilgan"
                               />
+                            )}
+                            {u.job_title && (
+                              <span className="text-[11px] text-muted-foreground truncate">
+                                · {u.job_title}
+                              </span>
                             )}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">
@@ -683,6 +727,7 @@ function CreateUserDialog({
     department_id: "",
     level: 9,
     role_description: "",
+    job_title: "",
   });
   const [err, setErr] = useState<string | null>(null);
 
@@ -697,6 +742,7 @@ function CreateUserDialog({
       department_id: "",
       level: 9,
       role_description: "",
+      job_title: "",
     });
 
   const create = useMutation({
@@ -711,6 +757,7 @@ function CreateUserDialog({
         department_id: form.department_id || undefined,
         level: form.level,
         role_description: form.role_description.trim(),
+        job_title: form.job_title.trim() || null,
       }),
     onSuccess: () => {
       onCreated();
@@ -745,8 +792,8 @@ function CreateUserDialog({
         }
       }}
     >
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-4 py-4 sm:px-6">
           <DialogTitle>Yangi foydalanuvchi</DialogTitle>
           <DialogDescription>
             Tizimga yangi foydalanuvchi qo&apos;shing — rol va bo&apos;limni
@@ -754,7 +801,7 @@ function CreateUserDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
           <div className="space-y-1">
             <Label>F.I.O.</Label>
             <Input
@@ -879,6 +926,22 @@ function CreateUserDialog({
             </Select>
           </div>
           <div className="space-y-1">
+            <Label>Lavozim nomi</Label>
+            <Input
+              value={form.job_title}
+              maxLength={255}
+              placeholder="Masalan: Bosh mutaxassis"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, job_title: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Faqat ko&apos;rsatish uchun. AI hech qachon o&apos;qimaydi —
+              vazifa tavsifidan farqli o&apos;laroq topshiriq taqsimlashga
+              ta&apos;sir qilmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
             <Label>Vazifa tavsifi *</Label>
             <Textarea
               value={form.role_description}
@@ -897,7 +960,7 @@ function CreateUserDialog({
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 gap-2 border-t px-4 py-4 sm:px-6">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Bekor qilish
           </Button>
@@ -925,6 +988,7 @@ function EditUserDialog({
   onClose: () => void;
   onUpdated: () => void;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     full_name: "",
     phone: "",
@@ -933,8 +997,12 @@ function EditUserDialog({
     level: 9,
     role_description: "",
     role_description_self: "",
+    job_title: "",
   });
   const [err, setErr] = useState<string | null>(null);
+  // Avatar changes apply immediately (like the profile page), so track the
+  // current URL locally instead of waiting for the list query to refetch.
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -946,10 +1014,62 @@ function EditUserDialog({
         level: user.level ?? 9,
         role_description: user.role_description ?? "",
         role_description_self: user.role_description_self ?? "",
+        job_title: user.job_title ?? "",
       });
+      setAvatarUrl(user.avatar_url ?? null);
       setErr(null);
     }
   }, [user]);
+
+  const uploadAvatar = useMutation({
+    mutationFn: (file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return usersApi.uploadUserAvatar(user!.id, fd);
+    },
+    onSuccess: (r) => {
+      const url = (r.data as User).avatar_url ?? null;
+      // Path is stable per user — bust the cache so the new image shows.
+      setAvatarUrl(url ? `${url}?v=${Date.now()}` : null);
+      onUpdated();
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Rasm yuklanmadi";
+      setErr(detail);
+    },
+  });
+
+  const removeAvatar = useMutation({
+    mutationFn: () => usersApi.deleteUserAvatar(user!.id),
+    onSuccess: () => {
+      setAvatarUrl(null);
+      onUpdated();
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Rasm o'chirilmadi";
+      setErr(detail);
+    },
+  });
+
+  function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file
+    if (!file) return;
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setErr("Faqat JPEG, PNG yoki WebP");
+      return;
+    }
+    if (file.size > AVATAR_MAX_BYTES) {
+      setErr("Rasm hajmi 5MB dan oshmasligi kerak");
+      return;
+    }
+    setErr(null);
+    uploadAvatar.mutate(file);
+  }
 
   const update = useMutation({
     mutationFn: () =>
@@ -963,6 +1083,8 @@ function EditUserDialog({
         // Admin may clear the user-owned field — send explicit null, which the
         // backend keeps via its exclude_unset carve-out. It stays user-owned.
         role_description_self: form.role_description_self.trim() || null,
+        // Display-only lavozim; an empty string clears it (explicit null).
+        job_title: form.job_title.trim() || null,
       }),
     onSuccess: () => {
       onUpdated();
@@ -978,15 +1100,63 @@ function EditUserDialog({
 
   return (
     <Dialog open={!!user} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent>
-        <DialogHeader>
+      {/* Forma balandligi ekrandan oshsa — sarlavha va tugmalar joyida
+          qoladi, faqat o'rta qism scroll bo'ladi. */}
+      <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-4 py-4 sm:px-6">
           <DialogTitle>Foydalanuvchini tahrirlash</DialogTitle>
           <DialogDescription>
             Ism, bo&apos;lim, rol va daraja tahrirlanadi. Foydalanuvchi nomi
             va parol bu yerdan o&apos;zgartirilmaydi.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
+          {/* Profil rasmi — profil sahifasidagi bilan bir xil. Yuklash va
+              o'chirish darhol qo'llanadi, "Saqlash" tugmasini kutmaydi. */}
+          <div className="flex items-center gap-4">
+            <UserAvatar
+              user={{
+                full_name: form.full_name || user?.full_name || "",
+                avatar_url: avatarUrl,
+              }}
+              className="h-16 w-16 text-lg"
+            />
+            <div className="flex flex-col gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept={AVATAR_TYPES.join(",")}
+                className="hidden"
+                onChange={onPickFile}
+              />
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploadAvatar.isPending}
+                >
+                  <MSIcon name="upload" className="mr-1" />
+                  Rasm yuklash
+                </Button>
+                {avatarUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeAvatar.mutate()}
+                    disabled={removeAvatar.isPending}
+                  >
+                    O&apos;chirish
+                  </Button>
+                )}
+              </div>
+              <p className="text-muted-foreground text-xs">
+                JPEG, PNG yoki WebP. Maksimal 5MB.
+              </p>
+            </div>
+          </div>
           <div className="space-y-1">
             <Label>F.I.O.</Label>
             <Input
@@ -1074,6 +1244,22 @@ function EditUserDialog({
             </Select>
           </div>
           <div className="space-y-1">
+            <Label>Lavozim nomi</Label>
+            <Input
+              value={form.job_title}
+              maxLength={255}
+              placeholder="Masalan: Bosh mutaxassis"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, job_title: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Faqat ko&apos;rsatish uchun. AI hech qachon o&apos;qimaydi —
+              vazifa tavsifidan farqli o&apos;laroq topshiriq taqsimlashga
+              ta&apos;sir qilmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
             <Label>Vazifa tavsifi *</Label>
             <Textarea
               value={form.role_description}
@@ -1108,7 +1294,7 @@ function EditUserDialog({
           </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
-        <DialogFooter>
+        <DialogFooter className="shrink-0 gap-2 border-t px-4 py-4 sm:px-6">
           <Button variant="outline" onClick={onClose}>
             Bekor qilish
           </Button>

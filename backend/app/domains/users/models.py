@@ -76,6 +76,12 @@ class User(Base):
     role_description: Mapped[str | None] = mapped_column(Text)
     role_description_self: Mapped[str | None] = mapped_column(Text)
 
+    # Lavozim nomi — display-only job position (e.g. "Bosh mutaxassis"), set by
+    # an admin. Deliberately NOT part of any AI prompt or assignee-matching
+    # query: unlike role_description above it is never fed to the LLM, so it
+    # cannot be used as a prompt-injection surface. Shown in the UI only.
+    job_title: Mapped[str | None] = mapped_column(String(255))
+
     role: Mapped[Role] = mapped_column(SAEnum(Role), nullable=False, default=Role.XODIM)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
 

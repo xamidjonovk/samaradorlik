@@ -100,6 +100,9 @@ export interface User {
   // the user); `role_description_self` is user-owned and admin-editable.
   role_description?: string | null;
   role_description_self?: string | null;
+  // Lavozim nomi — admin-set job position, display only. Deliberately NOT part
+  // of any AI prompt or matching query, unlike the role descriptions above.
+  job_title?: string | null;
   // Whether the account is bound to a Telegram account (derived server-side
   // from users.telegram_user_id). Distinct from `telegram` above, which is
   // free-text contact info and says nothing about linking. Used only to gate

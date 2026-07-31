@@ -30,6 +30,8 @@ class UserCreate(BaseModel):
     # Admin-owned role description — REQUIRED at account creation. What this
     # person is responsible for; fed to the AI executor-selection paths.
     role_description: str = Field(min_length=1, max_length=2000)
+    # Lavozim nomi — display-only, never sent to the LLM. Optional.
+    job_title: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("username")
     @classmethod
@@ -64,6 +66,8 @@ class UserUpdate(BaseModel):
     # User-owned: an admin may set OR clear it. Passing an explicit null
     # clears; it stays user-owned afterwards (no ownership flip).
     role_description_self: Optional[str] = Field(default=None, max_length=2000)
+    # Lavozim nomi — admin-owned, display-only, clearable with an explicit null.
+    job_title: Optional[str] = Field(default=None, max_length=255)
 
     @field_validator("role_description")
     @classmethod
@@ -162,6 +166,8 @@ class UserOut(BaseModel):
     avatar_url: Optional[str] = None
     role_description: Optional[str] = None
     role_description_self: Optional[str] = None
+    # Display-only job position. Never reaches the LLM (see models.User).
+    job_title: Optional[str] = None
 
     # Derived from users.telegram_user_id — whether the account is bound to a
     # Telegram account. Distinct from the legacy free-text `telegram` profile
