@@ -1,5 +1,6 @@
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
@@ -31,9 +32,13 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 ALLOWED_RANGES = (30, 90, 365)
 
+# Must match the tz activity_series() buckets local_day in (service.py), so the
+# window bound and the data bound agree regardless of container TZ.
+_TASHKENT = ZoneInfo("Asia/Tashkent")
+
 
 def _window(days: int) -> tuple[date, date]:
-    today = date.today()
+    today = datetime.now(_TASHKENT).date()
     return today - timedelta(days=days - 1), today
 
 
@@ -107,7 +112,15 @@ async def get_activity_rollup(
     dept_ids = _subtree_from_children(children, dept_id)
 
     member_ids = set(
-        (await db.execute(select(User.id).where(User.department_id.in_(dept_ids)))).scalars().all()
+        (
+            await db.execute(
+                select(User.id).where(
+                    User.department_id.in_(dept_ids),
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
     )
     if scope is not None:
         member_ids &= scope
