@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
+import { AssistantDock } from "@/components/assistant/AssistantDock";
 
 // ─── Deadline normalisation ──────────────────────────────────────────────────
 // The API returns a bare ISO date "YYYY-MM-DD". The datetime-local input needs
@@ -221,18 +222,24 @@ export function VoiceTaskButton() {
 
   return (
     <>
-      {/* ── Mic trigger button — D2b navy palette, sits in light header row ── */}
-      <button
-        type="button"
-        onClick={() => setRecorderOpen(true)}
-        title="Ovoz bilan topshiriq qo'shish"
-        className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
-        style={{ background: "linear-gradient(135deg,#1E5590 0%,#0D2E51 100%)" }}
-        aria-label="Ovoz bilan topshiriq yaratish"
-      >
-        <MSIcon name="mic" className="w-5 h-5" />
-      </button>
+      {/* ── ＋ tugmasi — sarlavha qatorida ───────────────────────────────────
+          Dashboardda tugma "Boshqaruv paneli" yozuvining YONIDA turadi,
+          ilgarigi ko'rinmas o'rin o'rniga. Bosilganda o'sha `Topshiriq
+          assistenti` oynasini ochadi — suzuvchi variant bilan bir xil kod,
+          farqi faqat qayerda chizilishida.
 
+          Suzuvchi doira Dashboardda ko'rsatilmaydi (`(app)/layout.tsx` da
+          shart bor), aks holda bitta sahifada ikkita ＋ bo'lardi. */}
+      <AssistantDock variant="inline" />
+
+      {/* ── Eski ovoz oynasi — ataylab saqlab qolindi ────────────────────────
+          Bu dialog (ovoz → /tasks/voice-draft → oldindan to'ldirilgan
+          `CreateTaskForm`) hozir ochilmaydi: mikrofon tugmasi endi assistent
+          oynasini ochadi, chunki uchala tugma ham bitta oqimga olib borishi
+          kerak. Kod o'chirilmadi — mantiq butun, `setRecorderOpen(true)` ni
+          biror tugmaga ulash kifoya, agar bu tezkor yo'l qaytadan kerak
+          bo'lsa. Hech qanday tarmoq so'rovi yoki mikrofon oqimi yo'q:
+          `recorderOpen` doim `false`, shu sababli effektlar ishlamaydi. */}
       {/* ── Recorder dialog ── */}
       <Dialog open={recorderOpen} onOpenChange={(open) => { if (!open) handleCloseRecorder(); }}>
         <DialogContent className="max-w-sm">

@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useOverdueCount } from "@/lib/tasksBadge";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { CreateTaskForm } from "@/components/tasks/CreateTaskForm";
@@ -179,6 +180,10 @@ export default function TasksPage() {
     return p;
   }, [page, status, department, assignee, search]);
 
+  // Kechikkan (bajarilmagan) topshiriqlar — serverdan, sidebar belgisi bilan
+  // bitta so'rovdan.
+  const overdueTotal = useOverdueCount();
+
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ["tasks", "list", serverParams],
     queryFn: () => tasksApi.list(serverParams).then((r) => r.data as TasksResponse),
@@ -304,7 +309,11 @@ export default function TasksPage() {
           <h1 className="text-xl sm:text-2xl font-bold">Topshiriqlar</h1>
           <p className="text-xs text-muted-foreground">
             Jami: {total} · Ko'rsatildi: {visibleTasks.length}
-            {delayedTasks.length > 0 && ` · Kechikkan: ${delayedTasks.length}`}
+            {/* Sidebar belgisi bilan AYNAN bir manba: `overdue-count`
+                serverda `list_tasks` dagi o'sha scope doirasini ishlatadi,
+                shuning uchun ikkovi hech qachon farq qilmaydi. Sahifadagi
+                mijoz filtrlaridan qat'i nazar, bu son butun ish yuki. */}
+            {overdueTotal > 0 && ` · Kechikkan: ${overdueTotal}`}
           </p>
         </div>
         <Button onClick={() => setShowCreate(true)} className="min-h-11">

@@ -443,6 +443,24 @@ def _load_task_query():
     )
 
 
+def _mine_filter(current_user: User):
+    """Tasks the caller is directly involved in — creator OR assignee.
+
+    Extracted so `list_tasks` and `overdue_count` cannot drift apart: the
+    sidebar badge must count exactly the tasks the page would show.
+    """
+    assigned_to_me = Task.id.in_(
+        select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
+    )
+    return or_(assigned_to_me, Task.creator_id == current_user.id)
+
+
+# "Bajarilgan" on the Topshiriqlar page = completed or archived. Cancelled is
+# NOT done, so it stays on the unfinished side — mirrors `isDoneTask` in
+# frontend/src/app/(app)/tasks/page.tsx.
+_DONE_STATUSES = (TaskStatus.COMPLETED, TaskStatus.ARCHIVED)
+
+
 _ACTIVE_WORKLOAD_STATUSES = (
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
@@ -833,12 +851,12 @@ async def list_tasks(
     # opt in to a wider view via `scope=department` / `scope=all`.
     q = _load_task_query()
     filters = []
+    # Scope expression lives in `_mine_filter` so the overdue-count endpoint
+    # below counts EXACTLY the tasks this list would show. Two copies of the
+    # rule would drift, and a sidebar badge that disagrees with the page is
+    # worse than no badge.
 
-    assigned_to_me = Task.id.in_(
-        select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
-    )
-    created_by_me = Task.creator_id == current_user.id
-    mine_filter = or_(assigned_to_me, created_by_me)
+    mine_filter = _mine_filter(current_user)
 
     if scope == "mine":
         filters.append(mine_filter)
@@ -899,6 +917,46 @@ async def list_tasks(
         "page_size": page_size,
         "items": outs,
     }
+
+
+@router.get("/overdue-count", response_model=dict)
+async def overdue_count(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Kechikkan va hali bajarilmagan topshiriqlar soni — sidebar belgisi uchun.
+
+    Definition, matching what the Topshiriqlar page calls
+    `Kechikkan → Bajarilmagan`:
+
+        an ACTIVE `delayed` flag  AND  status not in (completed, archived)
+
+    Deliberately the FLAG, not `deadline < now`. The page's counters read the
+    flag (`active_flags.includes("delayed")`), which Celery sets and never
+    clears; a badge computed from raw deadlines would show a different number
+    than the page right next to it.
+
+    Scoped through `_mine_filter` — the same expression `list_tasks` uses for
+    `scope=mine`, so two users never see each other's numbers.
+    """
+    from app.domains.tasks.models import TaskFlag, TaskFlagType
+
+    delayed_active = Task.id.in_(
+        select(TaskFlag.task_id).where(
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+    )
+    total = (
+        await db.execute(
+            select(func.count(Task.id)).where(
+                _mine_filter(current_user),
+                delayed_active,
+                Task.status.notin_(_DONE_STATUSES),
+            )
+        )
+    ).scalar_one()
+    return {"count": int(total or 0)}
 
 
 @router.get("/workload-check", response_model=WorkloadCheckOut)

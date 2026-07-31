@@ -16,6 +16,8 @@ import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
 import { useAuthSync } from "@/hooks/use-auth-sync";
 import { usePermissions } from "@/hooks/use-permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
+import { ReviewBadge } from "@/components/assistant/ReviewBadge";
+import { OverdueBadge } from "@/components/tasks/OverdueBadge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { User } from "@hokimiyat/shared/types";
@@ -92,6 +94,9 @@ type NavItem = {
   permissionKey?: string;
   // Optional sub-menu rendered as an indented, collapsible group.
   children?: NavItem[];
+  // Optional trailing element (e.g. a pending-count badge). Rendered after
+  // the label; the component decides for itself whether to show anything.
+  badge?: React.ComponentType;
 };
 
 const NAV: NavItem[] = [
@@ -102,7 +107,14 @@ const NAV: NavItem[] = [
     roles: ["super_admin", "rahbar", "bolim_boshlighi"],
   },
   { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
-  { href: "/tasks", label: "Topshiriqlar", icon: "task_alt", roles: null },
+  {
+    href: "/tasks",
+    label: "Topshiriqlar",
+    icon: "task_alt",
+    roles: null,
+    // Kechikkan va bajarilmagan topshiriqlar soni. Nolda chizilmaydi.
+    badge: OverdueBadge,
+  },
   { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
   { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
   {
@@ -110,6 +122,8 @@ const NAV: NavItem[] = [
     label: "Ko'rib chiqish",
     icon: "rate_review",
     roles: ["reviewer", "super_admin", "rahbar"],
+    // Yo'naltirilmagan topshiriqlar soni. Nol bo'lsa hech narsa chizmaydi.
+    badge: ReviewBadge,
   },
   {
     href: "/reports",
@@ -214,6 +228,7 @@ function NavLink({
     >
       <MSIcon name={item.icon} className={cn("shrink-0", nested ? "h-4 w-4" : "h-5 w-5")} />
       {item.label}
+      {item.badge ? <item.badge /> : null}
     </Link>
   );
 }
@@ -527,6 +542,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         <main className="flex-1 overflow-y-auto scroll-thin">{children}</main>
       </div>
+
+      {/* Suzuvchi ＋ tugmasi bu yerdan OLIB TASHLANDI.
+
+          Topshiriq qo'shish tugmasi endi FAQAT Dashboardda, "Boshqaruv
+          paneli" sarlavhasi yonida turadi — `VoiceTaskButton` ichidagi
+          `<AssistantDock variant="inline" />`. Har bir sahifada suzib
+          yurishi keraksiz edi.
+
+          Yon ta'siri sifatida `AssistantDock` endi butun ilovada BITTA
+          joyda ulanadi, ya'ni ikkita nusxa o'rtasidagi `dockClaimed`
+          bandligi hech qachon ishlamaydi.
+
+          `AssistantDock` komponenti o'chirilmadi — kerak bo'lsa shu yerga
+          bitta qator bilan qaytariladi. */}
     </div>
   );
 }
