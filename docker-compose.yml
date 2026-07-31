@@ -496,7 +496,7 @@ volumes:
   shared_pkg_node_modules:
   frontend_next_cache:
 
-networks:
-  default:
-    name: hokimiyat_network
-    # external: true
+# networks:
+#   default:
+#     name: hokimiyat_network
+# external: true
