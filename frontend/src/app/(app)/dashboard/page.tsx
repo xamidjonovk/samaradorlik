@@ -7,6 +7,7 @@ import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { VoiceTaskButton } from "@/components/tasks/VoiceTaskButton";
+import { TaskInsightVoiceButton } from "@/components/tasks/TaskInsightVoiceButton";
 
 // ECharts-backed map → browser only, lazy so it never weighs down the dashboard
 // for users without the widget permission.
@@ -260,7 +261,10 @@ export default function DashboardPage() {
               </span>
             </p>
           </div>
-          <VoiceTaskButton />
+          <div className="flex items-center gap-2">
+            <VoiceTaskButton />
+            <TaskInsightVoiceButton />
+          </div>
         </div>
         {canPriceTicker && <PriceTickerWidget className="flex-1 min-w-0" />}
       </div>

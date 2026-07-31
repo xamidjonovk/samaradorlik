@@ -486,6 +486,61 @@ async def extract_single_task(transcript: str) -> dict[str, Any]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Erkin matnli javob — topshiriqlar bo'yicha savol-javob uchun
+# ---------------------------------------------------------------------------
+_ANSWER_MAX_TOKENS = 2048
+
+
+def _answer_config():
+    """Erkin matn uchun config — JSON sxema yo'q, "thinking" o'chirilgan.
+
+    gemini-2.5-flash da "thinking" yoqilgan bo'lsa, budjet o'ylashga sarflanib
+    javob matni bo'sh qaytishi mumkin (finish_reason=MAX_TOKENS). Javob qisqa
+    (ovozda o'qiladi) — o'ylash kerak emas. SDK eski bo'lsa ThinkingConfig
+    bo'lmaydi, o'shanda oddiy config bilan davom etamiz.
+    """
+    from google.genai import types
+    try:
+        return types.GenerateContentConfig(
+            temperature=0.2,
+            max_output_tokens=_ANSWER_MAX_TOKENS,
+            thinking_config=types.ThinkingConfig(thinking_budget=0),
+        )
+    except Exception:  # noqa: BLE001 — SDK ThinkingConfig ni qo'llamasa
+        return types.GenerateContentConfig(
+            temperature=0.2,
+            max_output_tokens=_ANSWER_MAX_TOKENS,
+        )
+
+
+def _generate_text(prompt: str) -> str:
+    config = _answer_config()
+    last_err: Exception | None = None
+    for model in _TASK_MODELS:
+        try:
+            resp = _generate_content_retry(model, prompt, config)
+            if _finish_reason(resp).endswith("MAX_TOKENS"):
+                raise GeminiOutputTooLong(
+                    "gemini_max_tokens: javob chegaradan oshdi"
+                )
+            text = (resp.text or "").strip()
+            if text:
+                return text
+            last_err = RuntimeError("bo'sh javob")
+        except GeminiOutputTooLong:
+            raise  # cap `config` da — keyingi model ham xuddi shu joyda uziladi
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            continue
+    raise RuntimeError(f"Gemini matnli javob bermadi: {last_err}")
+
+
+async def answer_text(prompt: str) -> str:
+    """Promptga erkin matnli (JSON emas) javob qaytaradi."""
+    return await asyncio.get_event_loop().run_in_executor(None, _generate_text, prompt)
+
+
 def extract_pdf_text(data: bytes) -> str:
     """PDF baytlaridan matn ajratish (pypdf)."""
     import io

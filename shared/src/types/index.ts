@@ -920,6 +920,13 @@ export interface VoiceTaskDraft {
   deadline: string | null;
 }
 
+// AI ovozli tahlil: foydalanuvchi topshiriqlar haqida savol beradi, javob
+// matni brauzerda ovoz bilan o'qiladi (POST /ai/voice-ask).
+export interface VoiceTaskAnswer {
+  transcript: string;
+  answer: string;
+}
+
 // samaradorlik-3vu: dynamic form fields attached to a task by the creator.
 // Executors fill these in when submitting a TaskResponse.
 export type TaskFormFieldType = "number" | "file";

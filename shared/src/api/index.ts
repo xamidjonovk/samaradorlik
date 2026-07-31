@@ -790,6 +790,22 @@ export const createRegionApi = (api: AxiosInstance) => ({
   aiQuery: (text: string) => api.post("/region/ai/query", { text }),
 });
 
+export const createAiApi = (api: AxiosInstance) => ({
+  riskTasks: (params?: Record<string, unknown>) =>
+    api.get("/ai/risk-tasks", { params }),
+  hiddenBlockers: (params?: Record<string, unknown>) =>
+    api.get("/ai/hidden-blockers", { params }),
+  // AI ovozli tahlil: savol audiosi yuboriladi, transkript + o'zbekcha javob
+  // qaytadi. multipart/form-data maydoni "file".
+  voiceAsk: (blob: Blob) => {
+    const fd = new FormData();
+    fd.append("file", blob, "voice-question.webm");
+    return api.post("/ai/voice-ask", fd, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+  },
+});
+
 export const createInitiativesApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/initiative/", { params }),
@@ -924,4 +940,5 @@ export const districtsApi = createDistrictsApi(api);
 export const telegramApi = createTelegramApi(api);
 export const startupsApi = createStartupsApi(api);
 export const regionApi = createRegionApi(api);
+export const aiApi = createAiApi(api);
 export const initiativesApi = createInitiativesApi(api);
