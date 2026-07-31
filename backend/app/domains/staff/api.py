@@ -16,6 +16,7 @@ from app.domains.staff.schemas import (
     ActivityDay,
     ActivitySeries,
     ManagerAssignRequest,
+    StaffSummaryResponse,
     StaffTreeResponse,
 )
 from app.domains.staff.service import (
@@ -23,6 +24,7 @@ from app.domains.staff.service import (
     activity_series,
     assign_manager,
     build_hierarchy,
+    build_summary,
     resolve_scope,
     _department_children_map,
     _subtree_from_children,
@@ -131,6 +133,27 @@ async def get_activity_rollup(
     lo, hi = _window(range)
     points = await activity_series(db, list(member_ids), lo, hi)
     return _to_series(points, dept_id=dept_id, lo=lo, hi=hi)
+
+
+@router.get("/summary", response_model=StaffSummaryResponse)
+async def get_summary(
+    range: int = Query(30),
+    limit: int = Query(5, ge=1, le=20),
+    current_user: User = Depends(require_permission(Permission.STAFF_VIEW)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Headline staff numbers + top/low user and department rankings.
+
+    Backs the dashboard widget; scope-bounded exactly like the other routes.
+    """
+    if range not in ALLOWED_RANGES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"range must be one of {ALLOWED_RANGES}",
+        )
+
+    lo, hi = _window(range)
+    return await build_summary(db, current_user, lo, hi, limit=limit)
 
 
 @router.patch("/users/{user_id}/manager", response_model=dict)

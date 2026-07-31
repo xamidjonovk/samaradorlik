@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
 from app.domains.staff.models import ActivityWeight
-from app.domains.staff.schemas import StaffDeptNode, StaffMember, StaffTreeResponse
+from app.domains.staff.schemas import (
+    StaffDeptNode,
+    StaffMember,
+    StaffRankedDept,
+    StaffRankedUser,
+    StaffSummaryResponse,
+    StaffSummaryTotals,
+    StaffTreeResponse,
+)
 from app.domains.users.models import User
 from app.shared.core.rbac import Role
 
@@ -233,6 +241,143 @@ async def activity_series(
         DayPoint(user_id=r.user_id, day=r.day, score=int(r.score), count=int(r.cnt), category=r.category)
         for r in rows
     ]
+
+
+async def build_summary(
+    db: AsyncSession,
+    viewer: User,
+    date_from: date,
+    date_to: date,
+    limit: int = 5,
+) -> StaffSummaryResponse:
+    """Headline counters plus top/low user and department rankings.
+
+    Everything is bounded by resolve_scope(), so a department head sees their
+    own people ranked and never peers in sibling departments.
+
+    Silent users (no weighted action in the window) are counted in
+    `inactive_staff` but kept OUT of `low_users`. A zero row usually means
+    leave, onboarding, or a role that produces no audited actions — ranking
+    them as the "worst" performers would read as a judgement the data does
+    not support. The same rule applies to departments with no activity.
+    """
+    scope = await resolve_scope(db, viewer)
+
+    user_stmt = select(User).where(User.is_active.is_(True), User.deleted_at.is_(None))
+    if scope is not None:
+        user_stmt = user_stmt.where(User.id.in_(scope))
+    users = (await db.execute(user_stmt)).scalars().all()
+
+    depts = (await db.execute(select(Department))).scalars().all()
+    dept_by_id = {d.id: d for d in depts}
+
+    points = await activity_series(db, [u.id for u in users], date_from, date_to)
+
+    # Fold per user: totals plus a day->score map for the sparkline.
+    per_user: dict[uuid.UUID, dict[date, int]] = {}
+    per_user_count: dict[uuid.UUID, int] = {}
+    for p in points:
+        per_user.setdefault(p.user_id, {})
+        per_user[p.user_id][p.day] = per_user[p.user_id].get(p.day, 0) + p.score
+        per_user_count[p.user_id] = per_user_count.get(p.user_id, 0) + p.count
+
+    span = [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]
+
+    def _trend(by_day: dict[date, int]) -> list[int]:
+        return [by_day.get(d, 0) for d in span]
+
+    ranked_users: list[StaffRankedUser] = []
+    for u in users:
+        by_day = per_user.get(u.id, {})
+        dept = dept_by_id.get(u.department_id) if u.department_id else None
+        ranked_users.append(
+            StaffRankedUser(
+                id=u.id,
+                full_name=u.full_name,
+                job_title=u.job_title,
+                department_id=u.department_id,
+                department_name=dept.name if dept else None,
+                avatar_key=u.avatar_key,
+                score=sum(by_day.values()),
+                count=per_user_count.get(u.id, 0),
+                active_days=len([v for v in by_day.values() if v > 0]),
+                trend=_trend(by_day),
+            )
+        )
+
+    # Department rollup over the full subtree, so a parent absorbs its children.
+    children = await _department_children_map(db)
+    members_by_dept: dict[uuid.UUID, list[StaffRankedUser]] = {}
+    for ru in ranked_users:
+        if ru.department_id:
+            members_by_dept.setdefault(ru.department_id, []).append(ru)
+
+    ranked_depts: list[StaffRankedDept] = []
+    for d in depts:
+        subtree = _subtree_from_children(children, d.id)
+        members = [m for did in subtree for m in members_by_dept.get(did, [])]
+        if not members:
+            continue
+        by_day: dict[date, int] = {}
+        for m in members:
+            for day, value in zip(span, m.trend):
+                if value:
+                    by_day[day] = by_day.get(day, 0) + value
+        score = sum(by_day.values())
+        ranked_depts.append(
+            StaffRankedDept(
+                id=d.id,
+                name=d.name,
+                code=d.code,
+                member_count=len(members),
+                score=score,
+                avg_score=round(score / len(members), 1),
+                active_days=len([v for v in by_day.values() if v > 0]),
+                trend=_trend(by_day),
+            )
+        )
+
+    active_users = [r for r in ranked_users if r.score > 0]
+    total_score = sum(r.score for r in ranked_users)
+
+    totals = StaffSummaryTotals(
+        total_staff=len(ranked_users),
+        active_staff=len(active_users),
+        inactive_staff=len(ranked_users) - len(active_users),
+        total_departments=len(ranked_depts),
+        total_score=total_score,
+        total_actions=sum(r.count for r in ranked_users),
+        avg_score_per_staff=round(total_score / len(ranked_users), 1) if ranked_users else 0.0,
+    )
+
+    by_score_desc = sorted(active_users, key=lambda r: (-r.score, r.full_name))
+    active_depts = [d for d in ranked_depts if d.score > 0]
+    # avg_score first so a large unit does not outrank a small one on headcount
+    # alone, then total score as the tie-break — without it two departments with
+    # the same average land in name order and the busier one can rank lower.
+    depts_desc = sorted(active_depts, key=lambda d: (-d.avg_score, -d.score, d.name))
+
+    def _tail(ranked: list, top_len: int) -> list:
+        """Weakest-first tail that never repeats a row already in the top list.
+
+        With fewer rows than 2*limit the lists would otherwise overlap and the
+        same person would render as both best and worst performer.
+        """
+        return list(reversed(ranked[top_len:]))[:limit]
+
+    top_users = by_score_desc[:limit]
+    top_depts = depts_desc[:limit]
+
+    return StaffSummaryResponse(
+        scope="all" if scope is None else "department",
+        date_from=date_from,
+        date_to=date_to,
+        totals=totals,
+        top_users=top_users,
+        low_users=_tail(by_score_desc, len(top_users)),
+        top_departments=top_depts,
+        low_departments=_tail(depts_desc, len(top_depts)),
+    )
 
 
 def _attach_reports(member: StaffMember, by_manager: dict[uuid.UUID, list[User]], depth: int = 0) -> StaffMember:

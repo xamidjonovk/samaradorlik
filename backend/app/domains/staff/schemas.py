@@ -54,5 +54,59 @@ class ManagerAssignRequest(BaseModel):
     manager_id: uuid.UUID | None = None
 
 
+class StaffRankedUser(BaseModel):
+    """One user's standing in the summary leaderboard."""
+
+    id: uuid.UUID
+    full_name: str
+    job_title: str | None = None
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    avatar_key: str | None = None
+    score: int = 0
+    count: int = 0
+    active_days: int = 0
+    # Per-day scores oldest→newest over the window, for the sparkline.
+    trend: list[int] = []
+
+
+class StaffRankedDept(BaseModel):
+    """One department's aggregated standing in the summary leaderboard.
+
+    `score` is the subtree total; `avg_score` divides by in-scope members so a
+    small unit is not automatically outranked by a large one.
+    """
+
+    id: uuid.UUID
+    name: str
+    code: str | None = None
+    member_count: int = 0
+    score: int = 0
+    avg_score: float = 0.0
+    active_days: int = 0
+    trend: list[int] = []
+
+
+class StaffSummaryTotals(BaseModel):
+    total_staff: int = 0
+    active_staff: int = 0        # users with >=1 weighted action in the window
+    inactive_staff: int = 0      # in scope but silent for the whole window
+    total_departments: int = 0
+    total_score: int = 0
+    total_actions: int = 0
+    avg_score_per_staff: float = 0.0
+
+
+class StaffSummaryResponse(BaseModel):
+    scope: Literal["all", "department"]
+    date_from: date
+    date_to: date
+    totals: StaffSummaryTotals
+    top_users: list[StaffRankedUser] = []
+    low_users: list[StaffRankedUser] = []
+    top_departments: list[StaffRankedDept] = []
+    low_departments: list[StaffRankedDept] = []
+
+
 StaffMember.model_rebuild()
 StaffDeptNode.model_rebuild()
