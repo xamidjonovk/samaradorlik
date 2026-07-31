@@ -82,9 +82,55 @@ from app.shared.storage import (
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
+def _any_permission(*permissions: Permission):
+    """Allow the request when the caller holds ANY of `permissions`.
+
+    `auth.deps.require_permission` checks exactly one key, and the assistant
+    needs "either of". Written here rather than in the shared auth module so
+    nothing outside this domain changes behaviour.
+
+    Resolution goes through the same `perm_service.has_permission` the rest of
+    the app uses, so role permissions, per-user grants and per-user denials all
+    still apply — and SUPER_ADMIN keeps its escape hatch.
+    """
+    from app.domains.permissions import service as perm_service
+    from app.shared.core.config import settings as _settings
+
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        import redis.asyncio as aioredis
+
+        redis = aioredis.from_url(_settings.REDIS_URL, decode_responses=True)
+        for permission in permissions:
+            if await perm_service.has_permission(
+                current_user, permission, db=db, redis=redis
+            ):
+                return current_user
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bu bo'lim uchun ruxsatingiz yo'q",
+        )
+
+    return _check
+
+
 _SUBMIT = require_permission(Permission.VIRTUAL_OFFICE_MANAGE)
-_REVIEW = require_permission(Permission.CANDIDATE_READ)
-_ROUTE = require_permission(Permission.CANDIDATE_APPROVE)
+
+# Who may work the assistant queue.
+#
+# `candidate:read` / `candidate:approve` alone left out the department heads:
+# they can create tasks, which is exactly the job this screen does — turn a
+# hokim's recording into assigned tasks — yet the tabs were invisible to them
+# and the endpoints answered 403. `task:create` is therefore accepted as well.
+#
+# NOTE this widens who can read a submission: anyone able to create tasks can
+# now open every hokim submission in the queue, including its audio and
+# attachments. That is the requested behaviour, and it matches what the screen
+# is for, but it is a real broadening — the drafts list is not scoped per user.
+_REVIEW = _any_permission(Permission.CANDIDATE_READ, Permission.TASK_CREATE)
+_ROUTE = _any_permission(Permission.CANDIDATE_APPROVE, Permission.TASK_CREATE)
 
 # Attachment limits — enforced server-side, never trusted from the browser.
 MAX_FILES_PER_SUBMISSION = 10
@@ -1311,14 +1357,26 @@ async def route_all_draft_tasks(
 async def _authorise_media(
     db: AsyncSession, sub: AssistantSubmission, user: User
 ) -> None:
-    """The hokim who sent it, or a member of staff allowed to review it."""
+    """The hokim who sent it, or a member of staff allowed to review it.
+
+    Kept in step with `_REVIEW`: whoever may open the queue may also play its
+    audio and open its attachments. Leaving this on `candidate:read` alone
+    would have shown department heads a draft whose recording then 403'd.
+
+    Resolved through `perm_service`, not the static role table, so a per-user
+    grant or denial set in the admin panel is honoured here too.
+    """
     if sub.creator_id == user.id:
         return
-    role = user.role
-    from app.shared.core.rbac import has_permission
 
-    if has_permission(role, Permission.CANDIDATE_READ):
-        return
+    from app.domains.permissions import service as perm_service
+    from app.shared.core.config import settings as _settings
+    import redis.asyncio as aioredis
+
+    redis = aioredis.from_url(_settings.REDIS_URL, decode_responses=True)
+    for permission in (Permission.CANDIDATE_READ, Permission.TASK_CREATE):
+        if await perm_service.has_permission(user, permission, db=db, redis=redis):
+            return
     raise HTTPException(status_code=403, detail="Bu yozuvni ko'rish huquqingiz yo'q")
 
 

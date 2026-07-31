@@ -121,7 +121,14 @@ const NAV: NavItem[] = [
     href: "/review",
     label: "Ko'rib chiqish",
     icon: "rate_review",
-    roles: ["reviewer", "super_admin", "rahbar"],
+    // Rol ro'yxati o'rniga RUXSAT. Ilgari bu yerda
+    // `roles: ["reviewer","super_admin","rahbar"]` turardi, shuning uchun
+    // bo'lim boshliqlari — topshiriq yarata oladigan, ya'ni bu ekran aynan
+    // ular uchun mo'ljallangan xodimlar — menyuni umuman ko'rmasdi.
+    // `task:create` bori ko'radi; admin panelidan berilgan yakka ruxsat ham
+    // shu yerda ishlaydi, chunki `permSet` samarali ruxsatlar to'plami.
+    roles: null,
+    permissionKey: "task:create",
     // Yo'naltirilmagan topshiriqlar soni. Nol bo'lsa hech narsa chizmaydi.
     badge: ReviewBadge,
   },

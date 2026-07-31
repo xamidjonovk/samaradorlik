@@ -34,7 +34,12 @@ export const PENDING_COUNT_KEY = ["assistant", "pending-count"] as const;
 
 /** Sanoq — ikkala belgi ham, panel ham shu hookdan oladi. */
 export function usePendingCount(): number {
-  const canReview = useHasPermission("candidate:read");
+  // Aynan `Ko'rib chiqish` menyusi va tablari bilan bir xil shart. Faqat
+  // `candidate:read` bo'lsa, bo'lim boshlig'ida tablar ochilib turar, lekin
+  // yonidagi sanoq chizilmasdi — u so'rovni umuman yubormasdi.
+  const canCreateTask = useHasPermission("task:create");
+  const canReadCandidates = useHasPermission("candidate:read");
+  const canReview = canCreateTask || canReadCandidates;
   const qc = useQueryClient();
 
   const { data } = useQuery({
