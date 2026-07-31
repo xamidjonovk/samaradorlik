@@ -17,6 +17,7 @@ import app.domains.audit.models  # noqa: F401
 import app.domains.auth.models  # noqa: F401
 import app.domains.blockers.models  # noqa: F401
 import app.domains.calendar.models  # noqa: F401
+import app.domains.data_reports.models  # noqa: F401
 import app.domains.deadline_requests.models  # noqa: F401
 import app.domains.departments.models  # noqa: F401
 import app.domains.districts.models  # noqa: F401
@@ -28,6 +29,7 @@ import app.domains.region_analytics.models  # noqa: F401
 import app.domains.saved_views.models  # noqa: F401
 import app.domains.staff.models  # noqa: F401
 import app.domains.startups.models  # noqa: F401
+import app.domains.task_sources.models  # noqa: F401
 import app.domains.taskflow.models  # noqa: F401
 import app.domains.tasks.models  # noqa: F401
 import app.domains.telegram.models  # noqa: F401

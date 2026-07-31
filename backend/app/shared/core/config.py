@@ -196,6 +196,9 @@ class Settings(BaseSettings):
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
+    # Dashboard Excel reports call the LLM rarely (once per upload) but need
+    # stronger reasoning than transcript triage. Empty → falls back to AI_MODEL.
+    DATA_REPORT_AI_MODEL: str = ""
 
     # LLM provider — "local" (llama-server) or "claude" (Anthropic API).
     # Mirrors the STT_PROVIDER pattern.  Flip LLM_PROVIDER=claude to revert

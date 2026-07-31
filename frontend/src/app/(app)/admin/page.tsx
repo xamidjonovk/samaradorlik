@@ -19,6 +19,13 @@ const SECTIONS = [
     icon: "family_group",
   },
   {
+    href: "/admin/task-sources",
+    title: "Topshiriq manbalari",
+    description:
+      "Topshiriq yaratishda tanlanadigan manba nomlari — CRUD",
+    icon: "source",
+  },
+  {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",
     description:

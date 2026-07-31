@@ -4,10 +4,11 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { tasksApi, taskFlowApi, departmentsApi, calendarApi } from "@hokimiyat/shared/api";
+import { tasksApi, taskFlowApi, departmentsApi, taskSourcesApi, calendarApi } from "@hokimiyat/shared/api";
 import type {
   User,
   Department,
+  TaskSource,
   TaskType,
   TaskPriority,
   WorkloadCheck,
@@ -167,6 +168,11 @@ export function CreateTaskForm({
     queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
   });
 
+  const { data: taskSources } = useQuery({
+    queryKey: ["task-sources"],
+    queryFn: () => taskSourcesApi.list().then((r) => r.data as TaskSource[]),
+  });
+
   const {
     register,
     handleSubmit,
@@ -181,6 +187,7 @@ export function CreateTaskForm({
       priority: "medium",
       assignee_ids: [],
       department_id: "",
+      source_id: "",
       ...initialValues,
     },
   });
@@ -189,6 +196,7 @@ export function CreateTaskForm({
   const currentType = watch("type");
   const currentPriority = watch("priority");
   const currentDepartment = watch("department_id") ?? "";
+  const currentSource = watch("source_id") ?? "";
 
   const mutation = useMutation({
     mutationFn: (body: FormValues) => {
@@ -199,6 +207,7 @@ export function CreateTaskForm({
         priority: body.priority,
         assignee_ids: body.assignee_ids,
         department_id: body.department_id || undefined,
+        source_id: body.source_id || undefined,
         deadline: body.deadline ? new Date(body.deadline).toISOString() : undefined,
         tags: body.tags_csv
           ? body.tags_csv.split(",").map((t) => t.trim()).filter(Boolean)
@@ -490,6 +499,28 @@ export function CreateTaskForm({
                 {(departments ?? []).map((d) => (
                   <SelectItem key={d.id} value={d.id}>
                     {d.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Manba</Label>
+            <Select
+              value={currentSource || "__none__"}
+              onValueChange={(v) =>
+                setValue("source_id", v === "__none__" ? "" : v, { shouldValidate: true })
+              }
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="— tanlanmagan —" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">— tanlanmagan —</SelectItem>
+                {(taskSources ?? []).map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.name}
                   </SelectItem>
                 ))}
               </SelectContent>

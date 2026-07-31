@@ -26,6 +26,15 @@ const StaffMonitorWidget = dynamic(
   () => import("@/components/staff/StaffMonitorWidget"),
   { ssr: false, loading: () => <Skeleton className="h-[420px] rounded-[20px]" /> },
 );
+// Recharts-backed report section → browser only, lazy so charts never weigh
+// down the dashboard's first paint.
+const DashboardReports = dynamic(
+  () =>
+    import("@/components/reports/DashboardReports").then(
+      (m) => m.DashboardReports,
+    ),
+  { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
+);
 import type {
   Task,
   TaskFlagType,
@@ -520,6 +529,11 @@ export default function DashboardPage() {
       {/* permission-gated region widget — sits beneath the task blocks; its
           "Hududiy tahlil" title lives inside the card (before the selects). */}
       {canRegionMap && <RegionMapWidget />}
+
+      {/* AI-analysed Excel reports — own reports plus, for leaders, everything
+          authored in the department subtree. Lazy: recharts is heavy and the
+          section sits below the fold. */}
+      <DashboardReports />
     </div>
   );
 }

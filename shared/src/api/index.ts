@@ -456,6 +456,40 @@ export const createDepartmentsApi = (api: AxiosInstance) => ({
   remove: (id: string) => api.delete(`/departments/${id}`),
 });
 
+// AI-analysed Excel reports on the dashboard. The shared client defaults to
+// Content-Type: application/json, so every multipart call MUST override it —
+// axios then substitutes the real boundary.
+export const createDataReportsApi = (api: AxiosInstance) => ({
+  list: () => api.get("/data-reports"),
+  get: (id: string) => api.get(`/data-reports/${id}`),
+  create: (formData: FormData) =>
+    api.post("/data-reports", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  addVersion: (id: string, formData: FormData) =>
+    api.post(`/data-reports/${id}/versions`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  version: (id: string, versionId: string) =>
+    api.get(`/data-reports/${id}/versions/${versionId}`),
+  update: (id: string, data: { title?: string; prompt?: string }) =>
+    api.patch(`/data-reports/${id}`, data),
+  remove: (id: string) => api.delete(`/data-reports/${id}`),
+});
+
+// Admin-maintained task origin catalogue. `list` is readable by any
+// authenticated user (the create-task dropdown needs it); writes require
+// admin:settings.
+export const createTaskSourcesApi = (api: AxiosInstance) => ({
+  // withCounts costs a GROUP BY over tasks — only the admin page needs it.
+  list: (withCounts = false) =>
+    api.get("/task-sources", withCounts ? { params: { with_counts: true } } : undefined),
+  create: (data: { name: string }) => api.post("/task-sources", data),
+  update: (id: string, data: { name?: string }) =>
+    api.patch(`/task-sources/${id}`, data),
+  remove: (id: string) => api.delete(`/task-sources/${id}`),
+});
+
 // projects-o9i1: admin task-flow assignment rules + the policy-filtered
 // assignable-user list consumed by the task-create dropdown.
 export const createTaskFlowApi = (api: AxiosInstance) => ({
@@ -867,6 +901,8 @@ export const notificationsApi = createNotificationsApi(api);
 export const devicesApi = createDevicesApi(api);
 export const usersApi = createUsersApi(api);
 export const departmentsApi = createDepartmentsApi(api);
+export const taskSourcesApi = createTaskSourcesApi(api);
+export const dataReportsApi = createDataReportsApi(api);
 export const taskFlowApi = createTaskFlowApi(api);
 export const savedViewsApi = createSavedViewsApi(api);
 export const recurrencesApi = createRecurrencesApi(api);

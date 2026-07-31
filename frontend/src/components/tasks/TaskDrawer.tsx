@@ -812,6 +812,15 @@ export function TaskDrawer({
                       )}
                     </p>
                   </div>
+                  {task.source_name && (
+                    <div>
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                        <MSIcon name="source" className="h-3.5 w-3.5" />
+                        Manba
+                      </h3>
+                      <p className="text-sm break-words">{task.source_name}</p>
+                    </div>
+                  )}
                 </section>
 
                 {task.overdue_reason && (
