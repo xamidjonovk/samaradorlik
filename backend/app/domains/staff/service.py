@@ -5,15 +5,24 @@ Business logic lives here; api.py stays a thin transport layer.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
+from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domains.audit.models import AuditLog
+from app.domains.departments.models import Department
+from app.domains.staff.models import ActivityWeight
 from app.domains.users.models import User
+from app.shared.core.rbac import Role
 
 # Depth ceiling for manager-chain walks. Guards against a pre-existing cycle in
 # data written before the guard shipped, which would otherwise spin forever.
 MAX_CHAIN_DEPTH = 64
+
+# Roles that see the whole organisation, mirroring org_tree/api.py:27.
+_FULL_SCOPE_ROLES = {Role.SUPER_ADMIN, Role.RAHBAR}
 
 
 class ManagerAssignmentError(ValueError):
@@ -64,3 +73,117 @@ async def assign_manager(
     user.manager_id = manager_id
     await db.flush()
     return user
+
+
+@dataclass(frozen=True)
+class DayPoint:
+    """One user's weighted activity for one day in one category."""
+
+    user_id: uuid.UUID
+    day: date
+    score: int
+    count: int
+    category: str
+
+
+async def _department_subtree(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.UUID]:
+    """All department ids at or below `root_id`, walking parent_id downward."""
+    rows = (await db.execute(select(Department.id, Department.parent_id))).all()
+    children: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+    for dept_id, parent_id in rows:
+        children.setdefault(parent_id, []).append(dept_id)
+
+    seen: set[uuid.UUID] = set()
+    stack = [root_id]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(children.get(current, []))
+    return seen
+
+
+async def _report_subtree(db: AsyncSession, root_user_id: uuid.UUID) -> set[uuid.UUID]:
+    """`root_user_id` plus everyone below them in the manager_id chain."""
+    rows = (await db.execute(select(User.id, User.manager_id))).all()
+    reports: dict[uuid.UUID | None, list[uuid.UUID]] = {}
+    for user_id, manager_id in rows:
+        reports.setdefault(manager_id, []).append(user_id)
+
+    seen: set[uuid.UUID] = set()
+    stack = [root_user_id]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(reports.get(current, []))
+    return seen
+
+
+async def resolve_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None:
+    """User ids `viewer` may inspect. None means unbounded (whole organisation).
+
+    Precedence: full-scope role > department head > mid-level manager > self.
+    Heads see down their department subtree, never sideways into peer
+    departments (spec decision #5). Everyone can always see themselves
+    (decision #9).
+    """
+    if viewer.role in _FULL_SCOPE_ROLES:
+        return None
+
+    headed = (
+        await db.execute(select(Department.id).where(Department.head_id == viewer.id))
+    ).scalars().all()
+    if headed:
+        dept_ids: set[uuid.UUID] = set()
+        for dept_id in headed:
+            dept_ids |= await _department_subtree(db, dept_id)
+        member_ids = (
+            await db.execute(select(User.id).where(User.department_id.in_(dept_ids)))
+        ).scalars().all()
+        return set(member_ids) | {viewer.id}
+
+    subtree = await _report_subtree(db, viewer.id)
+    return subtree or {viewer.id}
+
+
+async def activity_series(
+    db: AsyncSession,
+    user_ids: list[uuid.UUID],
+    date_from: date,
+    date_to: date,
+) -> list[DayPoint]:
+    """Weighted daily activity per user per category over [date_from, date_to].
+
+    The INNER JOIN against activity_weights is load-bearing: an action with no
+    weight row contributes nothing, which is how system-generated events
+    (`*_auto`, `ai_created`) stay out without a blocklist.
+    """
+    if not user_ids:
+        return []
+
+    day = cast(AuditLog.created_at, Date).label("day")
+    stmt = (
+        select(
+            AuditLog.user_id,
+            day,
+            ActivityWeight.category,
+            func.sum(ActivityWeight.weight).label("score"),
+            func.count().label("cnt"),
+        )
+        .join(ActivityWeight, ActivityWeight.action == AuditLog.action)
+        .where(
+            AuditLog.user_id.in_(user_ids),
+            ActivityWeight.is_active.is_(True),
+            cast(AuditLog.created_at, Date) >= date_from,
+            cast(AuditLog.created_at, Date) <= date_to,
+        )
+        .group_by(AuditLog.user_id, day, ActivityWeight.category)
+    )
+    rows = (await db.execute(stmt)).all()
+    return [
+        DayPoint(user_id=r.user_id, day=r.day, score=int(r.score), count=int(r.cnt), category=r.category)
+        for r in rows
+    ]
