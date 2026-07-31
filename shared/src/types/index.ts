@@ -920,11 +920,22 @@ export interface VoiceTaskDraft {
   deadline: string | null;
 }
 
-// AI ovozli tahlil: foydalanuvchi topshiriqlar haqida savol beradi, javob
-// matni brauzerda ovoz bilan o'qiladi (POST /ai/voice-ask).
-export interface VoiceTaskAnswer {
-  transcript: string;
+// AI ovozli tahlil (Yandex SpeechKit + YandexGPT). Foydalanuvchi topshiriqlar
+// haqida so'raydi; javob matn + OggOpus base64 ko'rinishida qaytadi.
+// TTS ishlamay qolsa audio_b64 null bo'ladi, matn baribir keladi.
+export interface VoiceAskAnswer {
+  question: string;
   answer: string;
+  audio_b64: string | null;
+}
+
+export interface VoiceSummary {
+  text: string;
+  audio_b64: string | null;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
 }
 
 // samaradorlik-3vu: dynamic form fields attached to a task by the creator.

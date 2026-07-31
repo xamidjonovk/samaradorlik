@@ -57,14 +57,3 @@ class ReassignmentSuggestionOut(BaseModel):
 class PrioritizedTaskOut(TaskBrief):
     """Task in the prioritized list, carries escalation flag."""
     is_escalated: bool
-
-
-class VoiceAskOut(BaseModel):
-    """Ovozli savolga javob — POST /ai/voice-ask.
-
-    `transcript` — audiodan aniqlangan savol matni (UI da ko'rsatiladi),
-    `answer` — brauzer ovoz bilan o'qiydigan o'zbekcha javob.
-    """
-
-    transcript: str
-    answer: str

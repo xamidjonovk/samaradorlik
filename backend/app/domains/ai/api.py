@@ -12,12 +12,11 @@ params are optional scope filters.
 """
 from __future__ import annotations
 
-import logging
 from datetime import timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.ai import service
@@ -26,17 +25,12 @@ from app.domains.ai.schemas import (
     PrioritizedTaskOut,
     ReassignmentSuggestionOut,
     RiskTaskOut,
-    VoiceAskOut,
 )
 from app.domains.auth.deps import get_current_user, require_permission
 from app.domains.tasks.models import TaskFlagType
 from app.domains.users.models import User
-from app.domains.virtual_office import gemini as vo_gemini
-from app.shared.core.config import settings
 from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -155,52 +149,3 @@ async def list_prioritized_tasks(
     return out
 
 
-@router.post("/voice-ask", response_model=VoiceAskOut, status_code=status.HTTP_200_OK)
-async def voice_ask(
-    file: UploadFile = File(...),
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(require_permission(Permission.TASK_READ)),
-):
-    """Ovozli savolga topshiriqlar ma'lumoti asosida o'zbekcha javob qaytaradi.
-
-    Audio transkripsiya qilinadi, so'ng foydalanuvchi ko'ra oladigan
-    topshiriqlar kesimi (kechikkanlar, muddatlar, bo'lim/ijrochi statistikasi)
-    LLM ga beriladi. Hech narsa yozilmaydi — endpoint faqat o'qiydi.
-    Javob matni brauzerda ovoz bilan o'qiladi.
-    """
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Audio bo'sh")
-
-    if len(data) > settings.VOICE_UPLOAD_MAX_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail="Savol juda uzun — qisqaroq aytib qayta urinib ko'ring",
-        )
-
-    mime = file.content_type or "audio/webm"
-
-    try:
-        transcript = await vo_gemini.transcribe(data, mime)
-    except Exception as exc:
-        logger.exception("voice-ask: transcribe failed")
-        raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
-
-    if not transcript.strip():
-        raise HTTPException(status_code=400, detail="Nutq aniqlanmadi")
-
-    try:
-        answer = await service.answer_task_question(
-            db, user=current_user, question=transcript.strip()
-        )
-    except vo_gemini.GeminiOutputTooLong as exc:
-        logger.warning("voice-ask: Gemini javobi MAX_TOKENS ga tiqildi")
-        raise HTTPException(
-            status_code=413,
-            detail="Savol juda keng — aniqroq savol bering",
-        ) from exc
-    except Exception as exc:
-        logger.exception("voice-ask: answer_task_question failed")
-        raise HTTPException(status_code=502, detail="Javob tayyorlashda xatolik") from exc
-
-    return VoiceAskOut(transcript=transcript.strip(), answer=answer)

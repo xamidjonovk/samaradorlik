@@ -363,24 +363,41 @@ async def get_prioritized_tasks(
 
 
 # ---------------------------------------------------------------------------
-# Ovozli savol-javob — topshiriqlar kesimi (snapshot) va prompt
+# Topshiriqlar kesimi (snapshot) — savol-javob uchun
+#
+# LLM ga oldindan tayyorlangan "chelaklar" emas, topshiriqlarning O'ZI beriladi:
+# to'liq (chegaralangan) ro'yxat + aniq sanoqlar + bo'lim/ijrochi kesimlari.
+# Shunda foydalanuvchi istalgan savolni bera oladi ("kimda eng ko'p ish bor",
+# "falonchining topshiriqlari", "bloklanganlari bormi", "bugun nima qilay") —
+# javob bir xil ma'lumotdan chiqadi.
 # ---------------------------------------------------------------------------
 
-QA_BUCKET_LIMIT: int = 25
-"""Promptga tushadigan har bir ro'yxatdagi topshiriqlar chegarasi.
+QA_TASK_LIMIT: int = 60
+"""Promptga tushadigan faol topshiriqlar soni.
 
-Sanoqlar (counts) har doim aniq — SQL agregatidan olinadi. Chegara faqat
-ro'yxatlarga tegishli, prompt hajmini ushlab turish uchun.
+Sanoqlar (counts) har doim aniq — SQL agregatidan. Chegara faqat ro'yxatga
+tegishli; kesilganda kontekstda shu haqda ochiq yoziladi.
+"""
+
+QA_COMPLETED_LIMIT: int = 10
+"""Oxirgi bajarilganlar ro'yxati chegarasi."""
+
+QA_GROUP_LIMIT: int = 10
+"""Bo'lim / ijrochi kesimidagi qatorlar soni."""
+
+QA_URGENT_HOURS: int = 24
+"""«Shoshilinch» oynasi (soat).
+
+Dashboarddagi "Shoshilinch" ustuni bilan bir xil qoida: muddati hali
+o'tmagan, lekin keyingi 24 soat ichida tugaydigan faol topshiriqlar — ovozli
+javob ekrandagi raqam bilan mos kelishi uchun ta'rif aynan ko'chirilgan.
 """
 
 QA_UPCOMING_DAYS: int = 7
 """Yaqinlashayotgan muddat oynasi (kun)."""
 
 QA_COMPLETED_WINDOW_DAYS: int = 30
-"""Bajarilgan topshiriqlar statistikasi oynasi (kun)."""
-
-QA_GROUP_LIMIT: int = 10
-"""Bo'lim / ijrochi kesimidagi eng yuqori qatorlar soni."""
+"""Bajarilganlar statistikasi oynasi (kun)."""
 
 _STATUS_UZ: dict[TaskStatus, str] = {
     TaskStatus.CREATED: "yaratilgan",
@@ -402,7 +419,10 @@ _PRIORITY_UZ: dict[TaskPriority, str] = {
 
 _FLAG_UZ: dict[TaskFlagType, str] = {
     TaskFlagType.DELAYED: "kechikkan",
+    TaskFlagType.BLOCKED: "bloklangan",
     TaskFlagType.ESCALATED: "eskalatsiya qilingan",
+    TaskFlagType.IRRELEVANT_RESPONSE: "javobi mos emas",
+    TaskFlagType.AT_RISK_UNSTARTED: "boshlanmagan, xavf ostida",
 }
 
 
@@ -437,6 +457,15 @@ def _qa_scope_label(user: User) -> str:
     return "faqat o'zi yaratgan yoki o'ziga belgilangan topshiriqlar bo'yicha"
 
 
+def _active_flag_task_ids(*flag_types: TaskFlagType):
+    """Ochiq (hal qilinmagan) belgiga ega topshiriq id lari."""
+    return (
+        select(TaskFlag.task_id)
+        .where(TaskFlag.flag_type.in_(flag_types), TaskFlag.resolved_at.is_(None))
+        .correlate(None)
+    )
+
+
 def _assignee_names(task: Task) -> list[str]:
     names = []
     for a in task.assignees or []:
@@ -446,28 +475,72 @@ def _assignee_names(task: Task) -> list[str]:
     return names
 
 
+def _humanize_deadline(deadline: datetime | None, now: datetime) -> str:
+    """"3 kun qoldi" / "5 soat qoldi" / "4 kun kechikkan" / "muddatsiz"."""
+    if deadline is None:
+        return "muddatsiz"
+    seconds = (deadline - now).total_seconds()
+    if seconds >= 0:
+        if seconds < 3600:
+            return f"{int(seconds // 60)} daqiqa qoldi"
+        if seconds < 86400:
+            return f"{int(seconds // 3600)} soat qoldi"
+        return f"{int(seconds // 86400)} kun qoldi"
+    late = -seconds
+    if late < 3600:
+        return "muddati hozirgina tugadi"
+    if late < 86400:
+        return f"{int(late // 3600)} soat kechikkan"
+    return f"{int(late // 86400)} kun kechikkan"
+
+
+def _buckets(deadline: datetime | None, now: datetime) -> list[str]:
+    """Qator qaysi toifalarga tushishini yozib qo'yadi.
+
+    LLM savoldagi so'zni ("shoshilinch", "kechikkan", "muddatsiz") shu
+    yorliqlar bilan to'g'ridan-to'g'ri solishtira oladi.
+    """
+    if deadline is None:
+        return ["muddatsiz"]
+    seconds = (deadline - now).total_seconds()
+    if seconds < 0:
+        return ["muddati o'tgan"]
+    out = []
+    if seconds <= QA_URGENT_HOURS * 3600:
+        out.append("shoshilinch")
+    if seconds <= QA_UPCOMING_DAYS * 86400:
+        out.append("shu hafta")
+    return out or ["keyinroq"]
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 def _task_row(task: Task, now: datetime) -> dict:
-    """Bitta topshiriqning prompt uchun ixcham ko'rinishi."""
-    deadline = task.deadline
-    if deadline is not None and deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=timezone.utc)
-    days_overdue = None
-    if deadline is not None and deadline < now:
-        days_overdue = max(0, (now - deadline).days)
+    """Bitta topshiriqning prompt uchun ixcham, lekin to'liq ko'rinishi."""
+    deadline = _aware(task.deadline)
+    completed_at = _aware(task.completed_at)
     flags = [
-        _FLAG_UZ[f.flag_type]
+        _FLAG_UZ.get(f.flag_type, f.flag_type.value)
         for f in (task.flags or [])
-        if f.resolved_at is None and f.flag_type in _FLAG_UZ
+        if f.resolved_at is None
     ]
+    creator = getattr(task, "creator", None)
     return {
         "title": task.title,
         "status": _STATUS_UZ.get(task.status, task.status.value),
         "priority": _PRIORITY_UZ.get(task.priority, task.priority.value),
         "deadline": deadline.strftime("%Y-%m-%d") if deadline else None,
-        "days_overdue": days_overdue,
+        "deadline_human": _humanize_deadline(deadline, now),
+        "buckets": _buckets(deadline, now),
         "department": task.department.name if task.department else None,
         "assignees": _assignee_names(task),
+        "creator": creator.full_name if creator is not None else None,
         "flags": flags,
+        "completed_at": completed_at.strftime("%Y-%m-%d") if completed_at else None,
     }
 
 
@@ -476,6 +549,7 @@ def _qa_task_query(scope):
         selectinload(Task.assignees).selectinload(TaskAssignee.user),
         selectinload(Task.department),
         selectinload(Task.flags),
+        selectinload(Task.creator),
     )
     if scope is not None:
         stmt = stmt.where(scope)
@@ -489,24 +563,36 @@ async def _qa_count(db: AsyncSession, scope, *conditions) -> int:
     return int((await db.execute(stmt)).scalar() or 0)
 
 
-async def get_task_snapshot(db: AsyncSession, *, user: User) -> dict:
-    """Foydalanuvchi ko'lamidagi topshiriqlar holatini yig'ib beradi.
+async def _grouped_counts(db: AsyncSession, scope, label_col, join_clauses, *conditions):
+    """`label -> soni` kesimi (bo'lim yoki ijrochi bo'yicha)."""
+    stmt = select(label_col, func.count(func.distinct(Task.id))).select_from(Task)
+    for target, onclause in join_clauses:
+        stmt = stmt.join(target, onclause)
+    stmt = stmt.where(*conditions).group_by(label_col)
+    if scope is not None:
+        stmt = stmt.where(scope)
+    return {name: count for name, count in (await db.execute(stmt)).all()}
 
-    Sanoqlar SQL agregatidan (aniq), ro'yxatlar QA_BUCKET_LIMIT bilan
-    cheklangan — LLM promptiga shu kesim beriladi.
-    """
+
+async def get_task_snapshot(db: AsyncSession, *, user: User) -> dict:
+    """Foydalanuvchi ko'lamidagi topshiriqlar holatini yig'ib beradi."""
     now = _utcnow()
     scope = _qa_scope(user)
-    terminal = list(_TERMINAL)
-    active = Task.status.notin_(terminal)
-    overdue_cond = and_(active, Task.deadline.isnot(None), Task.deadline < now)
+    active = Task.status.notin_(list(_TERMINAL))
 
+    urgent_end = now + timedelta(hours=QA_URGENT_HOURS)
     day_end = now + timedelta(days=1)
     week_end = now + timedelta(days=QA_UPCOMING_DAYS)
     completed_from = now - timedelta(days=QA_COMPLETED_WINDOW_DAYS)
 
-    counts = {
+    overdue_cond = and_(active, Task.deadline.isnot(None), Task.deadline < now)
+    urgent_cond = and_(
+        active, Task.deadline.isnot(None), Task.deadline > now, Task.deadline <= urgent_end
+    )
+
+    counts: dict = {
         "active_total": await _qa_count(db, scope, active),
+        "urgent": await _qa_count(db, scope, urgent_cond),
         "overdue": await _qa_count(db, scope, overdue_cond),
         "due_today": await _qa_count(
             db, scope, active, Task.deadline >= now, Task.deadline < day_end
@@ -524,7 +610,17 @@ async def get_task_snapshot(db: AsyncSession, *, user: User) -> dict:
         ),
     }
 
-    # Status / ustuvorlik kesimi (faqat faol topshiriqlar)
+    # Ochiq belgilar — dashboarddagi "Kechikkan"/"Bloklangan" ustunlari aynan
+    # shular bo'yicha to'ladi (muddat bo'yicha emas).
+    for flag_type, key in (
+        (TaskFlagType.DELAYED, "flag_delayed"),
+        (TaskFlagType.BLOCKED, "flag_blocked"),
+        (TaskFlagType.ESCALATED, "flag_escalated"),
+    ):
+        counts[key] = await _qa_count(
+            db, scope, active, Task.id.in_(_active_flag_task_ids(flag_type))
+        )
+
     status_stmt = select(Task.status, func.count(Task.id)).where(active).group_by(Task.status)
     priority_stmt = select(Task.priority, func.count(Task.id)).where(active).group_by(Task.priority)
     if scope is not None:
@@ -537,51 +633,46 @@ async def get_task_snapshot(db: AsyncSession, *, user: User) -> dict:
         _PRIORITY_UZ.get(p, p.value): c for p, c in (await db.execute(priority_stmt)).all()
     }
 
-    # Kechikkanlar bo'lim kesimida
-    dept_stmt = (
-        select(Department.name, func.count(Task.id))
-        .join(Department, Department.id == Task.department_id)
-        .where(overdue_cond)
-        .group_by(Department.name)
-        .order_by(func.count(Task.id).desc())
-        .limit(QA_GROUP_LIMIT)
-    )
-    # Kechikkanlar ijrochi kesimida
-    assignee_stmt = (
-        select(User.full_name, func.count(func.distinct(Task.id)))
-        .join(TaskAssignee, TaskAssignee.task_id == Task.id)
-        .join(User, User.id == TaskAssignee.user_id)
-        .where(overdue_cond)
-        .group_by(User.full_name)
-        .order_by(func.count(func.distinct(Task.id)).desc())
-        .limit(QA_GROUP_LIMIT)
-    )
-    if scope is not None:
-        dept_stmt = dept_stmt.where(scope)
-        assignee_stmt = assignee_stmt.where(scope)
+    # Bo'lim va ijrochi kesimi — faol va kechikkan sonlari bilan
+    dept_join = [(Department, Department.id == Task.department_id)]
+    dept_active = await _grouped_counts(db, scope, Department.name, dept_join, active)
+    dept_overdue = await _grouped_counts(db, scope, Department.name, dept_join, overdue_cond)
 
-    overdue_by_department = [
-        {"name": name, "count": c} for name, c in (await db.execute(dept_stmt)).all()
+    assignee_join = [
+        (TaskAssignee, TaskAssignee.task_id == Task.id),
+        (User, User.id == TaskAssignee.user_id),
     ]
-    overdue_by_assignee = [
-        {"name": name, "count": c} for name, c in (await db.execute(assignee_stmt)).all()
-    ]
+    user_active = await _grouped_counts(db, scope, User.full_name, assignee_join, active)
+    user_overdue = await _grouped_counts(db, scope, User.full_name, assignee_join, overdue_cond)
 
-    # Ro'yxatlar
-    overdue_rows = (
+    def _merge(active_map: dict, overdue_map: dict) -> list[dict]:
+        rows = [
+            {"name": name, "active": count, "overdue": overdue_map.get(name, 0)}
+            for name, count in active_map.items()
+        ]
+        rows.sort(key=lambda r: (r["overdue"], r["active"]), reverse=True)
+        return rows[:QA_GROUP_LIMIT]
+
+    # Faol topshiriqlarning o'zi — muddati yaqinlari birinchi
+    task_rows = (
         await db.execute(
             _qa_task_query(scope)
-            .where(overdue_cond)
-            .order_by(Task.deadline.asc())
-            .limit(QA_BUCKET_LIMIT)
+            .where(active)
+            .order_by(Task.deadline.asc().nullslast())
+            .limit(QA_TASK_LIMIT)
         )
     ).scalars().all()
-    due_soon_rows = (
+
+    completed_rows = (
         await db.execute(
             _qa_task_query(scope)
-            .where(active, Task.deadline >= now, Task.deadline <= week_end)
-            .order_by(Task.deadline.asc())
-            .limit(QA_BUCKET_LIMIT)
+            .where(
+                Task.status == TaskStatus.COMPLETED,
+                Task.completed_at.isnot(None),
+                Task.completed_at >= completed_from,
+            )
+            .order_by(Task.completed_at.desc())
+            .limit(QA_COMPLETED_LIMIT)
         )
     ).scalars().all()
 
@@ -590,12 +681,17 @@ async def get_task_snapshot(db: AsyncSession, *, user: User) -> dict:
         "scope_label": _qa_scope_label(user),
         "user_full_name": user.full_name,
         "counts": counts,
-        "overdue": [_task_row(t, now) for t in overdue_rows],
-        "due_soon": [_task_row(t, now) for t in due_soon_rows],
-        "overdue_by_department": overdue_by_department,
-        "overdue_by_assignee": overdue_by_assignee,
+        "tasks": [_task_row(t, now) for t in task_rows],
+        "tasks_truncated": counts["active_total"] > len(task_rows),
+        "recent_completed": [_task_row(t, now) for t in completed_rows],
+        "by_department": _merge(dept_active, dept_overdue),
+        "by_assignee": _merge(user_active, user_overdue),
     }
 
+
+# ---------------------------------------------------------------------------
+# Snapshot → LLM o'qiydigan matn
+# ---------------------------------------------------------------------------
 
 def _render_task_lines(rows: list[dict]) -> str:
     if not rows:
@@ -605,16 +701,23 @@ def _render_task_lines(rows: list[dict]) -> str:
         parts = [f"  - {r['title']}"]
         parts.append(f"holat: {r['status']}")
         parts.append(f"ustuvorlik: {r['priority']}")
-        if r["deadline"]:
-            parts.append(f"muddat: {r['deadline']}")
-        if r["days_overdue"] is not None:
-            parts.append(f"kechikish: {r['days_overdue']} kun")
-        if r["department"]:
+        parts.append(
+            f"muddat: {r['deadline']} ({r['deadline_human']})"
+            if r["deadline"]
+            else "muddat: yo'q"
+        )
+        if r.get("buckets"):
+            parts.append("toifa: " + ", ".join(r["buckets"]))
+        if r.get("department"):
             parts.append(f"bo'lim: {r['department']}")
-        if r["assignees"]:
+        if r.get("assignees"):
             parts.append("ijrochi: " + ", ".join(r["assignees"]))
-        if r["flags"]:
+        if r.get("creator"):
+            parts.append(f"yaratgan: {r['creator']}")
+        if r.get("flags"):
             parts.append("belgilar: " + ", ".join(r["flags"]))
+        if r.get("completed_at"):
+            parts.append(f"bajarilgan: {r['completed_at']}")
         out.append(" | ".join(parts))
     return "\n".join(out)
 
@@ -622,7 +725,10 @@ def _render_task_lines(rows: list[dict]) -> str:
 def _render_groups(rows: list[dict]) -> str:
     if not rows:
         return "  (yo'q)"
-    return "\n".join(f"  - {r['name']}: {r['count']} ta" for r in rows)
+    return "\n".join(
+        f"  - {r['name']}: faol {r['active']} ta, muddati o'tgan {r['overdue']} ta"
+        for r in rows
+    )
 
 
 def render_task_context(snapshot: dict) -> str:
@@ -630,64 +736,38 @@ def render_task_context(snapshot: dict) -> str:
     c = snapshot["counts"]
     by_status = ", ".join(f"{k}: {v}" for k, v in c["by_status"].items()) or "yo'q"
     by_priority = ", ".join(f"{k}: {v}" for k, v in c["by_priority"].items()) or "yo'q"
+    tasks = snapshot["tasks"]
+    note = (
+        f" (jami {c['active_total']} tadan birinchi {len(tasks)} tasi)"
+        if snapshot.get("tasks_truncated")
+        else ""
+    )
     return f"""Hozirgi vaqt: {snapshot['now']}
+So'rovchi: {snapshot['user_full_name']}
 Ma'lumot ko'lami: {snapshot['scope_label']}
 
 === UMUMIY SANOQLAR ===
 Faol topshiriqlar: {c['active_total']}
-Kechikkan (muddati o'tgan, hali yopilmagan): {c['overdue']}
+Shoshilinch (muddati {QA_URGENT_HOURS} soat ichida tugaydi): {c['urgent']}
+Muddati o'tgan (hali yopilmagan): {c['overdue']}
 Bugun muddati tugaydiganlar: {c['due_today']}
 Yaqin {QA_UPCOMING_DAYS} kunda muddati tugaydiganlar: {c['due_week']}
 Muddati belgilanmaganlar: {c['no_deadline']}
+"Kechikkan" belgisi qo'yilganlar: {c['flag_delayed']}
+"Bloklangan" belgisi qo'yilganlar: {c['flag_blocked']}
+Eskalatsiya qilinganlar: {c['flag_escalated']}
 Oxirgi {QA_COMPLETED_WINDOW_DAYS} kunda bajarilganlar: {c['completed_recent']}
 Holat kesimi: {by_status}
 Ustuvorlik kesimi: {by_priority}
 
-=== KECHIKKAN TOPSHIRIQLAR (eng ko'pi {QA_BUCKET_LIMIT} ta) ===
-{_render_task_lines(snapshot['overdue'])}
+=== BO'LIMLAR KESIMI ===
+{_render_groups(snapshot['by_department'])}
 
-=== YAQIN {QA_UPCOMING_DAYS} KUN ICHIDA MUDDATI TUGAYDIGANLAR (eng ko'pi {QA_BUCKET_LIMIT} ta) ===
-{_render_task_lines(snapshot['due_soon'])}
+=== IJROCHILAR KESIMI ===
+{_render_groups(snapshot['by_assignee'])}
 
-=== KECHIKKANLAR BO'LIMLAR KESIMIDA ===
-{_render_groups(snapshot['overdue_by_department'])}
+=== FAOL TOPSHIRIQLAR RO'YXATI{note} ===
+{_render_task_lines(tasks)}
 
-=== KECHIKKANLAR IJROCHILAR KESIMIDA ===
-{_render_groups(snapshot['overdue_by_assignee'])}"""
-
-
-def build_task_qa_prompt(question: str, context: str) -> str:
-    """Ovozli savol uchun prompt — javob faqat berilgan ma'lumotdan chiqadi."""
-    return f"""Siz Toshkent viloyati hokimiyati topshiriqlar tizimining ovozli yordamchisisiz.
-
-QAT'IY QOIDALAR:
-1. FAQAT topshiriqlar (vazifalar, muddatlar, ijrochilar, bo'limlar bo'yicha ijro
-   holati) haqidagi savollarga javob bering. Savol topshiriqlarga aloqador
-   bo'lmasa, qisqa qilib: "Men faqat topshiriqlar bo'yicha ma'lumot bera olaman"
-   deb javob bering.
-2. Javobni FAQAT quyidagi "MA'LUMOT" bo'limidagi raqam va nomlarga tayanib
-   tuzing. U yerda yo'q narsani o'zingizdan to'qib chiqarmang. Ma'lumot
-   yetarli bo'lmasa, buni ochiq ayting.
-3. Javob O'ZBEK tilida, ovoz orqali o'qish uchun mo'ljallangan bo'lsin:
-   2-5 gap, sodda jumlalar, markdown belgilarisiz (*, #, - ishlatmang),
-   jadvalsiz, ro'yxat kerak bo'lsa gap ichida sanang.
-4. Sanani "2026-08-05" ko'rinishida emas, "5-avgust" ko'rinishida ayting.
-5. Avval asosiy raqamni ayting, keyin eng muhim 2-3 misolni keltiring.
-
-=== MA'LUMOT ===
-{context}
-
-=== FOYDALANUVCHI SAVOLI ===
-{question}
-
-=== KO'RSATMA ===
-Faqat javob matnini yozing, boshqa hech narsa qo'shmang."""
-
-
-async def answer_task_question(db: AsyncSession, *, user: User, question: str) -> str:
-    """Savolga foydalanuvchi ko'lamidagi topshiriq ma'lumotlari asosida javob."""
-    from app.domains.virtual_office import gemini as vo_gemini
-
-    snapshot = await get_task_snapshot(db, user=user)
-    prompt = build_task_qa_prompt(question, render_task_context(snapshot))
-    return await vo_gemini.answer_text(prompt)
+=== OXIRGI BAJARILGANLAR ===
+{_render_task_lines(snapshot['recent_completed'])}"""

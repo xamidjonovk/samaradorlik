@@ -1,15 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { aiApi } from "@hokimiyat/shared/api";
-import type { VoiceTaskAnswer } from "@hokimiyat/shared/types";
+import { useQuery } from "@tanstack/react-query";
+import { voiceApi } from "@hokimiyat/shared/api";
+import type {
+  VoiceAskAnswer,
+  VoiceStatus,
+  VoiceSummary,
+} from "@hokimiyat/shared/types";
 import { useHasPermission } from "@/hooks/use-permissions";
-import {
-  MAX_RECORDING_SECONDS,
-  RECORDING_WARN_SECONDS,
-  RecorderService,
-} from "@/vo/lib/recorder";
-import { speak, speechSupported, stopSpeaking } from "@/lib/speech";
+import { MAX_RECORD_MS, PCMRecorder } from "@/lib/pcmRecorder";
+import { enqueueOggBase64, stopAllAudio } from "@/lib/voiceAudio";
 import { MSIcon } from "@/components/ui/ms-icon";
 import {
   Dialog,
@@ -18,23 +19,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-
-// ─── Elapsed timer ───────────────────────────────────────────────────────────
-/** Returns mm:ss for display plus the raw second count for the cap countdown. */
-function useElapsed(running: boolean) {
-  const [elapsed, setElapsed] = useState(0);
-  useEffect(() => {
-    if (!running) {
-      setElapsed(0);
-      return;
-    }
-    const id = setInterval(() => setElapsed((s) => s + 1), 1000);
-    return () => clearInterval(id);
-  }, [running]);
-  const m = String(Math.floor(elapsed / 60)).padStart(2, "0");
-  const s = String(elapsed % 60).padStart(2, "0");
-  return { label: `${m}:${s}`, seconds: elapsed };
-}
 
 // ─── Waveform bars ───────────────────────────────────────────────────────────
 function WaveformBars({ analyser }: { analyser: AnalyserNode | null }) {
@@ -50,7 +34,7 @@ function WaveformBars({ analyser }: { analyser: AnalyserNode | null }) {
     const buf = new Uint8Array(analyser.frequencyBinCount);
     const tick = () => {
       analyser.getByteFrequencyData(buf);
-      const step = Math.floor(buf.length / barCount);
+      const step = Math.max(1, Math.floor(buf.length / barCount));
       setLevels(
         Array.from({ length: barCount }, (_, i) => buf[i * step] / 255),
       );
@@ -65,7 +49,7 @@ function WaveformBars({ analyser }: { analyser: AnalyserNode | null }) {
       {levels.map((l, i) => (
         <div
           key={i}
-          className="w-1.5 rounded-full bg-emerald-500 transition-all duration-75"
+          className="w-1.5 rounded-full bg-[#1E5590] transition-all duration-75"
           style={{ height: `${Math.max(12, l * 40)}px`, opacity: 0.7 + l * 0.3 }}
         />
       ))}
@@ -73,180 +57,218 @@ function WaveformBars({ analyser }: { analyser: AnalyserNode | null }) {
   );
 }
 
-// ─── Dialog state machine ────────────────────────────────────────────────────
-type AskState = "recording" | "processing" | "answer" | "error";
+// ─── Elapsed timer ───────────────────────────────────────────────────────────
+function useElapsed(running: boolean) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setElapsed(0);
+      return;
+    }
+    const id = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  const m = String(Math.floor(elapsed / 60)).padStart(2, "0");
+  const s = String(elapsed % 60).padStart(2, "0");
+  return { label: `${m}:${s}`, seconds: elapsed };
+}
 
-// ─── Main component ──────────────────────────────────────────────────────────
+// ─── Voice state machine ─────────────────────────────────────────────────────
+type VoiceState = "idle" | "recording" | "thinking" | "speaking";
+
+const MAX_RECORD_SECONDS = Math.floor(MAX_RECORD_MS / 1000);
+
 /**
- * AI tahlil tugmasi — mikrofon tugmasi yonida turadi.
+ * AI tahlil tugmasi — dashboarddagi mikrofon tugmasi yonida.
  *
- * Mikrofon topshiriq YARATADI; bu tugma esa savolga JAVOB beradi: foydalanuvchi
- * "kechikkan topshiriqlar haqida ma'lumot ber" deb so'raydi, backend uning
- * ko'lamidagi topshiriqlar kesimini LLM ga beradi, javob matni ekranda
- * ko'rsatiladi va brauzer uni ovoz bilan o'qiydi.
+ * Mikrofon topshiriq YARATADI; bu tugma esa savol-javob qiladi:
+ * mikrofon → LPCM → server (Yandex SpeechKit STT → YandexGPT → SpeechKit TTS)
+ * → OggOpus → brauzerda ijro. Kalitlar faqat serverda; brauzer ularni ko'rmaydi.
  */
 export function TaskInsightVoiceButton() {
   const canRead = useHasPermission("task:read");
 
+  // Provayder sozlanmagan bo'lsa tugma umuman ko'rsatilmaydi.
+  const { data: status } = useQuery({
+    queryKey: ["voice", "status"],
+    queryFn: () => voiceApi.status().then((r) => r.data as VoiceStatus),
+    enabled: canRead,
+    staleTime: 5 * 60_000,
+  });
+
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<AskState>("recording");
+  const [state, setState] = useState<VoiceState>("idle");
+  const [muted, setMuted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
-  const [result, setResult] = useState<VoiceTaskAnswer | null>(null);
-  const [speaking, setSpeaking] = useState(false);
+  const [question, setQuestion] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<string | null>(null);
 
-  const recorderRef = useRef<RecorderService | null>(null);
-  const isRecordingRef = useRef(false);
-  // Har bir start urinishiga token. init() await dan qaytganda token
-  // o'zgargan bo'lsa (dialog yopildi / qayta start bosildi) — o'sha urinish
-  // o'z servisini tozalab, holatga tegmasdan chiqib ketadi.
-  const startTokenRef = useRef(0);
-  // speak() ovozlar ro'yxatini kutadi (async). Shu orada dialog yopilsa,
-  // o'qish baribir boshlanib ketardi — token bilan eskirgan chaqiruvni
-  // boshlanish payida to'xtatamiz.
-  const speakTokenRef = useRef(0);
-  // handleStop is declared below but the start effect needs it as the auto-stop
-  // callback — go through a ref so neither has to move.
-  const handleStopRef = useRef<() => void>(() => {});
+  const recorderRef = useRef<PCMRecorder | null>(null);
+  const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // stopAndAsk quyida e'lon qilinadi, avto-stop taymeri esa undan oldin
+  // kerak — ref orqali o'tkazamiz.
+  const stopRef = useRef<() => void>(() => {});
 
-  const { label: elapsed, seconds: elapsedSeconds } = useElapsed(
-    state === "recording",
-  );
-  const remaining = Math.max(0, MAX_RECORDING_SECONDS - elapsedSeconds);
-  const nearLimit = state === "recording" && remaining <= RECORDING_WARN_SECONDS;
+  const { label: elapsed, seconds } = useElapsed(state === "recording");
+  const remaining = Math.max(0, MAX_RECORD_SECONDS - seconds);
 
-  // ── Cleanup helper — always safe to call ─────────────────────────────────
-  const destroyRecorder = useCallback(() => {
-    startTokenRef.current += 1;
+  const clearAutoStop = useCallback(() => {
+    if (autoStopRef.current) {
+      clearTimeout(autoStopRef.current);
+      autoStopRef.current = null;
+    }
+  }, []);
+
+  const teardownRecorder = useCallback(() => {
+    clearAutoStop();
     recorderRef.current?.destroy();
     recorderRef.current = null;
-    isRecordingRef.current = false;
     setAnalyser(null);
-  }, []);
+  }, [clearAutoStop]);
 
-  const startRecording = useCallback(() => {
-    const token = ++startTokenRef.current;
-    const svc = new RecorderService();
-    recorderRef.current = svc;
-    (async () => {
-      try {
-        await svc.init();
-        if (startTokenRef.current !== token) { svc.destroy(); return; }
-        // Auto-stop at the cap submits what was captured — same path as a
-        // manual stop, so nothing recorded is lost.
-        svc.start(() => handleStopRef.current());
-        isRecordingRef.current = true;
-        setAnalyser(svc.getAnalyser());
-      } catch {
-        if (startTokenRef.current !== token) return;
-        setErrorMsg("Mikrofonga ruxsat berilmadi. Brauzer sozlamalarini tekshiring.");
-        setState("error");
+  // ── Javobni ijro qilish ──────────────────────────────────────────────────
+  const play = useCallback(
+    (b64: string | null) => {
+      if (!b64 || muted) {
+        setState("idle");
+        return;
       }
-    })();
+      setState("speaking");
+      // O'zining ustidan gapirmasligi uchun avvalgi ijro to'xtatiladi.
+      stopAllAudio();
+      enqueueOggBase64(b64, () => setState("idle"));
+    },
+    [muted],
+  );
+
+  // ── Yozishni boshlash ────────────────────────────────────────────────────
+  const startRecording = useCallback(async () => {
+    setErrorMsg(null);
+    setQuestion(null);
+    setAnswer(null);
+    stopAllAudio();
+
+    const rec = new PCMRecorder();
+    recorderRef.current = rec;
+    try {
+      await rec.init();
+    } catch {
+      recorderRef.current = null;
+      setErrorMsg(
+        "Mikrofonga ruxsat berilmadi. Brauzer sozlamalarida mikrofonni yoqing.",
+      );
+      setState("idle");
+      return;
+    }
+    rec.start();
+    setAnalyser(rec.getAnalyser());
+    setState("recording");
+    // SpeechKit v1 recognize ~30s da uziladi — qattiq avto-stop.
+    autoStopRef.current = setTimeout(() => stopRef.current(), MAX_RECORD_MS);
   }, []);
 
-  // ── Speak the answer ─────────────────────────────────────────────────────
-  const speakAnswer = useCallback((text: string) => {
-    const token = ++speakTokenRef.current;
-    void speak(text, {
-      onStart: () => {
-        if (speakTokenRef.current !== token) {
-          stopSpeaking();
-          return;
-        }
-        setSpeaking(true);
-      },
-      onEnd: () => { if (speakTokenRef.current === token) setSpeaking(false); },
-      onError: () => { if (speakTokenRef.current === token) setSpeaking(false); },
+  // ── To'xtatish + so'rov ──────────────────────────────────────────────────
+  const stopAndAsk = useCallback(async () => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    clearAutoStop();
+    recorderRef.current = null;
+    setAnalyser(null);
+    setState("thinking");
+
+    let pcm: ArrayBuffer;
+    let sr: number;
+    try {
+      sr = rec.sampleRate();
+      pcm = rec.stop();
+    } catch {
+      setErrorMsg("Ovoz yozilmadi. Mikrofonni tekshiring.");
+      setState("idle");
+      return;
+    }
+
+    try {
+      const res = await voiceApi.ask(pcm, sr);
+      const data = res.data as VoiceAskAnswer;
+      setQuestion(data.question);
+      setAnswer(data.answer);
+      play(data.audio_b64);
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { status?: number; data?: { detail?: string } } })
+          ?.response;
+      if (detail?.status === 400) {
+        setErrorMsg("Juda qisqa gapirdingiz. Qaytadan urinib ko'ring.");
+      } else if (detail?.status === 422) {
+        setErrorMsg("Nutq aniqlanmadi. Balandroq va aniqroq gapiring.");
+      } else {
+        setErrorMsg("Javob olishda xatolik. Birozdan so'ng urinib ko'ring.");
+      }
+      setState("idle");
+    }
+  }, [clearAutoStop, play]);
+
+  useEffect(() => {
+    stopRef.current = () => void stopAndAsk();
+  }, [stopAndAsk]);
+
+  // ── Mikrofon tugmasi: bosish — boshlash, yana bosish — to'xtatish ────────
+  const toggleMic = useCallback(() => {
+    if (state === "recording") {
+      void stopAndAsk();
+    } else if (state === "idle") {
+      void startRecording();
+    }
+  }, [state, stopAndAsk, startRecording]);
+
+  // ── Holat xulosasini eshitish ────────────────────────────────────────────
+  const speakSummary = useCallback(async () => {
+    setErrorMsg(null);
+    setState("thinking");
+    try {
+      const res = await voiceApi.summary();
+      const data = res.data as VoiceSummary;
+      setQuestion(null);
+      setAnswer(data.text);
+      play(data.audio_b64);
+    } catch {
+      setErrorMsg("Xulosani olishda xatolik.");
+      setState("idle");
+    }
+  }, [play]);
+
+  // ── Yopish / tozalash ────────────────────────────────────────────────────
+  const handleClose = useCallback(() => {
+    teardownRecorder();
+    stopAllAudio();
+    setOpen(false);
+    setState("idle");
+    setErrorMsg(null);
+    setQuestion(null);
+    setAnswer(null);
+  }, [teardownRecorder]);
+
+  const toggleMute = useCallback(() => {
+    setMuted((m) => {
+      if (!m) {
+        stopAllAudio();
+        setState((s) => (s === "speaking" ? "idle" : s));
+      }
+      return !m;
     });
   }, []);
 
-  /** Joriy o'qishni bekor qiladi va kutayotgan speak() ni ham eskirtiradi. */
-  const cancelSpeech = useCallback(() => {
-    speakTokenRef.current += 1;
-    stopSpeaking();
-    setSpeaking(false);
-  }, []);
-
-  // ── Start recording when dialog opens ────────────────────────────────────
-  useEffect(() => {
-    if (!open) return;
-    setState("recording");
-    setErrorMsg(null);
-    setResult(null);
-    startRecording();
-    return () => {
-      // Dialog yopilganda o'qishni ham to'xtatamiz.
-      cancelSpeech();
-    };
-  }, [open, startRecording, cancelSpeech]);
-
-  // ── Stop + upload + answer ───────────────────────────────────────────────
-  const handleStop = useCallback(async () => {
-    if (!recorderRef.current || !isRecordingRef.current) return;
-    isRecordingRef.current = false;
-    setState("processing");
-    setAnalyser(null);
-
-    try {
-      const blob = await recorderRef.current.stop();
-      recorderRef.current = null;
-
-      if (blob.size === 0) {
-        throw new Error("Ovoz yozilmadi. Mikrofon ishlamoqdami?");
-      }
-
-      const res = await aiApi.voiceAsk(blob);
-      const data = res.data as VoiceTaskAnswer;
-
-      setResult(data);
-      setState("answer");
-      speakAnswer(data.answer);
-    } catch (err: unknown) {
-      destroyRecorder();
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : "Savolni tahlil qilib bo'lmadi, qaytadan urinib ko'ring";
-      setErrorMsg(msg);
-      setState("error");
-    }
-  }, [destroyRecorder, speakAnswer]);
-
-  // Keep the auto-stop callback pointed at the current handleStop closure.
-  useEffect(() => {
-    handleStopRef.current = handleStop;
-  }, [handleStop]);
-
-  // ── Close ────────────────────────────────────────────────────────────────
-  const handleClose = useCallback(() => {
-    destroyRecorder();
-    cancelSpeech();
-    setOpen(false);
-    setState("recording");
-    setErrorMsg(null);
-    setResult(null);
-  }, [destroyRecorder, cancelSpeech]);
-
-  // ── Ask again (answer/error → recording) ─────────────────────────────────
-  const handleRetry = useCallback(() => {
-    destroyRecorder();
-    cancelSpeech();
-    setResult(null);
-    setErrorMsg(null);
-    setState("recording");
-    startRecording();
-  }, [destroyRecorder, cancelSpeech, startRecording]);
-
-  // ── Cleanup on unmount ───────────────────────────────────────────────────
   useEffect(() => {
     return () => {
-      destroyRecorder();
-      cancelSpeech();
+      teardownRecorder();
+      stopAllAudio();
     };
-  }, [destroyRecorder, cancelSpeech]);
+  }, [teardownRecorder]);
 
-  if (!canRead) return null;
+  if (!canRead || !status?.enabled) return null;
+
+  const busy = state === "thinking";
 
   return (
     <>
@@ -255,8 +277,8 @@ export function TaskInsightVoiceButton() {
         type="button"
         onClick={() => setOpen(true)}
         title="AI tahlil — topshiriqlar bo'yicha savol bering"
-        className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(6,95,70,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/60"
-        style={{ background: "linear-gradient(135deg,#10A37F 0%,#065F46 100%)" }}
+        className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
+        style={{ background: "linear-gradient(135deg,#1E5590 0%,#0D2E51 100%)" }}
         aria-label="AI tahlil — topshiriqlar bo'yicha ovozli savol"
       >
         <MSIcon name="insights" className="w-5 h-5" />
@@ -265,118 +287,122 @@ export function TaskInsightVoiceButton() {
       <Dialog open={open} onOpenChange={(o) => { if (!o) handleClose(); }}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>AI tahlil — savol bering</DialogTitle>
+            <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+              <span>AI tahlil</span>
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground"
+                aria-label={muted ? "Ovozni yoqish" : "Ovozni o'chirish"}
+                aria-pressed={muted}
+              >
+                <MSIcon
+                  name={muted ? "volume-off" : "volume-up"}
+                  className="w-4 h-4"
+                />
+                {muted ? "Ovoz o'chiq" : "Ovoz yoniq"}
+              </button>
+            </DialogTitle>
           </DialogHeader>
 
-          {state === "recording" && (
-            <div className="flex flex-col items-center gap-5 py-4">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Tinglanmoqda — {elapsed}
-              </div>
-              <WaveformBars analyser={analyser} />
-              {nearLimit ? (
-                <p
-                  className="text-xs text-center px-4 font-medium text-amber-600"
-                  role="status"
-                  aria-live="polite"
-                >
-                  Yozuv {remaining} soniyadan so'ng avtomatik to'xtaydi va
-                  yuboriladi.
-                </p>
-              ) : (
-                <p className="text-xs text-center text-muted-foreground px-4">
-                  Topshiriqlar haqida savol bering, masalan: &laquo;Menga
-                  kechikkan topshiriqlar haqida ma&apos;lumot ber&raquo;.
-                </p>
-              )}
-              <Button onClick={handleStop} className="gap-2">
-                <MSIcon name="stop-circle" className="w-4 h-4" />
-                To&apos;xtatish va so&apos;rash
-              </Button>
-            </div>
-          )}
+          <div className="flex flex-col items-center gap-4 py-2">
+            {/* Mikrofon tugmasi — bosib gapiring, yana bosing */}
+            <button
+              type="button"
+              onClick={toggleMic}
+              disabled={busy}
+              className={[
+                "inline-flex items-center justify-center rounded-full w-20 h-20 text-white transition-all",
+                "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E5590]/40",
+                state === "recording"
+                  ? "bg-red-600 animate-pulse"
+                  : "bg-gradient-to-br from-[#1E5590] to-[#0D2E51]",
+                busy ? "opacity-60 cursor-not-allowed" : "hover:brightness-110",
+              ].join(" ")}
+              aria-label={state === "recording" ? "To'xtatish" : "Gapirish"}
+            >
+              <MSIcon
+                name={state === "recording" ? "stop" : "mic"}
+                className="w-9 h-9"
+              />
+            </button>
 
-          {state === "processing" && (
-            <div className="flex flex-col items-center gap-4 py-8">
-              <div className="w-8 h-8 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
-              <p className="text-sm text-muted-foreground">Tahlil qilinmoqda...</p>
-            </div>
-          )}
-
-          {state === "answer" && result && (
-            <div className="flex flex-col gap-4 py-2">
-              <div className="text-xs text-muted-foreground">
-                <span className="font-medium">Savolingiz:</span> {result.transcript}
-              </div>
-
-              <div className="rounded-xl bg-muted/60 p-3 text-sm leading-relaxed whitespace-pre-wrap">
-                {result.answer}
-              </div>
-
-              {speaking && (
-                <div
-                  className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <MSIcon name="volume-up" className="w-4 h-4 animate-pulse" />
-                  O&apos;qilmoqda...
+            {state === "recording" && (
+              <>
+                <div className="text-sm text-muted-foreground">
+                  Tinglanmoqda — {elapsed}
                 </div>
-              )}
-              {!speechSupported() && (
-                <p className="text-xs text-amber-600">
-                  Brauzeringiz ovozli o&apos;qishni qo&apos;llamaydi — javob
-                  matn ko&apos;rinishida.
+                <WaveformBars analyser={analyser} />
+                <p
+                  className={[
+                    "text-xs text-center px-4",
+                    remaining <= 5 ? "text-amber-600 font-medium" : "text-muted-foreground",
+                  ].join(" ")}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {remaining <= 5
+                    ? `${remaining} soniyadan so'ng avtomatik yuboriladi.`
+                    : "Savolingizni ayting, keyin tugmani yana bosing."}
                 </p>
-              )}
+              </>
+            )}
 
-              <div className="flex flex-wrap gap-2">
-                {speaking ? (
-                  <Button
-                    variant="outline"
-                    onClick={cancelSpeech}
-                    className="gap-2"
-                  >
-                    <MSIcon name="volume-off" className="w-4 h-4" />
-                    To&apos;xtatish
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outline"
-                    onClick={() => speakAnswer(result.answer)}
-                    className="gap-2"
-                    disabled={!speechSupported()}
-                  >
-                    <MSIcon name="volume-up" className="w-4 h-4" />
-                    Qayta eshitish
-                  </Button>
-                )}
-                <Button onClick={handleRetry} className="gap-2">
-                  <MSIcon name="mic" className="w-4 h-4" />
-                  Yangi savol
-                </Button>
+            {state === "thinking" && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span className="w-4 h-4 rounded-full border-2 border-[#1E5590] border-t-transparent animate-spin" />
+                Tahlil qilinmoqda...
               </div>
-            </div>
-          )}
+            )}
 
-          {state === "error" && (
-            <div className="flex flex-col items-center gap-4 py-6 text-center">
-              <MSIcon name="error-outline" className="w-10 h-10 text-destructive" />
-              <p className="text-sm text-destructive">
-                {errorMsg ?? "Noma'lum xatolik"}
+            {state === "speaking" && (
+              <div
+                className="flex items-center gap-2 text-sm text-[#1E5590] dark:text-[#7EA8D6]"
+                role="status"
+                aria-live="polite"
+              >
+                <MSIcon name="graphic-eq" className="w-4 h-4 animate-pulse" />
+                Javob o&apos;qilmoqda...
+              </div>
+            )}
+
+            {state === "idle" && !answer && !errorMsg && (
+              <p className="text-xs text-center text-muted-foreground px-4">
+                Tugmani bosing va so&apos;rang, masalan: &laquo;Menga kechikkan
+                topshiriqlar haqida ma&apos;lumot ber&raquo;. Eng ko&apos;pi{" "}
+                {MAX_RECORD_SECONDS} soniya.
               </p>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={handleClose}>
-                  Yopish
-                </Button>
-                <Button onClick={handleRetry} className="gap-2">
-                  <MSIcon name="refresh" className="w-4 h-4" />
-                  Qayta urinish
-                </Button>
+            )}
+
+            {errorMsg && (
+              <p className="text-xs text-center text-destructive px-4" role="alert">
+                {errorMsg}
+              </p>
+            )}
+
+            {question && (
+              <div className="w-full text-xs text-muted-foreground">
+                <span className="font-medium">Savolingiz:</span> {question}
               </div>
-            </div>
-          )}
+            )}
+
+            {answer && (
+              <div className="w-full rounded-xl bg-muted/60 p-3 text-sm leading-relaxed whitespace-pre-wrap">
+                {answer}
+              </div>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={speakSummary}
+              disabled={busy || state === "recording"}
+              className="gap-2"
+            >
+              <MSIcon name="summarize" className="w-4 h-4" />
+              Holat xulosasi
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </>

@@ -790,20 +790,19 @@ export const createRegionApi = (api: AxiosInstance) => ({
   aiQuery: (text: string) => api.post("/region/ai/query", { text }),
 });
 
-export const createAiApi = (api: AxiosInstance) => ({
-  riskTasks: (params?: Record<string, unknown>) =>
-    api.get("/ai/risk-tasks", { params }),
-  hiddenBlockers: (params?: Record<string, unknown>) =>
-    api.get("/ai/hidden-blockers", { params }),
-  // AI ovozli tahlil: savol audiosi yuboriladi, transkript + o'zbekcha javob
-  // qaytadi. multipart/form-data maydoni "file".
-  voiceAsk: (blob: Blob) => {
-    const fd = new FormData();
-    fd.append("file", blob, "voice-question.webm");
-    return api.post("/ai/voice-ask", fd, {
-      headers: { "Content-Type": "multipart/form-data" },
-    });
-  },
+// Ovozli yordamchi (Yandex SpeechKit + YandexGPT). Kalitlar faqat serverda.
+// Yuqoriga: xom LPCM 16-bit mono 16 kHz, application/octet-stream tanasi.
+// Pastga: OggOpus (JSON ichida base64 yoki xom audio/ogg).
+export const createVoiceApi = (api: AxiosInstance) => ({
+  status: () => api.get("/voice/status"),
+  ask: (pcm: ArrayBuffer, sr = 16000) =>
+    api.post("/voice/ask", pcm, {
+      params: { sr },
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+  tts: (text: string) =>
+    api.post("/voice/tts", { text }, { responseType: "arraybuffer" }),
+  summary: () => api.get("/voice/summary"),
 });
 
 export const createInitiativesApi = (api: AxiosInstance) => ({
@@ -940,5 +939,5 @@ export const districtsApi = createDistrictsApi(api);
 export const telegramApi = createTelegramApi(api);
 export const startupsApi = createStartupsApi(api);
 export const regionApi = createRegionApi(api);
-export const aiApi = createAiApi(api);
+export const voiceApi = createVoiceApi(api);
 export const initiativesApi = createInitiativesApi(api);

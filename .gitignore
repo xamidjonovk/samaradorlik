@@ -269,3 +269,8 @@ skills/
 region_analyzer
 kotibiyat_uz.claude/.verify-blocks
 .claude/settings.local.json
+
+# Mashinaga xos compose overlaylari — portlar/stack nomlari har bir
+# developerda boshqacha, repoga tushmasin.
+docker-compose.javokhir.yml
+docker-compose.local.yml

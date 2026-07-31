@@ -24,6 +24,7 @@ from app.domains.org_tree import api as org_tree
 from app.domains.recurrences import api as recurrences
 from app.domains.region_analytics import api as region_analytics
 from app.domains.virtual_office import api as virtual_office
+from app.domains.voice import api as voice
 from app.domains.reports import api as reports
 from app.domains.saved_views import api as saved_views
 from app.domains.initiative import api as initiative
@@ -91,6 +92,7 @@ app.add_middleware(
 
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(ai.router)
+api_router.include_router(voice.router)
 api_router.include_router(auth.router)
 api_router.include_router(tasks.router)
 api_router.include_router(tasks.removal_router)
