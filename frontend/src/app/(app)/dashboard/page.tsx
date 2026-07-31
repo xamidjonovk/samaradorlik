@@ -471,10 +471,14 @@ export default function DashboardPage() {
             </div>
             <div className="flex flex-col gap-3.5">
               {leaderboard.map((u, i) => {
-                const max = leaderboard[0]?.score || 1;
+                // Rows are ordered by seniority level (ASC), so row 0 is no
+                // longer the top scorer — scale bars off the real max.
+                const max = Math.max(...leaderboard.map((x) => x.score), 1);
                 const pct = Math.max(6, Math.round((u.score / max) * 100));
-                const rankColor =
-                  i === 0 ? "text-[#DD5B00]" : "text-muted-foreground";
+                const topScore = u.score === max;
+                const rankColor = topScore
+                  ? "text-[#DD5B00]"
+                  : "text-muted-foreground";
                 return (
                   <div key={u.id} className="flex items-center gap-4">
                     <div
@@ -518,7 +522,7 @@ export default function DashboardPage() {
                     <div
                       className={cn(
                         "w-[52px] text-right text-sm font-extrabold shrink-0",
-                        i === 0
+                        topScore
                           ? "text-[#059669]"
                           : "text-[#343C6A] dark:text-foreground",
                       )}

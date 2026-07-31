@@ -664,7 +664,8 @@ async def leaderboard(
             # Level 1 (RAHBAR) is leadership, not a rated performer — never rank them.
             User.level > _RATING_MIN_LEVEL,
         )
-        .order_by(User.score.desc())
+        # Seniority first (1=highest .. 9=lowest), score ranks within a level.
+        .order_by(User.level.asc(), User.score.desc())
         .limit(limit)
     )
     return [UserOut.from_user(u) for u in result.scalars().all()]
