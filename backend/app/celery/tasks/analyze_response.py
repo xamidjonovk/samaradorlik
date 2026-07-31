@@ -27,11 +27,10 @@ _RESPONSE_IRRELEVANT_EVENT = "task.response_irrelevant"
 
 
 def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(

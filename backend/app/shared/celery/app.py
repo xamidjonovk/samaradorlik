@@ -1,6 +1,8 @@
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_process_init, worker_process_shutdown, worker_shutdown
 
+from app.shared.celery.loop import reset_loop, shutdown_loop
 from app.shared.core.config import settings
 
 # NOTE: SQLAlchemy mapper registration (importing every domain's models module)
@@ -109,3 +111,25 @@ if settings.BACKUP_ENABLED:
         "task": "app.celery.tasks.backup.backup_database",
         "schedule": crontab(minute=0, hour="*/6"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Event-loop lifecycle (see app.shared.celery.loop for the why)
+# ---------------------------------------------------------------------------
+
+@worker_process_init.connect
+def _init_worker_loop(**_kwargs) -> None:
+    """Drop any loop inherited from the parent when a prefork child starts."""
+    reset_loop()
+
+
+@worker_process_shutdown.connect
+def _shutdown_worker_process_loop(**_kwargs) -> None:
+    """Dispose the DB engine and close this child's loop cleanly."""
+    shutdown_loop()
+
+
+@worker_shutdown.connect
+def _shutdown_worker_loop(**_kwargs) -> None:
+    """Same cleanup for solo/threads pools, which have no per-process signal."""
+    shutdown_loop()

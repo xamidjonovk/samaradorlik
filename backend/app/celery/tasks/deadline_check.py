@@ -20,11 +20,10 @@ logger = logging.getLogger(__name__)
 
 
 def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(name="app.celery.tasks.deadline_check.check_overdue_tasks", bind=True, max_retries=3)
