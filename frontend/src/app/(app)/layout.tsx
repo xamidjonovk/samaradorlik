@@ -165,17 +165,83 @@ const NAV: NavItem[] = [
     roles: null,
     permissionKey: "region:view",
     children: [
-      { href: "/region", label: "Umumiy ko'rinish", icon: "dashboard", roles: null, permissionKey: "region:view" },
-      { href: "/region/grp", label: "ЯҲМ (Ялпи ҳудудий маҳсулот)", icon: "account_balance", roles: null, permissionKey: "region:view" },
-      { href: "/region/block/1", label: "Demografiya va ijtimoiy", icon: "groups", roles: null, permissionKey: "region:view" },
-      { href: "/region/block/2", label: "Iqtisodiyot", icon: "trending_up", roles: null, permissionKey: "region:view" },
-      { href: "/region/block/3", label: "Resurslar va infratuzilma", icon: "water_drop", roles: null, permissionKey: "region:view" },
-      { href: "/region/block/4", label: "Boshqaruv va innovatsiya", icon: "hub", roles: null, permissionKey: "region:view" },
-      { href: "/region/rank", label: "Reyting va taqqoslash", icon: "leaderboard", roles: null, permissionKey: "region:view" },
-      { href: "/region/map", label: "Interaktiv xarita", icon: "map", roles: null, permissionKey: "region:view" },
-      { href: "/region/narx", label: "Narx monitoring", icon: "payments", roles: null, permissionKey: "region:view" },
-      { href: "/region/forecast", label: "Prognoz 2026–2027", icon: "query_stats", roles: null, permissionKey: "region:view" },
-      { href: "/region/ai", label: "AI tahlilchi", icon: "smart_toy", roles: null, permissionKey: "region:view" },
+      {
+        href: "/region",
+        label: "Umumiy ko'rinish",
+        icon: "dashboard",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/grp",
+        label: "ЯҲМ (Ялпи ҳудудий маҳсулот)",
+        icon: "account_balance",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/block/1",
+        label: "Demografiya va ijtimoiy",
+        icon: "groups",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/block/2",
+        label: "Iqtisodiyot",
+        icon: "trending_up",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/block/3",
+        label: "Resurslar va infratuzilma",
+        icon: "water_drop",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/block/4",
+        label: "Boshqaruv va innovatsiya",
+        icon: "hub",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/rank",
+        label: "Reyting va taqqoslash",
+        icon: "leaderboard",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/map",
+        label: "Interaktiv xarita",
+        icon: "map",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/narx",
+        label: "Narx monitoring",
+        icon: "payments",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/forecast",
+        label: "Prognoz 2026–2027",
+        icon: "query_stats",
+        roles: null,
+        permissionKey: "region:view",
+      },
+      {
+        href: "/region/ai",
+        label: "AI tahlilchi",
+        icon: "smart_toy",
+        roles: null,
+        permissionKey: "region:view",
+      },
     ],
   },
   {
@@ -185,8 +251,20 @@ const NAV: NavItem[] = [
     roles: null,
     permissionKey: "virtual_office:view",
     children: [
-      { href: "/virtual-office", label: "Ofis", icon: "co_present", roles: null, permissionKey: "virtual_office:view" },
-      { href: "/virtual-office/history", label: "Tarix", icon: "history", roles: null, permissionKey: "virtual_office:view" },
+      {
+        href: "/virtual-office",
+        label: "Ofis",
+        icon: "co_present",
+        roles: null,
+        permissionKey: "virtual_office:view",
+      },
+      {
+        href: "/virtual-office/history",
+        label: "Tarix",
+        icon: "history",
+        roles: null,
+        permissionKey: "virtual_office:view",
+      },
     ],
   },
   {
@@ -242,7 +320,10 @@ function NavLink({
           : "text-white/75 hover:text-white hover:bg-white/10 border-transparent",
       )}
     >
-      <MSIcon name={item.icon} className={cn("shrink-0", nested ? "h-4 w-4" : "h-5 w-5")} />
+      <MSIcon
+        name={item.icon}
+        className={cn("shrink-0", nested ? "h-4 w-4" : "h-5 w-5")}
+      />
       {item.label}
       {item.badge ? <item.badge /> : null}
     </Link>
@@ -258,7 +339,8 @@ function NavGroup({
   pathname: string;
   onNavigate?: () => void;
 }) {
-  const sectionActive = pathname === item.href || pathname.startsWith(item.href + "/");
+  const sectionActive =
+    pathname === item.href || pathname.startsWith(item.href + "/");
   const [open, setOpen] = useState(sectionActive);
   // Keep the group open whenever the user is somewhere inside it.
   useEffect(() => {
@@ -524,7 +606,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   <div className="w-8 h-8 rounded-full bg-[#154273] text-white flex items-center justify-center text-xs font-bold shrink-0 overflow-hidden">
                     {user.avatar_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={user.avatar_url} alt="" className="h-full w-full object-cover" />
+                      <img
+                        src={user.avatar_url}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
                       user.full_name[0]
                     )}

@@ -730,6 +730,12 @@ async def create_task(
             if deadline > parent_task.deadline:
                 deadline = parent_task.deadline
 
+    if body.source_id is not None:
+        from app.domains.task_sources import service as source_svc
+
+        if await source_svc.get_source(db, body.source_id) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
+
     task = Task(
         title=body.title,
         description=body.description,
@@ -737,6 +743,7 @@ async def create_task(
         priority=body.priority,
         creator_id=current_user.id,
         department_id=body.department_id,
+        source_id=body.source_id,
         deadline=deadline,
         tags=body.tags,
         repeat_config=body.repeat_config,

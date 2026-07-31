@@ -54,6 +54,8 @@ export type StaffRankedUser = {
   department_id: string | null;
   department_name: string | null;
   avatar_key: string | null;
+  /** Stream-proxy path (/api/v1/users/{id}/avatar), null when no photo uploaded. */
+  avatar_url: string | null;
   score: number;
   count: number;
   active_days: number;

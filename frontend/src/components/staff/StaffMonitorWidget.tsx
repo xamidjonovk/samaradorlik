@@ -97,13 +97,21 @@ function UserRow({
       <span className={cn("w-4 shrink-0 text-[13px] font-extrabold", accent)}>{rank}</span>
       <span
         className={cn(
-          "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white",
+          "flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-[11px] font-bold text-white",
           variant === "top"
             ? "bg-[linear-gradient(135deg,#16DBCC,#396AFF)]"
             : "bg-[linear-gradient(135deg,#FFB86B,#F97316)]",
         )}
       >
-        {initials(user.full_name)}
+        {user.avatar_url ? (
+          // Photo when uploaded, initials otherwise — matches StaffTree,
+          // admin/users and org-tree. The gradient stays as the backdrop, so a
+          // slow or broken image degrades to a coloured circle, not a gap.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={user.avatar_url} alt="" className="h-full w-full object-cover" />
+        ) : (
+          initials(user.full_name)
+        )}
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-semibold text-[#343C6A] dark:text-foreground">

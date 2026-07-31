@@ -127,6 +127,9 @@ class Task(Base):
 
     creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
+    # Admin-maintained origin catalogue (task_sources). Always optional — the
+    # create form offers it as a nullable dropdown.
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("task_sources.id"), index=True)
 
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     deadline_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -167,6 +170,9 @@ class Task(Base):
 
     creator: Mapped["User"] = relationship("User", back_populates="created_tasks", foreign_keys=[creator_id])
     department: Mapped["Department | None"] = relationship("Department", back_populates="tasks")
+    # lazy="selectin" so every `select(Task)` path (API, celery workers,
+    # analytics) has the name available without touching _load_task_query.
+    source: Mapped["TaskSource | None"] = relationship("TaskSource", lazy="selectin")
     assignees: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="task", cascade="all, delete-orphan")
     dependencies: Mapped[list["TaskDependency"]] = relationship("TaskDependency", foreign_keys="TaskDependency.task_id", cascade="all, delete-orphan")
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
@@ -200,6 +206,17 @@ class Task(Base):
         back_populates="parent_task",
         cascade="all, delete-orphan",
     )
+
+    @property
+    def source_name(self) -> str | None:
+        """Flat name for TaskOut, read straight off __dict__.
+
+        Never touches the descriptor, so an instance whose `source` was not
+        eager-loaded (e.g. freshly constructed, pre-flush) yields None instead
+        of raising MissingGreenlet inside async serialization.
+        """
+        source = self.__dict__.get("source")
+        return source.name if source is not None else None
 
 
 class TaskAssignee(Base):

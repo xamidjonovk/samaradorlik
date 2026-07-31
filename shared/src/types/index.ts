@@ -167,6 +167,74 @@ export interface DepartmentTreeNode extends Department {
   children: DepartmentTreeNode[];
 }
 
+// ── AI-analysed Excel reports (dashboard) ──────────────────────────────────
+// Charts arrive with their series already aggregated server-side, so the
+// frontend renders them without ever seeing the source spreadsheet.
+export type DataReportChartType = "bar" | "line" | "area" | "pie";
+
+export interface DataReportChart {
+  type: DataReportChartType;
+  title: string;
+  x_key: string;
+  x_label: string;
+  series: string[];
+  aggregate: string;
+  data: Array<Record<string, string | number>>;
+}
+
+export interface DataReportColumn {
+  name: string;
+  type: string;
+}
+
+export interface DataReportVersion {
+  id: string;
+  version_no: number;
+  filename: string;
+  size_bytes: number;
+  sheet_name?: string | null;
+  columns: DataReportColumn[];
+  row_count: number;
+  charts: DataReportChart[];
+  insights: string[];
+  summary?: string | null;
+  ai_error?: string | null;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface DataReportVersionRef {
+  id: string;
+  version_no: number;
+  filename: string;
+  row_count: number;
+  created_at: string;
+}
+
+export interface DataReport {
+  id: string;
+  title: string;
+  prompt?: string | null;
+  owner_id: string;
+  owner_name?: string | null;
+  department_id?: string | null;
+  created_at: string;
+  updated_at: string;
+  version_count: number;
+  latest?: DataReportVersion | null;
+  history: DataReportVersionRef[];
+  can_edit: boolean;
+}
+
+// Admin-maintained catalogue of where a task originated. Referenced by
+// Task.source_id as an optional dropdown on the create form.
+export interface TaskSource {
+  id: string;
+  name: string;
+  created_at: string;
+  task_count?: number;
+}
+
 export interface TaskAssignee {
   user_id: string;
   full_name: string;
@@ -244,6 +312,10 @@ export interface Task {
   status: TaskStatus;
   creator_id: string;
   department_id?: string;
+  // Optional origin from the admin task_sources catalogue. `source_name` is
+  // resolved server-side so ticket views render it without a second fetch.
+  source_id?: string | null;
+  source_name?: string | null;
   deadline?: string;
   tags: string[];
   total_paused_minutes: number;

@@ -10,6 +10,7 @@ export const createTaskSchema = z
     priority: z.enum(["high", "medium", "low"]),
     assignee_ids: z.array(z.string().uuid()).min(1, "Kamida bitta ijrochi"),
     department_id: z.string().uuid().optional().or(z.literal("")),
+    source_id: z.string().uuid().optional().or(z.literal("")),
     deadline: z.string().optional(),
     tags_csv: z.string().optional(),
   })

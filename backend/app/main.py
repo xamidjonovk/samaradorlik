@@ -16,6 +16,7 @@ from app.domains.audit import api as audit
 from app.domains.auth import api as auth
 from app.domains.blockers import api as blockers
 from app.domains.calendar import api as calendar
+from app.domains.data_reports import api as data_reports
 from app.domains.deadline_requests import api as deadline_requests
 from app.domains.departments import api as departments
 from app.domains.notifications import api as notifications
@@ -28,6 +29,7 @@ from app.domains.saved_views import api as saved_views
 from app.domains.initiative import api as initiative
 from app.domains.staff import api as staff
 from app.domains.startups import api as startups
+from app.domains.task_sources import api as task_sources
 from app.domains.taskflow import api as taskflow
 from app.domains.tasks import api as tasks
 from app.domains.telegram import api as telegram
@@ -104,12 +106,14 @@ api_router.include_router(calendar.router)
 api_router.include_router(saved_views.router)
 api_router.include_router(recurrences.router)
 api_router.include_router(reports.router)
+api_router.include_router(data_reports.router)
 api_router.include_router(audit.router)
 api_router.include_router(audio.router)
 api_router.include_router(initiative.router)
 api_router.include_router(startups.router)
 api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
+api_router.include_router(task_sources.router)
 api_router.include_router(taskflow.router)
 api_router.include_router(region_analytics.router)
 api_router.include_router(virtual_office.router)

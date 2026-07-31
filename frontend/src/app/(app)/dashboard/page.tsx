@@ -26,6 +26,15 @@ const StaffMonitorWidget = dynamic(
   () => import("@/components/staff/StaffMonitorWidget"),
   { ssr: false, loading: () => <Skeleton className="h-[420px] rounded-[20px]" /> },
 );
+// Recharts-backed report section → browser only, lazy so charts never weigh
+// down the dashboard's first paint.
+const DashboardReports = dynamic(
+  () =>
+    import("@/components/reports/DashboardReports").then(
+      (m) => m.DashboardReports,
+    ),
+  { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
+);
 import type {
   Task,
   TaskFlagType,
@@ -462,10 +471,14 @@ export default function DashboardPage() {
             </div>
             <div className="flex flex-col gap-3.5">
               {leaderboard.map((u, i) => {
-                const max = leaderboard[0]?.score || 1;
+                // Rows are ordered by seniority level (ASC), so row 0 is no
+                // longer the top scorer — scale bars off the real max.
+                const max = Math.max(...leaderboard.map((x) => x.score), 1);
                 const pct = Math.max(6, Math.round((u.score / max) * 100));
-                const rankColor =
-                  i === 0 ? "text-[#DD5B00]" : "text-muted-foreground";
+                const topScore = u.score === max;
+                const rankColor = topScore
+                  ? "text-[#DD5B00]"
+                  : "text-muted-foreground";
                 return (
                   <div key={u.id} className="flex items-center gap-4">
                     <div
@@ -476,8 +489,19 @@ export default function DashboardPage() {
                     >
                       {i + 1}
                     </div>
-                    <div className="w-9 h-9 shrink-0 rounded-full bg-[linear-gradient(135deg,#16DBCC,#396AFF)] text-white flex items-center justify-center text-[13px] font-bold">
-                      {initials(u.full_name)}
+                    <div className="w-9 h-9 shrink-0 overflow-hidden rounded-full bg-[linear-gradient(135deg,#16DBCC,#396AFF)] text-white flex items-center justify-center text-[13px] font-bold">
+                      {u.avatar_url ? (
+                        // UserOut already carries avatar_url (stream proxy); the
+                        // leaderboard was dropping it and always showed initials.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={u.avatar_url}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        initials(u.full_name)
+                      )}
                     </div>
                     <div className="w-32 sm:w-40 shrink-0 min-w-0">
                       <div className="text-sm font-semibold text-[#343C6A] dark:text-foreground truncate">
@@ -498,7 +522,7 @@ export default function DashboardPage() {
                     <div
                       className={cn(
                         "w-[52px] text-right text-sm font-extrabold shrink-0",
-                        i === 0
+                        topScore
                           ? "text-[#059669]"
                           : "text-[#343C6A] dark:text-foreground",
                       )}
@@ -520,6 +544,11 @@ export default function DashboardPage() {
       {/* permission-gated region widget — sits beneath the task blocks; its
           "Hududiy tahlil" title lives inside the card (before the selects). */}
       {canRegionMap && <RegionMapWidget />}
+
+      {/* AI-analysed Excel reports — own reports plus, for leaders, everything
+          authored in the department subtree. Lazy: recharts is heavy and the
+          section sits below the fold. */}
+      <DashboardReports />
     </div>
   );
 }

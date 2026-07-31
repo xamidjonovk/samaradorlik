@@ -60,6 +60,8 @@ class TaskCreate(BaseModel):
     assignee_ids: List[UUID]
     responsible_assignee_id: Optional[UUID] = None
     department_id: Optional[UUID] = None
+    # Optional origin picked from the admin-maintained task_sources catalogue.
+    source_id: Optional[UUID] = None
     deadline: Optional[datetime] = None
     tags: List[str] = []
     depends_on_ids: List[UUID] = []
@@ -424,6 +426,10 @@ class TaskOut(BaseModel):
     status: TaskStatus
     creator_id: UUID
     department_id: Optional[UUID] = None
+    # Origin catalogue entry; source_name is resolved from the eager-loaded
+    # relationship so ticket views render it without a second round-trip.
+    source_id: Optional[UUID] = None
+    source_name: Optional[str] = None
     deadline: Optional[datetime] = None
     tags: List[str] = []
     total_paused_minutes: int

@@ -71,6 +71,7 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
         priority=template.priority,
         creator_id=rec.created_by,
         department_id=template.department_id,
+        source_id=template.source_id,
         deadline=deadline,
         tags=list(template.tags or []),
         parent_recurring_id=rec.template_task_id,
