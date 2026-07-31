@@ -177,6 +177,15 @@ const NAV: NavItem[] = [
     // beriladi. Sidebar org_tree:view ruxsati bo'lmasa yashirin.
     permissionKey: "org_tree:view",
   },
+  {
+    href: "/staff",
+    label: "Xodimlar nazorati",
+    icon: "groups",
+    roles: null,
+    // Default-deny — hech qanday rolga berilmagan. Faqat aniq staff:view
+    // ruxsati bo'lgan foydalanuvchiga ko'rinadi.
+    permissionKey: "staff:view",
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 
