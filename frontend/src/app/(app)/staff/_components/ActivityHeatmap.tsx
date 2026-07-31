@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { ymd } from "@/lib/businessCalendar";
 import type { ActivityDay, StaffRange } from "@/lib/staffApi";
 
 type Props = {
@@ -40,7 +41,11 @@ export function ActivityHeatmap({ days, range, compact = false }: Props) {
     for (let i = range - 1; i >= 0; i--) {
       const d = new Date(today);
       d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
+      // Local calendar day, not UTC: the backend buckets activity days via
+      // `AT TIME ZONE 'Asia/Tashkent'`. `toISOString()` shifts to UTC first,
+      // so between 00:00-04:59 Tashkent time it returns yesterday's date and
+      // the newest day's cell would miss `byDay` and render as empty.
+      const key = ymd(d);
       out.push({ key, day: byDay.get(key) ?? null });
     }
     return { cells: out, max: Math.max(0, ...days.map((d) => d.score)) };
