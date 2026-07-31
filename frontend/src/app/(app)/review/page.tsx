@@ -11,6 +11,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { listReviewSessions, listCandidates, retryFinalize } from "@/lib/reviewApi";
 import type { ReviewSession } from "@/lib/reviewApi";
+import { DraftPanel } from "@/components/assistant/DraftPanel";
+import { HistoryPanel } from "@/components/assistant/HistoryPanel";
+import { RoutedPanel } from "@/components/assistant/RoutedPanel";
+import { PendingBadge, usePendingCount } from "@/components/assistant/PendingBadge";
+import { SHOW_HISTORY_TAB } from "@/components/assistant/reviewTabs";
+import { S } from "@/components/assistant/strings";
+import { useHasPermission } from "@/hooks/use-permissions";
 
 interface SessionRow {
   session: ReviewSession;
@@ -27,7 +34,10 @@ function formatAge(dateStr: string): string {
   return `${days} kun oldin`;
 }
 
-type Tab = "queue" | "failed";
+// Ikkita yangi tab qo'shildi (Topshiriq tahlili / Topshiriq tarixi).
+// "Navbat" va "Xatolik" tablari — yig'ilishlardan keladigan AI takliflari —
+// tegilmagan holda qoladi: bir xil ma'lumot, bir xil xatti-harakat.
+type Tab = "queue" | "failed" | "drafts" | "routed" | "history";
 
 export default function ReviewLandingPage() {
   const [rows, setRows] = useState<SessionRow[]>([]);
@@ -37,6 +47,10 @@ export default function ReviewLandingPage() {
   const [activeTab, setActiveTab] = useState<Tab>("queue");
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // Yangi tablar faqat ko'rib chiqish huquqi bor xodimga ko'rinadi.
+  const canReview = useHasPermission("candidate:read");
+  // Sidebar belgisi bilan AYNAN bir manba (bitta react-query kaliti).
+  const pendingCount = usePendingCount();
 
   async function load() {
     try {
@@ -141,7 +155,56 @@ export default function ReviewLandingPage() {
             </span>
           )}
         </button>
+
+        {/* Hokimning to'g'ridan-to'g'ri murojaatlari — yig'ilish navbatidan
+            alohida manba, shu sababli alohida tab. Ko'rish huquqi yo'q
+            foydalanuvchiga (masalan hokimning o'ziga) umuman ko'rsatilmaydi. */}
+        {canReview && (
+        <>
+        <button
+          onClick={() => setActiveTab("drafts")}
+          className={`inline-flex items-center px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "drafts"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {S.tabDrafts}
+          {/* Sidebardagi belgining AYNAN o'zi — bitta komponent, bitta
+              so'rov. Ular hech qachon har xil son ko'rsata olmaydi. */}
+          <PendingBadge count={pendingCount} />
+        </button>
+        <button
+          onClick={() => setActiveTab("routed")}
+          className={`inline-flex items-center px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "routed"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {S.tabRouted}
+        </button>
+        {/* Topshiriq tarixi — bayroq bilan o'chirilgan, o'chirib
+            tashlanmagan. `reviewTabs.ts` ga qarang. */}
+        {SHOW_HISTORY_TAB && (
+          <button
+            onClick={() => setActiveTab("history")}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === "history"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {S.tabHistory}
+          </button>
+        )}
+        </>
+        )}
       </div>
+
+      {canReview && activeTab === "drafts" && <DraftPanel />}
+      {canReview && activeTab === "routed" && <RoutedPanel />}
+      {canReview && SHOW_HISTORY_TAB && activeTab === "history" && <HistoryPanel />}
 
       {/* Queue tab */}
       {activeTab === "queue" && (

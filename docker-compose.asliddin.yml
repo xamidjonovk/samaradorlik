@@ -1,0 +1,428 @@
+# =============================================================================
+# docker-compose.asliddin.yml — self-contained, working prod-style stack.
+#
+# Run:
+#   docker compose -f docker-compose.asliddin.yml up -d --build
+# Logs:
+#   docker compose -f docker-compose.asliddin.yml logs -f nginx api next-app
+# Tear down (keep data):
+#   docker compose -f docker-compose.asliddin.yml down
+# Tear down (wipe data):
+#   docker compose -f docker-compose.asliddin.yml down -v
+#
+# App:            http://localhost:8081
+# MinIO console:  http://localhost:9001
+# Postgres:       localhost:55433
+#
+# -----------------------------------------------------------------------------
+# What was broken in docker-compose.prod.yml / docker-compose.yml and fixed here
+# -----------------------------------------------------------------------------
+# 1. env_file: .env-prod   -> that file does not exist in the repo (only .env).
+#                             Compose aborts before starting anything.
+#                             FIX: every service reads .env.
+# 2. networks: default: name: hokimiyat_network, external: true (dev compose)
+#                          -> `hokimiyat_network` was never created on this host,
+#                             so compose fails with "network not found". The prod
+#                             file "fixed" it by commenting the network block out,
+#                             leaving a dangling `ipv4_address: 172.21.0.100` on
+#                             nginx that has no subnet to live in.
+#                             FIX: one compose-managed bridge network with an
+#                             explicit subnet, not external, no static IPs.
+# 3. container_name: hokimiyat_* is identical in the dev and prod files, so the
+#                             two stacks collide ("container name already in use").
+#                             FIX: asliddin_* names + own project name + own
+#                             volume namespace + own image tags.
+# 4. nginx mounted ./nginx over /etc/nginx (whole directory, read-only). That
+#    wipes the image's mime.types / fastcgi_params / conf.d and loads the DEV
+#    nginx.conf (which sends HMR Upgrade headers to a production Next server).
+#                             FIX: bind only nginx.prod.conf -> /etc/nginx/nginx.conf
+#                             plus the well-known dir. Base image files survive.
+# 5. nginx resolves `upstream frontend { server next-app:3000; }` at startup and
+#    exits with "host not found in upstream" when next-app is not up yet. prod
+#    only waited on `api` (the next-app healthcheck was commented out).
+#                             FIX: next-app has a real healthcheck again and
+#                             nginx waits for api AND next-app to be healthy.
+# 6. zookeeper/kafka healthchecks call `nc`, which is NOT installed in the
+#    confluentinc UBI-based images -> healthcheck can never pass -> kafka never
+#    becomes healthy -> `api` (depends_on kafka: service_healthy) never starts ->
+#    nginx never starts. This is the deadlock that stops the whole stack.
+#                             FIX: bash /dev/tcp probe for zookeeper,
+#                             kafka-broker-api-versions for kafka.
+# 7. KAFKA_CREATE_TOPICS is a wurstmeister/kafka variable — confluentinc images
+#    ignore it, so the audio-pipeline topics were never pre-created.
+#                             FIX: kafka-init one-shot creates them explicitly.
+# 8. MINIO_DEFAULT_BUCKETS is a Bitnami variable — minio/minio ignores it, so the
+#    kotibiyat-files / backups buckets never existed.
+#                             FIX: minio-init one-shot runs `mc mb`.
+# 9. Host port 8000 is already taken on this machine (company_profile_system-api),
+#    and dev published 5432/6379/3000.
+#                             FIX: only 8081 / 9000 / 9001 / 55433 are published.
+# =============================================================================
+
+name: asliddin
+
+x-backend-env: &backend-env
+  env_file: .env
+
+services:
+  # ---------------------------------------------------------------- datastores
+  postgres:
+    image: postgres:16-alpine
+    container_name: asliddin_postgres
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "55433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [appnet]
+
+  redis:
+    image: redis:7-alpine
+    container_name: asliddin_redis
+    restart: unless-stopped
+    env_file: .env
+    command: redis-server --requirepass ${REDIS_PASSWORD} --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [appnet]
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: asliddin_zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper
+    # `nc` does not exist in this image — bash's /dev/tcp does the same job.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+    networks: [appnet]
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: asliddin_kafka
+    restart: unless-stopped
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      # Only the in-network listener is advertised. The prod file advertised
+      # PLAINTEXT_HOST://localhost:9092, which hands "localhost" back to any
+      # in-container client that connects on that listener and breaks it.
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-c",
+          "kafka-broker-api-versions --bootstrap-server 127.0.0.1:29092 >/dev/null 2>&1",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 45s
+    networks: [appnet]
+
+  # One-shot: pre-create the audio-pipeline topics (KAFKA_CREATE_TOPICS is a
+  # wurstmeister variable and is silently ignored by the confluentinc image).
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: asliddin_kafka_init
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        B=kafka:29092
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 4 --topic audio.raw.chunks
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic audio.transcription.jobs
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic audio.transcripts.partial
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic audio.transcripts.final
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic ai.analysis.requests
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic ai.task.commands
+        kafka-topics --bootstrap-server $$B --create --if-not-exists --replication-factor 1 --partitions 2 --topic audio.session.finalize
+        echo "kafka-init: topics ready"
+    networks: [appnet]
+
+  minio:
+    image: minio/minio:latest
+    container_name: asliddin_minio
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 20s
+      retries: 10
+      start_period: 20s
+    networks: [appnet]
+
+  # One-shot: create the buckets. MINIO_DEFAULT_BUCKETS is a Bitnami-only
+  # variable, so on minio/minio the buckets were never created and every upload
+  # failed with NoSuchBucket.
+  minio-init:
+    image: minio/mc:latest
+    container_name: asliddin_minio_init
+    restart: "no"
+    env_file: .env
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$MINIO_BUCKET"
+        mc mb --ignore-existing "local/$$MINIO_BACKUP_BUCKET"
+        echo "minio-init: buckets ready"
+    networks: [appnet]
+
+  # ------------------------------------------------------------------- backend
+  # db-init owns the backend image build; every other backend service reuses the
+  # tag (image: only, no build:) so the image is built once, not seven times.
+  db-init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: asliddin_backend:latest
+    container_name: asliddin_db_init
+    restart: "no"
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: python scripts/init_db.py
+    networks: [appnet]
+
+  api:
+    image: asliddin_backend:latest
+    container_name: asliddin_api
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      db-init:
+        condition: service_completed_successfully
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    networks: [appnet]
+
+  celery-worker:
+    image: asliddin_backend:latest
+    container_name: asliddin_celery_worker
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_healthy
+    command: celery -A app.celery.app worker --loglevel=info --concurrency=4
+    networks: [appnet]
+
+  celery-beat:
+    image: asliddin_backend:latest
+    container_name: asliddin_celery_beat
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      celery-worker:
+        condition: service_started
+    command: celery -A app.celery.app beat --loglevel=info -s /tmp/celerybeat-schedule
+    networks: [appnet]
+
+  finalize-worker:
+    image: asliddin_backend:latest
+    container_name: asliddin_finalize_worker
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    command: python scripts/run_finalize_worker.py
+    networks: [appnet]
+
+  ai-analysis-worker:
+    image: asliddin_backend:latest
+    container_name: asliddin_ai_analysis_worker
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_healthy
+    command: python scripts/run_ai_analysis_worker.py
+    networks: [appnet]
+
+  ai-task-agent-worker:
+    image: asliddin_backend:latest
+    container_name: asliddin_ai_task_agent_worker
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_healthy
+    command: python scripts/run_ai_task_agent_worker.py
+    networks: [appnet]
+
+  # Long-poll getUpdates worker for Telegram account linking. Dials out only —
+  # no inbound port, no nginx route. Exits if TELEGRAM_BOT_TOKEN is unset.
+  telegram-bot:
+    image: asliddin_backend:latest
+    container_name: asliddin_telegram_bot
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    command: python scripts/run_telegram_bot.py
+    networks: [appnet]
+
+  # ------------------------------------------------------------------ frontend
+  next-app:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
+    image: asliddin_frontend:latest
+    container_name: asliddin_frontend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
+    depends_on:
+      api:
+        condition: service_healthy
+    # Must be healthy before nginx boots: nginx resolves `next-app` in its
+    # upstream block at startup and dies if the name is not there yet.
+    # No wget/curl in the standalone runtime image — use node's own fetch.
+    # Any HTTP response (even 404) means the server is listening.
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(()=>process.exit(0)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    networks: [appnet]
+
+  # --------------------------------------------------------------------- edge
+  nginx:
+    image: nginx:alpine
+    container_name: asliddin_nginx
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      next-app:
+        condition: service_healthy
+    ports:
+      - "8081:80"
+    # Bind the single config FILE, not the whole ./nginx directory. Mounting the
+    # directory over /etc/nginx removes mime.types, fastcgi_params and conf.d
+    # from the image and loads the dev config by accident.
+    volumes:
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/well-known:/etc/nginx/well-known:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    networks: [appnet]
+
+volumes:
+  postgres_data:
+  redis_data:
+  kafka_data:
+  zookeeper_data:
+  minio_data:
+
+# One compose-managed bridge network. Not external, so nothing has to exist
+# beforehand. Explicit subnet keeps it off 172.17-172.21, which the other
+# stacks on this host already use.
+networks:
+  appnet:
+    name: asliddin_network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.240.0/24

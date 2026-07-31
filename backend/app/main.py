@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import admin
 from app.api.v1.ws import router as ws_router
 from app.domains.ai import api as ai
+from app.domains.assistant import api as assistant
 from app.domains.audio import api as audio
 from app.domains.districts import api as districts
 from app.domains.permissions import api as permissions
@@ -118,6 +119,7 @@ api_router.include_router(region_analytics.router)
 api_router.include_router(virtual_office.router)
 api_router.include_router(staff.router)
 api_router.include_router(telegram.router)
+api_router.include_router(assistant.router)
 
 app.include_router(api_router)
 app.include_router(ws_router)
