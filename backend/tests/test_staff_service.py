@@ -134,6 +134,42 @@ async def test_mid_manager_sees_own_reports(tree):
     assert scope == {tree["mid"], tree["worker"]}
 
 
+async def test_mid_manager_scope_excludes_deactivated_direct_report(tree):
+    """Consistency with the dept-head branch: a mid-manager's own reports must
+    also be filtered by is_active/deleted_at, not just a head's dept members."""
+    async with AsyncSessionLocal() as db:
+        worker = await _user(db, tree["worker"])
+        worker.manager_id = tree["mid"]
+        ex_worker = await _user(db, tree["ex_worker"])
+        ex_worker.manager_id = tree["mid"]
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        scope = await resolve_scope(db, await _user(db, tree["mid"]))
+    assert tree["worker"] in scope, "active direct report must remain visible"
+    assert tree["ex_worker"] not in scope, "deactivated direct report must not leak into scope"
+    assert tree["mid"] in scope
+
+
+async def test_deactivated_intermediate_manager_does_not_hide_active_descendants(tree):
+    """Chain case: mid -> ex_worker (deactivated) -> worker (active, reports to ex_worker).
+
+    A deactivated manager in the middle of the chain must act as a pass-through
+    node during traversal, not an exclusion boundary — `worker` must remain
+    reachable in `mid`'s scope even though `ex_worker` itself is excluded.
+    """
+    async with AsyncSessionLocal() as db:
+        ex_worker = await _user(db, tree["ex_worker"])
+        ex_worker.manager_id = tree["mid"]
+        worker = await _user(db, tree["worker"])
+        worker.manager_id = tree["ex_worker"]
+        await db.commit()
+    async with AsyncSessionLocal() as db:
+        scope = await resolve_scope(db, await _user(db, tree["mid"]))
+    assert tree["worker"] in scope, "active grandchild must stay reachable through a deactivated intermediate manager"
+    assert tree["ex_worker"] not in scope, "deactivated intermediate manager must still be excluded from the result"
+    assert tree["mid"] in scope
+
+
 async def test_activity_series_applies_weights(tree):
     """response_submitted (10) + login (1) on one day = 11."""
     now = datetime.now(timezone.utc)

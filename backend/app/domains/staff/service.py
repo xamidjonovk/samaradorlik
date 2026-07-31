@@ -118,19 +118,37 @@ async def _department_subtree(db: AsyncSession, root_id: uuid.UUID) -> set[uuid.
 
 
 async def _report_subtree(db: AsyncSession, root_user_id: uuid.UUID) -> set[uuid.UUID]:
-    """`root_user_id` plus everyone below them in the manager_id chain."""
-    rows = (await db.execute(select(User.id, User.manager_id))).all()
+    """`root_user_id` plus everyone below them in the manager_id chain, excluding
+    deactivated/deleted users from the returned set.
+
+    The traversal graph is built from ALL users (active and inactive) so a
+    deactivated intermediate manager does not sever the chain to their
+    still-active reports beneath them — they act as pass-through, not as an
+    exclusion boundary. Deactivation is filtered out of the *result set*, not
+    the *edges*: every row also carries is_active/deleted_at so a user can be
+    walked through while still being excluded from `seen`.
+    """
+    rows = (
+        await db.execute(select(User.id, User.manager_id, User.is_active, User.deleted_at))
+    ).all()
     reports: dict[uuid.UUID | None, list[uuid.UUID]] = {}
-    for user_id, manager_id in rows:
+    live: dict[uuid.UUID, bool] = {}
+    for user_id, manager_id, is_active, deleted_at in rows:
         reports.setdefault(manager_id, []).append(user_id)
+        live[user_id] = bool(is_active) and deleted_at is None
 
     seen: set[uuid.UUID] = set()
+    visited: set[uuid.UUID] = set()
     stack = [root_user_id]
     while stack:
         current = stack.pop()
-        if current in seen:
+        if current in visited:
             continue
-        seen.add(current)
+        visited.add(current)
+        # root_user_id is always included regardless of its own active flag —
+        # resolve_scope always includes the viewer themselves (decision #9).
+        if current == root_user_id or live.get(current, False):
+            seen.add(current)
         stack.extend(reports.get(current, []))
     return seen
 
