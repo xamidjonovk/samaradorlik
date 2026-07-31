@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domains.audit.models import AuditLog
 from app.domains.departments.models import Department
 from app.domains.staff.models import ActivityWeight
+from app.domains.staff.schemas import StaffDeptNode, StaffMember, StaffTreeResponse
 from app.domains.users.models import User
 from app.shared.core.rbac import Role
 
@@ -232,3 +233,89 @@ async def activity_series(
         DayPoint(user_id=r.user_id, day=r.day, score=int(r.score), count=int(r.cnt), category=r.category)
         for r in rows
     ]
+
+
+def _attach_reports(member: StaffMember, by_manager: dict[uuid.UUID, list[User]], depth: int = 0) -> StaffMember:
+    """Recursively hang a user's reports beneath them, depth-capped."""
+    if depth >= MAX_CHAIN_DEPTH:
+        return member
+    member.reports = [
+        _attach_reports(
+            StaffMember(
+                id=u.id, full_name=u.full_name, job_title=u.job_title,
+                role=u.role.value if hasattr(u.role, "value") else str(u.role),
+                avatar_key=u.avatar_key, is_dept_head=False,
+            ),
+            by_manager,
+            depth + 1,
+        )
+        for u in by_manager.get(member.id, [])
+    ]
+    return member
+
+
+async def build_hierarchy(db: AsyncSession, viewer: User) -> StaffTreeResponse:
+    """Department tree with dept-level heads and their nested report chains.
+
+    A department-level head is a member whose manager_id IS NULL — several per
+    department are expected and supported.
+    """
+    scope = await resolve_scope(db, viewer)
+
+    user_stmt = select(User).where(User.is_active.is_(True), User.deleted_at.is_(None))
+    if scope is not None:
+        user_stmt = user_stmt.where(User.id.in_(scope))
+    users = (await db.execute(user_stmt)).scalars().all()
+
+    depts = (await db.execute(select(Department))).scalars().all()
+    dept_head_ids = {d.head_id for d in depts if d.head_id}
+
+    by_dept: dict[uuid.UUID | None, list[User]] = {}
+    by_manager: dict[uuid.UUID, list[User]] = {}
+    visible_ids = {u.id for u in users}
+    for u in users:
+        by_dept.setdefault(u.department_id, []).append(u)
+        # A manager outside the visible scope is treated as absent, so the
+        # report surfaces as a top-level head rather than vanishing.
+        if u.manager_id and u.manager_id in visible_ids:
+            by_manager.setdefault(u.manager_id, []).append(u)
+
+    nodes: dict[uuid.UUID, StaffDeptNode] = {}
+    for d in depts:
+        members = by_dept.get(d.id, [])
+        heads = [
+            _attach_reports(
+                StaffMember(
+                    id=u.id, full_name=u.full_name, job_title=u.job_title,
+                    role=u.role.value if hasattr(u.role, "value") else str(u.role),
+                    avatar_key=u.avatar_key, is_dept_head=u.id in dept_head_ids,
+                ),
+                by_manager,
+            )
+            for u in members
+            if not (u.manager_id and u.manager_id in visible_ids)
+        ]
+        heads.sort(key=lambda m: (not m.is_dept_head, m.full_name))
+        nodes[d.id] = StaffDeptNode(
+            id=d.id, name=d.name, code=d.code, parent_id=d.parent_id,
+            member_count=len(members), heads=heads,
+        )
+
+    roots: list[StaffDeptNode] = []
+    for d in depts:
+        node = nodes[d.id]
+        parent = nodes.get(d.parent_id) if d.parent_id else None
+        if parent is not None:
+            parent.children.append(node)
+        else:
+            roots.append(node)
+
+    def prune(node: StaffDeptNode) -> bool:
+        """Drop branches with no visible people anywhere beneath them."""
+        node.children = [c for c in node.children if prune(c)]
+        return bool(node.heads) or bool(node.children)
+
+    roots = [r for r in roots if prune(r)]
+    roots.sort(key=lambda n: n.name)
+
+    return StaffTreeResponse(scope="all" if scope is None else "department", roots=roots)
