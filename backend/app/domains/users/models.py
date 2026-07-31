@@ -85,6 +85,14 @@ class User(Base):
     role: Mapped[Role] = mapped_column(SAEnum(Role), nullable=False, default=Role.XODIM)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
 
+    # Reporting line WITHIN a department. NULL = reports to nobody inside the
+    # dept, i.e. renders as a department-level head. Multiple heads per dept are
+    # expressed as multiple members with manager_id IS NULL. Independent of
+    # Department.head_id, which stays role-derived via users/head_sync.py.
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+
     score: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     # Seniority level 1=highest .. 9=lowest. Used to group users in admin lists
     # and break ties when ranking by department.
