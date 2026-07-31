@@ -116,9 +116,11 @@
     <string name="common_offline_hint">Internet ulanishini tekshirib, qayta urinib ko\'ring.</string>
 
     <!-- ===== Auth — Login ===== -->
-    <string name="auth_login_title">Tizimga kirish</string>
-    <string name="auth_login_subtitle">Hokimiyat Samaradorlik Tizimi</string>
+    <string name="auth_login_title">Xush kelibsiz</string>
+    <string name="auth_login_subtitle">Samaradorlik hisobingizga kiring</string>
     <string name="auth_login_2fa_note">2FA rahbar va admin uchun majburiy</string>
+    <string name="auth_login_locale_uzbek_full">O\'zbekcha (lotin)</string>
+    <string name="auth_login_locale_english_full">English</string>
     <string name="auth_login_username">Foydalanuvchi nomi</string>
     <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Parol</string>
