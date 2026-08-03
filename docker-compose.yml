@@ -181,6 +181,10 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
+      # api Celery ga ish qo'yadi (tasdiqlash, status o'zgarishi, notification).
+      # Bu qator bo'lmasa config.py dagi default (redis_secret paroli) ishlaydi
+      # va broker auth xatosi topshiriq endpointlarini 500 ga olib boradi.
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/1
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SECRET_KEY: ${SECRET_KEY:-changeme_in_production_very_long_secret_key}
       MINIO_ENDPOINT: minio:9000
@@ -197,6 +201,13 @@ services:
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.0-flash}
       STT_PROVIDER: ${STT_PROVIDER:-gemini}
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
+      # Yandex Cloud — dashboarddagi "AI tahlil" ovozli yordamchisi
+      # (SpeechKit STT/TTS + YandexGPT). Kalit bo'lmasa UI tugmani yashiradi.
+      YANDEX_API_KEY: ${YANDEX_API_KEY:-}
+      YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:-}
+      YANDEX_TTS_VOICE: ${YANDEX_TTS_VOICE:-nigora}
+      YANDEX_GPT_MODEL: ${YANDEX_GPT_MODEL:-yandexgpt/latest}
+      YANDEX_VOICE_LANG: ${YANDEX_VOICE_LANG:-uz-UZ}
       # samaradorlik-47k: the API builds t.me/<bot>?start=<token> deeplinks from
       # the username. The token is now needed here too — POST
       # /telegram/miniapp/auth verifies the Mini App initData HMAC with it, and
@@ -420,6 +431,8 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hokimiyat}:${POSTGRES_PASSWORD:-hokimiyat_secret}@postgres:5432/${POSTGRES_DB:-hokimiyat}
       REDIS_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/0
+      # Bot ham topshiriq amallarini Celery orqali bajaradi — api bilan bir xil broker.
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-redis_secret}@redis:6379/1
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       TELEGRAM_POLL_TIMEOUT: ${TELEGRAM_POLL_TIMEOUT:-30}

@@ -790,6 +790,21 @@ export const createRegionApi = (api: AxiosInstance) => ({
   aiQuery: (text: string) => api.post("/region/ai/query", { text }),
 });
 
+// Ovozli yordamchi (Yandex SpeechKit + YandexGPT). Kalitlar faqat serverda.
+// Yuqoriga: xom LPCM 16-bit mono 16 kHz, application/octet-stream tanasi.
+// Pastga: OggOpus (JSON ichida base64 yoki xom audio/ogg).
+export const createVoiceApi = (api: AxiosInstance) => ({
+  status: () => api.get("/voice/status"),
+  ask: (pcm: ArrayBuffer, sr = 16000) =>
+    api.post("/voice/ask", pcm, {
+      params: { sr },
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+  tts: (text: string) =>
+    api.post("/voice/tts", { text }, { responseType: "arraybuffer" }),
+  summary: () => api.get("/voice/summary"),
+});
+
 export const createInitiativesApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/initiative/", { params }),
@@ -924,4 +939,5 @@ export const districtsApi = createDistrictsApi(api);
 export const telegramApi = createTelegramApi(api);
 export const startupsApi = createStartupsApi(api);
 export const regionApi = createRegionApi(api);
+export const voiceApi = createVoiceApi(api);
 export const initiativesApi = createInitiativesApi(api);

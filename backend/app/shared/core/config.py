@@ -193,6 +193,27 @@ class Settings(BaseSettings):
     AUDIO_SILENCE_MIN_DURATION: float = 0.5
     AUDIO_SILENCE_RATIO_THRESHOLD: float = 0.8
 
+    # ------------------------------------------------------------------
+    # Yandex Cloud — ovozli yordamchi (SpeechKit STT/TTS + YandexGPT).
+    # Faqat dashboarddagi "AI tahlil" tugmasi shu provayderdan foydalanadi;
+    # ovozdan topshiriq yaratish yo'li Gemini da qoladi. Kalit bo'lmasa
+    # barcha voice funksiyalari None qaytaradi va UI tugmani yashiradi.
+    # ------------------------------------------------------------------
+    YANDEX_API_KEY: str = ""
+    YANDEX_FOLDER_ID: str = ""
+    YANDEX_TTS_VOICE: str = "nigora"
+    YANDEX_GPT_MODEL: str = "yandexgpt/latest"
+    YANDEX_VOICE_LANG: str = "uz-UZ"
+    # SpeechKit v1 ba'zi lokalarni qo'llamaydi — birinchi urinish 4xx bersa
+    # shu til bilan bir marta qayta uriniladi (bo'sh qoldirilsa — urinilmaydi).
+    YANDEX_STT_FALLBACK_LANG: str = "ru-RU"
+    # SpeechKit v1 recognize hard limit — undan kattasi kesiladi.
+    YANDEX_STT_MAX_BYTES: int = 1_000_000
+    # ~0.1s LPCM 16 kHz mono = 3200 bayt. Undan qisqasi shovqin, STT ga bermaymiz.
+    YANDEX_STT_MIN_BYTES: int = 3200
+    # tts:synthesize matn uzunligi chegarasi.
+    YANDEX_TTS_MAX_CHARS: int = 4900
+
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
