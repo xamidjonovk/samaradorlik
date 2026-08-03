@@ -25,6 +25,7 @@ from app.domains.calendar import models as _calendar  # noqa: F401
 from app.domains.data_reports import models as _data_reports  # noqa: F401
 from app.domains.deadline_requests import models as _deadline_requests  # noqa: F401
 from app.domains.departments import models as _departments  # noqa: F401
+from app.domains.majlis import models as _majlis  # noqa: F401
 from app.domains.notifications import models as _notifications  # noqa: F401
 from app.domains.recurrences import models as _recurrences  # noqa: F401
 from app.domains.saved_views import models as _saved_views  # noqa: F401

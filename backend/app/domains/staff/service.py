@@ -475,3 +475,113 @@ async def build_hierarchy(db: AsyncSession, viewer: User) -> StaffTreeResponse:
     roots.sort(key=lambda n: n.name)
 
     return StaffTreeResponse(scope="all" if scope is None else "department", roots=roots)
+
+
+# ---------------------------------------------------------------------------
+# Per-member task stats (Xodimlar nazorati — har bir xodim tagidagi holat)
+# ---------------------------------------------------------------------------
+
+async def member_task_stats(
+    db: AsyncSession, user_ids: list[uuid.UUID]
+) -> list["MemberTaskStats"]:
+    """Topshiriq holati — bir necha xodim uchun bitta so'rovda.
+
+    Nega alohida endpoint: daraxtdagi har bir xodim uchun `/users/{id}/performance`
+    chaqirilsa, 40 xodimli bo'limda 40 ta so'rov ketardi. Bu yerda hammasi
+    ikkita `GROUP BY` bilan olinadi.
+
+    Ta'riflar `users/api._build_performance` dan ko'chirildi, o'ylab topilmadi —
+    ikki ekranda bir xil xodim uchun ikki xil son chiqishi mumkin bo'lmasin.
+    Farqi bittagina: bekor qilingan va arxivlangan topshiriqlar `total` ga
+    kirmaydi, chunki «bajarilmagan» ustuni ularni ham sanasa, hech qachon
+    nolga tushmaydigan qarz ko'rinardi.
+    """
+    from app.domains.staff.schemas import MemberTaskStats
+    from app.domains.tasks.models import (
+        Task,
+        TaskAssignee,
+        TaskFlag,
+        TaskFlagType,
+        TaskStatus,
+    )
+
+    if not user_ids:
+        return []
+
+    closed = (TaskStatus.CANCELLED, TaskStatus.ARCHIVED)
+
+    # 1) Holat bo'yicha kesim
+    rows = (
+        await db.execute(
+            select(
+                TaskAssignee.user_id,
+                TaskAssignee.status,
+                func.count().label("n"),
+            )
+            .join(Task, Task.id == TaskAssignee.task_id)
+            .where(
+                TaskAssignee.user_id.in_(user_ids),
+                Task.status.not_in(closed),
+            )
+            .group_by(TaskAssignee.user_id, TaskAssignee.status)
+        )
+    ).all()
+
+    acc: dict[uuid.UUID, dict[str, int]] = {
+        uid: {
+            "total": 0,
+            "completed": 0,
+            "in_progress": 0,
+            "in_review": 0,
+            "overdue": 0,
+        }
+        for uid in user_ids
+    }
+    for uid, status, n in rows:
+        bucket = acc.setdefault(
+            uid,
+            {"total": 0, "completed": 0, "in_progress": 0, "in_review": 0, "overdue": 0},
+        )
+        bucket["total"] += n
+        if status == TaskStatus.COMPLETED:
+            bucket["completed"] += n
+        elif status == TaskStatus.IN_PROGRESS:
+            bucket["in_progress"] += n
+        elif status == TaskStatus.IN_REVIEW:
+            bucket["in_review"] += n
+
+    # 2) Kechikkanlar — yopilmagan DELAYED bayrog'i bo'yicha, `_build_performance`
+    #    dagi aynan o'sha shart.
+    overdue_rows = (
+        await db.execute(
+            select(
+                TaskAssignee.user_id,
+                func.count(TaskAssignee.id.distinct()).label("n"),
+            )
+            .join(TaskFlag, TaskFlag.task_id == TaskAssignee.task_id)
+            .join(Task, Task.id == TaskAssignee.task_id)
+            .where(
+                TaskAssignee.user_id.in_(user_ids),
+                TaskFlag.flag_type == TaskFlagType.DELAYED,
+                TaskFlag.resolved_at.is_(None),
+                Task.status.not_in(closed),
+            )
+            .group_by(TaskAssignee.user_id)
+        )
+    ).all()
+    for uid, n in overdue_rows:
+        if uid in acc:
+            acc[uid]["overdue"] = n
+
+    return [
+        MemberTaskStats(
+            user_id=uid,
+            total=v["total"],
+            completed=v["completed"],
+            open=max(0, v["total"] - v["completed"]),
+            in_progress=v["in_progress"],
+            in_review=v["in_review"],
+            overdue=v["overdue"],
+        )
+        for uid, v in acc.items()
+    ]

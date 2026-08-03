@@ -842,6 +842,26 @@ export function TaskDrawer({
                       <p className="text-sm break-words">{task.source_name}</p>
                     </div>
                   )}
+                  {/* Topshiriqni kim bergani. `creator_id` bor edi, lekin
+                      ekranda ism yo'q edi — «bu topshiriqni kim yubordi?»
+                      degan savolga javob beradigan joy qolmagandi. */}
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="person" className="h-3.5 w-3.5" />
+                      Yaratuvchi
+                    </h3>
+                    <p className="text-sm break-words">
+                      {task.creator_name ?? "—"}
+                    </p>
+                    {(task.creator_job_title ||
+                      task.creator_department_name) && (
+                      <p className="text-xs text-muted-foreground break-words">
+                        {[task.creator_job_title, task.creator_department_name]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
+                  </div>
                 </section>
 
                 {task.overdue_reason && (
@@ -1076,6 +1096,15 @@ export function TaskDrawer({
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm truncate">{a.full_name}</p>
+                          {/* Lavozim + bo'lim pochtadan ustun: bir xil ismli
+                              ikki xodimni ajratadigan narsa shu. */}
+                          {(a.job_title || a.department_name) && (
+                            <p className="text-xs text-muted-foreground truncate">
+                              {[a.job_title, a.department_name]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          )}
                           <p className="text-xs text-muted-foreground truncate">
                             {a.email}
                           </p>

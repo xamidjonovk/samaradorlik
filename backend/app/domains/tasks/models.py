@@ -43,6 +43,25 @@ class TaskPriority(str, enum.Enum):
     LOW = "low"
 
 
+def loaded_attr(obj, attr: str):
+    """Eager-load qilingan bo'lsa qiymat, aks holda None.
+
+    Async sessiyada yuklanmagan relationship'ga tegish `MissingGreenlet` bilan
+    yiqiladi. Quyidagi xossalar `TaskOut` uchun ishlaydi va ular chaqiriladigan
+    joylarning hammasi eager-load qilingani KAFOLATLANMAGAN (masalan boshqa
+    domendan kelgan `Task` obyekti). Shuning uchun yuklanmagan holat xato emas,
+    shunchaki `null` — ekranda ism o'rniga bo'shliq chiqadi, so'rov yiqilmaydi.
+    """
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        if attr in sa_inspect(obj).unloaded:
+            return None
+    except Exception:  # noqa: BLE001 — inspect faqat mapped obyektda ishlaydi
+        return None
+    return getattr(obj, attr, None)
+
+
 class TaskStatus(str, enum.Enum):
     # Canonical Task.status values per TASK_FLOW.md §2.1 + §11. BLOCKED is a
     # per-executor (TaskAssignee.status) value only — never set on Task.status;
@@ -169,6 +188,28 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
     creator: Mapped["User"] = relationship("User", back_populates="created_tasks", foreign_keys=[creator_id])
+
+    # ── Ko'rsatish uchun (TaskOut `from_attributes` orqali o'qiydi) ────────
+    # Har bir ekranda «kim berdi» ko'rinishi kerak. Xossa qilib qo'yilgani
+    # uchun `TaskOut.model_validate(task)` ning HAMMA chaqiruv joyi buni
+    # avtomatik oladi — sakkizta joyni qo'lda tuzatish shart emas.
+    @property
+    def creator_name(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        return getattr(creator, "full_name", None) if creator else None
+
+    @property
+    def creator_job_title(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        return getattr(creator, "job_title", None) if creator else None
+
+    @property
+    def creator_department_name(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        if creator is None:
+            return None
+        dept = loaded_attr(creator, "department")
+        return getattr(dept, "name", None) if dept else None
     department: Mapped["Department | None"] = relationship("Department", back_populates="tasks")
     # lazy="selectin" so every `select(Task)` path (API, celery workers,
     # analytics) has the name available without touching _load_task_query.

@@ -114,5 +114,30 @@ class StaffSummaryResponse(BaseModel):
     low_departments: list[StaffRankedDept] = []
 
 
+class MemberTaskStats(BaseModel):
+    """Bitta xodimning topshiriq holati.
+
+    Ta'riflar `users/api._build_performance` bilan AYNAN bir xil, shuning
+    uchun profil sahifasidagi son bilan bu yerdagi son hech qachon
+    bir-biriga zid bo'lmaydi:
+      • `total`     — biriktirilgan topshiriqlar (bekor qilingan/arxivlangani
+                      hisobga olinmaydi)
+      • `completed` — TaskAssignee.status == COMPLETED
+      • `open`      — total - completed, ya'ni bajarilmagani
+      • `overdue`   — yopilmagan DELAYED bayrog'i bor topshiriqlar
+    """
+    user_id: uuid.UUID
+    total: int = 0
+    completed: int = 0
+    open: int = 0
+    in_progress: int = 0
+    in_review: int = 0
+    overdue: int = 0
+
+
+class MemberTaskStatsResponse(BaseModel):
+    items: list[MemberTaskStats] = []
+
+
 StaffMember.model_rebuild()
 StaffDeptNode.model_rebuild()

@@ -112,6 +112,28 @@ function AttentionEmpty() {
   );
 }
 
+/**
+ * «Kim berdi → kimga» ikki qatorda.
+ *
+ * Ilgari kartada faqat ijrochi bor edi — topshiriqni kim yuborgani ekranning
+ * hech qayerida ko'rinmasdi.
+ */
+function TaskPeople({ task }: { task: Task }) {
+  const assignees = task.assignees.map((a) => a.full_name).join(", ");
+  return (
+    <div className="min-w-0 text-[11px] leading-tight text-muted-foreground">
+      <p className="truncate">
+        <span className="font-medium text-foreground/80">Yaratdi:</span>{" "}
+        {task.creator_name ?? "—"}
+      </p>
+      <p className="truncate">
+        <span className="font-medium text-foreground/80">Ijrochi:</span>{" "}
+        {assignees || "—"}
+      </p>
+    </div>
+  );
+}
+
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const canRegionMap = useHasPermission("dashboard:region_map");
@@ -355,11 +377,9 @@ export default function DashboardPage() {
                 <div className="text-[13.5px] font-semibold text-[#343C6A] dark:text-foreground truncate">
                   {t.title}
                 </div>
-                <div className="flex justify-between mt-2">
-                  <span className="text-[11px] text-muted-foreground truncate">
-                    {t.assignees[0]?.full_name ?? "—"}
-                  </span>
-                  <span className="font-mono text-[11px] font-bold text-[#BE123C]">
+                <div className="flex justify-between gap-2 mt-2">
+                  <TaskPeople task={t} />
+                  <span className="shrink-0 font-mono text-[11px] font-bold text-[#BE123C]">
                     {fmtCountdown(t.deadline!)}
                   </span>
                 </div>
@@ -385,11 +405,9 @@ export default function DashboardPage() {
                 <div className="text-[13.5px] font-semibold text-[#343C6A] dark:text-foreground truncate">
                   {t.title}
                 </div>
-                <div className="flex justify-between mt-2">
-                  <span className="text-[11px] text-muted-foreground truncate">
-                    {t.assignees.map((a) => a.full_name).join(", ") || "—"}
-                  </span>
-                  <span className="text-[11px] font-bold text-[#D97706]">
+                <div className="flex justify-between gap-2 mt-2">
+                  <TaskPeople task={t} />
+                  <span className="shrink-0 text-[11px] font-bold text-[#D97706]">
                     {daysLate(t.deadline)}
                   </span>
                 </div>
@@ -455,7 +473,8 @@ export default function DashboardPage() {
                     {t.title}
                   </span>
                   <span className="text-xs text-muted-foreground truncate">
-                    {t.assignees.map((a) => a.full_name).join(", ")}
+                    {t.creator_name ?? "—"} →{" "}
+                    {t.assignees.map((a) => a.full_name).join(", ") || "—"}
                   </span>
                 </li>
               ))}

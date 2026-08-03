@@ -2,9 +2,17 @@
 
 Scans tasks whose deadline elapsed > ESCALATION_THRESHOLD_HOURS ago, sets
 the ESCALATED sub-state flag (idempotent — flag service de-dupes), and
-fans out notifications up the hierarchy: department head + every Rahbar /
-SuperAdmin. After flag-set, evaluates each affected assignee for the
-repeat-offender threshold and locks `assignment_locked` if hit.
+notifies THIS TASK's own chain. After flag-set, evaluates each affected
+assignee for the repeat-offender threshold and locks `assignment_locked`
+if hit.
+
+KIMGA XABAR KETADI (o'zgartirildi): ilgari har bir eskalatsiya tizimdagi
+BARCHA rahbar va super-adminga ketardi — o'zi ko'rmagan, bermagan va
+bo'limiga aloqasi yo'q topshiriq haqida ham. Bir kunda o'nlab shunday xabar
+kelsa, hammasi o'qilmay qoladi va eskalatsiya ogohlantirish kuchini
+yo'qotadi. Endi faqat aloqador odamlar: topshiriqni bergan (va uni yuqoriga
+bergan zanjir), hamda topshiriq bo'limining boshlig'i. Qarang:
+`_escalation_recipients`.
 
 LOCKED / terminal tasks and BLOCKED-paused tasks are skipped — same logic
 as deadline_check (they aren't the executor's fault). Already-ESCALATED
@@ -45,19 +53,12 @@ def check_escalations(self):
 
 async def _do_check_escalations():
     from app.domains.audit.models import AuditLog
-    from app.domains.notifications.models import (
-        Notification,
-        NotificationChannel,
-        NotificationType,
-    )
     from app.domains.tasks import escalation as esc_svc
     from app.domains.tasks import flags as flag_svc
     from app.domains.tasks.models import Task, TaskFlagType, TaskStatus
     from app.domains.users.models import User
     from app.shared.core.config import settings
-    from app.shared.core.rbac import Role
     from app.shared.db.session import AsyncSessionLocal
-    from app.shared.kafka.producer import publish_notification
 
     now = datetime.now(timezone.utc)
     threshold = now - timedelta(hours=settings.ESCALATION_THRESHOLD_HOURS)
@@ -69,17 +70,6 @@ async def _do_check_escalations():
     )
 
     async with AsyncSessionLocal() as db:
-        # Cache senior roles once — same recipient list for every escalation
-        # this tick, no point re-querying per task.
-        senior_rows = await db.execute(
-            select(User).where(
-                User.role.in_((Role.RAHBAR, Role.SUPER_ADMIN)),
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-            )
-        )
-        senior_users: list[User] = list(senior_rows.scalars().all())
-
         result = await db.execute(
             select(Task)
             .options(selectinload(Task.assignees))
@@ -125,12 +115,7 @@ async def _do_check_escalations():
             for a in task.assignees:
                 affected_user_ids.add(a.user_id)
 
-            await _notify_hierarchy(
-                db=db,
-                task=task,
-                senior_users=senior_users,
-                now=now,
-            )
+            await _notify_hierarchy(db=db, task=task, now=now)
 
         # Repeat-offender pass — must run AFTER flag insertion above so the
         # newly-set ESCALATED flags are counted in the active total.
@@ -167,7 +152,6 @@ async def _do_check_escalations():
                     await _notify_user_locked(
                         db=db,
                         user=user,
-                        senior_users=senior_users,
                         active_count=count,
                     )
 
@@ -179,19 +163,75 @@ async def _do_check_escalations():
         )
 
 
-async def _notify_hierarchy(
-    *,
-    db,
-    task,
-    senior_users: list,
-    now: datetime,
-) -> None:
-    """Fan out TASK_ESCALATED to dept head (if any) + every senior user.
+#: Ota-topshiriqlar zanjirida ko'pi bilan shuncha pog'ona yuqoriga chiqiladi.
+#: Ma'lumotda halqa paydo bo'lsa (bo'lmasligi kerak, lekin) sikl cheksiz
+#: aylanmasin.
+MAX_CHAIN_DEPTH = 10
 
-    Spec §10: "Notify Bolim boshlighi → Rahbar at each escalation step."
-    We dedupe by user_id so a Rahbar who is also somehow filed as the dept
-    head doesn't get two rows.
+
+async def _department_heads(db, department_id) -> list:
+    """Berilgan bo'limning faol boshliqlari."""
+    from app.domains.users.models import User
+    from app.shared.core.rbac import Role
+
+    if department_id is None:
+        return []
+    rows = await db.execute(
+        select(User).where(
+            User.role == Role.BOLIM_BOSHLIGHI,
+            User.department_id == department_id,
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+        )
+    )
+    return list(rows.scalars().all())
+
+
+async def _escalation_recipients(db, task) -> dict:
+    """Eskalatsiya xabari kimga ketishi — SHU topshiriqning o'z zanjiri.
+
+    Uch manba, `user_id` bo'yicha takrorlanmaydi:
+      1. topshiriqni bergan odam — javob u bilan boshlanadi;
+      2. ota-topshiriqlar zanjiridagi yaratuvchilar — hokim bo'lim boshlig'iga,
+         u o'z xodimiga bergan bo'lsa, hokim ham bilishi kerak;
+      3. topshiriq bo'limining boshlig'i — o'z bo'limi kechikkanini biladi.
+
+    Tizimdagi barcha rahbar/super-adminga ATAYLAB yuborilmaydi: aloqasi yo'q
+    odamga kelgan xabar keyingi safar o'qilmay qoladi.
     """
+    from app.domains.tasks.models import Task
+    from app.domains.users.models import User
+
+    user_ids: set[uuid.UUID] = set()
+
+    node = task
+    for _ in range(MAX_CHAIN_DEPTH):
+        if node is None:
+            break
+        if node.creator_id is not None:
+            user_ids.add(node.creator_id)
+        if node.parent_task_id is None:
+            break
+        node = await db.get(Task, node.parent_task_id)
+
+    for head in await _department_heads(db, task.department_id):
+        user_ids.add(head.id)
+
+    if not user_ids:
+        return {}
+
+    rows = await db.execute(
+        select(User).where(
+            User.id.in_(user_ids),
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+        )
+    )
+    return {u.id: u for u in rows.scalars().all()}
+
+
+async def _notify_hierarchy(*, db, task, now: datetime) -> None:
+    """Send TASK_ESCALATED to this task's own chain — see `_escalation_recipients`."""
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
@@ -199,24 +239,9 @@ async def _notify_hierarchy(
         NotificationType,
     )
     from app.domains.notifications.service import enqueue_push
-    from app.domains.users.models import User
-    from app.shared.core.rbac import Role
     from app.shared.kafka.producer import publish_notification
 
-    recipients: dict[uuid.UUID, User] = {u.id: u for u in senior_users}
-
-    if task.department_id is not None:
-        head_rows = await db.execute(
-            select(User).where(
-                User.role == Role.BOLIM_BOSHLIGHI,
-                User.department_id == task.department_id,
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-            )
-        )
-        for head in head_rows.scalars().all():
-            recipients.setdefault(head.id, head)
-
+    recipients = await _escalation_recipients(db, task)
     if not recipients:
         return
 
@@ -258,14 +283,13 @@ async def _notify_hierarchy(
         )
 
 
-async def _notify_user_locked(
-    *,
-    db,
-    user,
-    senior_users: list,
-    active_count: int,
-) -> None:
-    """Tell the offender + every senior the assignment lock fired."""
+async def _notify_user_locked(*, db, user, active_count: int) -> None:
+    """Bloklangan xodimning o'ziga va uning bo'lim boshlig'iga xabar.
+
+    Ilgari bu ham butun rahbariyatga ketardi. Amalda bu xabar ikki odamga
+    kerak: xodimning o'ziga (nega yangi topshiriq kelmayotganini bilsin) va
+    unga topshiriq beradigan bo'lim boshlig'iga.
+    """
     from app.domains.notifications.models import (
         Notification,
         NotificationChannel,
@@ -276,8 +300,8 @@ async def _notify_user_locked(
     from app.shared.kafka.producer import publish_notification
 
     recipients: dict[uuid.UUID, object] = {user.id: user}
-    for s in senior_users:
-        recipients.setdefault(s.id, s)
+    for head in await _department_heads(db, user.department_id):
+        recipients.setdefault(head.id, head)
 
     title = "Yangi topshiriqlar bloklandi"
     body = (

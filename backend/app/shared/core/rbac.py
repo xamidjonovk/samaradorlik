@@ -80,6 +80,14 @@ class Permission(str, Enum):
     # Staff monitoring (xodimlar nazorati — bo'lim → rahbar → xodim faolligi)
     STAFF_VIEW = "staff:view"  # view staff activity heatmaps; default-deny, per-user grant only
 
+    # Majlislar (rejalashtirilgan majlis — sana, ishtirokchilar, Telegram eslatma).
+    # MAJLIS_CREATE is seeded to every role so today's "anyone can create"
+    # behaviour is unchanged; the admin later narrows it without touching a
+    # single endpoint (see majlis/service.assert_can_include).
+    MAJLIS_CREATE = "majlis:create"      # create / edit own / cancel own
+    MAJLIS_MANAGE = "majlis:manage"      # edit or delete someone else's meeting
+    MAJLIS_VIEW_ALL = "majlis:view_all"  # see meetings you are not part of
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"

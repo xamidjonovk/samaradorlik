@@ -137,3 +137,34 @@ export async function assignManager(userId: string, managerId: string | null): P
     throw new Error(detail?.detail ?? `assignManager: ${res.status}`);
   }
 }
+
+/** Bitta xodimning topshiriq holati — `Xodimlar nazorati` daraxtida. */
+export interface MemberTaskStats {
+  user_id: string;
+  total: number;
+  completed: number;
+  open: number;
+  in_progress: number;
+  in_review: number;
+  overdue: number;
+}
+
+/**
+ * Daraxtdagi BARCHA xodimning statistikasi bitta so'rovda.
+ *
+ * Har bir qator uchun alohida so'rov yuborilsa, 40 xodimli bo'lim 40 ta
+ * so'rov qilardi — shuning uchun id lar to'plami bilan bitta chaqiruv.
+ */
+export async function fetchMemberTaskStats(
+  userIds: string[],
+): Promise<Record<string, MemberTaskStats>> {
+  if (userIds.length === 0) return {};
+  const res = await apiFetch(
+    `/api/v1/staff/task-stats?user_ids=${encodeURIComponent(userIds.join(","))}`,
+  );
+  if (!res.ok) return {};
+  const body = (await res.json()) as { items?: MemberTaskStats[] };
+  const map: Record<string, MemberTaskStats> = {};
+  for (const it of body.items ?? []) map[it.user_id] = it;
+  return map;
+}

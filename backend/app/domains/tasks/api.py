@@ -437,7 +437,14 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 def _load_task_query():
     return select(Task).options(
-        selectinload(Task.assignees).selectinload(TaskAssignee.user),
+        # Ijrochi + uning bo'limi: ekranda «Xizmatlar bo'limidagi QA boshlig'i»
+        # deb chizish uchun. `selectinload` zanjiri N+1 so'rovni oldini oladi —
+        # 50 topshiriqli sahifa baribir bir necha so'rov bilan yuklanadi.
+        selectinload(Task.assignees)
+        .selectinload(TaskAssignee.user)
+        .selectinload(User.department),
+        # Yaratuvchi + uning bo'limi: «kim berdi» har bir ekranda kerak.
+        selectinload(Task.creator).selectinload(User.department),
         selectinload(Task.blockers),
         selectinload(Task.form_fields),
     )

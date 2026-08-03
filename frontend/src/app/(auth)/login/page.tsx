@@ -9,7 +9,12 @@ import {
 } from "@hokimiyat/shared/validators/auth";
 import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
-import { isMiniApp, miniAppLogin } from "@/lib/telegram";
+import {
+  currentHost,
+  isMiniApp,
+  miniAppLogin,
+  type MiniAppFailure,
+} from "@/lib/telegram";
 import { useAuthStore } from "@/store/authStore";
 import type { TokenResponse, User } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
@@ -32,6 +37,10 @@ export default function LoginPage() {
   // carries a signed identity, so the credentials step should be skipped.
   // Starts true only in the Mini App so the browser form is never hidden.
   const [tgAuthPending, setTgAuthPending] = useState(false);
+  // Nima uchun avtomatik kirish bo'lmagani. Ilgari bu jimgina yutilardi va
+  // ekranda shunchaki parol formasi turardi — sababini topish uchun server
+  // loglarini titish kerak bo'lardi.
+  const [tgFailure, setTgFailure] = useState<MiniAppFailure | null>(null);
 
   const {
     register,
@@ -49,14 +58,15 @@ export default function LoginPage() {
     setTgAuthPending(true);
 
     void miniAppLogin()
-      .then((tokens) => {
+      .then((result) => {
         if (cancelled) return;
-        if (!tokens) {
-          // Account not linked yet, 2FA enabled, or a password rotation is
-          // pending — all of which the ordinary form below can resolve.
+        if (!result.ok) {
+          // Sababi ekranda ko'rsatiladi — pastdagi forma baribir ishlaydi.
+          setTgFailure(result.reason);
           setTgAuthPending(false);
           return;
         }
+        const { tokens } = result;
         setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
         setUser(tokens.user);
         useAuthStore.getState().scheduleRefresh(tokens.expires_in);
@@ -64,7 +74,10 @@ export default function LoginPage() {
         router.replace("/dashboard");
       })
       .catch(() => {
-        if (!cancelled) setTgAuthPending(false);
+        if (!cancelled) {
+          setTgFailure("network");
+          setTgAuthPending(false);
+        }
       });
 
     return () => {
@@ -181,6 +194,10 @@ export default function LoginPage() {
             </p>
           </div>
 
+          {tgFailure && tgFailure !== "not_miniapp" && (
+            <MiniAppNotice reason={tgFailure} />
+          )}
+
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1.5">
               <Label
@@ -279,5 +296,38 @@ export default function LoginPage() {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Telegram ichida avtomatik kirish bo'lmaganda chiqadigan tushuntirish.
+ *
+ * NEGA MANZIL KO'RSATILADI: Telegram manzil satrini yashiradi, shuning uchun
+ * mini app noto'g'ri nusxaga (masalan ishlab turgan saytga) yo'naltirilgan
+ * bo'lsa, buni ekrandan bilib bo'lmasdi. Manzil ko'rinib tursa, sozlama
+ * xatosi bir qarashda ayon bo'ladi.
+ */
+function MiniAppNotice({ reason }: { reason: MiniAppFailure }) {
+  const TEXT: Record<Exclude<MiniAppFailure, "not_miniapp">, string> = {
+    unauthorized:
+      "Telegram hisobingiz bu tizimga bog'lanmagan yoki ilova boshqa botga sozlangan. Pastdan kiring, so'ng profilda Telegramni ulang.",
+    forbidden:
+      "Bu hisob Telegram orqali kira olmaydi: parolni almashtirish yoki ikki bosqichli tasdiq talab qilinadi.",
+    network: "Serverga ulanib bo'lmadi. Aloqani tekshirib, qaytadan urinib ko'ring.",
+    server: "Serverda xatolik. Birozdan keyin qaytadan urinib ko'ring.",
+  };
+
+  return (
+    <div
+      role="status"
+      className="mb-6 border-l-2 border-[#d97706] bg-[#fffbeb] px-3 py-2.5"
+    >
+      <p className="text-[12.5px] text-[#7c2d12]">
+        {TEXT[reason as Exclude<MiniAppFailure, "not_miniapp">]}
+      </p>
+      <p className="mt-1 text-[11px] text-[#535353]">
+        Manzil: <span className="font-mono">{currentHost()}</span>
+      </p>
+    </div>
   );
 }

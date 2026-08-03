@@ -129,6 +129,19 @@ function TaskCardContent({ task }: { task: Task }) {
         ))}
       </div>
 
+      {/* Kim berdi → kimga. Kartada faqat bosh harflar bo'lgani uchun
+          «bu topshiriq kimniki?» degan savol javobsiz qolardi. */}
+      <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
+        <p className="truncate">
+          <span className="font-medium text-foreground">Yaratdi:</span>{" "}
+          {task.creator_name ?? "—"}
+        </p>
+        <p className="truncate">
+          <span className="font-medium text-foreground">Ijrochi:</span>{" "}
+          {task.assignees.map((a) => a.full_name).join(", ") || "—"}
+        </p>
+      </div>
+
       <div className="flex items-center justify-between mt-2">
         <div className="flex -space-x-1">
           {task.assignees.slice(0, 3).map((a) => (

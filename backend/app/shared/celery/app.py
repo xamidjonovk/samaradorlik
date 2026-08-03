@@ -27,6 +27,8 @@ celery_app = Celery(
         "app.celery.tasks.finalize_worker",
         "app.celery.tasks.audio_reaper",
         "app.celery.tasks.analyze_response",
+        "app.celery.tasks.majlis_reminders",
+        "app.celery.tasks.daily_digest",
     ],
 )
 
@@ -87,6 +89,13 @@ celery_app.conf.beat_schedule = {
         "schedule": 60 * 5,  # every 5 min
         "kwargs": {"hours_before": 0.5, "window_half_hours": 1 / 24},  # 2.5-min half-window
     },
+    # Kunlik yig'ma — ish kunlari 09:00 (Toshkent). `timezone` yuqorida
+    # Asia/Tashkent, shuning uchun crontab mahalliy vaqtda ishlaydi.
+    # Dam olish/bayram tekshiruvi taskning ichida (ish taqvimi bo'yicha).
+    "send-daily-task-digest": {
+        "task": "app.celery.tasks.daily_digest.send_daily_digest",
+        "schedule": crontab(hour=9, minute=0),
+    },
     # Weekly digest — Monday 09:00 Tashkent time
     "weekly-digest": {
         "task": "app.celery.tasks.notifications.send_weekly_digest",
@@ -98,6 +107,13 @@ celery_app.conf.beat_schedule = {
     "generate-recurring-tasks": {
         "task": "app.celery.tasks.recurring.generate_recurring_tasks",
         "schedule": 60 * 15,
+    },
+    # Majlis reminders — sweep every 5 min for meetings starting within 2h that
+    # still have an un-reminded participant. A periodic sweep over durable state
+    # rather than a one-off ETA task: restarts and time changes both survive it.
+    "send-majlis-reminders": {
+        "task": "app.celery.tasks.majlis_reminders.send_majlis_reminders",
+        "schedule": 60 * 5,
     },
     # Reap audio sessions stuck in status=recording (tab closed / network drop)
     "reap-stuck-audio-sessions": {

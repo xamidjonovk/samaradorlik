@@ -239,6 +239,10 @@ export interface TaskAssignee {
   user_id: string;
   full_name: string;
   email: string;
+  // Kim ekanligi ismning yonida ko'rinsin: lavozim va bo'lim. Ikkalasi ham
+  // ixtiyoriy — eski mijozlar ularsiz ham ishlaydi.
+  job_title?: string | null;
+  department_name?: string | null;
   is_responsible: boolean;
   status: TaskStatus;
   completed_at?: string;
@@ -311,6 +315,12 @@ export interface Task {
   priority: TaskPriority;
   status: TaskStatus;
   creator_id: string;
+  // Topshiriqni kim yaratgani — ism, lavozim, bo'lim. `creator_id` yolg'iz
+  // o'zi ekranda hech nima ko'rsatmasdi, har bir ro'yxat foydalanuvchilarni
+  // alohida so'rashi kerak bo'lardi.
+  creator_name?: string | null;
+  creator_job_title?: string | null;
+  creator_department_name?: string | null;
   department_id?: string;
   // Optional origin from the admin task_sources catalogue. `source_name` is
   // resolved server-side so ticket views render it without a second fetch.

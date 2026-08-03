@@ -35,7 +35,27 @@ export interface PickedUser {
   id: string;
   full_name: string;
   department_name?: string | null;
+  /**
+   * `GET /v1/users` (UserOut) returns `department_id` but NOT `department_name`,
+   * so `department_name` above is undefined in practice and grouping falls back
+   * to the role label. A caller that already holds the department catalogue can
+   * pass `departmentNames` to this component and get real department grouping
+   * without a backend schema change — see the prop of the same name.
+   */
+  department_id?: string | null;
   role?: string | null;
+}
+
+/** id → bo'lim nomi. Berilmasa, avvalgidek rol bo'yicha guruhlanadi. */
+export type DepartmentNameMap = Record<string, string>;
+
+function deptNameOf(
+  u: PickedUser,
+  names?: DepartmentNameMap,
+): string | null | undefined {
+  if (u.department_name) return u.department_name;
+  if (names && u.department_id) return names[u.department_id];
+  return null;
 }
 
 /** Bir vaqtda ko'rsatiladigan eng ko'p natija — uzun ro'yxat foydasiz. */
@@ -67,6 +87,8 @@ function loadDirectory(): Promise<PickedUser[]> {
           full_name: u.full_name,
           department_name: (u as unknown as { department_name?: string })
             .department_name,
+          department_id: (u as unknown as { department_id?: string | null })
+            .department_id,
           role: (u as unknown as { role?: string }).role,
         })),
       )
@@ -106,22 +128,31 @@ function stem(word: string): string {
   return word;
 }
 
-function matches(u: PickedUser, terms: string[]): boolean {
+function matches(
+  u: PickedUser,
+  terms: string[],
+  deptNames?: DepartmentNameMap,
+): boolean {
   if (terms.length === 0) return true;
-  const hay = `${normalise(u.full_name)} ${normalise(u.department_name)} ${normalise(
-    ROLE_LABEL[u.role ?? ""] ?? u.role ?? "",
-  )}`;
+  const hay = `${normalise(u.full_name)} ${normalise(
+    deptNameOf(u, deptNames),
+  )} ${normalise(ROLE_LABEL[u.role ?? ""] ?? u.role ?? "")}`;
   return terms.every((t) => hay.includes(t) || hay.includes(stem(t)));
 }
 
-function groupLabel(u: PickedUser): string {
-  return u.department_name || ROLE_LABEL[u.role ?? ""] || S.executorNoDept;
+function groupLabel(u: PickedUser, deptNames?: DepartmentNameMap): string {
+  return (
+    deptNameOf(u, deptNames) || ROLE_LABEL[u.role ?? ""] || S.executorNoDept
+  );
 }
 
 export function AssigneePicker({
   value,
   known,
   disabled = false,
+  departmentNames,
+  placeholder,
+  emptyHint,
   onChange,
 }: {
   /** Tanlangan xodim id lari. */
@@ -129,6 +160,21 @@ export function AssigneePicker({
   /** Nomi allaqachon ma'lum xodimlar (serverdan kelgan) — qidirmasdan chizish uchun. */
   known: PickedUser[];
   disabled?: boolean;
+  /**
+   * Ixtiyoriy: bo'lim id → nomi. Berilsa ro'yxat bo'lim bo'yicha guruhlanadi va
+   * qidiruv bo'lim nomini ham qamrab oladi. Berilmasa — avvalgi xatti-harakat,
+   * ya'ni rol bo'yicha guruhlash.
+   */
+  departmentNames?: DepartmentNameMap;
+  /** Ixtiyoriy: qidiruv maydonining o'rin egallovchi matni. */
+  placeholder?: string;
+  /**
+   * Ixtiyoriy: hech kim tanlanmaganda chiqadigan ogohlantirish matni.
+   * Berilmasa — avvalgi «Ijrochi aniqlanmadi — tanlang». Tanlagich ijrochidan
+   * boshqa rol uchun ishlatilganda (masalan majlis ishtirokchilari) o'sha
+   * matn noto'g'ri bo'lardi.
+   */
+  emptyHint?: string;
   onChange: (ids: string[], picked: PickedUser[]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -177,15 +223,19 @@ export function AssigneePicker({
   const visible = useMemo(() => {
     if (!directory) return [];
     const terms = normalise(query).split(" ").filter(Boolean);
-    return directory.filter((u) => matches(u, terms)).slice(0, MAX_VISIBLE);
-  }, [directory, query]);
+    return directory
+      .filter((u) => matches(u, terms, departmentNames))
+      .slice(0, MAX_VISIBLE);
+  }, [directory, query, departmentNames]);
 
   const truncated = useMemo(() => {
     if (!directory) return 0;
     const terms = normalise(query).split(" ").filter(Boolean);
-    const total = directory.filter((u) => matches(u, terms)).length;
+    const total = directory.filter((u) =>
+      matches(u, terms, departmentNames),
+    ).length;
     return Math.max(0, total - MAX_VISIBLE);
-  }, [directory, query]);
+  }, [directory, query, departmentNames]);
 
   useEffect(() => setCursor(0), [query]);
 
@@ -260,7 +310,7 @@ export function AssigneePicker({
       {chosen.length === 0 && !disabled && (
         <p className="mb-1.5 inline-flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
           <MSIcon name="person_alert" className="h-3.5 w-3.5" aria-hidden="true" />
-          {S.executorUnknown}
+          {emptyHint ?? S.executorUnknown}
         </p>
       )}
 
@@ -306,7 +356,7 @@ export function AssigneePicker({
                   pick(visible[cursor]);
                 }
               }}
-              placeholder={S.executorSearch}
+              placeholder={placeholder ?? S.executorSearch}
               aria-label={S.executorLabel}
               className="w-full rounded-md border py-2 pl-8 pr-3 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
@@ -336,8 +386,9 @@ export function AssigneePicker({
               {directory &&
                 visible.map((u, i) => {
                   const prev = i > 0 ? visible[i - 1] : null;
-                  const label = groupLabel(u);
-                  const newGroup = !prev || groupLabel(prev) !== label;
+                  const label = groupLabel(u, departmentNames);
+                  const newGroup =
+                    !prev || groupLabel(prev, departmentNames) !== label;
                   const picked = value.includes(u.id);
                   return (
                     <div key={u.id}>

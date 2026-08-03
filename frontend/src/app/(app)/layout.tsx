@@ -18,6 +18,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { ReviewBadge } from "@/components/assistant/ReviewBadge";
 import { OverdueBadge } from "@/components/tasks/OverdueBadge";
+import { MajlisBadge } from "@/components/majlis/MajlisBadge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { User } from "@hokimiyat/shared/types";
@@ -114,9 +115,49 @@ const NAV: NavItem[] = [
     roles: null,
     // Kechikkan va bajarilmagan topshiriqlar soni. Nolda chizilmaydi.
     badge: OverdueBadge,
+    // Ilgari bu uchtasi sahifa ichidagi ochiluvchi ro'yxatda edi va ularni
+    // topish uchun avval sahifaga kirish kerak edi. Endi menyuda ko'rinib
+    // turadi — Majlislar bo'limidagi kabi. Har biri ALOHIDA sahifa: so'rov
+    // parametri ham, sahifa ichidagi filtr ham yo'q, aks holda bitta narsa
+    // ikki joydan boshqarilardi.
+    children: [
+      { href: "/tasks", label: "Barcha topshiriqlar", icon: "list", roles: null },
+      {
+        href: "/tasks/kechikkan/bajarilmagan",
+        label: "Kechikkan — bajarilmagan",
+        icon: "schedule",
+        roles: null,
+      },
+      {
+        href: "/tasks/kechikkan/bajarilgan",
+        label: "Kechikkan — bajarilgan",
+        icon: "task_alt",
+        roles: null,
+      },
+    ],
   },
   { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
-  { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
+  {
+    href: "/majlis",
+    label: "Majlislar",
+    icon: "event",
+    roles: null,
+    // Bugungi, hali tugamagan majlislar soni. Nolda chizilmaydi.
+    badge: MajlisBadge,
+    children: [
+      { href: "/majlis", label: "Kalendar", icon: "calendar_month", roles: null },
+      {
+        href: "/majlis/meniki",
+        label: "Mening majlislarim",
+        icon: "person_check",
+        roles: null,
+      },
+      { href: "/majlis/tarix", label: "Tarix", icon: "history", roles: null },
+      // Ovozli yozuv + AI transkript bo'limi. Route ham, sahifa ham
+      // o'zgarmadi — faqat menyudagi o'rni ko'chdi.
+      { href: "/meetings", label: "Yig'ilishlar", icon: "mic", roles: null },
+    ],
+  },
   {
     href: "/review",
     label: "Ko'rib chiqish",
@@ -293,6 +334,11 @@ function isItemActive(href: string, pathname: string): boolean {
   // every /region/* sub-route.
   if (href === "/region") return pathname === "/region";
   if (href === "/virtual-office") return pathname === "/virtual-office";
+  // «Barcha topshiriqlar» — aynan `/tasks`. Kechikkanlar sahifalari uning
+  // ostida turadi (`/tasks/kechikkan/...`), shuning uchun prefiks bo'yicha
+  // solishtirilsa uchalasi bir vaqtda yonib turardi.
+  if (href === "/tasks") return pathname === "/tasks";
+  if (href === "/majlis") return pathname === "/majlis";
   return pathname === href || pathname.startsWith(href + "/");
 }
 
@@ -362,6 +408,9 @@ function NavGroup({
       >
         <MSIcon name={item.icon} className="h-5 w-5 shrink-0" />
         <span className="flex-1 text-left">{item.label}</span>
+        {/* Guruh ham belgi ko'rsatadi. Busiz bo'limni bola-menyuli qilish
+            yonidagi qizil sanoqni jimgina yo'qotardi. */}
+        {item.badge ? <item.badge /> : null}
         <MSIcon
           name={open ? "expand_less" : "expand_more"}
           className="h-4 w-4 shrink-0"

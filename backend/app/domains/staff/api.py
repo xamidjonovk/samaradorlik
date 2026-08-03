@@ -16,6 +16,7 @@ from app.domains.staff.schemas import (
     ActivityDay,
     ActivitySeries,
     ManagerAssignRequest,
+    MemberTaskStatsResponse,
     StaffSummaryResponse,
     StaffTreeResponse,
 )
@@ -25,6 +26,7 @@ from app.domains.staff.service import (
     assign_manager,
     build_hierarchy,
     build_summary,
+    member_task_stats,
     resolve_scope,
     _department_children_map,
     _subtree_from_children,
@@ -133,6 +135,34 @@ async def get_activity_rollup(
     lo, hi = _window(range)
     points = await activity_series(db, list(member_ids), lo, hi)
     return _to_series(points, dept_id=dept_id, lo=lo, hi=hi)
+
+
+@router.get("/task-stats", response_model=MemberTaskStatsResponse)
+async def task_stats(
+    user_ids: str = Query(..., description="Vergul bilan ajratilgan foydalanuvchi id lari"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.STAFF_VIEW)),
+) -> MemberTaskStatsResponse:
+    """Daraxtdagi xodimlarning topshiriq holati — bitta so'rovda.
+
+    So'ralgan id lar ko'rish doirasi bilan kesishtiriladi: doiradan tashqaridagi
+    xodim so'ralsa, u jimgina tushib qoladi (xato emas — daraxt va bu so'rov
+    bir vaqtda yangilanayotgan bo'lishi mumkin).
+    """
+    try:
+        requested = [uuid.UUID(x) for x in user_ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Foydalanuvchi identifikatori noto'g'ri")
+    if not requested:
+        return MemberTaskStatsResponse(items=[])
+    if len(requested) > 500:
+        raise HTTPException(status_code=400, detail="Bir so'rovda 500 tadan ko'p xodim bo'lmasin")
+
+    scope = await resolve_scope(db, current_user)
+    if scope is not None:
+        requested = [uid for uid in requested if uid in scope]
+
+    return MemberTaskStatsResponse(items=await member_task_stats(db, requested))
 
 
 @router.get("/summary", response_model=StaffSummaryResponse)

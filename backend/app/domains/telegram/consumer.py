@@ -47,12 +47,15 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "task.executor_removal_requested",
     "task.executor_removal_decided",
     # deadlines
-    "task.deadline_48h",
-    "task.deadline_24h",
-    "task.deadline_2h",
-    "task.deadline_1h",
-    "task.deadline_30m",
+    #
+    # 48h/24h/2h/1h/30m ATAYLAB Telegramda yo'q. Ular har bir topshiriq uchun
+    # alohida yuborilardi: uchta topshiriqli xodim kuniga o'n beshtagacha
+    # xabar olardi va natijada hammasini o'qimay qo'yardi. Telegramda ular
+    # o'rniga kuniga BITTA yig'ma xabar bor — `daily_digest.py`, ish kunlari
+    # ertalab 09:00 (Toshkent). Ilova ichidagi bildirishnoma va push
+    # o'zgarmadi: kim batafsil kuzatmoqchi bo'lsa, o'sha yerda hammasi turibdi.
     "task.deadline_missed",
+    "task.daily_digest",
     "task.at_risk_unstarted",
     "task.estimate_exceeds_deadline",
     # review & approval

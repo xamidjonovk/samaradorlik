@@ -27,8 +27,9 @@ export function TelegramProvider() {
     if (!isMiniApp() || isAuthenticated()) return;
 
     let cancelled = false;
-    void miniAppLogin().then((tokens) => {
-      if (cancelled || !tokens) return;
+    void miniAppLogin().then((result) => {
+      if (cancelled || !result.ok) return;
+      const { tokens } = result;
       setTokens(tokens.access_token, tokens.refresh_token, tokens.user);
       setUser(tokens.user);
       useAuthStore.getState().scheduleRefresh(tokens.expires_in);

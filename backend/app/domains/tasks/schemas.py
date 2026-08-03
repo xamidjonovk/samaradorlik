@@ -274,12 +274,33 @@ class TaskApprovalOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+def _dept_name(user) -> Optional[str]:
+    """Xodimning bo'lim nomi — yuklanmagan bo'lsa `None`.
+
+    `User.department` lazy relationship; async sessiyada yuklanmagan holda
+    tegilsa `MissingGreenlet` bilan yiqiladi. Ro'yxat endpointlari uni
+    eager-load qiladi, lekin har bir chaqiruv joyi shunday deb kafolat
+    berolmaydi — shu sababli tekshiruv bilan o'qiladi.
+    """
+    if user is None:
+        return None
+    from app.domains.tasks.models import loaded_attr
+
+    dept = loaded_attr(user, "department")
+    return getattr(dept, "name", None) if dept else None
+
+
 class AssigneeOut(BaseModel):
     user_id: UUID
     full_name: str
     email: str
     is_responsible: bool
     status: TaskStatus
+    # Kim ekanini bir qarashda bilish uchun: «Xizmatlar bo'limidagi
+    # QA boshlig'i». Ilgari faqat ism bor edi va ekranda ijrochi qaysi
+    # bo'limdan ekani ko'rinmasdi.
+    job_title: Optional[str] = None
+    department_name: Optional[str] = None
     completed_at: Optional[datetime] = None
     # samaradorlik-hpj: review-wizard state. reviewed_at is the "wizard done"
     # marker the re-nag pass keys off; the UI opens the wizard while it is null.
@@ -305,6 +326,8 @@ class AssigneeOut(BaseModel):
                 "user_id": data.user_id,
                 "full_name": user.full_name if user else "",
                 "email": user.email if user else "",
+                "job_title": getattr(user, "job_title", None) if user else None,
+                "department_name": _dept_name(user),
                 "is_responsible": data.is_responsible,
                 "status": data.status,
                 "completed_at": data.completed_at,
@@ -425,6 +448,13 @@ class TaskOut(BaseModel):
     priority: TaskPriority
     status: TaskStatus
     creator_id: UUID
+    # Topshiriqni KIM bergani — har bir ekranda ko'rinishi kerak. Ilgari
+    # `creator_id` faqat ruxsat tekshiruvi uchun ishlatilar, ism hech qayerda
+    # chizilmasdi, shuning uchun «buni menga kim topshirdi?» degan savolga
+    # javob yo'q edi.
+    creator_name: Optional[str] = None
+    creator_job_title: Optional[str] = None
+    creator_department_name: Optional[str] = None
     department_id: Optional[UUID] = None
     # Origin catalogue entry; source_name is resolved from the eager-loaded
     # relationship so ticket views render it without a second round-trip.

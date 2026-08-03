@@ -28,6 +28,7 @@ from app.domains.voice import api as voice
 from app.domains.reports import api as reports
 from app.domains.saved_views import api as saved_views
 from app.domains.initiative import api as initiative
+from app.domains.majlis import api as majlis
 from app.domains.staff import api as staff
 from app.domains.startups import api as startups
 from app.domains.task_sources import api as task_sources
@@ -105,6 +106,7 @@ api_router.include_router(admin.router)
 api_router.include_router(deadline_requests.task_router)
 api_router.include_router(deadline_requests.router)
 api_router.include_router(calendar.router)
+api_router.include_router(majlis.router)
 api_router.include_router(saved_views.router)
 api_router.include_router(recurrences.router)
 api_router.include_router(reports.router)

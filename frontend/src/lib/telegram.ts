@@ -100,31 +100,75 @@ export function haptic(type: "success" | "error" | "warning" = "success"): void 
   }
 }
 
-/**
- * Exchange signed `initData` for a normal session.
- *
- * Resolves to the token payload on success and `null` on any rejection — a
- * failure here is not fatal: the caller falls through to the ordinary login
- * screen, which still works inside Telegram's in-app browser.
- */
-export async function miniAppLogin(): Promise<{
+export interface MiniAppTokens {
   access_token: string;
   refresh_token: string;
   expires_in: number;
   user: import("@hokimiyat/shared/types").User;
-} | null> {
-  const wa = getWebApp();
-  if (!wa?.initData) return null;
+}
 
+/** Nega avtomatik kirish bo'lmadi — ekranda tushuntirish uchun. */
+export type MiniAppFailure =
+  /** Telegram ichida emasmiz — umuman urinilmadi. */
+  | "not_miniapp"
+  /** 401: hisob bog'lanmagan YOKI bu ilova boshqa botga sozlangan. */
+  | "unauthorized"
+  /** 403: parol almashtirish yoki 2FA talab qilinadi. */
+  | "forbidden"
+  /** Server javob bermadi. */
+  | "network"
+  /** 5xx. */
+  | "server";
+
+export type MiniAppLoginResult =
+  | { ok: true; tokens: MiniAppTokens }
+  | { ok: false; reason: MiniAppFailure; status?: number };
+
+/**
+ * Exchange signed `initData` for a normal session.
+ *
+ * SABABNI QAYTARADI, shunchaki `null` emas. Ilgari har qanday nosozlik jimgina
+ * login formasiga olib borardi va foydalanuvchi ham, biz ham nima
+ * bo'lganini bilmasdik — eng ko'p vaqt yegan nosozlik shu bo'ldi: ilova
+ * boshqa nusxaga (boshqa bot tokeniga) ulangani sababli imzo mos kelmayotgan,
+ * lekin ekranda oddiy parol formasi turardi.
+ */
+export async function miniAppLogin(): Promise<MiniAppLoginResult> {
+  const wa = getWebApp();
+  if (!wa?.initData) return { ok: false, reason: "not_miniapp" };
+
+  let res: Response;
   try {
-    const res = await fetch("/api/v1/telegram/miniapp/auth", {
+    res = await fetch("/api/v1/telegram/miniapp/auth", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ init_data: wa.initData }),
     });
-    if (!res.ok) return null;
-    return await res.json();
   } catch {
-    return null;
+    return { ok: false, reason: "network" };
   }
+
+  if (res.ok) {
+    try {
+      return { ok: true, tokens: (await res.json()) as MiniAppTokens };
+    } catch {
+      return { ok: false, reason: "server", status: res.status };
+    }
+  }
+
+  const reason: MiniAppFailure =
+    res.status === 403 ? "forbidden" : res.status >= 500 ? "server" : "unauthorized";
+  return { ok: false, reason, status: res.status };
+}
+
+/**
+ * Ilova qaysi manzildan ochilgani.
+ *
+ * Diagnostika uchun ekranda ko'rsatiladi: mini app boshqa nusxaga (masalan
+ * ishlab turgan saytga) yo'naltirilgan bo'lsa, buni bir qarashda bilib
+ * bo'lmaydi — Telegram manzil satrini ko'rsatmaydi.
+ */
+export function currentHost(): string {
+  if (typeof window === "undefined") return "";
+  return window.location.host;
 }
