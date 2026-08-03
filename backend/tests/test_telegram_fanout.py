@@ -231,3 +231,54 @@ def test_install_registers_handler_idempotently():
         publisher.reset_handlers()
         for handler in saved:
             publisher.register_handler(handler)
+
+
+async def test_dashboard_item_event_is_mirrored(linked_user, sent):
+    """Regression: both dashboard nags emit `dashboard.item_due`, and the event
+    was missing from the allowlist — the assignee got the in-app row and
+    nothing at all in the chat."""
+    async with AsyncSessionLocal() as db:
+        await consumer._handle(
+            db,
+            NotificationEvent(
+                user_id=linked_user,
+                notif_type="dashboard_item_due",
+                event_type="dashboard.item_due",
+                title="Yangi maʼlumot topshirigʻi: Oylik savdo",
+                body="Har oy Excel fayl yuklang.",
+                data={"item_id": str(uuid.uuid4()), "kind": "dashboard_item"},
+            ),
+        )
+
+    assert len(sent) == 1
+    _, text, _ = sent[0]
+    assert "Dashboard" in text
+    assert "Oylik savdo" in text
+
+
+async def test_dashboard_item_card_links_to_the_upload_page(
+    linked_user, sent, monkeypatch
+):
+    """The one button on the card opens the form that answers it, not /home."""
+    from app.domains.telegram import keyboards
+
+    monkeypatch.setattr(
+        keyboards.settings, "TELEGRAM_MINIAPP_URL", "https://example.test"
+    )
+
+    async with AsyncSessionLocal() as db:
+        await consumer._handle(
+            db,
+            NotificationEvent(
+                user_id=linked_user,
+                notif_type="dashboard_item_due",
+                event_type="dashboard.item_due",
+                title="Muddat yaqinlashmoqda: Oylik savdo",
+                body="Davr tugashiga 2 soat qoldi.",
+                data={"item_id": str(uuid.uuid4()), "kind": "dashboard_item"},
+            ),
+        )
+
+    _, _, markup = sent[0]
+    url = markup["inline_keyboard"][0][0]["web_app"]["url"]
+    assert url == "https://example.test/dashboard-files"

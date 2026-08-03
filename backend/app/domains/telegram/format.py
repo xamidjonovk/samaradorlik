@@ -216,6 +216,7 @@ EVENT_HEADLINES: dict[str, tuple[str, str]] = {
     "deadline_request.submitted": ("🕰", "Muddat oʻzgartirish soʻrovi"),
     "deadline_request.decided": ("⚖️", "Muddat soʻroviga qaror"),
     "comment.created": ("💬", "Yangi izoh"),
+    "dashboard.item_due": ("📊", "Dashboard maʼlumoti"),
     "report.ready": ("📊", "Hisobot tayyor"),
     "kpi.weekly": ("📈", "Haftalik natija"),
     "manual.broadcast": ("📣", "Eʼlon"),
@@ -309,3 +310,27 @@ def task_row(task, index: int, now: datetime | None = None) -> str:
     if getattr(task, "deadline", None) is not None:
         left = f" · {humanize_left(task.deadline, now)}"
     return f"{icon} <b>{index}.</b> {esc(clip(task.title, 60))}{esc(left)}"
+
+
+#: Keyed by `DashboardPeriod.value` — the cadence as a list-row suffix.
+DASHBOARD_PERIOD_NAMES: dict[str, str] = {
+    "daily": "har kuni",
+    "weekly": "har hafta",
+    "monthly": "har oy",
+    "quarterly": "har chorak",
+}
+
+
+def dashboard_row(
+    item, cycle_end: datetime | None, index: int, now: datetime | None = None
+) -> str:
+    """One line in the "Topshiriqlarim" dashboard-files section.
+
+    Numbered in the same sequence as the task rows above it: to the user this
+    is one list of things owed, not two, even though the two halves come from
+    unrelated tables and only the task half is tappable.
+    """
+    cadence = DASHBOARD_PERIOD_NAMES.get(_value(getattr(item, "period", None)), "")
+    meta = [part for part in (cadence, humanize_left(cycle_end, now) if cycle_end else "") if part]
+    tail = f" · {' · '.join(meta)}" if meta else ""
+    return f"📊 <b>{index}.</b> {esc(clip(item.title, 60))}{esc(tail)}"

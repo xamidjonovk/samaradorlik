@@ -149,6 +149,7 @@ MSG_MENU = (
 )
 MSG_NO_TASKS = "📭 Sizda faol topshiriqlar yoʻq."
 MSG_LIST_HEADER = "📋 <b>Topshiriqlarim</b>"
+MSG_DASHBOARD_HEADER = "📊 <b>Hisobotlar tahlili</b>"
 MSG_CANCELLED = "✖️ Bekor qilindi."
 MSG_NEW_ASK_TITLE = (
     "➕ <b>Yangi topshiriq</b>\n"
@@ -458,6 +459,20 @@ async def _fetch_tasks(db, user, page: int) -> tuple[list, bool]:
     return items, (page + 1) * PAGE_SIZE < total
 
 
+async def _fetch_dashboard_items(db, user) -> list[tuple]:
+    """(item, cycle_end) pairs this user still owes an approved summary for.
+
+    Shown only on the first page: the list paginates over tasks, and repeating
+    the same handful of items under every page would read as duplicates.
+    """
+    from app.domains.dashboard_files import service as dashboard_service
+
+    items = await dashboard_service.pending_items_for(db, user.id)
+    return [
+        (item, dashboard_service.next_cycle_start(item.period)) for item in items
+    ]
+
+
 async def handle_list(
     client: TelegramClient, chat_id: int, from_user_id: int, page: int
 ) -> None:
@@ -469,17 +484,31 @@ async def handle_list(
             return
 
         tasks, has_next = await _fetch_tasks(db, user, page)
-        if not tasks:
+        dashboard = await _fetch_dashboard_items(db, user) if page == 0 else []
+        if not tasks and not dashboard:
             await client.send_message(chat_id, MSG_NO_TASKS, keyboards.back_to_menu())
             return
 
         lines = [MSG_LIST_HEADER, fmt.RULE]
         offset = page * PAGE_SIZE
         lines += [fmt.task_row(t, offset + i) for i, t in enumerate(tasks, start=1)]
+
+        if dashboard:
+            # Own sub-header: these are answered by uploading a sheet in the
+            # Mini App, not by the numbered buttons under the task rows.
+            lines += ["", MSG_DASHBOARD_HEADER]
+            start = offset + len(tasks) + 1
+            lines += [
+                fmt.dashboard_row(item, cycle_end, start + i)
+                for i, (item, cycle_end) in enumerate(dashboard)
+            ]
+
         await client.send_message(
             chat_id,
             fmt.fit("\n".join(lines)),
-            keyboards.task_list_keyboard(tasks, page, has_next),
+            keyboards.task_list_keyboard(
+                tasks, page, has_next, with_dashboard=bool(dashboard)
+            ),
         )
 
 

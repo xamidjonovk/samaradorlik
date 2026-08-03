@@ -22,6 +22,7 @@ from app.domains.audio import models as _audio  # noqa: F401
 from app.domains.audit import models as _audit  # noqa: F401
 from app.domains.blockers import models as _blockers  # noqa: F401
 from app.domains.calendar import models as _calendar  # noqa: F401
+from app.domains.dashboard_files import models as _dashboard_files  # noqa: F401
 from app.domains.data_reports import models as _data_reports  # noqa: F401
 from app.domains.deadline_requests import models as _deadline_requests  # noqa: F401
 from app.domains.departments import models as _departments  # noqa: F401

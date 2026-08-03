@@ -74,6 +74,8 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     # deadline change requests
     "deadline_request.submitted",
     "deadline_request.decided",
+    # dashboard files — assignment and the 2h pre-deadline nag share one key
+    "dashboard.item_due",
     # reporting & announcements
     "report.ready",
     "kpi.weekly",
@@ -138,8 +140,15 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
         markup = keyboards.build_task_keyboard(task) if task is not None else None
         if markup is None:
             # No task, or a task with no legal action left: still give the user
-            # one tap into the web UI rather than a dead-end message.
-            app_button = keyboards.miniapp_button("🌐 Tizimni ochish")
+            # one tap into the web UI rather than a dead-end message. A
+            # dashboard item names the page that actually answers it, so the
+            # tap lands on the upload form instead of the home screen.
+            if (event.data or {}).get("kind") == "dashboard_item":
+                app_button = keyboards.miniapp_button(
+                    "📊 Faylni yuklash", "/dashboard-files"
+                )
+            else:
+                app_button = keyboards.miniapp_button("🌐 Tizimni ochish")
             if app_button:
                 markup = {"inline_keyboard": [[app_button]]}
 

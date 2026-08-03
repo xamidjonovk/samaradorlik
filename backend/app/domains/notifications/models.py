@@ -66,6 +66,9 @@ class NotificationType(str, enum.Enum):
     TASK_REVIEW_REQUESTED = "task_review_requested"
     TASK_AT_RISK_UNSTARTED = "task_at_risk_unstarted"
     TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
+    # Dashboardga fayllar: the assignee is re-nagged every period until an
+    # approved summary exists for the current cycle.
+    DASHBOARD_ITEM_DUE = "dashboard_item_due"
 
 
 class NotificationChannel(str, enum.Enum):

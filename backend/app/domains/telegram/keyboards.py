@@ -155,7 +155,9 @@ def main_menu(*, can_create: bool) -> dict:
     return {"inline_keyboard": rows}
 
 
-def task_list_keyboard(tasks, page: int, has_next: bool) -> dict:
+def task_list_keyboard(
+    tasks, page: int, has_next: bool, *, with_dashboard: bool = False
+) -> dict:
     """Numbered task buttons plus pagination.
 
     Numbers rather than titles: a Telegram inline button truncates at roughly
@@ -179,6 +181,13 @@ def task_list_keyboard(tasks, page: int, has_next: bool) -> dict:
         pager.append({"text": "Keyingi ➡️", "callback_data": nav(CB_LIST, str(page + 1))})
     if pager:
         rows.append(pager)
+
+    if with_dashboard:
+        # Dashboard items are answered by uploading a sheet, which no inline
+        # button can do — the row is a Mini App link, not a callback.
+        app_button = miniapp_button("📊 Hisobotlar tahlili", "/dashboard-files")
+        if app_button:
+            rows.append([app_button])
 
     rows.append([{"text": "🏠 Menyu", "callback_data": nav(CB_MENU)}])
     return {"inline_keyboard": rows}

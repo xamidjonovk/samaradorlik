@@ -74,6 +74,10 @@ class Permission(str, Enum):
     DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
     DASHBOARD_PRICE_TICKER = "dashboard:price_ticker"  # auto-scrolling narx (price) ticker board on the dashboard
 
+    # Dashboardga fayllar (admin biriktirgan davriy Excel topshiriqlari)
+    DASHBOARD_FILES_VIEW = "dashboard_files:view"  # own assigned items page + sidebar
+    DASHBOARD_FILES_MANAGE = "dashboard_files:manage"  # create/assign items + categories
+
     # Org tree (tashkiliy daraxt — bo'lim → xodim → joriy ish hajmi)
     ORG_TREE_VIEW = "org_tree:view"  # view the org/department employee tree; default admin-only
 
@@ -128,6 +132,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
         Permission.REGION_VIEW,
+        Permission.DASHBOARD_FILES_VIEW,
     },
     Role.BOLIM_BOSHLIGHI: {
         Permission.TASK_CREATE,
@@ -152,6 +157,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         # Virtual office — department heads own a v-office over their members
         Permission.VIRTUAL_OFFICE_VIEW,
         Permission.VIRTUAL_OFFICE_MANAGE,
+        Permission.DASHBOARD_FILES_VIEW,
     },
     Role.RAHBAR: {
         Permission.TASK_CREATE,
@@ -189,6 +195,7 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         # Virtual office — Raxbar owns the top office over all level-2 heads
         Permission.VIRTUAL_OFFICE_VIEW,
         Permission.VIRTUAL_OFFICE_MANAGE,
+        Permission.DASHBOARD_FILES_VIEW,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }

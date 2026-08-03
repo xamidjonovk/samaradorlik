@@ -484,6 +484,63 @@ export const createDataReportsApi = (api: AxiosInstance) => ({
   remove: (id: string) => api.delete(`/data-reports/${id}`),
 });
 
+// "Dashboardga fayllar". Catalogue writes need admin:settings; `mine`,
+// submissions and tickets are for the assignee / dashboard viewer.
+export const createDashboardFilesApi = (api: AxiosInstance) => ({
+  listCategories: () => api.get("/dashboard-files/categories"),
+  createCategory: (data: { name: string }) =>
+    api.post("/dashboard-files/categories", data),
+
+  listItems: (params?: {
+    category_id?: string;
+    assignee_id?: string;
+    is_active?: boolean;
+  }) => api.get("/dashboard-files/items", { params }),
+  myItems: () => api.get("/dashboard-files/items/mine"),
+  createItem: (formData: FormData) =>
+    api.post("/dashboard-files/items", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  updateItem: (
+    id: string,
+    data: {
+      title?: string;
+      category_id?: string | null;
+      assignee_id?: string;
+      period?: string;
+      prompt_text?: string;
+      is_active?: boolean;
+    },
+  ) => api.patch(`/dashboard-files/items/${id}`, data),
+  removeItem: (id: string) => api.delete(`/dashboard-files/items/${id}`),
+  // Blob responses — the caller turns them into a download.
+  templateUrl: (id: string) => `/dashboard-files/items/${id}/template`,
+  downloadTemplate: (id: string) =>
+    api.get(`/dashboard-files/items/${id}/template`, { responseType: "blob" }),
+
+  // Runs the LLM inline; expect this call to take tens of seconds.
+  analyse: (itemId: string, formData: FormData) =>
+    api.post(`/dashboard-files/items/${itemId}/submissions`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  updateSummary: (submissionId: string, data: { summary_text: string }) =>
+    api.patch(`/dashboard-files/submissions/${submissionId}`, data),
+  approve: (submissionId: string) =>
+    api.post(`/dashboard-files/submissions/${submissionId}/approve`),
+
+  tickets: (params?: {
+    category_id?: string;
+    all_categories?: boolean;
+    limit?: number;
+  }) => api.get("/dashboard-files/tickets", { params }),
+  // Dashboard tiles: categories that hold at least one approved summary.
+  ticketCategories: () => api.get("/dashboard-files/ticket-categories"),
+  downloadSubmissionFile: (submissionId: string) =>
+    api.get(`/dashboard-files/submissions/${submissionId}/file`, {
+      responseType: "blob",
+    }),
+});
+
 // Admin-maintained task origin catalogue. `list` is readable by any
 // authenticated user (the create-task dropdown needs it); writes require
 // admin:settings.
@@ -925,6 +982,7 @@ export const usersApi = createUsersApi(api);
 export const departmentsApi = createDepartmentsApi(api);
 export const taskSourcesApi = createTaskSourcesApi(api);
 export const dataReportsApi = createDataReportsApi(api);
+export const dashboardFilesApi = createDashboardFilesApi(api);
 export const taskFlowApi = createTaskFlowApi(api);
 export const savedViewsApi = createSavedViewsApi(api);
 export const recurrencesApi = createRecurrencesApi(api);

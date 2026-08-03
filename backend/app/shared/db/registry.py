@@ -17,6 +17,7 @@ import app.domains.audit.models  # noqa: F401
 import app.domains.auth.models  # noqa: F401
 import app.domains.blockers.models  # noqa: F401
 import app.domains.calendar.models  # noqa: F401
+import app.domains.dashboard_files.models  # noqa: F401
 import app.domains.data_reports.models  # noqa: F401
 import app.domains.deadline_requests.models  # noqa: F401
 import app.domains.departments.models  # noqa: F401

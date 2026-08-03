@@ -29,6 +29,7 @@ celery_app = Celery(
         "app.celery.tasks.analyze_response",
         "app.celery.tasks.majlis_reminders",
         "app.celery.tasks.daily_digest",
+        "app.celery.tasks.dashboard_items",
     ],
 )
 
@@ -58,6 +59,13 @@ celery_app.conf.beat_schedule = {
     "estimate-watchdog": {
         "task": "app.celery.tasks.estimate_watchdog.check_estimate_slack",
         "schedule": 60 * settings.ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN,
+    },
+    # Dashboardga fayllar — warn assignees 2h before an unanswered period
+    # closes. Every 15 min so the reminder lands near the 2h mark instead of
+    # drifting up to an hour late.
+    "dashboard-items-due": {
+        "task": "app.celery.tasks.dashboard_items.notify_pending_dashboard_items",
+        "schedule": 15 * 60,
     },
     # Send 48h deadline reminders — check every hour
     "send-48h-reminders": {

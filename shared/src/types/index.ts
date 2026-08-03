@@ -226,6 +226,78 @@ export interface DataReport {
   can_edit: boolean;
 }
 
+// "Dashboardga fayllar" — an admin registers a recurring Excel request aimed at
+// one employee; the employee answers with a filled sheet the LLM summarises.
+export type DashboardPeriod = "daily" | "weekly" | "monthly" | "quarterly";
+export type DashboardSubmissionStatus = "analysed" | "approved";
+
+export interface DashboardItemCategory {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface DashboardSubmission {
+  id: string;
+  item_id: string;
+  title: string;
+  filename: string;
+  size_bytes: number;
+  user_prompt?: string | null;
+  summary_text?: string | null;
+  ai_error?: string | null;
+  status: DashboardSubmissionStatus;
+  author_id: string;
+  author_name?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardItem {
+  id: string;
+  title: string;
+  category_id?: string | null;
+  category_name?: string | null;
+  assignee_id: string;
+  assignee_name?: string | null;
+  period: DashboardPeriod;
+  prompt_text: string;
+  has_template: boolean;
+  template_filename?: string | null;
+  is_active: boolean;
+  next_notify_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  submission_count: number;
+  // Newest submission inside the current period window, if any.
+  latest?: DashboardSubmission | null;
+}
+
+export interface DashboardSummaryTicket {
+  id: string;
+  item_id: string;
+  title: string;
+  summary_text: string;
+  category_id?: string | null;
+  category_name?: string | null;
+  author_id: string;
+  author_name?: string | null;
+  approved_at?: string | null;
+  // The uploaded sheet behind this summary — downloadable from the ticket.
+  filename?: string | null;
+  size_bytes: number;
+  // When the sheet was uploaded; not the same as approved_at.
+  uploaded_at?: string | null;
+}
+
+// A dashboard tile. `id` is null for the uncategorised bucket.
+export interface DashboardTicketCategory {
+  id?: string | null;
+  name: string;
+  ticket_count: number;
+}
+
 // Admin-maintained catalogue of where a task originated. Referenced by
 // Task.source_id as an optional dropdown on the create form.
 export interface TaskSource {

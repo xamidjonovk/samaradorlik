@@ -16,6 +16,7 @@ from app.domains.audit import api as audit
 from app.domains.auth import api as auth
 from app.domains.blockers import api as blockers
 from app.domains.calendar import api as calendar
+from app.domains.dashboard_files import api as dashboard_files
 from app.domains.data_reports import api as data_reports
 from app.domains.deadline_requests import api as deadline_requests
 from app.domains.departments import api as departments
@@ -111,6 +112,7 @@ api_router.include_router(saved_views.router)
 api_router.include_router(recurrences.router)
 api_router.include_router(reports.router)
 api_router.include_router(data_reports.router)
+api_router.include_router(dashboard_files.router)
 api_router.include_router(audit.router)
 api_router.include_router(audio.router)
 api_router.include_router(initiative.router)

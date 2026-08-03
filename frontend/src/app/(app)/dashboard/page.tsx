@@ -36,6 +36,15 @@ const DashboardReports = dynamic(
     ),
   { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
 );
+// Approved LLM summaries from "Dashboardga fayllar" — lazy for the same reason
+// as the report section: it sits below the fold.
+const SummaryTickets = dynamic(
+  () =>
+    import("@/components/dashboard-files/SummaryTickets").then(
+      (m) => m.SummaryTickets,
+    ),
+  { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
+);
 import type {
   Task,
   TaskFlagType,
@@ -357,6 +366,11 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Approved "Dashboardga fayllar" summaries, grouped into category
+          tiles. Sits above the attention columns: the reports are the thing
+          leaders open the dashboard for, and below the fold they were missed. */}
+      <SummaryTickets />
 
       {/* ── D2b attention columns ─────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row gap-4 sm:gap-5">

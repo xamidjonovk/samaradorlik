@@ -93,6 +93,10 @@ type NavItem = {
   // Fine-grained permission key (checked against the user's effective
   // permission set from /me/permissions). Makes the item admin-manageable.
   permissionKey?: string;
+  // Visible when the user holds *any* of these keys. For a parent whose
+  // children are gated separately: a user granted only the manage key must
+  // still see the group the manage page lives in.
+  permissionAnyOf?: string[];
   // Optional sub-menu rendered as an indented, collapsible group.
   children?: NavItem[];
   // Optional trailing element (e.g. a pending-count badge). Rendered after
@@ -326,6 +330,32 @@ const NAV: NavItem[] = [
     // ruxsati bo'lgan foydalanuvchiga ko'rinadi.
     permissionKey: "staff:view",
   },
+  {
+    href: "/dashboard-files",
+    label: "Hisobotlar tahlili",
+    icon: "upload_file",
+    roles: null,
+    // Admin biriktirgan davriy Excel topshiriqlari — xodim shu yerda
+    // to'ldiradi, boshqaruvchi esa "Boshqaruv" ostida biriktiradi. Ikkala
+    // ruxsat ham admin paneldan beriladi.
+    permissionAnyOf: ["dashboard_files:view", "dashboard_files:manage"],
+    children: [
+      {
+        href: "/dashboard-files",
+        label: "Mening topshiriqlarim",
+        icon: "upload_file",
+        roles: null,
+        permissionKey: "dashboard_files:view",
+      },
+      {
+        href: "/dashboard-files/manage",
+        label: "Boshqaruv",
+        icon: "table_view",
+        roles: null,
+        permissionKey: "dashboard_files:manage",
+      },
+    ],
+  },
   { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
 ];
 
@@ -339,6 +369,8 @@ function isItemActive(href: string, pathname: string): boolean {
   // solishtirilsa uchalasi bir vaqtda yonib turardi.
   if (href === "/tasks") return pathname === "/tasks";
   if (href === "/majlis") return pathname === "/majlis";
+  // Same shape: the employee page is a leaf next to /dashboard-files/manage.
+  if (href === "/dashboard-files") return pathname === "/dashboard-files";
   return pathname === href || pathname.startsWith(href + "/");
 }
 
@@ -603,6 +635,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   const isVisible = (item: NavItem): boolean => {
+    if (item.permissionAnyOf && !item.permissionAnyOf.some((k) => permSet.has(k)))
+      return false;
     if (item.permissionKey && !permSet.has(item.permissionKey)) return false;
     if (item.permission) return user ? item.permission(user) : false;
     if (!item.roles) return true;
