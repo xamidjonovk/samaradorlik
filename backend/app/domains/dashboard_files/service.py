@@ -1,0 +1,269 @@
+"""Dashboard files — business rules.
+
+Two rules carry the feature:
+
+* **Cycle window.** An item is "done for now" when an approved submission
+  exists inside the current period window. `cycle_start` computes that window's
+  opening instant, so the nag loop and the UI agree on what "this month" means
+  without storing a cycle id on every row.
+* **Ownership.** Only the item's assignee may submit, and only the submission's
+  author may edit or approve it. Admins manage the catalogue, not the answers.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from dateutil.relativedelta import relativedelta
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.domains.dashboard_files.models import (
+    DashboardItem,
+    DashboardItemCategory,
+    DashboardPeriod,
+    DashboardSubmission,
+    SubmissionStatus,
+)
+
+
+class DashboardFilesError(Exception):
+    """Rule violation — carries the Uzbek message shown to the caller."""
+
+
+# ── period maths ────────────────────────────────────────────────────────────
+
+
+def cycle_start(period: DashboardPeriod, now: datetime | None = None) -> datetime:
+    """Opening instant of the period the given moment falls in (UTC).
+
+    Deliberately calendar-aligned rather than "now minus N days": a monthly
+    item asked for on the 30th must not stay satisfied into the next month.
+    """
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period is DashboardPeriod.DAILY:
+        return midnight
+    if period is DashboardPeriod.WEEKLY:
+        return midnight - timedelta(days=midnight.weekday())
+    if period is DashboardPeriod.MONTHLY:
+        return midnight.replace(day=1)
+    # Quarterly — 1 Jan / 1 Apr / 1 Jul / 1 Oct.
+    first_month = 3 * ((midnight.month - 1) // 3) + 1
+    return midnight.replace(month=first_month, day=1)
+
+
+def next_cycle_start(period: DashboardPeriod, now: datetime | None = None) -> datetime:
+    """Opening instant of the *following* period."""
+    start = cycle_start(period, now)
+    if period is DashboardPeriod.DAILY:
+        return start + timedelta(days=1)
+    if period is DashboardPeriod.WEEKLY:
+        return start + timedelta(days=7)
+    if period is DashboardPeriod.MONTHLY:
+        return start + relativedelta(months=1)
+    return start + relativedelta(months=3)
+
+
+#: How long before the cycle closes the assignee is warned. One reminder, not a
+#: drip: the employee is told at assignment time and again right before the
+#: deadline, which is what the spec asks for.
+PRE_DEADLINE_LEAD = timedelta(hours=2)
+
+
+def pre_deadline_notify_at(
+    period: DashboardPeriod, now: datetime | None = None
+) -> datetime:
+    """The moment 2h before the current cycle closes.
+
+    If that instant has already passed (item created in the last two hours of a
+    cycle, or the cycle was just answered), the warning rolls to the same point
+    in the following cycle — never into the past, where the beat task would
+    fire it immediately.
+    """
+    now = now or datetime.now(timezone.utc)
+    warn = next_cycle_start(period, now) - PRE_DEADLINE_LEAD
+    if warn > now:
+        return warn
+    following = next_cycle_start(period, now)
+    return next_cycle_start(period, following) - PRE_DEADLINE_LEAD
+
+
+# ── categories ──────────────────────────────────────────────────────────────
+
+
+async def list_categories(db: AsyncSession) -> list[DashboardItemCategory]:
+    result = await db.execute(
+        select(DashboardItemCategory).order_by(DashboardItemCategory.name)
+    )
+    return list(result.scalars().all())
+
+
+async def category_name_taken(
+    db: AsyncSession, name: str, *, exclude_id: uuid.UUID | None = None
+) -> bool:
+    conditions = [func.lower(DashboardItemCategory.name) == name.lower()]
+    if exclude_id is not None:
+        conditions.append(DashboardItemCategory.id != exclude_id)
+    found = await db.scalar(select(DashboardItemCategory.id).where(*conditions).limit(1))
+    return found is not None
+
+
+async def create_category(
+    db: AsyncSession, name: str, created_by: uuid.UUID
+) -> DashboardItemCategory:
+    if await category_name_taken(db, name):
+        raise DashboardFilesError("Bu nomdagi kategoriya allaqachon mavjud")
+    category = DashboardItemCategory(name=name, created_by=created_by)
+    db.add(category)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise DashboardFilesError("Bu nomdagi kategoriya allaqachon mavjud") from None
+    await db.refresh(category)
+    return category
+
+
+async def get_category(
+    db: AsyncSession, category_id: uuid.UUID
+) -> DashboardItemCategory | None:
+    result = await db.execute(
+        select(DashboardItemCategory).where(DashboardItemCategory.id == category_id)
+    )
+    return result.scalar_one_or_none()
+
+
+# ── items ───────────────────────────────────────────────────────────────────
+
+
+def _item_query():
+    return select(DashboardItem).options(selectinload(DashboardItem.submissions))
+
+
+async def get_item(db: AsyncSession, item_id: uuid.UUID) -> DashboardItem | None:
+    result = await db.execute(
+        _item_query()
+        .where(DashboardItem.id == item_id)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
+
+
+async def list_items(
+    db: AsyncSession,
+    *,
+    assignee_id: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    is_active: bool | None = None,
+) -> list[DashboardItem]:
+    query = _item_query()
+    if assignee_id is not None:
+        query = query.where(DashboardItem.assignee_id == assignee_id)
+    if category_id is not None:
+        query = query.where(DashboardItem.category_id == category_id)
+    if is_active is not None:
+        query = query.where(DashboardItem.is_active.is_(is_active))
+    result = await db.execute(query.order_by(DashboardItem.created_at.desc()))
+    return list(result.scalars().unique().all())
+
+
+def current_submission(item: DashboardItem) -> DashboardSubmission | None:
+    """Newest submission inside the current cycle. The relationship is ordered
+    created_at DESC, so the first hit is the newest."""
+    start = cycle_start(item.period)
+    for submission in item.submissions:
+        created = submission.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created >= start:
+            return submission
+    return None
+
+
+def is_satisfied(item: DashboardItem) -> bool:
+    """True when the current cycle already has an approved answer."""
+    current = current_submission(item)
+    return current is not None and current.status is SubmissionStatus.APPROVED
+
+
+async def pending_items_for(
+    db: AsyncSession, assignee_id: uuid.UUID
+) -> list[DashboardItem]:
+    """Active items this user still owes an approved answer for this cycle.
+
+    The nag task and the bot's task list both mean "what is still open for
+    me", so both read it from here rather than re-deriving the cycle rule.
+    """
+    items = await list_items(db, assignee_id=assignee_id, is_active=True)
+    return [item for item in items if not is_satisfied(item)]
+
+
+# ── submissions ─────────────────────────────────────────────────────────────
+
+
+async def get_submission(
+    db: AsyncSession, submission_id: uuid.UUID
+) -> DashboardSubmission | None:
+    result = await db.execute(
+        select(DashboardSubmission).where(DashboardSubmission.id == submission_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | None, str, int]]:
+    """(category_id, name, approved-summary count), busiest first.
+
+    Categories with no approved summary are left out — an empty tile on the
+    dashboard is a dead end. The uncategorised bucket is included under a
+    null id whenever it holds anything.
+    """
+    rows = await db.execute(
+        select(
+            DashboardItem.category_id,
+            DashboardItemCategory.name,
+            func.count(DashboardSubmission.id),
+        )
+        .select_from(DashboardSubmission)
+        .join(DashboardItem, DashboardSubmission.item_id == DashboardItem.id)
+        .outerjoin(
+            DashboardItemCategory,
+            DashboardItem.category_id == DashboardItemCategory.id,
+        )
+        .where(DashboardSubmission.status == SubmissionStatus.APPROVED)
+        .group_by(DashboardItem.category_id, DashboardItemCategory.name)
+        .order_by(func.count(DashboardSubmission.id).desc())
+    )
+    return [
+        (category_id, name or "Kategoriyasiz", count)
+        for category_id, name, count in rows.all()
+    ]
+
+
+async def approved_tickets(
+    db: AsyncSession,
+    *,
+    category_id: uuid.UUID | None = None,
+    uncategorized: bool = True,
+    limit: int = 50,
+) -> list[tuple[DashboardSubmission, DashboardItem]]:
+    """Approved summaries, newest first, joined to their item.
+
+    `uncategorized=True` (the dashboard default) narrows to items with no
+    category; passing a `category_id` overrides it.
+    """
+    query = (
+        select(DashboardSubmission, DashboardItem)
+        .join(DashboardItem, DashboardSubmission.item_id == DashboardItem.id)
+        .where(DashboardSubmission.status == SubmissionStatus.APPROVED)
+    )
+    if category_id is not None:
+        query = query.where(DashboardItem.category_id == category_id)
+    elif uncategorized:
+        query = query.where(DashboardItem.category_id.is_(None))
+
+    query = query.order_by(DashboardSubmission.approved_at.desc()).limit(limit)
+    result = await db.execute(query)
+    return [(row[0], row[1]) for row in result.all()]

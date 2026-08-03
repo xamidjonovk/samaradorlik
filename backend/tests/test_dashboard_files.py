@@ -1,0 +1,617 @@
+"""Tests for "Dashboardga fayllar" (dashboard_files).
+
+Run inside the api container:
+    docker exec javokhir_api pytest -v tests/test_dashboard_files.py
+
+Covers the two rules the feature turns on:
+  * cycle maths — when a period is considered answered and when the assignee
+    is nagged again;
+  * ticket visibility — the dashboard defaults to uncategorised summaries and
+    only ever shows approved ones.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import delete, select
+
+# User.department relationship is resolved by name at first-query time, so the
+# whole ORM registry must be populated before any DB test runs.
+import app.shared.db.registry  # noqa: F401
+from app.domains.dashboard_files import service as svc
+from app.domains.dashboard_files.models import (
+    DashboardItem,
+    DashboardItemCategory,
+    DashboardPeriod,
+    DashboardSubmission,
+    SubmissionStatus,
+)
+from app.domains.users.models import User
+from app.shared.core.rbac import Role
+from app.shared.db.session import AsyncSessionLocal
+
+# pytest.ini sets asyncio_mode = auto — async tests need no marker, and a
+# module-level one would wrongly tag the sync cycle-maths tests below.
+
+
+# ── cycle maths (pure) ──────────────────────────────────────────────────────
+
+
+def test_cycle_start_is_calendar_aligned():
+    """A monthly item asked for on the 30th must not stay satisfied into the
+    next month — the window opens on the 1st, not 30 days back."""
+    moment = datetime(2026, 8, 30, 17, 45, tzinfo=timezone.utc)
+
+    assert svc.cycle_start(DashboardPeriod.DAILY, moment) == datetime(
+        2026, 8, 30, tzinfo=timezone.utc
+    )
+    # 30 Aug 2026 is a Sunday → the week opened on Monday the 24th.
+    assert svc.cycle_start(DashboardPeriod.WEEKLY, moment) == datetime(
+        2026, 8, 24, tzinfo=timezone.utc
+    )
+    assert svc.cycle_start(DashboardPeriod.MONTHLY, moment) == datetime(
+        2026, 8, 1, tzinfo=timezone.utc
+    )
+    assert svc.cycle_start(DashboardPeriod.QUARTERLY, moment) == datetime(
+        2026, 7, 1, tzinfo=timezone.utc
+    )
+
+
+def test_next_cycle_start_rolls_the_calendar():
+    moment = datetime(2026, 8, 30, 17, 45, tzinfo=timezone.utc)
+
+    assert svc.next_cycle_start(DashboardPeriod.DAILY, moment) == datetime(
+        2026, 8, 31, tzinfo=timezone.utc
+    )
+    assert svc.next_cycle_start(DashboardPeriod.MONTHLY, moment) == datetime(
+        2026, 9, 1, tzinfo=timezone.utc
+    )
+    assert svc.next_cycle_start(DashboardPeriod.QUARTERLY, moment) == datetime(
+        2026, 10, 1, tzinfo=timezone.utc
+    )
+
+
+def test_pre_deadline_warning_is_two_hours_before_the_cycle_closes():
+    morning = datetime(2026, 8, 30, 9, 0, tzinfo=timezone.utc)
+
+    # Daily cycle closes at midnight → warn at 22:00 the same day.
+    assert svc.pre_deadline_notify_at(DashboardPeriod.DAILY, morning) == datetime(
+        2026, 8, 30, 22, 0, tzinfo=timezone.utc
+    )
+    # Monthly cycle closes 1 Sep → warn 31 Aug 22:00.
+    assert svc.pre_deadline_notify_at(DashboardPeriod.MONTHLY, morning) == datetime(
+        2026, 8, 31, 22, 0, tzinfo=timezone.utc
+    )
+
+
+def test_pre_deadline_warning_never_lands_in_the_past():
+    """Item created inside the last two hours of a cycle: the warning for that
+    cycle is already gone, so it must roll forward — otherwise the beat task
+    fires it on the very next tick."""
+    late = datetime(2026, 8, 30, 23, 30, tzinfo=timezone.utc)
+
+    warn = svc.pre_deadline_notify_at(DashboardPeriod.DAILY, late)
+    assert warn > late
+    assert warn == datetime(2026, 8, 31, 22, 0, tzinfo=timezone.utc)
+
+
+def _fake_item(period: DashboardPeriod, submissions):
+    return SimpleNamespace(period=period, submissions=submissions)
+
+
+def _fake_submission(created_at: datetime, status: SubmissionStatus):
+    return SimpleNamespace(created_at=created_at, status=status)
+
+
+def test_is_satisfied_only_counts_approved_inside_the_window():
+    now = datetime.now(timezone.utc)
+    last_month = svc.cycle_start(DashboardPeriod.MONTHLY, now) - timedelta(days=1)
+
+    # Approved, but belongs to the previous cycle → this month is still open.
+    stale = _fake_item(
+        DashboardPeriod.MONTHLY,
+        [_fake_submission(last_month, SubmissionStatus.APPROVED)],
+    )
+    assert svc.is_satisfied(stale) is False
+
+    # Current cycle, but still a draft → keep nagging.
+    draft = _fake_item(
+        DashboardPeriod.MONTHLY,
+        [_fake_submission(now, SubmissionStatus.ANALYSED)],
+    )
+    assert svc.is_satisfied(draft) is False
+
+    done = _fake_item(
+        DashboardPeriod.MONTHLY,
+        [_fake_submission(now, SubmissionStatus.APPROVED)],
+    )
+    assert svc.is_satisfied(done) is True
+
+
+# ── whole-workbook extraction (pure) ────────────────────────────────────────
+
+
+def _workbook_bytes(sheets: dict[str, list[list]]) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name, rows in sheets.items():
+        ws = wb.create_sheet(title=name)
+        for row in rows:
+            ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_workbook_to_text_covers_every_sheet_and_row():
+    """The prompt must see the whole file — every sheet, every row, not just
+    the largest sheet the chart parser picks."""
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    data = _workbook_bytes({
+        "Savdo": [["Oy", "Reja", "Fakt"], ["Yanvar", 100, 90], ["Fevral", 120, 135]],
+        "Izoh": [["Manba"], ["Buxgalteriya"]],
+    })
+    out = workbook_to_text(data)
+
+    assert out["sheet_names"] == ["Savdo", "Izoh"]
+    assert out["total_rows"] == 5
+    assert out["truncated"] is False
+    assert "### VARAQ: Savdo" in out["text"]
+    assert "### VARAQ: Izoh" in out["text"]
+    # Last row of the second sheet is present — nothing was sampled away.
+    assert "Buxgalteriya" in out["text"]
+    assert "Fevral,120,135" in out["text"]
+
+
+def test_workbook_to_text_flags_truncation_instead_of_silently_cutting():
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    data = _workbook_bytes({
+        "Katta": [["Kod", "Qiymat"]] + [[f"K{i}", i] for i in range(500)],
+    })
+    out = workbook_to_text(data, max_chars=200)
+
+    assert out["truncated"] is True
+    assert out["total_rows"] < 501
+
+
+def test_workbook_to_text_skips_blank_rows_and_iso_formats_dates():
+    from datetime import date
+
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    data = _workbook_bytes({
+        "Sana": [["Kun", "Son"], [date(2026, 8, 3), 5], [None, None], ["", 7]],
+    })
+    out = workbook_to_text(data)
+
+    assert "2026-08-03,5" in out["text"]
+    # The all-empty row is gone; the one with a real value survives.
+    assert out["total_rows"] == 3
+
+
+def test_prompt_carries_only_instructions_and_the_sheet():
+    """Exactly three things reach the model. Catalogue metadata (item title,
+    period, category, submission title) is deliberately excluded."""
+    from app.domains.dashboard_files.analysis import build_prompt
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    workbook = workbook_to_text(
+        _workbook_bytes({"S": [["Oy", "Fakt"], ["Yanvar", 90]]})
+    )
+    prompt = build_prompt(
+        admin_prompt="Rejadan chetlanishni ko'rsat",
+        user_prompt="Filiallarni alohida yoz",
+        workbook=workbook,
+    )
+
+    assert "Rejadan chetlanishni ko'rsat" in prompt
+    assert "Filiallarni alohida yoz" in prompt
+    assert "Yanvar,90" in prompt
+    # No truncation warning for a small file.
+    assert "DIQQAT" not in prompt
+    for dropped in ("TOPSHIRIQ NOMI", "DAVR:", "KATEGORIYA", "HISOBOT SARLAVHASI"):
+        assert dropped not in prompt
+
+
+def test_prompt_omits_the_employee_block_when_no_extra_instruction():
+    from app.domains.dashboard_files.analysis import build_prompt
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    workbook = workbook_to_text(_workbook_bytes({"S": [["Oy"], ["Yanvar"]]}))
+    prompt = build_prompt(
+        admin_prompt="Xulosa yoz", user_prompt=None, workbook=workbook
+    )
+
+    assert "XODIM QO'SHIMCHA KO'RSATMASI" not in prompt
+    assert "ADMIN KO'RSATMASI" in prompt
+
+
+# ── ticket visibility (DB) ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def seeded():
+    """One categorised item and one uncategorised, each with an approved
+    summary, plus a draft that must never surface."""
+    user_id = uuid.uuid4()
+    category_id = uuid.uuid4()
+    plain_id, filed_id = uuid.uuid4(), uuid.uuid4()
+
+    async with AsyncSessionLocal() as db:
+        db.add(
+            User(
+                id=user_id,
+                username=f"df_{user_id.hex[:6]}",
+                email=f"df_{user_id.hex[:6]}@t.test",
+                full_name="Xodim",
+                hashed_password="x",
+                role=Role.XODIM,
+                score=0,
+            )
+        )
+        # Flush the user first — SQLAlchemy has no FK ordering between two
+        # unrelated objects added in the same unit of work.
+        await db.flush()
+        db.add(
+            DashboardItemCategory(
+                id=category_id, name=f"DF_CAT_{category_id.hex[:6]}", created_by=user_id
+            )
+        )
+        await db.flush()
+
+        db.add_all([
+            DashboardItem(
+                id=plain_id,
+                title="Kategoriyasiz topshiriq",
+                category_id=None,
+                assignee_id=user_id,
+                period=DashboardPeriod.MONTHLY,
+                prompt_text="Xulosa yoz",
+            ),
+            DashboardItem(
+                id=filed_id,
+                title="Kategoriyali topshiriq",
+                category_id=category_id,
+                assignee_id=user_id,
+                period=DashboardPeriod.MONTHLY,
+                prompt_text="Xulosa yoz",
+            ),
+        ])
+        await db.flush()
+
+        now = datetime.now(timezone.utc)
+        db.add_all([
+            DashboardSubmission(
+                item_id=plain_id,
+                author_id=user_id,
+                title="Kategoriyasiz xulosa",
+                minio_key="k1",
+                filename="a.xlsx",
+                size_bytes=1,
+                summary_text="Birinchi xulosa",
+                status=SubmissionStatus.APPROVED,
+                approved_at=now,
+            ),
+            DashboardSubmission(
+                item_id=filed_id,
+                author_id=user_id,
+                title="Kategoriyali xulosa",
+                minio_key="k2",
+                filename="b.xlsx",
+                size_bytes=1,
+                summary_text="Ikkinchi xulosa",
+                status=SubmissionStatus.APPROVED,
+                approved_at=now,
+            ),
+            DashboardSubmission(
+                item_id=plain_id,
+                author_id=user_id,
+                title="Tasdiqlanmagan",
+                minio_key="k3",
+                filename="c.xlsx",
+                size_bytes=1,
+                summary_text="Hali tasdiqlanmagan",
+                status=SubmissionStatus.ANALYSED,
+            ),
+        ])
+        await db.commit()
+
+    yield {"user": user_id, "category": category_id, "plain": plain_id, "filed": filed_id}
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            delete(DashboardSubmission).where(
+                DashboardSubmission.item_id.in_([plain_id, filed_id])
+            )
+        )
+        await db.execute(delete(DashboardItem).where(DashboardItem.id.in_([plain_id, filed_id])))
+        await db.execute(
+            delete(DashboardItemCategory).where(DashboardItemCategory.id == category_id)
+        )
+        await db.execute(delete(User).where(User.id == user_id))
+        await db.commit()
+
+
+async def test_tickets_default_to_uncategorized_and_skip_drafts(seeded):
+    async with AsyncSessionLocal() as db:
+        rows = await svc.approved_tickets(db)
+
+    titles = {submission.title for submission, _ in rows}
+    assert "Kategoriyasiz xulosa" in titles
+    assert "Kategoriyali xulosa" not in titles
+    # Draft summaries are invisible regardless of category.
+    assert "Tasdiqlanmagan" not in titles
+
+
+async def test_tickets_can_be_filtered_by_category(seeded):
+    async with AsyncSessionLocal() as db:
+        rows = await svc.approved_tickets(db, category_id=seeded["category"])
+
+    titles = {submission.title for submission, _ in rows}
+    assert titles == {"Kategoriyali xulosa"}
+
+
+async def test_tickets_all_categories_returns_both(seeded):
+    async with AsyncSessionLocal() as db:
+        rows = await svc.approved_tickets(db, uncategorized=False)
+
+    titles = {submission.title for submission, _ in rows}
+    assert {"Kategoriyasiz xulosa", "Kategoriyali xulosa"} <= titles
+
+
+async def test_ticket_category_counts_include_the_uncategorized_bucket(seeded):
+    """The dashboard tiles come from this. An item with no category still
+    produces summaries, so it needs a tile of its own under a null id."""
+    async with AsyncSessionLocal() as db:
+        rows = await svc.ticket_category_counts(db)
+
+    by_id = {category_id: (name, count) for category_id, name, count in rows}
+
+    assert by_id[seeded["category"]][1] == 1
+    # Null bucket: at least this fixture's one approved summary (the second is
+    # still a draft). Not an exact count — the bucket is global and the dev DB
+    # this runs against holds real uncategorised items too, so pinning the
+    # number would make the test fail on someone else's data rather than on a
+    # regression. The per-category count above is exact because the fixture
+    # mints its own category.
+    assert None in by_id
+    assert by_id[None][0] == "Kategoriyasiz"
+    assert by_id[None][1] >= 1
+
+
+async def test_ticket_carries_the_uploaded_filename(seeded):
+    """The ticket offers the sheet for download, so the name and size have to
+    survive the join."""
+    async with AsyncSessionLocal() as db:
+        rows = await svc.approved_tickets(db, category_id=seeded["category"])
+
+    assert len(rows) == 1
+    submission, _item = rows[0]
+    assert submission.filename == "b.xlsx"
+    assert submission.size_bytes == 1
+
+
+async def test_current_submission_picks_the_newest_in_the_window(seeded):
+    """The relationship is ordered created_at DESC, so a later draft shadows an
+    earlier approval — which is what the employee is editing."""
+    async with AsyncSessionLocal() as db:
+        item = await svc.get_item(db, seeded["plain"])
+        assert item is not None
+        current = svc.current_submission(item)
+
+    assert current is not None
+    assert current.item_id == seeded["plain"]
+
+
+async def test_approve_persists_status_and_silences_the_nag(seeded):
+    """Regression: approving used to be silently discarded, because the handler
+    re-read the item with populate_existing=True and overwrote the pending
+    status change with the row still on disk."""
+    from httpx import ASGITransport, AsyncClient
+
+    from app.domains.auth.deps import get_current_user
+    from app.main import app
+
+    async with AsyncSessionLocal() as db:
+        submission_id = await db.scalar(
+            select(DashboardSubmission.id).where(
+                DashboardSubmission.item_id == seeded["plain"],
+                DashboardSubmission.status == SubmissionStatus.ANALYSED,
+            )
+        )
+        user = await db.get(User, seeded["user"])
+
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            res = await client.post(
+                f"/v1/dashboard-files/submissions/{submission_id}/approve"
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "approved"
+    assert res.json()["approved_at"] is not None
+
+    async with AsyncSessionLocal() as db:
+        stored = await db.get(DashboardSubmission, submission_id)
+        await db.refresh(stored)
+        item = await db.get(DashboardItem, seeded["plain"])
+        await db.refresh(item)
+
+    assert stored.status is SubmissionStatus.APPROVED
+    # Cycle answered — the warning moves to 2h before the NEXT cycle closes.
+    assert item.next_notify_at == svc.pre_deadline_notify_at(
+        DashboardPeriod.MONTHLY, svc.next_cycle_start(DashboardPeriod.MONTHLY)
+    )
+    assert item.next_notify_at > datetime.now(timezone.utc)
+
+
+async def test_creating_an_item_notifies_the_assignee(seeded):
+    """Regression: the publisher's consumer only db.add()s the in-app row, so a
+    publish that is not followed by a commit leaves the bell empty."""
+    from httpx import ASGITransport, AsyncClient
+
+    from app.domains.auth.deps import get_current_user
+    from app.domains.notifications.models import Notification, NotificationType
+    from app.main import app
+
+    # A real SUPER_ADMIN rather than a dependency override: require_permission
+    # builds a fresh closure per call, so it cannot be keyed in
+    # dependency_overrides — but the permission service short-circuits on the
+    # super-admin role before it ever reads the DB catalogue.
+    admin_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(
+            User(
+                id=admin_id,
+                username=f"dfa_{admin_id.hex[:6]}",
+                email=f"dfa_{admin_id.hex[:6]}@t.test",
+                full_name="Admin",
+                hashed_password="x",
+                role=Role.SUPER_ADMIN,
+                score=0,
+            )
+        )
+        await db.commit()
+        actor = await db.get(User, admin_id)
+
+    app.dependency_overrides[get_current_user] = lambda: actor
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            res = await client.post(
+                "/v1/dashboard-files/items",
+                data={
+                    "title": "Bildirishnoma testi",
+                    "assignee_id": str(seeded["user"]),
+                    "period": "monthly",
+                    "prompt_text": "Xulosa yoz",
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert res.status_code == 201, res.text
+    created_id = uuid.UUID(res.json()["id"])
+
+    async with AsyncSessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(Notification).where(
+                    Notification.user_id == seeded["user"],
+                    Notification.type == NotificationType.DASHBOARD_ITEM_DUE,
+                )
+            )
+        ).scalars().all()
+
+        stored = await db.get(DashboardItem, created_id)
+        next_at = stored.next_notify_at
+        await db.execute(delete(Notification).where(Notification.user_id == seeded["user"]))
+        await db.execute(delete(DashboardItem).where(DashboardItem.id == created_id))
+        await db.execute(delete(User).where(User.id == admin_id))
+        await db.commit()
+
+    assert len(rows) == 1
+    assert str(created_id) == rows[0].data["item_id"]
+    # The follow-up is the pre-deadline warning, not "right now".
+    assert next_at == svc.pre_deadline_notify_at(DashboardPeriod.MONTHLY)
+
+
+async def test_item_survives_category_deletion(seeded):
+    """SET NULL, not CASCADE — deleting a category must not delete the work."""
+    async with AsyncSessionLocal() as db:
+        await db.execute(
+            delete(DashboardItemCategory).where(
+                DashboardItemCategory.id == seeded["category"]
+            )
+        )
+        await db.commit()
+
+        still_there = await db.scalar(
+            select(DashboardItem.category_id).where(DashboardItem.id == seeded["filed"])
+        )
+
+    assert still_there is None
+
+
+async def test_pending_items_skip_the_ones_already_approved(seeded):
+    """What the Telegram bot lists under "Topshiriqlarim".
+
+    Both seeded items carry an approved summary for the current cycle, so only
+    the freshly added, unanswered one is still owed.
+    """
+    open_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(
+            DashboardItem(
+                id=open_id,
+                title="Javobsiz topshiriq",
+                assignee_id=seeded["user"],
+                period=DashboardPeriod.MONTHLY,
+                prompt_text="Xulosa yoz",
+            )
+        )
+        await db.commit()
+
+    try:
+        async with AsyncSessionLocal() as db:
+            pending = await svc.pending_items_for(db, seeded["user"])
+        assert [item.id for item in pending] == [open_id]
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(DashboardItem).where(DashboardItem.id == open_id))
+            await db.commit()
+
+
+async def test_pending_items_ignore_deactivated_ones(seeded):
+    """An admin switching an item off takes it out of the employee's list."""
+    off_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(
+            DashboardItem(
+                id=off_id,
+                title="O'chirilgan topshiriq",
+                assignee_id=seeded["user"],
+                period=DashboardPeriod.MONTHLY,
+                prompt_text="Xulosa yoz",
+                is_active=False,
+            )
+        )
+        await db.commit()
+
+    try:
+        async with AsyncSessionLocal() as db:
+            pending = await svc.pending_items_for(db, seeded["user"])
+        assert pending == []
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(DashboardItem).where(DashboardItem.id == off_id))
+            await db.commit()
+
+
+def test_dashboard_row_carries_cadence_and_time_left():
+    """The bot's list line — cadence and remaining time, not a raw enum."""
+    from app.domains.telegram import format as fmt
+
+    now = datetime(2026, 8, 3, 10, 0, tzinfo=timezone.utc)
+    item = SimpleNamespace(title="Oylik savdo", period=DashboardPeriod.MONTHLY)
+    row = fmt.dashboard_row(item, datetime(2026, 9, 1, tzinfo=timezone.utc), 3, now=now)
+
+    assert "<b>3.</b>" in row
+    assert "Oylik savdo" in row
+    assert "har oy" in row
+    assert "kun qoldi" in row

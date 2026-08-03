@@ -1,0 +1,559 @@
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domains.auth.deps import get_current_user, require_permission
+from app.domains.dashboard_files import service as svc
+from app.domains.dashboard_files.analysis import summarize
+from app.domains.dashboard_files.models import (
+    DashboardItem,
+    DashboardPeriod,
+    DashboardSubmission,
+    SubmissionStatus,
+)
+from app.domains.dashboard_files.schemas import (
+    CategoryCreate,
+    CategoryOut,
+    DashboardItemOut,
+    DashboardItemUpdate,
+    SubmissionOut,
+    SubmissionUpdate,
+    SummaryTicketOut,
+    TicketCategoryOut,
+)
+from app.domains.dashboard_files.excel_text import WorkbookTextError, workbook_to_text
+from app.domains.data_reports.excel import ExcelParseError, parse_excel
+from app.domains.users.models import User
+from app.shared.core.rbac import Permission
+from app.shared.db.session import get_db
+from app.shared.notifications import publisher as notifier
+from app.shared.notifications.events import NotificationEvent
+from app.shared.storage.minio_client import delete_object, get_object_stream, put_object
+
+router = APIRouter(prefix="/dashboard-files", tags=["dashboard-files"])
+
+#: Notification contract. `notif_type` matches NotificationType.DASHBOARD_ITEM_DUE;
+#: `event_type` is the policy key the push/Telegram consumers look up. Both the
+#: assignment notice and the pre-deadline reminder use them, so a user who mutes
+#: the event silences the whole feature rather than half of it.
+_NOTIF_TYPE = "dashboard_item_due"
+_EVENT_TYPE = "dashboard.item_due"
+
+#: Cadence phrased for a notification body, not a form label.
+PERIOD_BODY = {
+    DashboardPeriod.DAILY: "Har kuni",
+    DashboardPeriod.WEEKLY: "Har hafta",
+    DashboardPeriod.MONTHLY: "Har oy",
+    DashboardPeriod.QUARTERLY: "Har chorak",
+}
+
+#: Same ceiling as data-reports — the sheet is parsed fully in memory.
+MAX_EXCEL_BYTES = 15 * 1024 * 1024
+
+_XLSX_TYPES = {
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/octet-stream",  # some browsers send this for .xlsx
+}
+
+
+# ── helpers ─────────────────────────────────────────────────────────────────
+
+
+async def _user_name(db: AsyncSession, user_id: uuid.UUID | None) -> Optional[str]:
+    if user_id is None:
+        return None
+    return await db.scalar(select(User.full_name).where(User.id == user_id))
+
+
+async def _submission_out(db: AsyncSession, submission: DashboardSubmission) -> SubmissionOut:
+    return SubmissionOut(
+        id=submission.id,
+        item_id=submission.item_id,
+        title=submission.title,
+        filename=submission.filename,
+        size_bytes=submission.size_bytes,
+        user_prompt=submission.user_prompt,
+        summary_text=submission.summary_text,
+        ai_error=submission.ai_error,
+        status=submission.status,
+        author_id=submission.author_id,
+        author_name=await _user_name(db, submission.author_id),
+        approved_at=submission.approved_at,
+        created_at=submission.created_at,
+        updated_at=submission.updated_at,
+    )
+
+
+async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
+    current = svc.current_submission(item)
+    return DashboardItemOut(
+        id=item.id,
+        title=item.title,
+        category_id=item.category_id,
+        category_name=item.category.name if item.category else None,
+        assignee_id=item.assignee_id,
+        assignee_name=await _user_name(db, item.assignee_id),
+        period=item.period,
+        prompt_text=item.prompt_text,
+        has_template=bool(item.template_minio_key),
+        template_filename=item.template_filename,
+        is_active=item.is_active,
+        next_notify_at=item.next_notify_at,
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+        submission_count=len(item.submissions),
+        latest=await _submission_out(db, current) if current else None,
+    )
+
+
+async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict]:
+    """Returns (raw bytes, parse_excel metadata, whole-workbook text).
+
+    Two readers on purpose: `parse_excel` gives the typed column metadata that
+    is persisted on the row, `workbook_to_text` gives every sheet verbatim for
+    the prompt. The first one only ever looks at the largest sheet.
+    """
+    if file.content_type and file.content_type not in _XLSX_TYPES:
+        raise HTTPException(status_code=400, detail="Faqat Excel (.xlsx) fayl yuklanadi")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Fayl bo'sh")
+    if len(data) > MAX_EXCEL_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Fayl hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
+        )
+    try:
+        parsed = parse_excel(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        workbook = workbook_to_text(data)
+    except WorkbookTextError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return data, parsed, workbook
+
+
+def _safe_name(filename: str | None, fallback: str) -> str:
+    return (filename or fallback).replace("/", "_")[:255]
+
+
+def _stream_object(minio_key: str, filename: str) -> StreamingResponse:
+    stream = get_object_stream(minio_key)
+
+    def _iter_and_release():
+        try:
+            yield from stream.stream(32 * 1024)
+        finally:
+            stream.close()
+            stream.release_conn()
+
+    quoted = quote(filename, safe="")
+    return StreamingResponse(
+        _iter_and_release(),
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+    )
+
+
+# ── categories ──────────────────────────────────────────────────────────────
+
+
+@router.get("/categories", response_model=list[CategoryOut])
+async def list_categories(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Readable by any authenticated user — the dashboard filter needs it."""
+    return [CategoryOut.model_validate(c) for c in await svc.list_categories(db)]
+
+
+@router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
+async def create_category(
+    body: CategoryCreate,
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        category = await svc.create_category(db, body.name.strip(), current_user.id)
+    except svc.DashboardFilesError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return CategoryOut.model_validate(category)
+
+
+# ── items (admin catalogue) ─────────────────────────────────────────────────
+
+
+@router.get("/items", response_model=list[DashboardItemOut])
+async def list_items(
+    category_id: Optional[uuid.UUID] = Query(None),
+    assignee_id: Optional[uuid.UUID] = Query(None),
+    is_active: Optional[bool] = Query(None),
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    items = await svc.list_items(
+        db, category_id=category_id, assignee_id=assignee_id, is_active=is_active
+    )
+    return [await _item_out(db, i) for i in items]
+
+
+@router.get("/items/mine", response_model=list[DashboardItemOut])
+async def list_my_items(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Active items assigned to the caller — the /dashboard-files page."""
+    items = await svc.list_items(db, assignee_id=current_user.id, is_active=True)
+    return [await _item_out(db, i) for i in items]
+
+
+@router.post("/items", response_model=DashboardItemOut, status_code=status.HTTP_201_CREATED)
+async def create_item(
+    title: str = Form(...),
+    assignee_id: uuid.UUID = Form(...),
+    period: DashboardPeriod = Form(...),
+    prompt_text: str = Form(...),
+    category_id: Optional[uuid.UUID] = Form(None),
+    template: Optional[UploadFile] = File(None),
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    title = title.strip()
+    prompt_text = prompt_text.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Nomi kiritilishi shart")
+    if not prompt_text:
+        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
+
+    assignee = await db.scalar(select(User).where(User.id == assignee_id))
+    if assignee is None:
+        raise HTTPException(status_code=400, detail="Bunday xodim topilmadi")
+    if category_id is not None and await svc.get_category(db, category_id) is None:
+        raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
+
+    item = DashboardItem(
+        title=title,
+        category_id=category_id,
+        assignee_id=assignee_id,
+        period=period,
+        prompt_text=prompt_text,
+        created_by=current_user.id,
+        # First nag goes out on the next beat tick, not at the end of the cycle.
+        # The assignment notice goes out below, right now. This schedules the
+        # single follow-up: 2h before the current cycle closes.
+        next_notify_at=svc.pre_deadline_notify_at(period),
+    )
+    db.add(item)
+    await db.flush()
+
+    if template is not None and template.filename:
+        data = await template.read()
+        if data:
+            if len(data) > MAX_EXCEL_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Shablon hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
+                )
+            name = _safe_name(template.filename, "shablon.xlsx")
+            key = f"dashboard-items/{item.id}/template/{name}"
+            put_object(key, data, template.content_type)
+            item.template_minio_key = key
+            item.template_filename = name
+            item.template_size_bytes = len(data)
+
+    await db.commit()
+
+    # Assignment notice. Goes through the shared publisher — the same path the
+    # task domain uses — so the in-app row, FCM push and the Telegram copy are
+    # all produced by the registered consumers rather than wired here.
+    await notifier.publish(
+        db,
+        NotificationEvent(
+            user_id=item.assignee_id,
+            notif_type=_NOTIF_TYPE,
+            event_type=_EVENT_TYPE,
+            title=f"Yangi ma'lumot topshirig'i: {item.title}",
+            body=(
+                f"{PERIOD_BODY[item.period]} Excel fayl yuklab, xulosani tasdiqlashingiz kerak."
+            ),
+            data={"item_id": str(item.id), "kind": "dashboard_item"},
+            sender_id=current_user.id,
+        ),
+    )
+    # The consumer only db.add()s the in-app row — it is the caller that must
+    # commit it, exactly as tasks/api.py does after _notify_task_assigned.
+    # Without this the Telegram/FCM copies still go out but the bell stays empty.
+    await db.commit()
+
+    item = await svc.get_item(db, item.id)
+    return await _item_out(db, item)
+
+
+@router.patch("/items/{item_id}", response_model=DashboardItemOut)
+async def update_item(
+    item_id: uuid.UUID,
+    body: DashboardItemUpdate,
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await svc.get_item(db, item_id)
+    if not item:
+        raise HTTPException(status_code=404)
+
+    if body.title is not None:
+        item.title = body.title.strip()
+    if body.prompt_text is not None:
+        item.prompt_text = body.prompt_text.strip()
+    if body.assignee_id is not None:
+        if await db.scalar(select(User.id).where(User.id == body.assignee_id)) is None:
+            raise HTTPException(status_code=400, detail="Bunday xodim topilmadi")
+        item.assignee_id = body.assignee_id
+    if body.period is not None:
+        item.period = body.period
+    if body.is_active is not None:
+        item.is_active = body.is_active
+    # Explicit null clears the category; an absent key leaves it alone.
+    if "category_id" in body.model_fields_set:
+        if body.category_id is not None and await svc.get_category(db, body.category_id) is None:
+            raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
+        item.category_id = body.category_id
+
+    await db.commit()
+    item = await svc.get_item(db, item_id)
+    return await _item_out(db, item)
+
+
+@router.delete("/items/{item_id}", status_code=204)
+async def delete_item(
+    item_id: uuid.UUID,
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await svc.get_item(db, item_id)
+    if not item:
+        raise HTTPException(status_code=404)
+
+    keys = [s.minio_key for s in item.submissions]
+    if item.template_minio_key:
+        keys.append(item.template_minio_key)
+    await db.delete(item)
+    await db.commit()
+    # Best-effort blob cleanup — a stale object is harmless, a failed request is not.
+    for key in keys:
+        try:
+            delete_object(key)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@router.get("/items/{item_id}/template")
+async def download_template(
+    item_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await svc.get_item(db, item_id)
+    if not item:
+        raise HTTPException(status_code=404)
+    if not item.template_minio_key:
+        raise HTTPException(status_code=404, detail="Bu topshiriqda shablon yo'q")
+    return _stream_object(item.template_minio_key, item.template_filename or "shablon.xlsx")
+
+
+# ── submissions ─────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/items/{item_id}/submissions",
+    response_model=SubmissionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_submission(
+    item_id: uuid.UUID,
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    user_prompt: Optional[str] = Form(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Upload the filled sheet and ask the AI for a summary."""
+    item = await svc.get_item(db, item_id)
+    if not item:
+        raise HTTPException(status_code=404)
+    if item.assignee_id != current_user.id:
+        raise HTTPException(
+            status_code=403, detail="Bu topshiriq sizga biriktirilmagan"
+        )
+
+    title = title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Sarlavha kiritilishi shart")
+
+    data, parsed, workbook = await _read_excel(file)
+
+    summary: str | None = None
+    ai_error: str | None = None
+    try:
+        summary = await summarize(
+            admin_prompt=item.prompt_text,
+            user_prompt=(user_prompt or "").strip() or None,
+            workbook=workbook,
+        )
+    except Exception as exc:  # noqa: BLE001 — surfaced to the uploader verbatim
+        ai_error = str(exc)
+
+    submission = DashboardSubmission(
+        item_id=item.id,
+        author_id=current_user.id,
+        title=title,
+        minio_key="",  # set below, once the row has an id
+        filename=_safe_name(file.filename, "hisobot.xlsx"),
+        size_bytes=len(data),
+        user_prompt=(user_prompt or "").strip() or None,
+        parsed=parsed,
+        summary_text=summary,
+        ai_error=ai_error,
+        status=SubmissionStatus.ANALYSED,
+    )
+    db.add(submission)
+    await db.flush()
+
+    submission.minio_key = f"dashboard-submissions/{submission.id}/{submission.filename}"
+    put_object(submission.minio_key, data, file.content_type)
+    await db.commit()
+    await db.refresh(submission)
+    return await _submission_out(db, submission)
+
+
+@router.patch("/submissions/{submission_id}", response_model=SubmissionOut)
+async def update_submission(
+    submission_id: uuid.UUID,
+    body: SubmissionUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Edit the generated summary before approving it."""
+    submission = await svc.get_submission(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404)
+    if submission.author_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Faqat muallif tahrirlay oladi")
+    if submission.status is SubmissionStatus.APPROVED:
+        raise HTTPException(
+            status_code=409, detail="Tasdiqlangan xulosani tahrirlab bo'lmaydi"
+        )
+
+    submission.summary_text = body.summary_text.strip()
+    await db.commit()
+    await db.refresh(submission)
+    return await _submission_out(db, submission)
+
+
+@router.post("/submissions/{submission_id}/approve", response_model=SubmissionOut)
+async def approve_submission(
+    submission_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Freeze the summary and publish it to the dashboard."""
+    submission = await svc.get_submission(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404)
+    if submission.author_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Faqat muallif tasdiqlay oladi")
+    if not (submission.summary_text or "").strip():
+        raise HTTPException(status_code=400, detail="Bo'sh xulosani tasdiqlab bo'lmaydi")
+
+    if submission.status is not SubmissionStatus.APPROVED:
+        submission.status = SubmissionStatus.APPROVED
+        submission.approved_at = datetime.now(timezone.utc)
+        # db.get, NOT svc.get_item: the latter eager-loads `submissions` with
+        # populate_existing=True, which would overwrite the pending status
+        # change above with the row still on disk and silently lose the approval.
+        item = await db.get(DashboardItem, submission.item_id)
+        if item is not None:
+            # Cycle answered — stop nagging until the next one opens.
+            # Cycle answered — the next warning belongs to the following cycle.
+            item.next_notify_at = svc.pre_deadline_notify_at(
+                item.period, svc.next_cycle_start(item.period)
+            )
+        await db.commit()
+        await db.refresh(submission)
+
+    return await _submission_out(db, submission)
+
+
+@router.get("/submissions/{submission_id}/file")
+async def download_submission_file(
+    submission_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    submission = await svc.get_submission(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404)
+    return _stream_object(submission.minio_key, submission.filename)
+
+
+# ── dashboard tickets ───────────────────────────────────────────────────────
+
+
+@router.get("/ticket-categories", response_model=list[TicketCategoryOut])
+async def list_ticket_categories(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The dashboard's category tiles. Only categories that actually hold an
+    approved summary are returned."""
+    return [
+        TicketCategoryOut(id=category_id, name=name, ticket_count=count)
+        for category_id, name, count in await svc.ticket_category_counts(db)
+    ]
+
+
+@router.get("/tickets", response_model=list[SummaryTicketOut])
+async def list_tickets(
+    category_id: Optional[uuid.UUID] = Query(
+        None, description="Filter by category. Omit for the uncategorised default."
+    ),
+    all_categories: bool = Query(
+        False, description="Ignore the uncategorised default and return everything."
+    ),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approved summaries as dashboard tickets.
+
+    Default (no params) = items with no category, per spec.
+    """
+    rows = await svc.approved_tickets(
+        db,
+        category_id=category_id,
+        uncategorized=not all_categories,
+        limit=limit,
+    )
+    return [
+        SummaryTicketOut(
+            id=submission.id,
+            item_id=item.id,
+            title=submission.title,
+            summary_text=submission.summary_text or "",
+            category_id=item.category_id,
+            category_name=item.category.name if item.category else None,
+            author_id=submission.author_id,
+            author_name=await _user_name(db, submission.author_id),
+            approved_at=submission.approved_at,
+            filename=submission.filename,
+            size_bytes=submission.size_bytes,
+            uploaded_at=submission.created_at,
+        )
+        for submission, item in rows
+    ]

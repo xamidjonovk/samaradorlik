@@ -1,0 +1,380 @@
+"use client";
+import { useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { dashboardFilesApi } from "@hokimiyat/shared/api";
+import type {
+  DashboardItem,
+  DashboardPeriod,
+  DashboardSubmission,
+} from "@hokimiyat/shared/types";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MSIcon } from "@/components/ui/ms-icon";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+
+const PERIOD_LABEL: Record<DashboardPeriod, string> = {
+  daily: "Har kuni",
+  weekly: "Har hafta",
+  monthly: "Har oy",
+  quarterly: "Har chorak",
+};
+
+function errorDetail(e: unknown): string {
+  return (
+    (e as { response?: { data?: { detail?: string } } })?.response?.data
+      ?.detail ?? "Xatolik yuz berdi"
+  );
+}
+
+export default function DashboardFilesPage() {
+  const { data: items, isLoading } = useQuery({
+    queryKey: ["dashboard-items", "mine"],
+    queryFn: () =>
+      dashboardFilesApi.myItems().then((r) => r.data as DashboardItem[]),
+  });
+
+  return (
+    <div className="p-4 sm:p-6 space-y-4 max-w-3xl">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold">Hisobotlar tahlili</h1>
+        <p className="text-xs text-muted-foreground">
+          Sizga biriktirilgan davriy hisobotlar — Excel yuklang, AI xulosa yozadi
+        </p>
+      </div>
+
+      {isLoading ? (
+        <div className="space-y-2">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+      ) : (items ?? []).length === 0 ? (
+        <Card className="p-8 text-center">
+          <MSIcon
+            name="upload_file"
+            className="h-8 w-8 mx-auto text-muted-foreground mb-2"
+          />
+          <p className="text-sm text-muted-foreground">
+            Sizga hali topshiriq biriktirilmagan
+          </p>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {(items ?? []).map((item) => (
+            <ItemCard key={item.id} item={item} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ItemCard({ item }: { item: DashboardItem }) {
+  const qc = useQueryClient();
+  // Collapsed by default — the card is a one-line row until asked to open,
+  // matching how the dashboard summaries expand.
+  const [expanded, setExpanded] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  // Submission being worked on: the current cycle's one, or whatever this
+  // session just produced.
+  const [draft, setDraft] = useState<DashboardSubmission | null>(
+    item.latest ?? null,
+  );
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ["dashboard-items"] });
+  const approved = draft?.status === "approved";
+  const toggle = () => setExpanded((v) => !v);
+
+  return (
+    <Card>
+      <CardContent className="p-4 space-y-3">
+        <div className="flex items-start gap-2">
+          <button
+            type="button"
+            onClick={toggle}
+            className="flex-1 min-w-0 text-left"
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-semibold text-sm break-words">{item.title}</h2>
+              <Badge variant="outline" className="text-[10px]">
+                {PERIOD_LABEL[item.period]}
+              </Badge>
+              {item.category_name && (
+                <Badge variant="secondary" className="text-[10px]">
+                  {item.category_name}
+                </Badge>
+              )}
+              {approved ? (
+                <Badge className="text-[10px]">Tasdiqlangan</Badge>
+              ) : draft ? (
+                <Badge variant="outline" className="text-[10px]">
+                  Tahrirlanmoqda
+                </Badge>
+              ) : (
+                <Badge variant="destructive" className="text-[10px]">
+                  Kutilmoqda
+                </Badge>
+              )}
+            </div>
+          </button>
+          {item.has_template && <TemplateButton item={item} />}
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 shrink-0"
+            aria-label={expanded ? "Yig'ish" : "Ochish"}
+            onClick={toggle}
+          >
+            <MSIcon
+              name={expanded ? "expand_less" : "expand_more"}
+              className="h-4 w-4"
+            />
+          </Button>
+        </div>
+
+        {expanded && (
+          <>
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+              {item.prompt_text}
+            </p>
+
+            {approved && draft?.summary_text && !formOpen && (
+              <div className="rounded-md bg-muted/40 p-3">
+                <p className="text-sm whitespace-pre-wrap">{draft.summary_text}</p>
+              </div>
+            )}
+
+            {!formOpen ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setFormOpen(true)}
+              >
+                <MSIcon name="edit_note" className="h-4 w-4 mr-1" />
+                {approved
+                  ? "Yangi fayl yuklash"
+                  : draft
+                    ? "Xulosani ochish"
+                    : "To'ldirish"}
+              </Button>
+            ) : (
+              <SubmitForm
+                // Remount per submission: after an approved cycle the form must
+                // start empty rather than prefilled from the frozen summary,
+                // and a fresh analysis must replace what the fields hold.
+                key={approved ? "new" : (draft?.id ?? "new")}
+                item={item}
+                // An approved summary cannot be edited — uploading again opens
+                // a new submission, which is the point of the repeating period.
+                draft={approved ? null : draft}
+                onDraft={(s) => {
+                  setDraft(s);
+                  refresh();
+                }}
+                onApproved={(s) => {
+                  setDraft(s);
+                  setFormOpen(false);
+                  refresh();
+                  qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
+                  qc.invalidateQueries({
+                    queryKey: ["dashboard-ticket-categories"],
+                  });
+                }}
+                onCancel={() => setFormOpen(false)}
+              />
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function TemplateButton({ item }: { item: DashboardItem }) {
+  const [busy, setBusy] = useState(false);
+
+  const download = async () => {
+    setBusy(true);
+    try {
+      const res = await dashboardFilesApi.downloadTemplate(item.id);
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = item.template_filename ?? "shablon.xlsx";
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Button size="sm" variant="ghost" disabled={busy} onClick={download}>
+      <MSIcon name="download" className="h-4 w-4 mr-1" />
+      Shablon
+    </Button>
+  );
+}
+
+function SubmitForm({
+  item,
+  draft,
+  onDraft,
+  onApproved,
+  onCancel,
+}: {
+  item: DashboardItem;
+  draft: DashboardSubmission | null;
+  onDraft: (s: DashboardSubmission) => void;
+  onApproved: (s: DashboardSubmission) => void;
+  onCancel: () => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [title, setTitle] = useState(draft?.title ?? "");
+  const [userPrompt, setUserPrompt] = useState(draft?.user_prompt ?? "");
+  const [file, setFile] = useState<File | null>(null);
+  const [summary, setSummary] = useState(draft?.summary_text ?? "");
+  const [err, setErr] = useState<string | null>(null);
+
+  const analyse = useMutation({
+    mutationFn: () => {
+      const fd = new FormData();
+      fd.append("file", file!);
+      fd.append("title", title.trim());
+      if (userPrompt.trim()) fd.append("user_prompt", userPrompt.trim());
+      return dashboardFilesApi
+        .analyse(item.id, fd)
+        .then((r) => r.data as DashboardSubmission);
+    },
+    onSuccess: (s) => {
+      setErr(s.ai_error ?? null);
+      setSummary(s.summary_text ?? "");
+      onDraft(s);
+    },
+    onError: (e: unknown) => setErr(errorDetail(e)),
+  });
+
+  const save = useMutation({
+    mutationFn: () =>
+      dashboardFilesApi
+        .updateSummary(draft!.id, { summary_text: summary.trim() })
+        .then((r) => r.data as DashboardSubmission),
+    onSuccess: (s) => onDraft(s),
+    onError: (e: unknown) => setErr(errorDetail(e)),
+  });
+
+  const approve = useMutation({
+    // Save first: approving freezes the text, so an unsaved edit would be lost.
+    mutationFn: async () => {
+      if (summary.trim() !== (draft?.summary_text ?? "").trim()) {
+        await dashboardFilesApi.updateSummary(draft!.id, {
+          summary_text: summary.trim(),
+        });
+      }
+      const res = await dashboardFilesApi.approve(draft!.id);
+      return res.data as DashboardSubmission;
+    },
+    onSuccess: (s) => onApproved(s),
+    onError: (e: unknown) => setErr(errorDetail(e)),
+  });
+
+  return (
+    <div className="space-y-3 border-t pt-3">
+      <div className="space-y-1.5">
+        <Label htmlFor={`t-${item.id}`}>Sarlavha</Label>
+        <Input
+          id={`t-${item.id}`}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Masalan: 2026-yil avgust savdo natijalari"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={`f-${item.id}`}>Excel fayl</Label>
+        <Input
+          id={`f-${item.id}`}
+          ref={fileRef}
+          type="file"
+          accept=".xlsx,.xls"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={`p-${item.id}`}>Qo&apos;shimcha ko&apos;rsatma (ixtiyoriy)</Label>
+        <Textarea
+          id={`p-${item.id}`}
+          rows={2}
+          value={userPrompt}
+          onChange={(e) => setUserPrompt(e.target.value)}
+          placeholder="AI e'tibor berishi kerak bo'lgan narsa"
+        />
+      </div>
+
+      <div className="flex gap-2 flex-wrap">
+        <Button
+          size="sm"
+          disabled={!file || !title.trim() || analyse.isPending}
+          onClick={() => analyse.mutate()}
+        >
+          <MSIcon name="auto_awesome" className="h-4 w-4 mr-1" />
+          {analyse.isPending ? "Tahlil qilinmoqda..." : "Tahlil qilish"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={analyse.isPending}
+          onClick={onCancel}
+        >
+          Bekor qilish
+        </Button>
+      </div>
+      {analyse.isPending && (
+        <p className="text-[11px] text-muted-foreground">
+          AI javobi bir necha o&apos;n soniya olishi mumkin — sahifani yopmang
+        </p>
+      )}
+
+      {err && <p className="text-xs text-destructive">{err}</p>}
+
+      {draft && (
+        <div className="space-y-2 border-t pt-3">
+          <Label htmlFor={`s-${item.id}`}>AI xulosasi — tahrirlash mumkin</Label>
+          <Textarea
+            id={`s-${item.id}`}
+            rows={10}
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
+          />
+          <div className="flex gap-2 flex-wrap">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!summary.trim() || save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {save.isPending ? "Saqlanmoqda..." : "Saqlash"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={!summary.trim() || approve.isPending}
+              onClick={() => approve.mutate()}
+            >
+              <MSIcon name="check" className="h-4 w-4 mr-1" />
+              {approve.isPending ? "Tasdiqlanmoqda..." : "Tasdiqlash"}
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Tasdiqlangandan keyin xulosa dashboardda ko&apos;rinadi va tahrirlanmaydi
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
