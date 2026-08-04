@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
 
 const PERIOD_LABEL: Record<DashboardPeriod, string> = {
   daily: "Har kuni",
@@ -342,6 +343,15 @@ function SubmitForm({
       )}
 
       {err && <p className="text-xs text-destructive">{err}</p>}
+
+      {/* Tasdiqlashdan oldin xodim dashboardni ham ko'radi — dashboardda
+          aynan shu bloklar chiqadi. */}
+      {draft && !isDashboardEmpty(draft.dashboard) && (
+        <div className="space-y-2 border-t pt-3">
+          <Label>Dashboard ko&apos;rinishi</Label>
+          <ReportDashboard data={draft.dashboard} />
+        </div>
+      )}
 
       {draft && (
         <div className="space-y-2 border-t pt-3">

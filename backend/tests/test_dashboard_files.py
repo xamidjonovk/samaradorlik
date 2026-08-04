@@ -615,3 +615,159 @@ def test_dashboard_row_carries_cadence_and_time_left():
     assert "Oylik savdo" in row
     assert "har oy" in row
     assert "kun qoldi" in row
+
+
+# ── dashboard (raqamli ko'rinish) ────────────────────────────────────────────
+#
+# Bu bloklar butunlay sof funksiyalar: LLM ham, baza ham kerak emas. Asosiy
+# talab — raqam HAR DOIM jadvaldan hisoblanishi va AI aytgan mavjud bo'lmagan
+# ustun dashboardga tusha olmasligi.
+
+
+def _parsed_sheet():
+    return {
+        "sheet_name": "Hisobot",
+        "row_count": 4,
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Fakt", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "Chirchiq", "Reja": 300_000_000_000, "Fakt": 280_000_000_000},
+            {"Hudud": "Bekobod", "Reja": 120_000_000, "Fakt": 150_000_000},
+            {"Hudud": "Angren", "Reja": 4_500_000, "Fakt": 1_200_000},
+            {"Hudud": "Chirchiq", "Reja": 120_000_000, "Fakt": 20_000_000},
+        ],
+    }
+
+
+def test_dashboard_computes_kpis_from_the_sheet():
+    from app.domains.dashboard_files import dashboard as dash
+
+    spec = {
+        "kpis": [
+            {"label": "Reja", "column": "Reja", "aggregate": "sum", "unit": "so'm", "tone": "primary"},
+            {"label": "O'rtacha fakt", "column": "Fakt", "aggregate": "avg", "unit": "", "tone": "info"},
+            {"label": "Qatorlar", "column": "Hudud", "aggregate": "count", "unit": "ta", "tone": "success"},
+        ],
+        "highlights": [],
+    }
+    out = dash.compute(spec, _parsed_sheet())
+
+    assert [k["value"] for k in out["kpis"]] == [
+        300_000_000_000 + 120_000_000 + 4_500_000 + 120_000_000,
+        (280_000_000_000 + 150_000_000 + 1_200_000 + 20_000_000) / 4,
+        4.0,
+    ]
+    assert out["kpis"][0]["unit"] == "so'm"
+    assert out["row_count"] == 4
+
+
+def test_dashboard_highlights_group_and_rank_both_directions():
+    from app.domains.dashboard_files import dashboard as dash
+
+    base = {
+        "category_column": "Hudud",
+        "value_column": "Reja",
+        "aggregate": "sum",
+        "unit": "",
+    }
+    out = dash.compute(
+        {
+            "kpis": [],
+            "highlights": [
+                {**base, "title": "Eng yuqori", "direction": "best"},
+                {**base, "title": "Eng past", "direction": "worst"},
+            ],
+        },
+        _parsed_sheet(),
+    )
+
+    best, worst = out["highlights"]
+    # Chirchiq ikki qatorda kelgan — yig'indi bo'yicha birlashadi.
+    assert best["items"][0] == {"name": "Chirchiq", "value": 300_120_000_000.0}
+    assert worst["items"][0] == {"name": "Angren", "value": 4_500_000.0}
+    assert [i["name"] for i in best["items"]] == list(
+        reversed([i["name"] for i in worst["items"]])
+    )
+
+
+def test_dashboard_drops_blocks_whose_columns_are_not_in_the_sheet():
+    """AI o'ylab topgan ustun dashboardga tushmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    spec = dash.validate_spec(
+        {
+            "kpis": [
+                {"label": "Yo'q", "column": "Bunday ustun yo'q", "aggregate": "sum"},
+                {"label": "Bor", "column": "Reja", "aggregate": "sum"},
+                # Matn ustuni ustidan yig'indi — mumkin emas (count'dan tashqari).
+                {"label": "Matn", "column": "Hudud", "aggregate": "sum"},
+            ],
+            "highlights": [
+                {
+                    "title": "Yaroqsiz",
+                    "category_column": "Hudud",
+                    "value_column": "Yo'q ustun",
+                    "direction": "best",
+                }
+            ],
+        },
+        _parsed_sheet(),
+    )
+
+    assert [k["column"] for k in spec["kpis"]] == ["Reja"]
+    assert spec["highlights"] == []
+
+
+def test_dashboard_spec_resolves_column_names_that_drifted():
+    """Excel sarlavhasi qator uzilishi bilan kelsa ham blok yo'qolmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "row_count": 1,
+        "columns": [{"name": "Reja (mln so'm)", "type": "number"}],
+        "rows": [{"Reja (mln so'm)": 10}],
+    }
+    spec = dash.validate_spec(
+        {"kpis": [{"label": "Reja", "column": "Reja", "aggregate": "sum"}]}, parsed
+    )
+    assert spec["kpis"][0]["column"] == "Reja (mln so'm)"
+
+
+def test_dashboard_fallback_spec_needs_no_ai():
+    from app.domains.dashboard_files import dashboard as dash
+
+    spec = dash.fallback_spec(_parsed_sheet())
+    assert not dash.is_empty(spec)
+    out = dash.compute(spec, _parsed_sheet())
+    assert out["kpis"] and out["highlights"]
+
+
+def test_dashboard_skips_single_category_highlight():
+    """Bitta toifa — taqqoslash emas, shuning uchun blok chiqarilmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "row_count": 2,
+        "columns": [{"name": "Hudud", "type": "text"}, {"name": "Reja", "type": "number"}],
+        "rows": [{"Hudud": "Angren", "Reja": 1}, {"Hudud": "Angren", "Reja": 2}],
+    }
+    out = dash.compute(
+        {
+            "kpis": [],
+            "highlights": [{
+                "title": "Eng yuqori",
+                "category_column": "Hudud",
+                "value_column": "Reja",
+                "aggregate": "sum",
+                "direction": "best",
+                "unit": "",
+            }],
+        },
+        parsed,
+    )
+    assert out["highlights"] == []

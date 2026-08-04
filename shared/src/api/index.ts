@@ -1,5 +1,6 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
+import type { ReportDashboardSpec } from "../types";
 
 export interface RefreshMeta {
   /** Seconds until the new access token expires (from `expires_in`). */
@@ -519,9 +520,23 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
       period?: string;
       prompt_text?: string;
       is_active?: boolean;
+      // null — ta'rifni o'chirish (keyingi yuklamada AI qaytadan tuzadi).
+      dashboard_spec?: ReportDashboardSpec | null;
     },
   ) => api.patch(`/dashboard-files/items/${id}`, data),
   removeItem: (id: string) => api.delete(`/dashboard-files/items/${id}`),
+
+  /**
+   * Topshiriq saqlashdan OLDIN dashboardni ko'rish.
+   *
+   * `spec` bo'lmasa AI shablon fayl + promtdan ta'rif tuzadi (o'n soniyalar
+   * ketishi mumkin); `spec` berilsa faqat qayta hisoblanadi va darhol qaytadi.
+   * Fayl saqlanmaydi.
+   */
+  dashboardPreview: (formData: FormData) =>
+    api.post("/dashboard-files/dashboard-preview", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
   // Blob responses — the caller turns them into a download.
   templateUrl: (id: string) => `/dashboard-files/items/${id}/template`,
   downloadTemplate: (id: string) =>

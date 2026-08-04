@@ -22,11 +22,14 @@ from app.domains.dashboard_files.schemas import (
     CategoryOut,
     DashboardItemOut,
     DashboardItemUpdate,
+    DashboardPreviewOut,
+    ReportDashboardSpec,
     SubmissionOut,
     SubmissionUpdate,
     SummaryTicketOut,
     TicketCategoryOut,
 )
+from app.domains.dashboard_files import dashboard as dash
 from app.domains.dashboard_files.excel_text import WorkbookTextError, workbook_to_text
 from app.domains.data_reports.excel import ExcelParseError, parse_excel
 from app.domains.users.models import User
@@ -82,6 +85,7 @@ async def _submission_out(db: AsyncSession, submission: DashboardSubmission) -> 
         user_prompt=submission.user_prompt,
         summary_text=submission.summary_text,
         ai_error=submission.ai_error,
+        dashboard=submission.dashboard,
         status=submission.status,
         author_id=submission.author_id,
         author_name=await _user_name(db, submission.author_id),
@@ -110,6 +114,7 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
         updated_at=item.updated_at,
         submission_count=len(item.submissions),
         latest=await _submission_out(db, current) if current else None,
+        dashboard_spec=item.dashboard_spec,
     )
 
 
@@ -143,6 +148,26 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict]:
 
 def _safe_name(filename: str | None, fallback: str) -> str:
     return (filename or fallback).replace("/", "_")[:255]
+
+
+def _parse_spec_field(raw: str | None) -> dict | None:
+    """Multipart formadagi `dashboard_spec` JSON matnini o'qiydi.
+
+    Bo'sh yoki bo'sh spec — «ta'rif yo'q» degani (NULL saqlanadi), shunda
+    keyingi yuklamada AI o'zi tuzadi. Shakli buzuq JSON esa jimgina yutilmaydi:
+    admin nimadir yuborgan bo'lsa va u qabul qilinmasa, buni bilishi kerak.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        spec = ReportDashboardSpec.model_validate_json(text)
+    except Exception as exc:  # noqa: BLE001 — pydantic/JSON xatosi bir xil javob beradi
+        raise HTTPException(
+            status_code=400, detail=f"Dashboard ta'rifi noto'g'ri: {exc}"
+        ) from exc
+    data = spec.model_dump()
+    return None if dash.is_empty(data) else data
 
 
 def _stream_object(minio_key: str, filename: str) -> StreamingResponse:
@@ -222,6 +247,9 @@ async def create_item(
     prompt_text: str = Form(...),
     category_id: Optional[uuid.UUID] = Form(None),
     template: Optional[UploadFile] = File(None),
+    dashboard_spec: Optional[str] = Form(
+        None, description="JSON: admin tahrirlagan dashboard ta'rifi (ixtiyoriy)"
+    ),
     current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -244,6 +272,7 @@ async def create_item(
         assignee_id=assignee_id,
         period=period,
         prompt_text=prompt_text,
+        dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
         # First nag goes out on the next beat tick, not at the end of the cycle.
         # The assignment notice goes out below, right now. This schedules the
@@ -319,6 +348,11 @@ async def update_item(
         item.period = body.period
     if body.is_active is not None:
         item.is_active = body.is_active
+    # Aynan `category_id` kabi: aniq null — ta'rifni o'chirish, kalit umuman
+    # bo'lmasa — tegilmaydi.
+    if "dashboard_spec" in body.model_fields_set:
+        spec = body.dashboard_spec.model_dump() if body.dashboard_spec else None
+        item.dashboard_spec = None if (spec is None or dash.is_empty(spec)) else spec
     # Explicit null clears the category; an absent key leaves it alone.
     if "category_id" in body.model_fields_set:
         if body.category_id is not None and await svc.get_category(db, body.category_id) is None:
@@ -409,6 +443,22 @@ async def create_submission(
     except Exception as exc:  # noqa: BLE001 — surfaced to the uploader verbatim
         ai_error = str(exc)
 
+    # Raqamli dashboard. Admin ta'rif saqlagan bo'lsa AI chaqirilmaydi —
+    # faqat qayta hisoblanadi, ya'ni ko'rinish davrdan davrga o'zgarmaydi va
+    # yuklash tez tugaydi. Ta'rif yo'q bo'lsa shu faylning o'zidan tuziladi.
+    effective_spec, computed, dash_error = await dash.build(
+        title=item.title,
+        admin_prompt=item.prompt_text,
+        user_prompt=(user_prompt or "").strip() or None,
+        summary_text=summary,
+        parsed=parsed,
+        spec=item.dashboard_spec,
+    )
+    if dash_error and not ai_error:
+        # Matnli xulosa chiqqan bo'lsa, dashboard xatosi yuklashni buzmaydi —
+        # lekin xodim nega zaxira ko'rinish turganini bilishi kerak.
+        ai_error = dash_error
+
     submission = DashboardSubmission(
         item_id=item.id,
         author_id=current_user.id,
@@ -420,6 +470,8 @@ async def create_submission(
         parsed=parsed,
         summary_text=summary,
         ai_error=ai_error,
+        dashboard=computed,
+        dashboard_spec=effective_spec,
         status=SubmissionStatus.ANALYSED,
     )
     db.add(submission)
@@ -430,6 +482,44 @@ async def create_submission(
     await db.commit()
     await db.refresh(submission)
     return await _submission_out(db, submission)
+
+
+@router.post("/dashboard-preview", response_model=DashboardPreviewOut)
+async def dashboard_preview(
+    file: UploadFile = File(..., description="Shablon yoki namuna Excel"),
+    prompt_text: str = Form(""),
+    title: str = Form(""),
+    spec: Optional[str] = Form(
+        None, description="JSON: tahrirlangan ta'rif. Berilsa AI chaqirilmaydi."
+    ),
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Topshiriq yaratishdan OLDIN dashboardni ko'rish.
+
+    Ikki holatda chaqiriladi:
+      1. `spec` berilmagan — shablon fayl va promt bo'yicha AI ta'rif tuzadi;
+      2. `spec` berilgan — admin tahrirlagan ta'rif shu faylga qo'llanadi va
+         faqat qayta hisoblanadi (AI chaqirilmaydi, javob bir zumda keladi).
+
+    Fayl saqlanmaydi: bu faqat ko'rish qadami. Saqlash `POST /items` da
+    `dashboard_spec` maydoni orqali bo'ladi.
+    """
+    _, parsed, _ = await _read_excel(file)
+
+    effective, computed, error = await dash.build(
+        title=title.strip() or (file.filename or "Hisobot"),
+        admin_prompt=prompt_text.strip(),
+        parsed=parsed,
+        spec=_parse_spec_field(spec),
+    )
+    return DashboardPreviewOut(
+        spec=ReportDashboardSpec.model_validate(effective),
+        dashboard=computed,
+        columns=parsed.get("columns") or [],
+        row_count=parsed.get("row_count") or 0,
+        ai_error=error,
+    )
 
 
 @router.patch("/submissions/{submission_id}", response_model=SubmissionOut)
@@ -554,6 +644,7 @@ async def list_tickets(
             filename=submission.filename,
             size_bytes=submission.size_bytes,
             uploaded_at=submission.created_at,
+            dashboard=submission.dashboard,
         )
         for submission, item in rows
     ]

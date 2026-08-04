@@ -13,8 +13,8 @@ import { Card } from "@/components/ui/card";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { UNCATEGORIZED_SLUG } from "@/components/dashboard-files/SummaryTickets";
+import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
 import { formatUzDate } from "@/lib/businessCalendar";
-import { cn } from "@/lib/utils";
 
 function formatSize(bytes: number): string {
   if (bytes <= 0) return "";
@@ -92,8 +92,12 @@ export default function CategorySummariesPage({
 }
 
 function Ticket({ ticket }: { ticket: DashboardSummaryTicket }) {
-  const [expanded, setExpanded] = useState(false);
+  // Matn endi ASOSIY blok emas: asosiy blokda raqamli dashboard turadi, matn
+  // esa Excel fayl chipi kabi tugma ostida ochiladi. Shuning uchun boshlang'ich
+  // holat — yopiq.
+  const [showText, setShowText] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const hasDashboard = !isDashboardEmpty(ticket.dashboard);
 
   const download = async () => {
     setDownloading(true);
@@ -117,26 +121,32 @@ function Ticket({ ticket }: { ticket: DashboardSummaryTicket }) {
         <span className="text-xs shrink-0">{ticket.author_name ?? ""}</span>
       </div>
 
-      <p className={cn("text-sm whitespace-pre-wrap", !expanded && "line-clamp-4")}>
-        {ticket.summary_text}
-      </p>
+      {/* Asosiy blok — raqamlar. Dashboard bo'lmasa (eski yuklamalar) matn
+          o'sha eski o'rnida qoladi, aks holda bo'lim bo'm-bo'sh ko'rinardi. */}
+      {hasDashboard ? (
+        <ReportDashboard data={ticket.dashboard} />
+      ) : (
+        <p className="text-sm whitespace-pre-wrap">{ticket.summary_text}</p>
+      )}
 
       {/* The two controls do different things, so they do not look alike: the
           text toggle is filled, the file is an outlined chip carrying its own
           name — no chance of reading one as the other. */}
       <div className="flex items-center gap-2 flex-wrap">
-        <Button
-          size="sm"
-          variant="secondary"
-          className="h-8 px-3 text-xs font-normal"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          <MSIcon
-            name={expanded ? "unfold_less" : "unfold_more"}
-            className="h-4 w-4 mr-1"
-          />
-          {expanded ? "Yig'ish" : "To'liq ko'rish"}
-        </Button>
+        {hasDashboard && ticket.summary_text && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-8 px-3 text-xs font-normal"
+            onClick={() => setShowText((v) => !v)}
+          >
+            <MSIcon
+              name={showText ? "unfold_less" : "description"}
+              className="h-4 w-4 mr-1"
+            />
+            Xulosa matni
+          </Button>
+        )}
 
         {ticket.filename && (
           <Button
@@ -163,6 +173,12 @@ function Ticket({ ticket }: { ticket: DashboardSummaryTicket }) {
           </span>
         )}
       </div>
+
+      {hasDashboard && showText && (
+        <p className="whitespace-pre-wrap rounded-[12px] bg-muted/40 p-3 text-sm">
+          {ticket.summary_text}
+        </p>
+      )}
     </Card>
   );
 }

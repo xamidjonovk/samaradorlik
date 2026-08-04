@@ -100,6 +100,13 @@ class DashboardItem(Base):
     template_filename: Mapped[str | None] = mapped_column(String(255))
     template_size_bytes: Mapped[int | None] = mapped_column(Integer)
 
+    #: Dashboard TA'RIFI — qaysi ustundan qanday blok chiqadi (`dashboard.py`).
+    #: Admin uni topshiriq yaratishda shablon bo'yicha ko'rib, tahrirlab
+    #: saqlaydi. To'ldirilgan bo'lsa har davrda bir xil ko'rinish qaytariladi
+    #: va xodim fayl yuklaganda AI umuman chaqirilmaydi. NULL bo'lsa — har
+    #: yuklamada o'sha faylning o'zidan AI tuzadi.
+    dashboard_spec: Mapped[dict | None] = mapped_column(JSONB)
+
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     #: Next reminder. NULL disables nagging for this item.
     next_notify_at: Mapped[datetime | None] = mapped_column(
@@ -157,6 +164,14 @@ class DashboardSubmission(Base):
     summary_text: Mapped[str | None] = mapped_column(Text)
     #: Set when the LLM call failed; the row still exists so the upload is not lost.
     ai_error: Mapped[str | None] = mapped_column(Text)
+
+    #: Shu fayldan HISOBLANGAN dashboard — raqamlar bilan (`dashboard.compute`).
+    #: Har yangi yuklamada qaytadan hisoblanadi, ya'ni dashboard fayl bilan
+    #: birga avtomatik yangilanadi.
+    dashboard: Mapped[dict | None] = mapped_column(JSONB)
+    #: Shu yuklamada aslida ishlatilgan spec (item'niki yoki AI tuzgani) —
+    #: keyinchalik qayta hisoblash uchun saqlanadi.
+    dashboard_spec: Mapped[dict | None] = mapped_column(JSONB)
 
     status: Mapped[SubmissionStatus] = mapped_column(
         SAEnum(

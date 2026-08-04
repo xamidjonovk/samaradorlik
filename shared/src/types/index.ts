@@ -241,6 +241,58 @@ export interface DashboardItemCategory {
   created_at: string;
 }
 
+// ── Hisobot dashboardi ──────────────────────────────────────────────────────
+// Excel + promtlardan hosil bo'ladigan raqamli ko'rinish. Ikki qism:
+//   spec      — NIMA ko'rsatiladi (qaysi ustun, qanday jamlash). Admin uni
+//               topshiriq yaratishda tahrirlab saqlaydi.
+//   dashboard — spec + yuklangan fayldan HISOBLANGAN raqamlar. Har yangi fayl
+//               yuklanganda qayta hisoblanadi.
+// Raqamlar har doim backendda hisoblanadi; front faqat ko'rsatadi.
+export type ReportKpiTone = "primary" | "success" | "warning" | "danger" | "info";
+export type ReportAggregate = "sum" | "avg" | "max" | "min" | "count";
+
+export interface ReportKpiSpec {
+  label: string;
+  column: string;
+  aggregate: ReportAggregate;
+  unit: string;
+  tone: ReportKpiTone;
+}
+
+export interface ReportHighlightSpec {
+  title: string;
+  category_column: string;
+  value_column: string;
+  aggregate: ReportAggregate;
+  direction: "best" | "worst";
+  unit: string;
+}
+
+export interface ReportDashboardSpec {
+  kpis: ReportKpiSpec[];
+  highlights: ReportHighlightSpec[];
+}
+
+export interface ReportKpi extends ReportKpiSpec {
+  value: number;
+}
+
+export interface ReportHighlight {
+  title: string;
+  direction: "best" | "worst";
+  unit: string;
+  value_column?: string | null;
+  category_column?: string | null;
+  items: { name: string; value: number }[];
+}
+
+export interface ReportDashboardData {
+  kpis: ReportKpi[];
+  highlights: ReportHighlight[];
+  row_count?: number;
+  sheet_name?: string | null;
+}
+
 export interface DashboardSubmission {
   id: string;
   item_id: string;
@@ -256,6 +308,8 @@ export interface DashboardSubmission {
   approved_at?: string | null;
   created_at: string;
   updated_at: string;
+  // Yuklangan fayldan hisoblangan dashboard (bo'lmasligi mumkin).
+  dashboard?: ReportDashboardData | null;
 }
 
 export interface DashboardItem {
@@ -276,6 +330,9 @@ export interface DashboardItem {
   submission_count: number;
   // Newest submission inside the current period window, if any.
   latest?: DashboardSubmission | null;
+  // Admin tasdiqlagan dashboard ta'rifi. Bo'sh bo'lsa har yuklamada AI o'zi
+  // tuzadi; to'ldirilgan bo'lsa har davrda bir xil ko'rinish qaytariladi.
+  dashboard_spec?: ReportDashboardSpec | null;
 }
 
 export interface DashboardSummaryTicket {
@@ -293,6 +350,8 @@ export interface DashboardSummaryTicket {
   size_bytes: number;
   // When the sheet was uploaded; not the same as approved_at.
   uploaded_at?: string | null;
+  // Shu faylning raqamli ko'rinishi — asosiy blokda matndan oldin turadi.
+  dashboard?: ReportDashboardData | null;
 }
 
 // A dashboard tile. `id` is null for the uncategorised bucket.

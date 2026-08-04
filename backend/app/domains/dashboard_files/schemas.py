@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -19,6 +19,48 @@ class CategoryOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ReportKpiSpec(BaseModel):
+    """Bitta ko'rsatkich blokining ta'rifi. Raqam bu yerda yo'q — u
+    `dashboard.compute()` da jadvaldan hisoblanadi."""
+
+    label: str = Field(min_length=1, max_length=120)
+    column: str = Field(min_length=1, max_length=255)
+    aggregate: Literal["sum", "avg", "max", "min", "count"] = "sum"
+    unit: str = Field(default="", max_length=24)
+    tone: Literal["primary", "success", "warning", "danger", "info"] = "primary"
+
+
+class ReportHighlightSpec(BaseModel):
+    """«Eng yaxshi / eng past» blokining ta'rifi."""
+
+    title: str = Field(min_length=1, max_length=120)
+    category_column: str = Field(min_length=1, max_length=255)
+    value_column: str = Field(min_length=1, max_length=255)
+    aggregate: Literal["sum", "avg", "max", "min", "count"] = "sum"
+    direction: Literal["best", "worst"] = "best"
+    unit: str = Field(default="", max_length=24)
+
+
+class ReportDashboardSpec(BaseModel):
+    kpis: List[ReportKpiSpec] = []
+    highlights: List[ReportHighlightSpec] = []
+
+
+class DashboardPreviewOut(BaseModel):
+    """Admin topshiriq yaratayotganda ko'radigan oldindan ko'rinish.
+
+    `spec` — tahrirlanadigan ta'rif, `dashboard` — shablon faylga o'sha spec
+    qo'llangandagi natija, `columns` esa admin blok qo'shmoqchi bo'lganda
+    tanlaydigan ustunlar ro'yxati.
+    """
+
+    spec: ReportDashboardSpec
+    dashboard: dict
+    columns: List[dict] = []
+    row_count: int = 0
+    ai_error: Optional[str] = None
+
+
 class SubmissionOut(BaseModel):
     id: UUID
     item_id: UUID
@@ -28,6 +70,8 @@ class SubmissionOut(BaseModel):
     user_prompt: Optional[str] = None
     summary_text: Optional[str] = None
     ai_error: Optional[str] = None
+    #: Fayldan hisoblangan raqamli ko'rinish (`dashboard.compute`).
+    dashboard: Optional[dict] = None
     status: SubmissionStatus
     author_id: UUID
     author_name: Optional[str] = None
@@ -56,6 +100,8 @@ class DashboardItemOut(BaseModel):
     submission_count: int = 0
     #: Newest submission for the current cycle — what the employee is working on.
     latest: Optional[SubmissionOut] = None
+    #: Admin tasdiqlagan dashboard ta'rifi (bo'lmasligi mumkin).
+    dashboard_spec: Optional[ReportDashboardSpec] = None
 
     model_config = {"from_attributes": True}
 
@@ -70,6 +116,9 @@ class DashboardItemUpdate(BaseModel):
     period: Optional[DashboardPeriod] = None
     prompt_text: Optional[str] = Field(default=None, min_length=1)
     is_active: Optional[bool] = None
+    # Dashboard ta'rifi. `category_id` kabi bu ham haqiqiy nullable: null
+    # yuborilsa ta'rif o'chadi va keyingi yuklamada AI qaytadan tuzadi.
+    dashboard_spec: Optional[ReportDashboardSpec] = None
 
 
 class SubmissionUpdate(BaseModel):
@@ -94,6 +143,8 @@ class SummaryTicketOut(BaseModel):
     #: When the employee uploaded that sheet. Distinct from `approved_at`: the
     #: summary can be edited and approved days after the upload.
     uploaded_at: Optional[datetime] = None
+    #: Shu faylning raqamli ko'rinishi — sahifada matndan oldin turadi.
+    dashboard: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 

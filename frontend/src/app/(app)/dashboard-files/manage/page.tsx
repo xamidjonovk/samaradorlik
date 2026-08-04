@@ -7,8 +7,12 @@ import type {
   DashboardItem,
   DashboardItemCategory,
   DashboardPeriod,
+  ReportDashboardSpec,
   User,
 } from "@hokimiyat/shared/types";
+import DashboardSpecEditor, {
+  isSpecEmpty,
+} from "@/components/reports/DashboardSpecEditor";
 
 import { useHasPermission } from "@/hooks/use-permissions";
 import { Badge } from "@/components/ui/badge";
@@ -461,6 +465,7 @@ function CreateItemDialog({
   const [period, setPeriod] = useState<DashboardPeriod>("monthly");
   const [promptText, setPromptText] = useState("");
   const [template, setTemplate] = useState<File | null>(null);
+  const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const reset = () => {
@@ -470,6 +475,7 @@ function CreateItemDialog({
     setPeriod("monthly");
     setPromptText("");
     setTemplate(null);
+    setSpec(null);
     setErr(null);
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -483,6 +489,10 @@ function CreateItemDialog({
       fd.append("prompt_text", promptText.trim());
       if (categoryId !== NO_CATEGORY) fd.append("category_id", categoryId);
       if (template) fd.append("template", template);
+      // Bo'sh ta'rif yuborilmaydi: u holda backend har yuklamada AI bilan
+      // o'zi tuzadi, saqlangan bo'sh ta'rif esa dashboardni umuman
+      // o'chirib qo'yardi.
+      if (!isSpecEmpty(spec)) fd.append("dashboard_spec", JSON.stringify(spec));
       return dashboardFilesApi.createItem(fd);
     },
     onSuccess: () => {
@@ -578,9 +588,24 @@ function CreateItemDialog({
               ref={fileRef}
               type="file"
               accept=".xlsx,.xls"
-              onChange={(e) => setTemplate(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setTemplate(e.target.files?.[0] ?? null);
+                // Yangi shablon — eski ta'rif boshqa ustunlarga tegishli
+                // bo'lishi mumkin, shuning uchun tozalanadi.
+                setSpec(null);
+              }}
             />
           </div>
+
+          {/* Promt va shablon tayyor bo'lgach — dashboard shu yerda ko'rinadi
+              va tahrirlanadi, keyin topshiriq bilan birga saqlanadi. */}
+          <DashboardSpecEditor
+            file={template}
+            promptText={promptText}
+            title={title}
+            spec={spec}
+            onSpecChange={setSpec}
+          />
 
           {err && <p className="text-xs text-destructive">{err}</p>}
         </div>
@@ -616,6 +641,13 @@ function EditItemDialog({
   const [period, setPeriod] = useState<DashboardPeriod>(item.period);
   const [promptText, setPromptText] = useState(item.prompt_text);
   const [isActive, setIsActive] = useState(item.is_active);
+  const [spec, setSpec] = useState<ReportDashboardSpec | null>(
+    item.dashboard_spec ?? null,
+  );
+  // Dashboard ustunlar bo'yicha quriladi, ustunlar esa faylda — shuning uchun
+  // qayta sozlash uchun namuna fayl kerak. Saqlangan shablon serverda qoladi,
+  // lekin brauzerga qaytarilmaydi, shuning uchun admin uni qaytadan tanlaydi.
+  const [sample, setSample] = useState<File | null>(null);
 
   const save = useMutation({
     mutationFn: () =>
@@ -626,6 +658,8 @@ function EditItemDialog({
         period,
         prompt_text: promptText.trim(),
         is_active: isActive,
+        // Bo'sh ta'rif — «yo'q» degani: keyingi yuklamada AI o'zi tuzadi.
+        dashboard_spec: isSpecEmpty(spec) ? null : spec,
       }),
     onSuccess: () => {
       onSaved();
@@ -697,6 +731,30 @@ function EditItemDialog({
               onChange={(e) => setPromptText(e.target.value)}
             />
           </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="di-edit-sample">
+              Dashboardni qayta sozlash uchun namuna Excel
+            </Label>
+            <Input
+              id="di-edit-sample"
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={(e) => setSample(e.target.files?.[0] ?? null)}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Faqat ko&apos;rinishni sozlash uchun ishlatiladi va saqlanmaydi.
+              Tegilmasa, mavjud dashboard ta&apos;rifi o&apos;zgarishsiz qoladi.
+            </p>
+          </div>
+
+          <DashboardSpecEditor
+            file={sample}
+            promptText={promptText}
+            title={title}
+            spec={spec}
+            onSpecChange={setSpec}
+          />
 
           <label className="flex items-center gap-2 text-sm">
             <input
