@@ -346,3 +346,59 @@ async def test_user_out_derives_linked_on_both_build_paths():
     assert UserOut.from_user(row).telegram_linked is True
     assert UserOut.model_validate(row).telegram_linked is True
     assert UserBrief.model_validate(row).telegram_linked is True
+
+
+# ---- pending-by-phone fallback (bot restart) --------------------------------
+
+
+async def test_find_pending_by_phone_returns_live_link(users):
+    """Bot xotirasidagi token yo'qolganda ishlatiladigan zaxira yo'l.
+
+    `/start <token>` dan keyin bot qayta ishga tushsa, kontakt kelganida
+    chat_id -> token xaritasi bo'sh bo'ladi. Shunda havola ulashilgan raqam
+    bo'yicha topiladi — aks holda foydalanuvchi to'g'ri havola bilan ham
+    «bog'lanmagan» degan javob olardi.
+    """
+    async with AsyncSessionLocal() as db:
+        link = await service.issue_token(db, users["u1"], PHONE)
+
+    async with AsyncSessionLocal() as db:
+        # Telegram sends the phone with no '+'.
+        found = await service.find_pending_by_phone(db, "998901234567")
+        assert found is not None
+        assert found.token == link.token
+
+
+async def test_find_pending_by_phone_ignores_expired_and_unknown(users):
+    async with AsyncSessionLocal() as db:
+        link = await service.issue_token(db, users["u1"], PHONE)
+        link.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await db.commit()
+
+    async with AsyncSessionLocal() as db:
+        assert await service.find_pending_by_phone(db, PHONE) is None
+        # Hech qachon havola olinmagan raqam.
+        assert await service.find_pending_by_phone(db, OTHER_PHONE) is None
+        # Yaroqsiz raqam xato ko'tarmaydi, shunchaki topilmaydi.
+        assert await service.find_pending_by_phone(db, "salom") is None
+
+
+async def test_find_pending_by_phone_takes_the_newest(users):
+    """Raqam bo'yicha faqat eng oxirgi tirik havola qaytadi."""
+    async with AsyncSessionLocal() as db:
+        await service.issue_token(db, users["u1"], PHONE)
+        second = await service.issue_token(db, users["u1"], PHONE)
+
+    async with AsyncSessionLocal() as db:
+        found = await service.find_pending_by_phone(db, PHONE)
+        assert found is not None
+        assert found.token == second.token
+
+
+async def test_phone_mismatch_reports_expected_number(users):
+    """Xato xabari qaysi raqam kutilganini ayta olishi kerak."""
+    async with AsyncSessionLocal() as db:
+        link = await service.issue_token(db, users["u1"], PHONE)
+        with pytest.raises(service.PhoneMismatch) as exc:
+            await service.verify_and_bind(db, link.token, 55510, OTHER_PHONE)
+        assert exc.value.expected == PHONE

@@ -24,7 +24,13 @@ from app.shared.db.session import Base
 
 #: Nonce token lifetime. The user has this long to tap the deeplink and share
 #: their contact before the link must be reissued.
-LINK_TOKEN_TTL_MINUTES = 15
+#:
+#: 15 daqiqa amalda kam edi: xodim birinchi kirganda havolani oladi, telefonini
+#: qo'lga oladi, Telegramni ochadi — shu orada muddat tugab, «Havola muddati
+#: tugagan» xatosi chiqardi. Bir soat bitta o'tirishga yetadi; token baribir
+#: bir martalik va bog'langan zahoti kuyadi, shuning uchun uzaytirish
+#: xavfsizlikni sezilarli o'zgartirmaydi.
+LINK_TOKEN_TTL_MINUTES = 60
 
 
 class TelegramLinkStatus(str, enum.Enum):

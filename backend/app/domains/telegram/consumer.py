@@ -40,7 +40,11 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "task.status_changed",
     "task.completed",
     "task.cancelled",
-    "task.escalated",
+    # "task.escalated" ATAYLAB yo'q. U har bir topshiriq uchun alohida
+    # «📢 Eskalatsiya» xabari bo'lib ketardi va skanerning har bir aylanishida
+    # takrorlanib, rahbarga tinimsiz bitta xabar kelaverardi. O'rniga kuniga
+    # BITTA yig'ma ro'yxat bor — `celery/tasks/overdue_digest.py`, ish kunlari
+    # ertalab 08:00. Ilova ichidagi bildirishnoma va push o'zgarmadi.
     "task.reassignment_locked",
     "task.dependent_cancelled",
     "task.unlocked",
@@ -81,6 +85,16 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "kpi.weekly",
     "manual.broadcast",
 })
+
+
+#: Tinch soatlar (quiet hours) bu hodisalarni USHLAB QOLMAYDI.
+#:
+#: `sender.send_to_user` tinch soatda xabarni kechiktirmaydi — butunlay
+#: tashlab yuboradi. Yangi topshiriq uchun bu «xabar umuman kelmadi» degani:
+#: kechqurun berilgan topshiriqdan ijrochi faqat ertasi kuni xabar topardi.
+#: Topshiriq berilishi — kutib turadigan ma'lumot emas, shuning uchun u shu
+#: ro'yxatda. Qolgan hamma hodisa tinch soat qoidasiga bo'ysunadi.
+ALWAYS_DELIVER: frozenset[str] = frozenset({"task.assigned"})
 
 
 async def _channel_enabled(
@@ -160,6 +174,7 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
             body=event.body,
             reply_markup=markup,
             task=task,
+            skip_quiet_hours=event.event_type in ALWAYS_DELIVER,
         )
     except Exception:  # noqa: BLE001 — delivery must not fail the caller's txn
         logger.warning(

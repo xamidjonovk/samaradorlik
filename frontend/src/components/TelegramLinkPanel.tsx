@@ -84,6 +84,12 @@ export default function TelegramLinkPanel({ onLinked, description }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Shu sessiyada havola olinganmi. Muddat tugagani haqidagi ogohlantirish
+  // FAQAT shu bayroq bilan ko'rsatiladi: aks holda oldingi kirishdan qolgan
+  // eski `expired` qator sabab, foydalanuvchi sahifani birinchi ochganda ham
+  // «Havola muddati tugagan» yozuvi turardi — hech qanday havola olmagan
+  // bo'lsa ham. Eng ko'p shikoyat qilingan chalkashlik shu edi.
+  const [issued, setIssued] = useState(false);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // onLinked is invoked from inside the poll callback; keep the latest
@@ -150,8 +156,8 @@ export default function TelegramLinkPanel({ onLinked, description }: Props) {
     }, POLL_INTERVAL_MS);
   }, [applyStatus, stopPolling]);
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  /** Yangi havola olish — birinchi yuborishda ham, muddat tugagach ham shu. */
+  const issueLink = useCallback(async () => {
     if (!isCompleteUzPhone(phone) || submitting) return;
 
     setError("");
@@ -161,6 +167,7 @@ export default function TelegramLinkPanel({ onLinked, description }: Props) {
       const data = res.data as InitResponse;
       setDeeplink(data.deeplink);
       setStatus("pending");
+      setIssued(true);
       startPolling();
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
@@ -172,12 +179,18 @@ export default function TelegramLinkPanel({ onLinked, description }: Props) {
     } finally {
       setSubmitting(false);
     }
+  }, [phone, startPolling, submitting]);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await issueLink();
   }
 
   function reset() {
     setDeeplink(null);
     setStatus(null);
     setError("");
+    setIssued(false);
     stopPolling();
   }
 
@@ -268,10 +281,18 @@ export default function TelegramLinkPanel({ onLinked, description }: Props) {
         </div>
       )}
 
-      {status === "expired" && (
-        <p className="text-sm text-amber-600">
-          Havola muddati tugagan. Yangi havola oling.
-        </p>
+      {/* `issued` — qarang: state e'lonidagi izoh. Faqat shu sessiyada havola
+          olingan bo'lsa ogohlantiramiz. */}
+      {issued && status === "expired" && (
+        <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/40 dark:bg-amber-500/10">
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            Havola muddati tugadi. Yangi havola oling — raqamni qayta kiritish
+            shart emas.
+          </p>
+          <Button type="button" size="sm" onClick={() => void issueLink()} disabled={submitting}>
+            {submitting ? "Olinmoqda..." : "Yangi havola olish"}
+          </Button>
+        </div>
       )}
     </div>
   );

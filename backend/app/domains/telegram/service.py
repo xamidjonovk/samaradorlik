@@ -55,7 +55,16 @@ class TokenAlreadyUsed(LinkError):
 
 
 class PhoneMismatch(LinkError):
-    pass
+    """Ulashilgan kontakt havoladagi raqamga mos kelmadi.
+
+    `expected` — havolani olishda kiritilgan raqam. Bot uni niqoblab
+    koʻrsatadi: «mos kelmadi» deb qoʻyaverish foydalanuvchini nima qilishini
+    bilmay qoldiradi, chunki u qaysi raqamni yozganini eslamaydi.
+    """
+
+    def __init__(self, message: str, expected: str | None = None) -> None:
+        super().__init__(message)
+        self.expected = expected
 
 
 class AlreadyLinked(LinkError):
@@ -131,6 +140,40 @@ async def resolve_token(db: AsyncSession, token: str) -> TelegramLink:
     return link
 
 
+async def find_pending_by_phone(db: AsyncSession, shared_phone: str) -> TelegramLink | None:
+    """Eng oxirgi kutayotgan (PENDING, muddati tugamagan) havola — raqam bo'yicha.
+
+    NEGA KERAK: bot `/start <token>` dan keyin tokenni xotirasida (chat_id ->
+    token) saqlaydi. Bot qayta ishga tushsa yoki bir nechta nusxada ishlasa,
+    kontakt kelganida o'sha xotira bo'sh bo'ladi va foydalanuvchi «Hisobingiz
+    hali bogʻlanmagan» degan javob oladi — havola to'g'ri bo'lsa ham. Eng
+    ko'p uchragan «telegramda link xato» shikoyati aynan shu.
+
+    Xavfsizlik pasaymaydi: bot kontakt haqiqatan yuboruvchining o'ziniki
+    ekanini allaqachon tekshiradi (`contact.user_id == from_user_id`), bu
+    yerda esa faqat o'sha raqamga ATAYLAB havola olingan (PENDING) qator
+    topiladi. Ya'ni ikki shart baribir bajariladi: raqam egasi shu Telegram
+    hisobi, va o'sha raqam uchun tizimdan havola olingan.
+    """
+    try:
+        normalized = normalize_phone(shared_phone)
+    except ValueError:
+        return None
+
+    now = datetime.now(timezone.utc)
+    result = await db.execute(
+        select(TelegramLink)
+        .where(
+            TelegramLink.phone == normalized,
+            TelegramLink.status == TelegramLinkStatus.PENDING,
+            TelegramLink.expires_at > now,
+        )
+        .order_by(TelegramLink.created_at.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
 async def verify_and_bind(
     db: AsyncSession,
     token: str,
@@ -153,7 +196,10 @@ async def verify_and_bind(
     if shared != link.phone:
         # Deliberately keep the link PENDING so the user may retry before expiry.
         logger.info("telegram link phone mismatch link=%s", link.id)
-        raise PhoneMismatch("Shared contact does not match the phone you entered")
+        raise PhoneMismatch(
+            "Shared contact does not match the phone you entered",
+            expected=link.phone,
+        )
 
     # Guard the unique constraint on users.telegram_user_id: this Telegram
     # account may already belong to someone else.

@@ -586,8 +586,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         // Soft gate: the link screen has a "Keyinroq" escape, and the prompt
         // is suppressed for the rest of the browser session once dismissed,
         // so an unlinked user is never trapped in a redirect loop.
+        // Dastlabki parol ham shu ekranga olib keladi: hisoblar hammaga bir
+        // xil parol bilan yaratiladi, va uni o'zgartirishni so'raydigan
+        // yagona joy — o'sha sahifadagi forma. Telegramini bog'lab bo'lgan,
+        // lekin parolini o'zgartirmagan xodim aks holda u yerga hech qachon
+        // tushmasdi.
+        const needsPasswordChange = !me.password_changed_at;
         if (
-          me.telegram_linked === false &&
+          (me.telegram_linked === false || needsPasswordChange) &&
           window.location.pathname !== "/link-telegram" &&
           !isTelegramPromptDismissed()
         ) {

@@ -154,6 +154,9 @@ class UserOut(BaseModel):
     locked_reason: Optional[str] = None
     created_at: datetime
     last_login_at: Optional[datetime] = None
+    # NULL bo'lsa — xodim hali dastlabki parolni o'zgartirmagan. Front shu
+    # asosda «parolingizni o'zgartiring» formasini ko'rsatadi.
+    password_changed_at: Optional[datetime] = None
 
     # Self-service profile fields. birth_date/gender/telegram/address_* map
     # straight from the ORM row; avatar_url and age are computed in from_user().

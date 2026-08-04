@@ -7,6 +7,7 @@ import { MSIcon } from "@/components/ui/ms-icon";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import InactiveLoginsPanel from "@/components/staff/InactiveLoginsPanel";
 import {
   fetchStaffSummary,
   type StaffRange,
@@ -319,6 +320,10 @@ export default function StaffMonitorWidget() {
             ))}
           </Panel>
         </div>
+
+        {/* Kirish faolligi ballardan alohida o'lchov — shuning uchun alohida,
+            butun kenglikdagi bo'lim. */}
+        <InactiveLoginsPanel limit={8} className="mt-3" />
 
         {t.inactive_staff > 0 && (
           <p className="mt-3 text-[11px] text-muted-foreground">

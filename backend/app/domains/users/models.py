@@ -126,6 +126,10 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # NULL = xodim hali dastlabki (hammaga bir xil berilgan) parol bilan yuribdi.
+    # Hisob yaratilganda to'ldirilmaydi; faqat parol haqiqatan o'zgartirilganda
+    # yoziladi (`auth/api.change_password` va `auth/api.change_own_password`).
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     department: Mapped["Department"] = relationship("Department", back_populates="members", foreign_keys=[department_id])
     assigned_tasks: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="user")

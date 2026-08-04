@@ -146,6 +146,15 @@ export const createAuthApi = (api: AxiosInstance) => ({
       { new_password },
       { headers: { Authorization: `Bearer ${password_change_token}` } },
     ),
+  /**
+   * Tizimga kirgan xodimning o'z parolini almashtirishi.
+   *
+   * `changePassword` dan farqi: u admin qo'ygan vaqtinchalik parolni
+   * bir martalik token bilan almashtiradi; bu esa oddiy seans bilan ishlaydi
+   * (hisoblar hammaga bir xil dastlabki parol bilan yaratilgani uchun kerak).
+   */
+  changeOwnPassword: (current_password: string, new_password: string) =>
+    api.post("/auth/me/password", { current_password, new_password }),
 });
 
 export const createTasksApi = (api: AxiosInstance) => ({

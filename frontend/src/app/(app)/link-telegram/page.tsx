@@ -12,6 +12,7 @@
 import { useRouter } from "next/navigation";
 import { dismissTelegramPrompt } from "@/lib/auth";
 import TelegramLinkPanel from "@/components/TelegramLinkPanel";
+import ChangePasswordCard from "@/components/ChangePasswordCard";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -35,6 +36,11 @@ export default function LinkTelegramPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          {/* Dastlabki umumiy parol bilan yurgan xodimga — shu yerda, chunki
+              birinchi kirishda ko'rinadigan yagona sahifa shu. O'zgartirgan
+              bo'lsa komponentning o'zi hech narsa chizmaydi. */}
+          <ChangePasswordCard mode="initial" />
+
           <TelegramLinkPanel
             onLinked={() => {
               // Linked now, so the (app) gate will not fire again; the flag is

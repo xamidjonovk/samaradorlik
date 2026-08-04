@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { fetchStaffTree, type StaffRange } from "@/lib/staffApi";
 import { StaffTree } from "./_components/StaffTree";
+import InactiveLoginsPanel from "@/components/staff/InactiveLoginsPanel";
 
 const RANGES: StaffRange[] = [30, 90, 365];
 const COLUMNS_KEY = "staff:columns";
@@ -77,6 +78,10 @@ export default function StaffPage() {
           </button>
         </div>
       </header>
+
+      {/* Daraxtdan oldin: tizimga umuman kirmayotgan xodim daraxtning ichida
+          ko'zga tashlanmaydi, shuning uchun alohida va yuqorida. */}
+      <InactiveLoginsPanel limit={20} />
 
       {isLoading ? (
         <p className="text-sm text-slate-500">Yuklanmoqda…</p>

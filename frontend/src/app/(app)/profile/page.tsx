@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import TelegramLinkPanel from "@/components/TelegramLinkPanel";
+import ChangePasswordCard from "@/components/ChangePasswordCard";
 import PerformanceTab from "./PerformanceTab";
 import { InitiativeKpiWidget } from "./InitiativeKpiWidget";
 
@@ -192,6 +193,7 @@ export default function ProfilePage() {
           <TabsTrigger value="profile">Profil</TabsTrigger>
           <TabsTrigger value="performance">Samaradorlik</TabsTrigger>
           <TabsTrigger value="telegram">Telegram</TabsTrigger>
+          <TabsTrigger value="security">Xavfsizlik</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile" className="space-y-6">
@@ -423,6 +425,19 @@ export default function ProfilePage() {
             </CardHeader>
             <CardContent>
               <TelegramLinkPanel description="Vazifalar bo'yicha bildirishnomalarni Telegram orqali olish uchun hisobingizni bog'lang." />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Parolni o'zgartirish — /link-telegram dagi bilan bitta komponent va
+            bitta endpoint, faqat bu yerda har doim ochiq turadi. */}
+        <TabsContent value="security" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Parolni o&apos;zgartirish</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ChangePasswordCard mode="always" />
             </CardContent>
           </Card>
         </TabsContent>

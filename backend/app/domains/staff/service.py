@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,8 @@ from app.domains.departments.models import Department
 from app.domains.staff.models import ActivityWeight
 from app.domains.staff.schemas import (
     StaffDeptNode,
+    StaffInactiveLogin,
+    StaffInactiveLoginsResponse,
     StaffMember,
     StaffRankedDept,
     StaffRankedUser,
@@ -378,6 +380,79 @@ async def build_summary(
         low_users=_tail(by_score_desc, len(top_users)),
         top_departments=top_depts,
         low_departments=_tail(depts_desc, len(top_depts)),
+    )
+
+
+async def inactive_logins(
+    db: AsyncSession,
+    viewer: User,
+    *,
+    min_days: int = 0,
+    limit: int = 50,
+) -> StaffInactiveLoginsResponse:
+    """Tizimga eng uzoq vaqtdan beri kirmagan xodimlar, tepadan pastga.
+
+    Faollik ballaridan (`activity_series`) ALOHIDA o'lchov: xodim topshiriq
+    bajarmasligi mumkin, lekin tizimga umuman kirmasligi — boshqa muammo,
+    va uni birinchi navbatda ko'rish kerak.
+
+    `User.last_login_at` — parol bilan kirish, refresh va Telegram orqali
+    kirishda yangilanadi (`auth/api.py`, `telegram/api.py`), ya'ni «tizimdan
+    foydalanmayapti» degani.
+
+    Tartib: umuman kirmaganlar birinchi, keyin oxirgi kirgan vaqti bo'yicha
+    eng eskidan yangisiga. Ko'rish doirasi `resolve_scope` bilan chegaralanadi
+    — bo'lim boshlig'i yon bo'limdagi xodimni bu yerda ham ko'rmaydi.
+    """
+    scope = await resolve_scope(db, viewer)
+
+    stmt = select(User).where(User.is_active.is_(True), User.deleted_at.is_(None))
+    if scope is not None:
+        stmt = stmt.where(User.id.in_(scope))
+    users = (await db.execute(stmt)).scalars().all()
+
+    depts = (await db.execute(select(Department))).scalars().all()
+    dept_by_id = {d.id: d for d in depts}
+
+    now = datetime.now(timezone.utc)
+    rows: list[StaffInactiveLogin] = []
+    for u in users:
+        if u.last_login_at is None:
+            days: int | None = None
+        else:
+            last = u.last_login_at
+            if last.tzinfo is None:
+                # Eski qatorlar naive UTC bo'lib yozilgan — solishtirishdan
+                # oldin bir xil ko'rinishga keltiriladi.
+                last = last.replace(tzinfo=timezone.utc)
+            days = max(0, (now - last).days)
+            if days < min_days:
+                continue
+        dept = dept_by_id.get(u.department_id) if u.department_id else None
+        rows.append(
+            StaffInactiveLogin(
+                id=u.id,
+                full_name=u.full_name,
+                job_title=u.job_title,
+                role=u.role.value if hasattr(u.role, "value") else str(u.role),
+                phone=u.phone,
+                department_id=u.department_id,
+                department_name=dept.name if dept else None,
+                avatar_key=u.avatar_key,
+                avatar_url=f"/api/v1/users/{u.id}/avatar" if u.avatar_key else None,
+                last_login_at=u.last_login_at,
+                days_since=days,
+            )
+        )
+
+    # `None` = hech qachon kirmagan → eng tepada.
+    rows.sort(key=lambda r: (0 if r.days_since is None else 1, -(r.days_since or 0)))
+
+    return StaffInactiveLoginsResponse(
+        scope="all" if scope is None else "department",
+        min_days=min_days,
+        total=len(rows),
+        items=rows[:limit],
     )
 
 

@@ -94,6 +94,29 @@ export type StaffSummaryResponse = {
   low_departments: StaffRankedDept[];
 };
 
+/** Tizimga kirmayotgan bitta xodim. `days_since === null` — umuman kirmagan. */
+export type StaffInactiveLogin = {
+  id: string;
+  full_name: string;
+  job_title: string | null;
+  role: string;
+  phone: string | null;
+  department_id: string | null;
+  department_name: string | null;
+  avatar_key: string | null;
+  /** Stream-proxy path (/api/v1/users/{id}/avatar), null when no photo uploaded. */
+  avatar_url: string | null;
+  last_login_at: string | null;
+  days_since: number | null;
+};
+
+export type StaffInactiveLoginsResponse = {
+  scope: "all" | "department";
+  min_days: number;
+  total: number;
+  items: StaffInactiveLogin[];
+};
+
 async function jsonOrThrow<T>(res: Response, label: string): Promise<T> {
   if (!res.ok) {
     throw new Error(`${label}: ${res.status}`);
@@ -124,6 +147,20 @@ export async function fetchStaffSummary(
 ): Promise<StaffSummaryResponse> {
   const res = await apiFetch(`${BASE}/summary?range=${range}&limit=${limit}`);
   return jsonOrThrow<StaffSummaryResponse>(res, "fetchStaffSummary");
+}
+
+/**
+ * Tizimga kirmayotgan xodimlar — eng uzoq jim turgani birinchi.
+ *
+ * `minDays = 0` chegara qo'ymaydi: ro'yxat baribir eng uzoq kirmagandan
+ * boshlanadi, shuning uchun bo'lim bo'sh ko'rinib qolmaydi.
+ */
+export async function fetchInactiveLogins(
+  limit = 50,
+  minDays = 0,
+): Promise<StaffInactiveLoginsResponse> {
+  const res = await apiFetch(`${BASE}/inactive-logins?limit=${limit}&min_days=${minDays}`);
+  return jsonOrThrow<StaffInactiveLoginsResponse>(res, "fetchInactiveLogins");
 }
 
 export async function assignManager(userId: string, managerId: string | null): Promise<void> {

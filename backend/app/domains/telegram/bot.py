@@ -117,6 +117,8 @@ MSG_MISMATCH = (
     "Iltimos, toʻgʻri raqamni ulashing."
 )
 MSG_ALREADY_LINKED = "🔒 Bu Telegram hisobi boshqa foydalanuvchiga bogʻlangan."
+#: Havola kuygan/ishlatilgan, lekin hisob allaqachon bogʻlangan — bu xato emas.
+MSG_ALREADY_OK = "✅ <b>Hisobingiz allaqachon bogʻlangan.</b> Hammasi joyida."
 MSG_LINKED = "✅ <b>Telegram hisobingiz muvaffaqiyatli bogʻlandi.</b>"
 MSG_CONTACT_NOT_OWN = "Iltimos, oʻzingizning kontaktingizni ulashing."
 MSG_ERROR = "Kutilmagan xatolik. Keyinroq qayta urinib koʻring."
@@ -296,6 +298,24 @@ class TelegramClient:
         await self._client.aclose()
 
 
+def _mask_phone(phone: str | None) -> str | None:
+    """`+998901234567` -> `+998 90 *** ** 67` — eslatishga yetadi, oshkor qilmaydi."""
+    if not phone:
+        return None
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) != 12:
+        return None
+    return f"+{digits[:3]} {digits[3:5]} *** ** {digits[10:]}"
+
+
+def _mismatch_text(expected: str | None) -> str:
+    """Mos kelmagan raqam haqidagi javob — qaysi raqam kutilganini ham aytadi."""
+    masked = _mask_phone(expected)
+    if masked is None:
+        return MSG_MISMATCH
+    return f"{MSG_MISMATCH}\nTizimda kiritgan raqamingiz: <b>{masked}</b>"
+
+
 def _extract_token(text: str) -> str | None:
     """Pull the nonce out of `/start <token>` (Telegram sends it as one arg)."""
     parts = (text or "").strip().split(maxsplit=1)
@@ -360,14 +380,24 @@ async def handle_start(client: TelegramClient, chat_id: int, text: str, from_use
     async with AsyncSessionLocal() as db:
         try:
             await service.resolve_token(db, token)
-        except service.TokenNotFound:
-            await client.send_message(chat_id, MSG_INVALID)
-            return
-        except service.TokenExpired:
-            await client.send_message(chat_id, MSG_EXPIRED)
-            return
-        except service.TokenAlreadyUsed:
-            await client.send_message(chat_id, MSG_USED)
+        except service.LinkError as exc:
+            # Havola ishlamadi. Lekin bu hisob allaqachon bogʻlangan boʻlishi
+            # mumkin — eng koʻp uchraydigan holat: foydalanuvchi havolani ikki
+            # marta bosdi yoki bogʻlangandan keyin eski havolani qayta ochdi.
+            # Bunda xato koʻrsatish «bogʻlanmadi» degan taassurot qoldiradi,
+            # holbuki hammasi joyida. Shuning uchun avval haqiqiy holatni
+            # tekshiramiz.
+            user = await find_telegram_user(db, int(from_user_id))
+            if user is not None:
+                await client.send_message(chat_id, MSG_ALREADY_OK)
+                await send_menu(client, chat_id, user, db)
+                return
+            if isinstance(exc, service.TokenExpired):
+                await client.send_message(chat_id, MSG_EXPIRED)
+            elif isinstance(exc, service.TokenAlreadyUsed):
+                await client.send_message(chat_id, MSG_USED)
+            else:
+                await client.send_message(chat_id, MSG_INVALID)
             return
 
     _pending[chat_id] = token
@@ -377,11 +407,6 @@ async def handle_start(client: TelegramClient, chat_id: int, text: str, from_use
 async def handle_contact(
     client: TelegramClient, chat_id: int, contact: dict, from_user_id: int
 ) -> None:
-    token = _pending.get(chat_id)
-    if token is None:
-        await client.send_message(chat_id, MSG_NO_TOKEN)
-        return
-
     # A user can forward someone else's contact card; only their own proves
     # ownership of the number.
     contact_user_id = contact.get("user_id")
@@ -392,27 +417,64 @@ async def handle_contact(
     phone = contact.get("phone_number") or ""
 
     async with AsyncSessionLocal() as db:
-        try:
-            await service.verify_and_bind(db, token, int(from_user_id), phone)
-        except service.PhoneMismatch:
-            # Token stays pending — let the user retry without a new deeplink.
-            await client.send_message(chat_id, MSG_MISMATCH, reply_markup=_CONTACT_KEYBOARD)
+        # Nomzod tokenlar, tartib bilan:
+        #   1. shu chatning xotiradagi tokeni — odatdagi tez yoʻl;
+        #   2. ulashilgan raqam boʻyicha topilgan TIRIK havola.
+        #
+        # Ikkinchisi ikkita haqiqiy nosozlikni yopadi: (a) bot qayta ishga
+        # tushgan yoki boshqa nusxa `/start` ni koʻrgan — xotira boʻsh, va
+        # foydalanuvchi toʻgʻri havola bilan ham «bogʻlanmagan» javobini
+        # olardi; (b) xotiradagi token eskirgan (foydalanuvchi tizimdan yangi
+        # havola olib, eski chatdagi kontaktni yuborgan) — «muddat tugagan»
+        # xatosi chiqardi, holbuki tirik havola bor edi.
+        #
+        # Xavfsizlik oʻzgarmaydi: raqam yuboruvchining oʻziniki ekani yuqorida
+        # tekshirilgan, `find_pending_by_phone` esa faqat AYNAN oʻsha raqamga
+        # olingan kutayotgan havolani qaytaradi.
+        candidates: list[str] = []
+        cached = _pending.get(chat_id)
+        if cached:
+            candidates.append(cached)
+        fresh = await service.find_pending_by_phone(db, phone)
+        if fresh is not None and fresh.token not in candidates:
+            candidates.append(fresh.token)
+
+        if not candidates:
+            await client.send_message(chat_id, MSG_NO_TOKEN)
             return
-        except service.AlreadyLinked:
+
+        failure: service.LinkError | None = None
+        for candidate in candidates:
+            try:
+                await service.verify_and_bind(db, candidate, int(from_user_id), phone)
+                failure = None
+                break
+            except service.AlreadyLinked as exc:
+                # Bu Telegram hisobi boshqa odamniki — boshqa token ham
+                # yordam bermaydi.
+                failure = exc
+                break
+            except service.LinkError as exc:
+                failure = exc
+                continue
+
+        if failure is not None:
+            if isinstance(failure, service.PhoneMismatch):
+                # Havola PENDING boʻlib qoladi — foydalanuvchi yangi havolasiz
+                # qayta urinib koʻra oladi.
+                await client.send_message(
+                    chat_id, _mismatch_text(failure.expected), reply_markup=_CONTACT_KEYBOARD
+                )
+                return
             _pending.pop(chat_id, None)
-            await client.send_message(chat_id, MSG_ALREADY_LINKED)
-            return
-        except service.TokenExpired:
-            _pending.pop(chat_id, None)
-            await client.send_message(chat_id, MSG_EXPIRED)
-            return
-        except service.TokenAlreadyUsed:
-            _pending.pop(chat_id, None)
-            await client.send_message(chat_id, MSG_USED)
-            return
-        except service.TokenNotFound:
-            _pending.pop(chat_id, None)
-            await client.send_message(chat_id, MSG_INVALID)
+            if isinstance(failure, service.AlreadyLinked):
+                await client.send_message(chat_id, MSG_ALREADY_LINKED)
+            elif isinstance(failure, service.TokenExpired):
+                await client.send_message(chat_id, MSG_EXPIRED)
+            elif isinstance(failure, service.TokenAlreadyUsed):
+                await client.send_message(chat_id, MSG_USED)
+            else:
+                await client.send_message(chat_id, MSG_INVALID)
             return
 
         _pending.pop(chat_id, None)

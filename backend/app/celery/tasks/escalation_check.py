@@ -14,6 +14,11 @@ yo'qotadi. Endi faqat aloqador odamlar: topshiriqni bergan (va uni yuqoriga
 bergan zanjir), hamda topshiriq bo'limining boshlig'i. Qarang:
 `_escalation_recipients`.
 
+TELEGRAM: bu yerdagi xabar endi Telegramga ketmaydi — faqat ilova ichidagi
+bildirishnoma va push. Telegramda uning o'rniga kuniga BITTA yig'ma ro'yxat
+bor: `overdue_digest.py` (ish kunlari 08:00), u ham aynan shu moduldagi
+`_escalation_recipients` ta'rifidan foydalanadi.
+
 LOCKED / terminal tasks and BLOCKED-paused tasks are skipped — same logic
 as deadline_check (they aren't the executor's fault). Already-ESCALATED
 tasks are skipped to avoid re-notifying.

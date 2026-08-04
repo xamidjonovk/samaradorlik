@@ -13,6 +13,7 @@ from app.domains.auth.deps import (
 )
 from app.domains.auth.schemas import (
     BootstrapLoginResponse,
+    ChangeOwnPasswordRequest,
     ChangePasswordRequest,
     LoginRequest,
     PasswordChangeRequiredResponse,
@@ -331,9 +332,11 @@ async def change_password(
     if verify_password(body.new_password, user.hashed_password):
         raise HTTPException(status_code=400, detail="New password must differ from the temporary password")
 
+    now = datetime.now(timezone.utc)
     user.hashed_password = hash_password(body.new_password)
     user.must_change_password = False
-    user.last_login_at = datetime.now(timezone.utc)
+    user.password_changed_at = now
+    user.last_login_at = now
 
     await db.flush()
     await audit_publisher.publish(
@@ -354,3 +357,54 @@ async def change_password(
 
     policy = await get_token_policy(db)
     return await _issue_session_tokens(redis_client, user, policy)
+
+
+@router.post("/me/password", response_model=dict)
+async def change_own_password(
+    request: Request,
+    body: ChangeOwnPasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Xodimning o'z parolini almashtirishi (tizimga kirgan holatda).
+
+    `/auth/change-password` dan farqi: u faqat admin qo'ygan vaqtinchalik
+    parolni almashtirish uchun, bir martalik `password_change_token` bilan
+    ishlaydi. Bu yerda esa oddiy seans ishlatiladi — hisoblar hammaga bir xil
+    dastlabki parol bilan yaratilgani uchun xodim uni istalgan paytda
+    o'zgartira olishi kerak.
+
+    Seanslar bekor qilinmaydi (`token_version` oshirilmaydi): xodim o'z
+    parolini o'zgartirgan zahoti tizimdan chiqib qolsa, buni «xato»
+    deb qabul qiladi.
+    """
+    if not verify_password(body.current_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Joriy parol noto'g'ri",
+        )
+    if body.current_password == body.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Yangi parol joriy paroldan farq qilishi kerak",
+        )
+
+    current_user.hashed_password = hash_password(body.new_password)
+    current_user.must_change_password = False
+    current_user.password_changed_at = datetime.now(timezone.utc)
+
+    await db.flush()
+    await audit_publisher.publish(
+        db,
+        AuditEvent(
+            entity_type="user",
+            entity_id=str(current_user.id),
+            action="password_changed",
+            user_id=current_user.id,
+            user_email=current_user.email,
+            ip_address=request.client.host if request.client else None,
+            new_data={"trigger": "self_service"},
+        ),
+    )
+    await db.commit()
+    return {"ok": True}

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -112,6 +112,39 @@ class StaffSummaryResponse(BaseModel):
     low_users: list[StaffRankedUser] = []
     top_departments: list[StaffRankedDept] = []
     low_departments: list[StaffRankedDept] = []
+
+
+class StaffInactiveLogin(BaseModel):
+    """Tizimga kirmayotgan bitta xodim.
+
+    `days_since` — oxirgi kirgan kunidan beri o'tgan to'liq kunlar.
+    `last_login_at` NULL bo'lsa (umuman kirmagan) `days_since` ham NULL
+    bo'ladi; bunday xodim ro'yxatning eng tepasida turadi — «hech qachon»
+    har qanday raqamdan uzoqroq.
+    """
+
+    id: uuid.UUID
+    full_name: str
+    job_title: str | None = None
+    role: str
+    phone: str | None = None
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    avatar_key: str | None = None
+    # Stream-proxy path, StaffMember/StaffRankedUser bilan bir xil kelishuv.
+    avatar_url: str | None = None
+    last_login_at: datetime | None = None
+    days_since: int | None = None
+
+
+class StaffInactiveLoginsResponse(BaseModel):
+    scope: Literal["all", "department"]
+    #: Ro'yxatga tushish uchun kerakli eng kam kunlik jimlik (0 = chegara yo'q).
+    min_days: int = 0
+    #: Chegaraga tushgan xodimlar soni — `items` limit bilan qirqilgan bo'lishi
+    #: mumkin, bu esa to'liq son.
+    total: int = 0
+    items: list[StaffInactiveLogin] = []
 
 
 class MemberTaskStats(BaseModel):

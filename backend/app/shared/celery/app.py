@@ -29,6 +29,7 @@ celery_app = Celery(
         "app.celery.tasks.analyze_response",
         "app.celery.tasks.majlis_reminders",
         "app.celery.tasks.daily_digest",
+        "app.celery.tasks.overdue_digest",
         "app.celery.tasks.dashboard_items",
     ],
 )
@@ -103,6 +104,13 @@ celery_app.conf.beat_schedule = {
     "send-daily-task-digest": {
         "task": "app.celery.tasks.daily_digest.send_daily_digest",
         "schedule": crontab(hour=9, minute=0),
+    },
+    # Muddati o'tgan topshiriqlar — rahbariyat uchun kunlik yig'ma ro'yxat,
+    # ish kunlari 08:00 (Toshkent). Ilgari har bir eskalatsiya alohida xabar
+    # bo'lib ketardi — sabab va batafsili `overdue_digest.py` da.
+    "send-overdue-digest": {
+        "task": "app.celery.tasks.overdue_digest.send_overdue_digest",
+        "schedule": crontab(hour=8, minute=0),
     },
     # Weekly digest — Monday 09:00 Tashkent time
     "weekly-digest": {

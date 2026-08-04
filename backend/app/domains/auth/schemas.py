@@ -47,6 +47,11 @@ class UserBrief(BaseModel):
     # round-trip (samaradorlik-qdt.1).
     telegram_linked: bool = False
 
+    # NULL — xodim hali dastlabki umumiy parol bilan yuribdi. Login javobida
+    # ham beriladi, aks holda /users/me kelguncha «parolni o'zgartiring»
+    # formasi bir lahzaga noto'g'ri ko'rinib qolardi.
+    password_changed_at: Optional[datetime] = None
+
     model_config = {"from_attributes": True}
 
     @model_validator(mode="before")
@@ -85,6 +90,18 @@ class PasswordChangeRequiredResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     new_password: str
+
+
+class ChangeOwnPasswordRequest(BaseModel):
+    """Tizimga kirgan xodimning o'z parolini almashtirishi.
+
+    Joriy parol so'raladi: hisob yaratilganda hammaga bir xil dastlabki parol
+    beriladi, ya'ni ochiq qolgan seans boshqa odam qo'liga tushsa parolni
+    o'zgartirib qo'yishi mumkin edi.
+    """
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class TokenPolicyOut(BaseModel):

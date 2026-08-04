@@ -87,6 +87,10 @@ export interface User {
   locked_reason?: string | null;
   created_at?: string;
   last_login_at?: string | null;
+  // null/undefined — xodim hali dastlabki (hammaga bir xil berilgan) parolni
+  // o'zgartirmagan. /link-telegram sahifasidagi «parolni o'zgartiring»
+  // formasi shu maydonga qarab chiqadi.
+  password_changed_at?: string | null;
   // Self-service profile fields (editable by the user via /profile).
   avatar_url?: string | null;
   birth_date?: string | null; // ISO date (YYYY-MM-DD)

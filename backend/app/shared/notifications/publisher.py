@@ -41,5 +41,25 @@ async def publish(db: AsyncSession, event: NotificationEvent) -> None:
             event.user_id,
         )
         return
+
+    # Har bir consumer ISHGA TUSHADI, keyin birinchi xato qayta koʻtariladi.
+    # Ilgari birinchi xato qolganlarini to'sib qo'yardi: Kafka yoki Celery
+    # broker bir lahzaga yiqilsa, undan keyin turgan Telegram fan-out umuman
+    # ishlamasdi va xodim yangi topshiriq haqida xabar olmay qolardi. Chaqiruvchi
+    # baribir xatoni ko'radi — faqat endi u boshqa kanallarni o'chirmaydi.
+    first_error: BaseException | None = None
     for handler in _handlers:
-        await handler(db, event)
+        try:
+            await handler(db, event)
+        except Exception as exc:  # noqa: BLE001 — birinchisi pastda qayta ko'tariladi
+            logger.warning(
+                "notification handler failed handler=%s event=%s user=%s",
+                getattr(handler, "__module__", handler),
+                event.event_type,
+                event.user_id,
+                exc_info=True,
+            )
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error

@@ -25,6 +25,40 @@ def _next_after(cron_expr: str, tz_name: str, after: datetime) -> datetime:
     return croniter(cron_expr, base_local).get_next(datetime).astimezone(timezone.utc)
 
 
+async def _notify_recurring_assignees(db: AsyncSession, task, assignee_ids, *, creator_id) -> None:
+    """`task.assigned` — har bir ijrochiga, qo'lda yaratishdagi bilan bir xil.
+
+    Matn `tasks/api._notify_task_assigned` dagi bilan bir xil tutilgan: xodim
+    uchun topshiriqning qayerdan kelgani (qo'lda yoki takrorlanuvchi jadval)
+    farq qilmaydi.
+    """
+    if not assignee_ids:
+        return
+
+    from app.shared.notifications import publisher as notifier
+    from app.shared.notifications.events import NotificationEvent
+
+    title = f"Yangi topshiriq: {task.title}"
+    body = (task.description or "Sizga yangi topshiriq berildi.")[:240]
+    data = {"task_id": str(task.id), "priority": task.priority.value}
+    for uid in assignee_ids:
+        try:
+            await notifier.publish(
+                db,
+                NotificationEvent(
+                    user_id=uid,
+                    notif_type="task_assigned",
+                    event_type="task.assigned",
+                    title=title,
+                    body=body,
+                    data=data,
+                    sender_id=creator_id,
+                ),
+            )
+        except Exception:  # noqa: BLE001 — bitta xabar butun generatsiyani to'xtatmasin
+            logger.exception("recurring: %s uchun xabar yuborilmadi", uid)
+
+
 async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "Task":
     """Clone the template Task into a new active Task and link parent_recurring_id.
 
@@ -137,6 +171,14 @@ async def materialize_one(db: AsyncSession, rec, *, advance_schedule: bool) -> "
         dept_id=str(new_task.department_id) if new_task.department_id else None,
         assignee_ids=[str(uid) for uid in allowed_ids],
     )
+
+    # Ijrochiga xabar. `publish_task_created` — bu dashboard/kafka hodisasi,
+    # bildirishnoma emas: takrorlanuvchi topshiriq materializatsiya qilinganda
+    # xodim na Telegramda, na ilovada hech narsa olmasdi va topshiriq borligini
+    # faqat ro'yxatga kirganda bilardi. Qo'lda yaratilgan topshiriq bilan bir
+    # xil hodisa yuboriladi (`tasks/api._notify_task_assigned`), shuning uchun
+    # kanal, matn va Telegram kartochkasi ham aynan bir xil bo'ladi.
+    await _notify_recurring_assignees(db, new_task, allowed_ids, creator_id=rec.created_by)
     logger.info("Materialized task %s from recurrence %s", new_task.id, rec.id)
     return new_task
 

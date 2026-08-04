@@ -17,6 +17,7 @@ from app.domains.staff.schemas import (
     ActivitySeries,
     ManagerAssignRequest,
     MemberTaskStatsResponse,
+    StaffInactiveLoginsResponse,
     StaffSummaryResponse,
     StaffTreeResponse,
 )
@@ -26,6 +27,7 @@ from app.domains.staff.service import (
     assign_manager,
     build_hierarchy,
     build_summary,
+    inactive_logins,
     member_task_stats,
     resolve_scope,
     _department_children_map,
@@ -184,6 +186,22 @@ async def get_summary(
 
     lo, hi = _window(range)
     return await build_summary(db, current_user, lo, hi, limit=limit)
+
+
+@router.get("/inactive-logins", response_model=StaffInactiveLoginsResponse)
+async def get_inactive_logins(
+    min_days: int = Query(0, ge=0, le=3650, description="Shuncha kundan beri kirmaganlar"),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(require_permission(Permission.STAFF_VIEW)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Tizimga eng uzoq vaqtdan beri kirmagan xodimlar — tepadan pastga.
+
+    `min_days=0` (standart) chegara qo'ymaydi: ro'yxat shunchaki eng uzoq
+    jim turgandan boshlanadi, shuning uchun panel hech qachon bo'sh
+    ko'rinmaydi. Ko'rish doirasi qolgan staff endpointlari bilan bir xil.
+    """
+    return await inactive_logins(db, current_user, min_days=min_days, limit=limit)
 
 
 @router.patch("/users/{user_id}/manager", response_model=dict)
