@@ -148,25 +148,14 @@ def _dedupe(names: list[str]) -> list[str]:
     return out
 
 
-def parse_excel(data: bytes) -> dict[str, Any]:
-    """Return {sheet_name, columns, rows, row_count, truncated}.
+def _parse_rows(sheet_name: str, raw: list[tuple]) -> dict[str, Any]:
+    """Bitta varaqning xom qatorlaridan typed jadval yasaydi.
 
-    `rows` are dicts keyed by column name so downstream code never depends on
-    positional indexes.
+    `parse_excel` va `parse_workbook` ikkalasi ham shu funksiyani chaqiradi —
+    sarlavhani topish, ustun turini aniqlash qoidalari bitta joyda qoladi.
     """
-    try:
-        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
-    except Exception as exc:  # openpyxl raises a zoo of exceptions
-        raise ExcelParseError(f"Excel faylni o'qib bo'lmadi: {exc}") from exc
-
-    try:
-        sheet = _pick_sheet(wb)
-        raw = list(sheet.iter_rows(values_only=True))
-    finally:
-        wb.close()
-
     if not raw:
-        raise ExcelParseError("Excel fayl bo'sh")
+        raise ExcelParseError("Varaq bo'sh")
 
     header_idx = next(
         (i for i, row in enumerate(raw[:HEADER_SCAN_LIMIT]) if _looks_like_header(row)),
@@ -212,11 +201,82 @@ def parse_excel(data: bytes) -> dict[str, Any]:
     ]
 
     return {
-        "sheet_name": sheet.title,
+        "sheet_name": sheet_name,
         "columns": columns,
         "rows": rows,
         "row_count": len(rows),
         "truncated": truncated,
+    }
+
+
+def parse_excel(data: bytes) -> dict[str, Any]:
+    """Return {sheet_name, columns, rows, row_count, truncated}.
+
+    `rows` are dicts keyed by column name so downstream code never depends on
+    positional indexes.
+    """
+    try:
+        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    except Exception as exc:  # openpyxl raises a zoo of exceptions
+        raise ExcelParseError(f"Excel faylni o'qib bo'lmadi: {exc}") from exc
+
+    try:
+        sheet = _pick_sheet(wb)
+        raw = list(sheet.iter_rows(values_only=True))
+        title = sheet.title
+    finally:
+        wb.close()
+
+    if not raw:
+        raise ExcelParseError("Excel fayl bo'sh")
+    return _parse_rows(title, raw)
+
+
+#: Ko'pi bilan shuncha varaq o'qiladi. Bittasi ham tashlanmasligi kerak, lekin
+#: 50 varaqli faylni to'liq LLM'ga berish ham mumkin emas.
+MAX_SHEETS = 12
+
+
+def parse_workbook(data: bytes) -> dict[str, Any]:
+    """HAMMA varaqni o'qiydi: {sheets: [...], sheet_names: [...], skipped: [...]}.
+
+    NEGA KERAK: `parse_excel` faqat eng katta varaqni oladi. To'rt varaqli
+    faylda «3-varaqdagi ma'lumotdan foydalan» degan ko'rsatma shuning uchun
+    bajarilmasdi — o'sha varaq umuman o'qilmagan bo'lardi. Dashboard endi
+    varaqni nomi bo'yicha tanlaydi, ya'ni hamma varaq qo'lda bo'lishi shart.
+
+    Sarlavhasi yoki ma'lumoti yo'q varaqlar (muqova, ko'rsatma varag'i)
+    `skipped` ro'yxatiga tushadi va butun faylni yiqitmaydi.
+    """
+    try:
+        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    except Exception as exc:  # openpyxl raises a zoo of exceptions
+        raise ExcelParseError(f"Excel faylni o'qib bo'lmadi: {exc}") from exc
+
+    try:
+        raw_sheets = [
+            (ws.title, list(ws.iter_rows(values_only=True)))
+            for ws in wb.worksheets[:MAX_SHEETS]
+        ]
+    finally:
+        wb.close()
+
+    sheets: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for title, raw in raw_sheets:
+        try:
+            sheets.append(_parse_rows(title, raw))
+        except ExcelParseError as exc:
+            skipped.append({"sheet_name": title, "reason": str(exc)})
+
+    if not sheets:
+        reason = skipped[0]["reason"] if skipped else "Excel faylda varaq yo'q"
+        raise ExcelParseError(reason)
+
+    return {
+        "sheets": sheets,
+        "sheet_names": [s["sheet_name"] for s in sheets],
+        "skipped": skipped,
     }
 
 

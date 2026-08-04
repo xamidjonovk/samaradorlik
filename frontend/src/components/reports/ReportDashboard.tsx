@@ -8,39 +8,250 @@
  * shuning uchun raqamning to'g'riligi front bilan back o'rtasida bo'linib
  * ketmaydi.
  *
- * Ikki xil blok:
- *   • ko'rsatkichlar — yirik raqam, rangli fon (`tone`);
- *   • eng yaxshi / eng past — nomlar ro'yxati, yashil/qizil bilan ajratilgan.
+ * Uch xil blok:
+ *   • ko'rsatkichlar — yirik raqam, to'q gradient kartochkada;
+ *   • diagrammalar   — promtda so'ralgani (chiziqli/ustunli/doiraviy/maydonli);
+ *   • eng yaxshi / eng past — nomlar ro'yxati, ulush chizig'i bilan.
  */
 
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { cn } from "@/lib/utils";
 import { formatUzNumber, formatUzValue } from "@/lib/numberFormat";
-import type { ReportDashboardData, ReportKpiTone } from "@hokimiyat/shared/types";
+import type {
+  ReportChart,
+  ReportDashboardData,
+  ReportKpiTone,
+} from "@hokimiyat/shared/types";
 
+/** Kartochka gradientlari — to'q fon, oq matn: raqam uzoqdan ham o'qiladi. */
 const TONE_CARD: Record<ReportKpiTone, string> = {
-  primary: "bg-[#396AFF]/[0.10] border-[#396AFF]/30",
-  success: "bg-[#059669]/[0.10] border-[#059669]/30",
-  warning: "bg-[#D97706]/[0.12] border-[#D97706]/30",
-  danger: "bg-[#EF4444]/[0.10] border-[#EF4444]/30",
-  info: "bg-[#16DBCC]/[0.12] border-[#16DBCC]/35",
+  primary: "bg-[linear-gradient(135deg,#4F6BED_0%,#7C3AED_100%)] shadow-[0_14px_30px_-14px_rgba(79,107,237,.75)]",
+  success: "bg-[linear-gradient(135deg,#10B981_0%,#0EA5A5_100%)] shadow-[0_14px_30px_-14px_rgba(16,185,129,.75)]",
+  warning: "bg-[linear-gradient(135deg,#F59E0B_0%,#F97316_100%)] shadow-[0_14px_30px_-14px_rgba(245,158,11,.75)]",
+  danger: "bg-[linear-gradient(135deg,#F43F5E_0%,#E11D48_100%)] shadow-[0_14px_30px_-14px_rgba(244,63,94,.75)]",
+  info: "bg-[linear-gradient(135deg,#06B6D4_0%,#3B82F6_100%)] shadow-[0_14px_30px_-14px_rgba(6,182,212,.75)]",
 };
 
-const TONE_TEXT: Record<ReportKpiTone, string> = {
-  primary: "text-[#2454D6] dark:text-[#8FB0FF]",
-  success: "text-[#047857] dark:text-[#6EE7B7]",
-  warning: "text-[#B45309] dark:text-[#FCD34D]",
-  danger: "text-[#B91C1C] dark:text-[#FCA5A5]",
-  info: "text-[#0E9AA0] dark:text-[#7FF0E4]",
+const TONE_ICON: Record<ReportKpiTone, string> = {
+  primary: "insights",
+  success: "trending_up",
+  warning: "warning",
+  danger: "priority_high",
+  info: "bar_chart",
 };
+
+/** Diagramma palitrasi — kartochka gradientlari bilan bir oilada. */
+const SERIES_COLORS = ["#4F6BED", "#10B981", "#F59E0B", "#F43F5E", "#06B6D4", "#A855F7"];
+
+const CARD = "rounded-[20px] border border-border/50 bg-card p-4 sm:p-5";
 
 function tone(value: string | undefined): ReportKpiTone {
   return (value && value in TONE_CARD ? value : "primary") as ReportKpiTone;
 }
 
+/** Izoh bloki ranglari — kartochkalarnikidan yumshoqroq, matn o'qilsin. */
+const NOTE_TONE: Record<ReportKpiTone, string> = {
+  primary: "border-[#4F6BED]/30 bg-[#4F6BED]/[0.07]",
+  success: "border-[#10B981]/30 bg-[#10B981]/[0.07]",
+  warning: "border-[#F59E0B]/35 bg-[#F59E0B]/[0.08]",
+  danger: "border-[#F43F5E]/30 bg-[#F43F5E]/[0.07]",
+  info: "border-[#06B6D4]/30 bg-[#06B6D4]/[0.07]",
+};
+
 export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
   if (!data) return true;
-  return (data.kpis?.length ?? 0) === 0 && (data.highlights?.length ?? 0) === 0;
+  return (
+    (data.kpis?.length ?? 0) === 0 &&
+    (data.highlights?.length ?? 0) === 0 &&
+    (data.charts?.length ?? 0) === 0 &&
+    (data.notes?.length ?? 0) === 0
+  );
+}
+
+/** O'q va tooltipdagi raqamlar ham «300 mlrd» ko'rinishida — jadvaldagidek emas. */
+function axisNumber(value: unknown): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? formatUzNumber(n, 1) : String(value ?? "");
+}
+
+function shortLabel(value: unknown): string {
+  const s = String(value ?? "");
+  return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+}
+
+function ChartBlock({ chart }: { chart: ReportChart }) {
+  const { type, x_key, series, data } = chart;
+  const gradientId = `grad-${chart.title.replace(/\W+/g, "")}-${type}`;
+
+  const axis = {
+    stroke: "currentColor",
+    fontSize: 11,
+    tickLine: false,
+    axisLine: false,
+    className: "text-muted-foreground",
+  } as const;
+
+  const frame = (
+    <>
+      <CartesianGrid strokeDasharray="4 6" className="stroke-border/40" vertical={false} />
+      <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
+      <YAxis tickFormatter={axisNumber} width={64} {...axis} />
+      <Tooltip
+        formatter={(v: unknown) => formatUzValue(Number(v), chart.unit)}
+        contentStyle={{
+          borderRadius: 14,
+          border: "1px solid rgba(120,120,140,.25)",
+          fontSize: 12,
+          boxShadow: "0 12px 30px -16px rgba(0,0,0,.5)",
+        }}
+      />
+      {series.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
+    </>
+  );
+
+  let body: React.ReactElement;
+  if (type === "pie") {
+    body = (
+      <PieChart>
+        <Pie
+          data={data}
+          dataKey={series[0]}
+          nameKey={x_key}
+          cx="50%"
+          cy="50%"
+          innerRadius={52}
+          outerRadius={92}
+          paddingAngle={3}
+          stroke="none"
+          label={(e: { name?: string }) => shortLabel(e.name)}
+        >
+          {data.map((_, i) => (
+            <Cell key={i} fill={SERIES_COLORS[i % SERIES_COLORS.length]} />
+          ))}
+        </Pie>
+        <Tooltip formatter={(v: unknown) => formatUzValue(Number(v), chart.unit)} />
+      </PieChart>
+    );
+  } else if (type === "line") {
+    body = (
+      <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        {frame}
+        {series.map((key, i) => (
+          <Line
+            key={key}
+            type="monotone"
+            dataKey={key}
+            stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
+            strokeWidth={3}
+            dot={{ r: 3, strokeWidth: 0, fill: SERIES_COLORS[i % SERIES_COLORS.length] }}
+            activeDot={{ r: 6 }}
+          />
+        ))}
+      </LineChart>
+    );
+  } else if (type === "area") {
+    body = (
+      <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <defs>
+          {series.map((key, i) => (
+            <linearGradient key={key} id={`${gradientId}-${i}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={SERIES_COLORS[i % SERIES_COLORS.length]} stopOpacity={0.55} />
+              <stop offset="100%" stopColor={SERIES_COLORS[i % SERIES_COLORS.length]} stopOpacity={0.03} />
+            </linearGradient>
+          ))}
+        </defs>
+        {frame}
+        {series.map((key, i) => (
+          <Area
+            key={key}
+            type="monotone"
+            dataKey={key}
+            stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
+            strokeWidth={2.5}
+            fill={`url(#${gradientId}-${i})`}
+          />
+        ))}
+      </AreaChart>
+    );
+  } else {
+    body = (
+      <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <defs>
+          {series.map((key, i) => (
+            <linearGradient key={key} id={`${gradientId}-${i}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={SERIES_COLORS[i % SERIES_COLORS.length]} stopOpacity={1} />
+              {/* Pastki chekkasi juda och bo'lsa ustun fon bilan qo'shilib
+                  ketadi — 0.65 da gradient ham ko'rinadi, ustun ham. */}
+              <stop offset="100%" stopColor={SERIES_COLORS[i % SERIES_COLORS.length]} stopOpacity={0.65} />
+            </linearGradient>
+          ))}
+        </defs>
+        {frame}
+        {series.map((key, i) => (
+          <Bar
+            key={key}
+            dataKey={key}
+            fill={`url(#${gradientId}-${i})`}
+            radius={[8, 8, 0, 0]}
+            maxBarSize={46}
+          />
+        ))}
+      </BarChart>
+    );
+  }
+
+  return (
+    <div className={CARD}>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">
+            {chart.title}
+          </p>
+          {chart.sheet && (
+            <p className="truncate text-[11px] text-muted-foreground">
+              {chart.sheet}
+              {chart.x_label ? ` · ${chart.x_label}` : ""}
+            </p>
+          )}
+        </div>
+        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+          {chart.type === "line"
+            ? "chiziqli"
+            : chart.type === "bar"
+              ? "ustunli"
+              : chart.type === "pie"
+                ? "doiraviy"
+                : "maydonli"}
+        </span>
+      </div>
+      {data.length === 0 || series.length === 0 ? (
+        <p className="py-10 text-center text-xs text-muted-foreground">
+          Diagramma uchun ma&apos;lumot yo&apos;q
+        </p>
+      ) : (
+        <ResponsiveContainer width="100%" height={260}>
+          {body}
+        </ResponsiveContainer>
+      )}
+    </div>
+  );
 }
 
 export default function ReportDashboard({
@@ -53,109 +264,170 @@ export default function ReportDashboard({
   if (isDashboardEmpty(data)) return null;
   const kpis = data?.kpis ?? [];
   const highlights = data?.highlights ?? [];
+  const charts = data?.charts ?? [];
+  const notes = data?.notes ?? [];
 
   return (
-    <div className={cn("space-y-3", className)} data-testid="report-dashboard">
+    <div className={cn("space-y-3 sm:space-y-4", className)} data-testid="report-dashboard">
       {kpis.length > 0 && (
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
           {kpis.map((kpi, i) => {
             const t = tone(kpi.tone);
             return (
               <div
                 key={`${kpi.label}-${i}`}
-                className={cn("rounded-[16px] border p-3.5 sm:p-4", TONE_CARD[t])}
+                className={cn(
+                  "relative overflow-hidden rounded-[20px] p-4 text-white transition-transform duration-200 hover:-translate-y-0.5 sm:p-5",
+                  TONE_CARD[t],
+                )}
               >
-                <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-                  {kpi.label}
-                </p>
-                {/* Yirik raqam — blokning asosiy mazmuni, shuning uchun eng
-                    katta o'lchamda va faqat u rangli. */}
+                {/* Yumshoq yorug'lik dog'i — tekis rangli to'rtburchakni
+                    jonlantiradi, matnga xalaqit bermaydi. */}
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute -right-6 -top-10 h-24 w-24 rounded-full bg-white/20 blur-xl"
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <p className="min-w-0 flex-1 truncate text-[11px] font-medium text-white/85 sm:text-xs">
+                    {kpi.label}
+                  </p>
+                  <MSIcon name={TONE_ICON[t]} className="h-4 w-4 shrink-0 text-white/80" />
+                </div>
                 <p
-                  className={cn(
-                    "mt-1.5 text-[22px] font-extrabold leading-tight tracking-tight sm:text-[26px]",
-                    TONE_TEXT[t],
-                  )}
+                  className="mt-2 text-[24px] font-extrabold leading-tight tracking-tight sm:text-[30px]"
                   title={String(kpi.value)}
                 >
                   {formatUzNumber(kpi.value)}
                 </p>
-                {kpi.unit && (
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">{kpi.unit}</p>
-                )}
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/75">
+                  {kpi.unit && <span>{kpi.unit}</span>}
+                  {kpi.sheet && (
+                    <span className="truncate rounded-full bg-white/15 px-1.5 py-0.5 text-[10px]">
+                      {kpi.sheet}
+                    </span>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
       )}
 
+      {notes.length > 0 && (
+        <div className={cn("grid gap-3", notes.length > 1 && "lg:grid-cols-2")}>
+          {notes.map((note, i) => (
+            <div
+              key={`${note.title}-${i}`}
+              className={cn(
+                "rounded-[16px] border p-3.5",
+                NOTE_TONE[tone(note.tone)],
+              )}
+            >
+              {note.title && (
+                <p className="mb-1 text-[13px] font-bold text-[#343C6A] dark:text-foreground">
+                  {note.title}
+                </p>
+              )}
+              <p className="whitespace-pre-wrap text-[13px] text-muted-foreground">
+                {note.text}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {charts.length > 0 && (
+        <div className={cn("grid gap-3", charts.length > 1 && "xl:grid-cols-2")}>
+          {charts.map((chart, i) => (
+            <ChartBlock key={`${chart.title}-${i}`} chart={chart} />
+          ))}
+        </div>
+      )}
+
       {highlights.length > 0 && (
-        <div className="grid gap-2.5 sm:gap-3 lg:grid-cols-2">
+        <div className="grid gap-3 lg:grid-cols-2">
           {highlights.map((block, i) => {
             const best = block.direction === "best";
+            // Ulush chizig'i eng katta qiymatga nisbatan — farq raqamni
+            // o'qimasdan ham ko'rinadi.
+            const peak = Math.max(...block.items.map((r) => Math.abs(r.value)), 1);
             return (
               <div
                 key={`${block.title}-${i}`}
                 className={cn(
-                  "rounded-[16px] border p-3.5 sm:p-4",
+                  CARD,
                   best
-                    ? "border-[#059669]/30 bg-[#059669]/[0.07]"
-                    : "border-[#EF4444]/30 bg-[#EF4444]/[0.07]",
+                    ? "border-[#10B981]/35 bg-[#10B981]/[0.06]"
+                    : "border-[#F43F5E]/35 bg-[#F43F5E]/[0.06]",
                 )}
               >
-                <div className="mb-2.5 flex items-center gap-1.5">
-                  <MSIcon
-                    name={best ? "trending_up" : "trending_down"}
-                    className={cn(
-                      "h-4 w-4",
-                      best ? "text-[#059669]" : "text-[#EF4444]",
-                    )}
-                  />
+                <div className="mb-3 flex items-center gap-2">
                   <span
                     className={cn(
-                      "text-[13px] font-bold",
-                      best
-                        ? "text-[#047857] dark:text-[#6EE7B7]"
-                        : "text-[#B91C1C] dark:text-[#FCA5A5]",
+                      "flex h-7 w-7 items-center justify-center rounded-full text-white",
+                      best ? "bg-[#10B981]" : "bg-[#F43F5E]",
                     )}
                   >
-                    {block.title}
+                    <MSIcon
+                      name={best ? "trending_up" : "trending_down"}
+                      className="h-4 w-4"
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">
+                      {block.title}
+                    </span>
+                    {block.sheet && (
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {block.sheet} · {block.value_column}
+                      </span>
+                    )}
                   </span>
                 </div>
 
-                <ol className="space-y-1.5">
+                <ol className="space-y-2">
                   {block.items.map((row, idx) => (
-                    <li key={`${row.name}-${idx}`} className="flex items-center gap-2">
-                      <span
-                        className={cn(
-                          "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white",
-                          best ? "bg-[#059669]" : "bg-[#EF4444]",
-                        )}
-                      >
-                        {idx + 1}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-[13px]" title={row.name}>
-                        {row.name}
-                      </span>
-                      <span
-                        className={cn(
-                          "shrink-0 text-[13px] font-extrabold",
-                          best
-                            ? "text-[#047857] dark:text-[#6EE7B7]"
-                            : "text-[#B91C1C] dark:text-[#FCA5A5]",
-                        )}
-                        title={String(row.value)}
-                      >
-                        {formatUzValue(row.value, block.unit, 1)}
-                      </span>
+                    <li key={`${row.name}-${idx}`}>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white",
+                            best ? "bg-[#10B981]" : "bg-[#F43F5E]",
+                          )}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13px]" title={row.name}>
+                          {row.name}
+                        </span>
+                        <span
+                          className={cn(
+                            "shrink-0 text-[13px] font-extrabold",
+                            best
+                              ? "text-[#047857] dark:text-[#6EE7B7]"
+                              : "text-[#BE123C] dark:text-[#FDA4AF]",
+                          )}
+                          title={String(row.value)}
+                        >
+                          {formatUzValue(row.value, block.unit, 1)}
+                        </span>
+                      </div>
+                      <div className="mt-1 ml-7 h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className={cn(
+                            "h-full rounded-full",
+                            best
+                              ? "bg-[linear-gradient(90deg,#10B981,#0EA5A5)]"
+                              : "bg-[linear-gradient(90deg,#F43F5E,#E11D48)]",
+                          )}
+                          style={{
+                            width: `${Math.max(4, Math.round((Math.abs(row.value) / peak) * 100))}%`,
+                          }}
+                        />
+                      </div>
                     </li>
                   ))}
                 </ol>
-
-                {block.value_column && (
-                  <p className="mt-2 truncate text-[10px] text-muted-foreground">
-                    {block.category_column} · {block.value_column}
-                  </p>
-                )}
               </div>
             );
           })}

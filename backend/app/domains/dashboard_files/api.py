@@ -24,6 +24,7 @@ from app.domains.dashboard_files.schemas import (
     DashboardItemUpdate,
     DashboardPreviewOut,
     ReportDashboardSpec,
+    SheetOut,
     SubmissionOut,
     SubmissionUpdate,
     SummaryTicketOut,
@@ -31,7 +32,7 @@ from app.domains.dashboard_files.schemas import (
 )
 from app.domains.dashboard_files import dashboard as dash
 from app.domains.dashboard_files.excel_text import WorkbookTextError, workbook_to_text
-from app.domains.data_reports.excel import ExcelParseError, parse_excel
+from app.domains.data_reports.excel import ExcelParseError, parse_excel, parse_workbook
 from app.domains.users.models import User
 from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
@@ -118,12 +119,16 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
     )
 
 
-async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict]:
-    """Returns (raw bytes, parse_excel metadata, whole-workbook text).
+async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
+    """Returns (raw bytes, parse_workbook, parse_excel metadata, workbook text).
 
-    Two readers on purpose: `parse_excel` gives the typed column metadata that
-    is persisted on the row, `workbook_to_text` gives every sheet verbatim for
-    the prompt. The first one only ever looks at the largest sheet.
+    Uch xil o'qish, uchtasi ham kerak:
+      • `parse_workbook` — HAMMA varaqning typed jadvali. Dashboard shundan
+        quriladi, chunki promtda «falon varaqdan ol» deyilishi mumkin.
+      • `parse_excel`    — eng katta varaq. Qatorda saqlanadigan eski maydon
+        (`submission.parsed`) shu shaklda qoladi, uni o'zgartirish boshqa
+        joylarni buzardi.
+      • `workbook_to_text` — matnli xulosa uchun butun fayl CSV ko'rinishida.
     """
     if file.content_type and file.content_type not in _XLSX_TYPES:
         raise HTTPException(status_code=400, detail="Faqat Excel (.xlsx) fayl yuklanadi")
@@ -136,6 +141,7 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict]:
             detail=f"Fayl hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
         )
     try:
+        sheets = parse_workbook(data)
         parsed = parse_excel(data)
     except ExcelParseError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -143,7 +149,7 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict]:
         workbook = workbook_to_text(data)
     except WorkbookTextError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return data, parsed, workbook
+    return data, sheets, parsed, workbook
 
 
 def _safe_name(filename: str | None, fallback: str) -> str:
@@ -430,7 +436,7 @@ async def create_submission(
     if not title:
         raise HTTPException(status_code=400, detail="Sarlavha kiritilishi shart")
 
-    data, parsed, workbook = await _read_excel(file)
+    data, sheets, parsed, workbook = await _read_excel(file)
 
     summary: str | None = None
     ai_error: str | None = None
@@ -443,17 +449,31 @@ async def create_submission(
     except Exception as exc:  # noqa: BLE001 — surfaced to the uploader verbatim
         ai_error = str(exc)
 
-    # Raqamli dashboard. Admin ta'rif saqlagan bo'lsa AI chaqirilmaydi —
-    # faqat qayta hisoblanadi, ya'ni ko'rinish davrdan davrga o'zgarmaydi va
-    # yuklash tez tugaydi. Ta'rif yo'q bo'lsa shu faylning o'zidan tuziladi.
-    effective_spec, computed, dash_error = await dash.build(
+    # Raqamli dashboard.
+    #
+    #   • Xodim qo'shimcha ko'rsatma yozgan bo'lsa — ta'rif qaytadan tuziladi:
+    #     admin promti + xodim ko'rsatmasi, mavjud ta'rif esa namuna sifatida
+    #     beriladi (adminning bloklari yo'qolmaydi). Ilgari bu ko'rsatma
+    #     dashboardga umuman ta'sir qilmasdi: saqlangan ta'rif bo'lsa AI
+    #     chaqirilmasdi.
+    #   • Ko'rsatma yo'q va ta'rif saqlangan bo'lsa — AI chaqirilmaydi, faqat
+    #     qayta hisoblanadi: dashboard tarkibi o'zgarmaydi, raqamlar yangilanadi.
+    extra_prompt = (user_prompt or "").strip() or None
+    effective_spec, computed, dash_error, generated = await dash.build(
         title=item.title,
         admin_prompt=item.prompt_text,
-        user_prompt=(user_prompt or "").strip() or None,
+        user_prompt=extra_prompt,
         summary_text=summary,
-        parsed=parsed,
+        parsed=sheets,
         spec=item.dashboard_spec,
+        regenerate=bool(extra_prompt),
     )
+    # Yangi tuzilgan ta'rif topshiriqqa yozib qo'yiladi — keyingi safar xodim
+    # hech qanday promt bermay fayl yuklasa ham dashboard AYNAN shu tarkibda
+    # qayta hisoblanadi. Xato bo'lsa (zaxira ta'rif ishlatilgan) saqlanmaydi:
+    # vaqtinchalik nosozlik doimiy ko'rinishga aylanib qolmasin.
+    if generated and dash_error is None and not dash.is_empty(effective_spec):
+        item.dashboard_spec = effective_spec
     if dash_error and not ai_error:
         # Matnli xulosa chiqqan bo'lsa, dashboard xatosi yuklashni buzmaydi —
         # lekin xodim nega zaxira ko'rinish turganini bilishi kerak.
@@ -505,19 +525,29 @@ async def dashboard_preview(
     Fayl saqlanmaydi: bu faqat ko'rish qadami. Saqlash `POST /items` da
     `dashboard_spec` maydoni orqali bo'ladi.
     """
-    _, parsed, _ = await _read_excel(file)
+    _, sheets, _, _ = await _read_excel(file)
 
-    effective, computed, error = await dash.build(
+    effective, computed, error, _ = await dash.build(
         title=title.strip() or (file.filename or "Hisobot"),
         admin_prompt=prompt_text.strip(),
-        parsed=parsed,
+        parsed=sheets,
         spec=_parse_spec_field(spec),
     )
+    # Ustunlar varaq bo'yicha qaytadi: tahrirlash oynasida admin avval
+    # varaqni, keyin o'sha varaqning ustunini tanlaydi.
     return DashboardPreviewOut(
         spec=ReportDashboardSpec.model_validate(effective),
         dashboard=computed,
-        columns=parsed.get("columns") or [],
-        row_count=parsed.get("row_count") or 0,
+        sheets=[
+            SheetOut(
+                sheet_name=s["sheet_name"],
+                row_count=s.get("row_count") or 0,
+                columns=s.get("columns") or [],
+            )
+            for s in sheets.get("sheets") or []
+        ],
+        columns=(sheets.get("sheets") or [{}])[0].get("columns") or [],
+        row_count=sum(s.get("row_count") or 0 for s in sheets.get("sheets") or []),
         ai_error=error,
     )
 

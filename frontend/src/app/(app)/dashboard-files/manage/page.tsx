@@ -513,7 +513,9 @@ function CreateItemDialog({
         onOpenChange(v);
       }}
     >
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      {/* Dashboard tahrirlagichi keng — tor forma unga sig'maydi, shuning
+          uchun oyna deyarli butun ekranni egallaydi. */}
+      <DialogContent className="max-w-[96vw] sm:max-w-[92vw] lg:max-w-6xl h-[92vh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>Yangi topshiriq</DialogTitle>
           <DialogDescription>
@@ -521,7 +523,7 @@ function CreateItemDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="space-y-3 overflow-y-auto pr-1">
           <div className="space-y-1.5">
             <Label htmlFor="di-title">Nomi</Label>
             <Input
@@ -670,7 +672,9 @@ function EditItemDialog({
 
   return (
     <Dialog open onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      {/* Dashboard tahrirlagichi keng — tor forma unga sig'maydi, shuning
+          uchun oyna deyarli butun ekranni egallaydi. */}
+      <DialogContent className="max-w-[96vw] sm:max-w-[92vw] lg:max-w-6xl h-[92vh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>Topshiriqni tahrirlash</DialogTitle>
           <DialogDescription>
@@ -678,7 +682,7 @@ function EditItemDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="space-y-3 overflow-y-auto pr-1">
           <div className="space-y-1.5">
             <Label htmlFor="di-edit-title">Nomi</Label>
             <Input

@@ -251,26 +251,56 @@ export interface DashboardItemCategory {
 export type ReportKpiTone = "primary" | "success" | "warning" | "danger" | "info";
 export type ReportAggregate = "sum" | "avg" | "max" | "min" | "count";
 
+export type ReportChartType = "bar" | "line" | "area" | "pie";
+
 export interface ReportKpiSpec {
   label: string;
+  // Varaq nomi. Bo'sh — faylning asosiy (eng katta) varag'i.
+  sheet?: string;
+  // `source: "manual"` bo'lganda bo'sh bo'lishi mumkin.
   column: string;
   aggregate: ReportAggregate;
+  // "column" — raqam jadvaldan hisoblanadi; "manual" — admin o'zi kiritgan.
+  source?: "column" | "manual";
+  manual_value?: number | null;
   unit: string;
   tone: ReportKpiTone;
 }
 
 export interface ReportHighlightSpec {
   title: string;
+  sheet?: string;
   category_column: string;
   value_column: string;
   aggregate: ReportAggregate;
   direction: "best" | "worst";
+  // Blokda nechta qator ko'rsatiladi (2..10).
+  limit?: number;
+  unit: string;
+}
+
+/** Erkin matnli izoh bloki — admin yozadi, jadvaldan olinmaydi. */
+export interface ReportNoteSpec {
+  title?: string;
+  text: string;
+  tone: ReportKpiTone;
+}
+
+export interface ReportChartSpec {
+  title: string;
+  sheet?: string;
+  type: ReportChartType;
+  x_column: string;
+  y_columns: string[];
+  aggregate: ReportAggregate;
   unit: string;
 }
 
 export interface ReportDashboardSpec {
   kpis: ReportKpiSpec[];
   highlights: ReportHighlightSpec[];
+  charts: ReportChartSpec[];
+  notes: ReportNoteSpec[];
 }
 
 export interface ReportKpi extends ReportKpiSpec {
@@ -283,14 +313,38 @@ export interface ReportHighlight {
   unit: string;
   value_column?: string | null;
   category_column?: string | null;
+  sheet?: string | null;
   items: { name: string; value: number }[];
+}
+
+/** Hisoblangan diagramma — `data` recharts uchun tayyor. */
+export interface ReportChart {
+  type: ReportChartType;
+  title: string;
+  x_key: string;
+  x_label?: string;
+  series: string[];
+  aggregate?: ReportAggregate;
+  unit?: string;
+  sheet?: string | null;
+  data: Record<string, string | number>[];
 }
 
 export interface ReportDashboardData {
   kpis: ReportKpi[];
   highlights: ReportHighlight[];
+  charts?: ReportChart[];
+  notes?: ReportNoteSpec[];
   row_count?: number;
   sheet_name?: string | null;
+  sheet_names?: string[];
+}
+
+/** Fayldagi bitta varaq — tahrirlash oynasidagi tanlovlar uchun. */
+export interface ReportSheet {
+  sheet_name: string;
+  row_count: number;
+  columns: { name: string; type: string }[];
 }
 
 export interface DashboardSubmission {

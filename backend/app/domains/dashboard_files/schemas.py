@@ -19,31 +19,89 @@ class CategoryOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+#: Jamlash usuli — `dashboard.AGGREGATES` bilan bir xil ro'yxat.
+Aggregate = Literal["sum", "avg", "max", "min", "count"]
+
+
+Tone = Literal["primary", "success", "warning", "danger", "info"]
+
+
 class ReportKpiSpec(BaseModel):
-    """Bitta ko'rsatkich blokining ta'rifi. Raqam bu yerda yo'q — u
-    `dashboard.compute()` da jadvaldan hisoblanadi."""
+    """Bitta ko'rsatkich blokining ta'rifi.
+
+    `source="column"` (odatdagi holat) — raqam jadvaldan hisoblanadi.
+    `source="manual"` — raqamni admin o'zi kiritadi (masalan yillik reja,
+    jadvalda yo'q ko'rsatkich). Bu «raqam har doim jadvaldan» qoidasini
+    buzmaydi: qiymatni odam kiritadi, AI emas.
+    """
 
     label: str = Field(min_length=1, max_length=120)
-    column: str = Field(min_length=1, max_length=255)
-    aggregate: Literal["sum", "avg", "max", "min", "count"] = "sum"
+    #: Varaq nomi. Bo'sh bo'lsa faylning asosiy (eng katta) varag'i olinadi.
+    sheet: str = Field(default="", max_length=255)
+    #: `source="manual"` bo'lganda bo'sh bo'lishi mumkin.
+    column: str = Field(default="", max_length=255)
+    aggregate: Aggregate = "sum"
+    source: Literal["column", "manual"] = "column"
+    manual_value: Optional[float] = None
     unit: str = Field(default="", max_length=24)
-    tone: Literal["primary", "success", "warning", "danger", "info"] = "primary"
+    tone: Tone = "primary"
 
 
 class ReportHighlightSpec(BaseModel):
     """«Eng yaxshi / eng past» blokining ta'rifi."""
 
     title: str = Field(min_length=1, max_length=120)
+    sheet: str = Field(default="", max_length=255)
     category_column: str = Field(min_length=1, max_length=255)
     value_column: str = Field(min_length=1, max_length=255)
-    aggregate: Literal["sum", "avg", "max", "min", "count"] = "sum"
+    aggregate: Aggregate = "sum"
     direction: Literal["best", "worst"] = "best"
+    #: Blokda nechta qator ko'rsatiladi.
+    limit: int = Field(default=5, ge=2, le=10)
+    unit: str = Field(default="", max_length=24)
+
+
+class ReportNoteSpec(BaseModel):
+    """Erkin matnli izoh bloki — admin yozadi, jadvaldan olinmaydi.
+
+    Dashboardda raqamlar yonida turadigan qisqa tushuntirish uchun
+    («Ma'lumot moliya bo'limidan olinadi», «Reja 2026-yil uchun»).
+    """
+
+    title: str = Field(default="", max_length=120)
+    text: str = Field(min_length=1, max_length=2000)
+    tone: Tone = "info"
+
+
+class ReportChartSpec(BaseModel):
+    """Diagramma ta'rifi — promtda so'ralgan bo'lsa AI shu blokni beradi.
+
+    Qiymatlar bu yerda ham yo'q: `x_column` bo'yicha guruhlab, `y_columns`
+    ustunlari `dashboard.compute()` da hisoblanadi.
+    """
+
+    title: str = Field(min_length=1, max_length=160)
+    sheet: str = Field(default="", max_length=255)
+    type: Literal["bar", "line", "area", "pie"] = "bar"
+    x_column: str = Field(min_length=1, max_length=255)
+    y_columns: List[str] = Field(min_length=1)
+    aggregate: Aggregate = "sum"
     unit: str = Field(default="", max_length=24)
 
 
 class ReportDashboardSpec(BaseModel):
     kpis: List[ReportKpiSpec] = []
     highlights: List[ReportHighlightSpec] = []
+    charts: List[ReportChartSpec] = []
+    notes: List[ReportNoteSpec] = []
+
+
+class SheetOut(BaseModel):
+    """Fayldagi bitta varaq — tahrirlash oynasidagi tanlovlar uchun."""
+
+    sheet_name: str
+    row_count: int = 0
+    columns: List[dict] = []
 
 
 class DashboardPreviewOut(BaseModel):
@@ -56,6 +114,10 @@ class DashboardPreviewOut(BaseModel):
 
     spec: ReportDashboardSpec
     dashboard: dict
+    #: Fayldagi hamma varaq — admin blokni qaysi varaqdan olishini tanlaydi.
+    sheets: List[SheetOut] = []
+    #: Birinchi varaq ustunlari. `sheets` kelgunga qadar yozilgan mijozlar
+    #: uchun qoldirilgan — yangi kod `sheets` dan foydalanadi.
     columns: List[dict] = []
     row_count: int = 0
     ai_error: Optional[str] = None
