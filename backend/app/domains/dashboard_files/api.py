@@ -125,8 +125,8 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
     )
 
 
-async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
-    """Returns (raw bytes, parse_workbook, parse_excel metadata, workbook text).
+def _parse_excel_bytes(data: bytes) -> tuple[dict, dict, dict]:
+    """Returns (parse_workbook, parse_excel metadata, workbook text).
 
     Uch xil o'qish, uchtasi ham kerak:
       • `parse_workbook` — HAMMA varaqning typed jadvali. Dashboard shundan
@@ -136,6 +136,20 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
         joylarni buzardi.
       • `workbook_to_text` — matnli xulosa uchun butun fayl CSV ko'rinishida.
     """
+    try:
+        sheets = parse_workbook(data)
+        parsed = parse_excel(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
+        workbook = workbook_to_text(data)
+    except WorkbookTextError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return sheets, parsed, workbook
+
+
+async def _upload_bytes(file: UploadFile) -> bytes:
+    """Yuklangan faylni o'qish va hajm/tur bo'yicha tekshirish."""
     if file.content_type and file.content_type not in _XLSX_TYPES:
         raise HTTPException(status_code=400, detail="Faqat Excel (.xlsx) fayl yuklanadi")
     data = await file.read()
@@ -146,15 +160,13 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
             status_code=413,
             detail=f"Fayl hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
         )
-    try:
-        sheets = parse_workbook(data)
-        parsed = parse_excel(data)
-    except ExcelParseError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    try:
-        workbook = workbook_to_text(data)
-    except WorkbookTextError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    return data
+
+
+async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
+    """`_upload_bytes` + `_parse_excel_bytes` — yuklash yo'llari uchun."""
+    data = await _upload_bytes(file)
+    sheets, parsed, workbook = _parse_excel_bytes(data)
     return data, sheets, parsed, workbook
 
 
@@ -370,6 +382,135 @@ async def create_item(
     return await _item_out(db, item)
 
 
+@router.post("/items/self", response_model=DashboardItemOut, status_code=status.HTTP_201_CREATED)
+async def create_own_item(
+    title: str = Form(...),
+    period: DashboardPeriod = Form(...),
+    prompt_text: str = Form(...),
+    category_id: Optional[uuid.UUID] = Form(None),
+    template: Optional[UploadFile] = File(None),
+    dashboard_spec: Optional[str] = Form(
+        None, description="JSON: tahrirlangan dashboard ta'rifi (ixtiyoriy)"
+    ),
+    publish: bool = Form(
+        False,
+        description="Shablon faylni shu zahoti topshiriq ijrosi sifatida qabul qilib, dashboardga chiqarish",
+    ),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Xodim o'ziga o'zi hisobot topshirig'ini yaratadi («Rahbar dashboardiga»).
+
+    `POST /items` dan farqi ikkitasi:
+      • mas'ul har doim chaqiruvchining o'zi — biror xodimga ish biriktirib
+        bo'lmaydi, shuning uchun boshqaruv ruxsati talab qilinmaydi;
+      • `publish=true` bo'lsa yuklangan fayl ayni shu so'rovda ijro sifatida
+        qabul qilinadi va tasdiqlanadi — dashboardda darhol ko'rinadi.
+
+    Biriktirish xabari yuborilmaydi: odam o'ziga o'zi bergan ishdan xabardor.
+    """
+    title = title.strip()
+    prompt_text = prompt_text.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Nomi kiritilishi shart")
+    if not prompt_text:
+        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
+    if category_id is not None and await svc.get_category(db, category_id) is None:
+        raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
+
+    data: bytes | None = None
+    if template is not None and template.filename:
+        data = await _upload_bytes(template)
+    if publish and not data:
+        raise HTTPException(
+            status_code=400, detail="Dashboardga chiqarish uchun Excel fayl kerak"
+        )
+    # Faylni saqlashdan OLDIN o'qiladi: buzuq Excel bo'lsa 400 qaytadi va
+    # MinIO'da hech qanday egasiz obyekt qolmaydi.
+    sheets: dict = {}
+    parsed: dict = {}
+    workbook: dict = {}
+    if publish and data:
+        sheets, parsed, workbook = _parse_excel_bytes(data)
+
+    item = DashboardItem(
+        title=title,
+        category_id=category_id,
+        assignee_id=current_user.id,
+        period=period,
+        prompt_text=prompt_text,
+        dashboard_spec=_parse_spec_field(dashboard_spec),
+        created_by=current_user.id,
+        next_notify_at=svc.pre_deadline_notify_at(period),
+    )
+    db.add(item)
+    await db.flush()
+
+    filename = _safe_name(template.filename if template else None, "shablon.xlsx")
+    if data:
+        key = f"dashboard-items/{item.id}/template/{filename}"
+        put_object(key, data, template.content_type if template else None)
+        item.template_minio_key = key
+        item.template_filename = filename
+        item.template_size_bytes = len(data)
+
+    if publish and data:
+        summary: str | None = None
+        ai_error: str | None = None
+        try:
+            summary = await summarize(
+                admin_prompt=item.prompt_text, user_prompt=None, workbook=workbook
+            )
+        except Exception as exc:  # noqa: BLE001 — xatoni yuklovchi o'zi ko'radi
+            ai_error = str(exc)
+
+        effective_spec, computed, dash_error, generated = await dash.build(
+            title=item.title,
+            admin_prompt=item.prompt_text,
+            summary_text=summary,
+            parsed=sheets,
+            spec=item.dashboard_spec,
+        )
+        if generated and dash_error is None and not dash.is_empty(effective_spec):
+            item.dashboard_spec = effective_spec
+        if dash_error and not ai_error:
+            ai_error = dash_error
+
+        submission = DashboardSubmission(
+            item_id=item.id,
+            author_id=current_user.id,
+            # Sarlavha topshiriq nomidan olinadi — xodim ikkinchi marta
+            # yozib o'tirmaydi, dashboardda ham topshiriq nomi turadi.
+            title=item.title,
+            minio_key="",
+            filename=filename,
+            size_bytes=len(data),
+            parsed=parsed,
+            summary_text=summary,
+            ai_error=ai_error,
+            dashboard=computed,
+            dashboard_spec=effective_spec,
+            status=SubmissionStatus.APPROVED,
+            approved_at=datetime.now(timezone.utc),
+        )
+        db.add(submission)
+        await db.flush()
+        submission.minio_key = (
+            f"dashboard-submissions/{submission.id}/{submission.filename}"
+        )
+        put_object(
+            submission.minio_key, data, template.content_type if template else None
+        )
+        # Joriy davr yopildi — keyingi ogohlantirish keyingi davrga.
+        item.next_notify_at = svc.pre_deadline_notify_at(
+            period, svc.next_cycle_start(period)
+        )
+
+    await db.commit()
+    item = await svc.get_item(db, item.id)
+    return await _item_out(db, item)
+
+
 @router.patch("/items/{item_id}", response_model=DashboardItemOut)
 async def update_item(
     item_id: uuid.UUID,
@@ -551,7 +692,10 @@ async def dashboard_preview(
     spec: Optional[str] = Form(
         None, description="JSON: tahrirlangan ta'rif. Berilsa AI chaqirilmaydi."
     ),
-    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    # Boshqaruv ruxsati talab qilinmaydi: xodim ham «Rahbar dashboardiga»
+    # bo'limida o'z faylini ko'rib, ta'rifni sozlaydi. Chaqiruvchi faqat
+    # o'zi yuborgan faylni ko'radi — fayl saqlanmaydi ham.
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Topshiriq yaratishdan OLDIN dashboardni ko'rish.

@@ -1,5 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
@@ -41,11 +42,21 @@ export default function DashboardFilesPage() {
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-3xl">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">Hisobotlar tahlili</h1>
-        <p className="text-xs text-muted-foreground">
-          Sizga biriktirilgan davriy hisobotlar — Excel yuklang, AI xulosa yozadi
-        </p>
+      <div className="flex items-start gap-2 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold">Hisobotlar tahlili</h1>
+          <p className="text-xs text-muted-foreground">
+            Sizga biriktirilgan davriy hisobotlar — Excel yuklang, AI xulosa yozadi
+          </p>
+        </div>
+        {/* O'ziga o'zi topshiriq yaratish — admin biriktirishini kutmasdan
+            hisobotni rahbar dashboardiga chiqarish yo'li. */}
+        <Link href="/dashboard-files/self">
+          <Button size="sm">
+            <MSIcon name="rocket_launch" className="h-4 w-4 mr-1" />
+            Rahbar dashboardiga
+          </Button>
+        </Link>
       </div>
 
       {isLoading ? (

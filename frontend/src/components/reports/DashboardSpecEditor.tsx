@@ -277,6 +277,7 @@ export default function DashboardSpecEditor({
   recompute,
   initialPreview,
   recomputeLabel = "Qayta hisoblash",
+  autoApply = false,
 }: {
   /** Shablon Excel. Bo'lmasa dashboard tuzib bo'lmaydi — nimadan hisoblash noma'lum. */
   file: File | null;
@@ -292,6 +293,10 @@ export default function DashboardSpecEditor({
    *  dashboard ko'rinib tursin. */
   initialPreview?: SpecPreview | null;
   recomputeLabel?: string;
+  /** Blok qo'shilgan/o'chirilgan/ko'chirilganda darhol `recompute` chaqirilsin.
+   *  Xodim tomonida shu yoqiladi: «o'chirdim» degani «o'chdi» bo'lishi kerak,
+   *  qo'shimcha tugma qidirmasdan. */
+  autoApply?: boolean;
 }) {
   const [preview, setPreview] = useState<ReportDashboardData | null>(
     initialPreview?.dashboard ?? null,
@@ -300,6 +305,10 @@ export default function DashboardSpecEditor({
   const [busy, setBusy] = useState<"generate" | "recompute" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Ta'rif o'zgardi, lekin hali qayta hisoblanmadi — dashboard eski holatni
+  // ko'rsatib turibdi. Buni aytmasak, foydalanuvchi o'zgarish ishlamadi deb
+  // o'ylaydi.
+  const [dirty, setDirty] = useState(false);
 
   const current: ReportDashboardSpec = {
     kpis: spec?.kpis ?? [],
@@ -378,6 +387,7 @@ export default function DashboardSpecEditor({
         setPreview(data.dashboard);
         onSpecChange(data.spec);
         setNote(data.ai_error ?? null);
+        setDirty(false);
       } catch (e: unknown) {
         setErr(
           (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
@@ -413,6 +423,7 @@ export default function DashboardSpecEditor({
       setPreview(data.dashboard);
       onSpecChange(data.spec);
       setNote(data.ai_error ?? null);
+      setDirty(false);
     } catch (e: unknown) {
       setErr(
         (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
@@ -430,6 +441,44 @@ export default function DashboardSpecEditor({
     list: ReportDashboardSpec[K],
   ) {
     onSpecChange({ ...current, [key]: list });
+    setDirty(true);
+  }
+
+  /** Ko'rinayotgan dashboarddan blokni DARHOL olib tashlash.
+   *
+   *  Ilgari o'chirish faqat quyidagi formani yo'q qilardi, dashboardning
+   *  o'zi esa qayta hisoblangunicha eski holatda turaverardi — «o'chirdim,
+   *  lekin diagramma joyida» degan chalkashlik shundan edi. Hisoblangan har
+   *  bir blok o'z `index` ini (ta'rifdagi o'rnini) olib yuradi, shuning uchun
+   *  mosini aniq topib bo'ladi. */
+  function prunePreview(key: "kpis" | "highlights" | "charts" | "notes", index: number) {
+    setPreview((prev) => {
+      if (!prev) return prev;
+      const list = (prev[key] ?? []) as { index?: number }[];
+      const next = list
+        .filter((b) => b.index !== index)
+        .map((b) =>
+          typeof b.index === "number" && b.index > index ? { ...b, index: b.index - 1 } : b,
+        );
+      return { ...prev, [key]: next } as ReportDashboardData;
+    });
+  }
+
+  /** Ko'chirishda ko'rinishning tartibi ham darhol o'zgarsin. */
+  function reorderPreview(
+    key: "kpis" | "highlights" | "charts" | "notes",
+    from: number,
+    to: number,
+  ) {
+    setPreview((prev) => {
+      if (!prev) return prev;
+      const list = [...((prev[key] ?? []) as { index?: number }[])];
+      const swapped = list.map((b) =>
+        b.index === from ? { ...b, index: to } : b.index === to ? { ...b, index: from } : b,
+      );
+      swapped.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+      return { ...prev, [key]: swapped } as ReportDashboardData;
+    });
   }
 
   function patch<K extends keyof ReportDashboardSpec>(
@@ -451,13 +500,38 @@ export default function DashboardSpecEditor({
     if (target < 0 || target >= list.length) return;
     [list[index], list[target]] = [list[target], list[index]];
     replace(key, list);
+    reorderPreview(key as "kpis", index, target);
+    void afterStructuralChange({ ...current, [key]: list });
   }
 
   function removeAt<K extends keyof ReportDashboardSpec>(key: K, index: number) {
-    replace(
-      key,
-      current[key].filter((_, i) => i !== index) as ReportDashboardSpec[K],
-    );
+    const list = current[key].filter((_, i) => i !== index) as ReportDashboardSpec[K];
+    replace(key, list);
+    prunePreview(key as "kpis", index);
+    void afterStructuralChange({ ...current, [key]: list });
+  }
+
+  /** Blok qo'shildi/o'chirildi/ko'chirildi — `autoApply` yoqilgan bo'lsa
+   *  o'zgarish darhol saqlanadi va qayta hisoblanadi. Aks holda faqat
+   *  «saqlanmagan» bayrog'i qoladi. */
+  async function afterStructuralChange(nextSpec: ReportDashboardSpec) {
+    if (!autoApply || !recompute) return;
+    setBusy("recompute");
+    setErr(null);
+    try {
+      const data = await recompute(nextSpec);
+      setSheets(data.sheets ?? []);
+      setPreview(data.dashboard);
+      onSpecChange(data.spec);
+      setDirty(false);
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "O'zgarishni saqlab bo'lmadi.",
+      );
+    } finally {
+      setBusy(null);
+    }
   }
 
   // ── yangi element qo'shish ────────────────────────────────────────────────
@@ -630,6 +704,23 @@ export default function DashboardSpecEditor({
       )}
       {err && <p className="text-xs text-destructive">{err}</p>}
       {note && <p className="text-[11px] text-amber-600">{note}</p>}
+      {dirty && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/40 dark:bg-amber-500/10">
+          <MSIcon name="edit_note" className="h-4 w-4 text-amber-600" />
+          <span className="text-[11px] text-amber-700 dark:text-amber-400">
+            O&apos;zgarishlar hali qo&apos;llanmadi — dashboard eski holatda.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            className="ml-auto h-7 px-2 text-xs"
+            disabled={(!file && !recompute) || busy !== null}
+            onClick={() => run("recompute")}
+          >
+            {busy === "recompute" ? "Bajarilmoqda..." : recomputeLabel}
+          </Button>
+        </div>
+      )}
       {sheets.length > 1 && (
         <p className="text-[11px] text-muted-foreground">
           Faylda {sheets.length} ta varaq topildi — har bir element o&apos;z

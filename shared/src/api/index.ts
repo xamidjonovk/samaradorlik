@@ -511,6 +511,17 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     api.post("/dashboard-files/items", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     }),
+  /**
+   * Xodim o'ziga o'zi topshiriq yaratadi («Rahbar dashboardiga»).
+   *
+   * Boshqaruv ruxsati kerak emas — mas'ul har doim chaqiruvchining o'zi.
+   * `publish=true` bo'lsa yuklangan fayl shu zahoti ijro sifatida qabul
+   * qilinadi va dashboardda ko'rinadi (AI ishlaydi — o'n soniyalar ketadi).
+   */
+  createOwnItem: (formData: FormData) =>
+    api.post("/dashboard-files/items/self", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
   updateItem: (
     id: string,
     data: {

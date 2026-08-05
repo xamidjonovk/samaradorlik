@@ -998,8 +998,12 @@ def test_notes_pass_through_untouched_and_drop_empty_text():
     assert spec["notes"] == [
         {"title": "Manba", "text": "Moliya bo'limi", "tone": "info"}
     ]
-    # Izoh hisoblanmaydi — dashboardga o'zgarishsiz o'tadi.
-    assert dash.compute(spec, book)["notes"] == spec["notes"]
+    # Izoh hisoblanmaydi — matni o'zgarishsiz o'tadi. Qo'shimcha `index`
+    # tahrirlagich uchun: o'chirilgan blokni ko'rinishdan darhol topib olish
+    # kerak, aks holda forma o'chib, dashboarddagi blok qolib ketardi.
+    computed = dash.compute(spec, book)["notes"]
+    assert [{k: v for k, v in n.items() if k != "index"} for n in computed] == spec["notes"]
+    assert [n["index"] for n in computed] == [0]
 
 
 def test_a_spec_with_only_notes_is_not_empty():

@@ -676,7 +676,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         return sheet.get("rows") or [], sheet.get("sheet_name") or ""
 
     kpis: list[dict[str, Any]] = []
-    for item in spec.get("kpis") or []:
+    for position, item in enumerate(spec.get("kpis") or []):
         if item.get("source") == "manual":
             # Admin qo'lda kiritgan raqam — jadvaldan qidirilmaydi.
             kpis.append({
@@ -688,6 +688,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 "aggregate": "sum",
                 "source": "manual",
                 "sheet": "",
+                "index": position,
             })
             continue
         rows, sheet_name = rows_of(item)
@@ -720,10 +721,11 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "row_column": item.get("row_column") or "",
             "row_value": item.get("row_value") or "",
             "sheet": sheet_name,
+            "index": position,
         })
 
     highlights: list[dict[str, Any]] = []
-    for item in spec.get("highlights") or []:
+    for position, item in enumerate(spec.get("highlights") or []):
         rows, sheet_name = rows_of(item)
         scoped = data_rows(
             rows,
@@ -750,11 +752,12 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "value_column": item["value_column"],
             "category_column": item["category_column"],
             "sheet": sheet_name,
+            "index": position,
             "items": ranked[:max(MIN_HIGHLIGHT_ROWS, min(HIGHLIGHT_ROWS_CEILING, limit))],
         })
 
     charts: list[dict[str, Any]] = []
-    for item in spec.get("charts") or []:
+    for position, item in enumerate(spec.get("charts") or []):
         rows, sheet_name = rows_of(item)
         y_cols = item["y_columns"]
         scoped = data_rows(
@@ -787,6 +790,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "aggregate": item["aggregate"],
             "unit": item.get("unit") or "",
             "sheet": sheet_name,
+            "index": position,
             "data": points,
         })
 
@@ -795,7 +799,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         "highlights": highlights,
         "charts": charts,
         # Izohlar hisoblanmaydi — ular admin matni, o'zgarishsiz o'tadi.
-        "notes": [dict(n) for n in spec.get("notes") or []],
+        "notes": [
+            {**n, "index": i} for i, n in enumerate(spec.get("notes") or [])
+        ],
         "row_count": sum(s.get("row_count") or 0 for s in workbook.get("sheets") or []),
         "sheet_name": (default or {}).get("sheet_name"),
         "sheet_names": [s["sheet_name"] for s in workbook.get("sheets") or []],

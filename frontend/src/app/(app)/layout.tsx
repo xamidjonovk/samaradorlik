@@ -348,6 +348,15 @@ const NAV: NavItem[] = [
         permissionKey: "dashboard_files:view",
       },
       {
+        // Xodim o'ziga o'zi hisobot topshirig'ini yaratadi va xohlasa
+        // faylni shu zahoti dashboardga chiqaradi.
+        href: "/dashboard-files/self",
+        label: "Rahbar dashboardiga",
+        icon: "rocket_launch",
+        roles: null,
+        permissionKey: "dashboard_files:view",
+      },
+      {
         href: "/dashboard-files/manage",
         label: "Boshqaruv",
         icon: "table_view",

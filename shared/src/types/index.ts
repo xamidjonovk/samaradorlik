@@ -309,6 +309,7 @@ export interface ReportNoteSpec {
   title?: string;
   text: string;
   tone: ReportKpiTone;
+  index?: number;
 }
 
 export interface ReportChartSpec {
@@ -336,6 +337,8 @@ export interface ReportDashboardSpec {
 
 export interface ReportKpi extends ReportKpiSpec {
   value: number;
+  // Ta'rifdagi o'rni — tahrirlagich blokni shu bo'yicha topib o'chiradi.
+  index?: number;
 }
 
 export interface ReportHighlight {
@@ -359,6 +362,7 @@ export interface ReportChart {
   unit?: string;
   sheet?: string | null;
   data: Record<string, string | number>[];
+  index?: number;
 }
 
 export interface ReportDashboardData {

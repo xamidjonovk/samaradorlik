@@ -78,11 +78,12 @@ export default function SubmissionDashboardEditor({
         recompute={recompute}
         initialPreview={initialPreview}
         recomputeLabel="Saqlash va qayta hisoblash"
+        autoApply
       />
       <p className="text-[11px] text-muted-foreground">
         {savedAt
           ? `Saqlandi (${savedAt}). Keyingi safar yangi fayl yuklaganingizda dashboard shu ko'rinishda chiqadi.`
-          : "Blok qo'shsangiz yoki o'chirsangiz — «Saqlash va qayta hisoblash» tugmasini bosing."}
+          : "Blok qo'shish/o'chirish darhol saqlanadi. Nom yoki ustunni o'zgartirsangiz — «Saqlash va qayta hisoblash» tugmasini bosing."}
       </p>
     </div>
   );

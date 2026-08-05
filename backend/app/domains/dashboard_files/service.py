@@ -213,19 +213,39 @@ async def get_submission(
     return result.scalar_one_or_none()
 
 
+def _latest_approved_ids():
+    """Har topshiriqning ENG SO'NGGI tasdiqlangan yuklamasi (id lar).
+
+    Dashboardda bitta topshiriq — bitta hisobot. Kunlik topshiriq har kuni
+    yangi yuklama beradi, lekin ular alohida kartochka bo'lib qatorlashmasligi
+    kerak: eskisi yangisi bilan almashadi. Eski yuklamalar bazada qoladi
+    (fayl va tarix yo'qolmaydi), shunchaki ro'yxatga chiqmaydi.
+    """
+    return (
+        select(DashboardSubmission.id)
+        .distinct(DashboardSubmission.item_id)
+        .where(DashboardSubmission.status == SubmissionStatus.APPROVED)
+        .order_by(
+            DashboardSubmission.item_id,
+            DashboardSubmission.approved_at.desc(),
+            DashboardSubmission.created_at.desc(),
+        )
+    )
+
+
 async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | None, str, int]]:
-    """(category_id, name, approved-summary count), busiest first.
+    """(category_id, name, hisobot soni), ko'pi birinchi.
+
+    Sanaladigan narsa — tasdiqlangan yuklama emas, TOPSHIRIQ: bitta topshiriq
+    necha marta to'ldirilgan bo'lsa ham tilecha bitta hisobot beradi.
 
     Categories with no approved summary are left out — an empty tile on the
     dashboard is a dead end. The uncategorised bucket is included under a
     null id whenever it holds anything.
     """
+    count = func.count(func.distinct(DashboardItem.id))
     rows = await db.execute(
-        select(
-            DashboardItem.category_id,
-            DashboardItemCategory.name,
-            func.count(DashboardSubmission.id),
-        )
+        select(DashboardItem.category_id, DashboardItemCategory.name, count)
         .select_from(DashboardSubmission)
         .join(DashboardItem, DashboardSubmission.item_id == DashboardItem.id)
         .outerjoin(
@@ -234,11 +254,11 @@ async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | Non
         )
         .where(DashboardSubmission.status == SubmissionStatus.APPROVED)
         .group_by(DashboardItem.category_id, DashboardItemCategory.name)
-        .order_by(func.count(DashboardSubmission.id).desc())
+        .order_by(count.desc())
     )
     return [
-        (category_id, name or "Kategoriyasiz", count)
-        for category_id, name, count in rows.all()
+        (category_id, name or "Kategoriyasiz", value)
+        for category_id, name, value in rows.all()
     ]
 
 
@@ -251,13 +271,17 @@ async def approved_tickets(
 ) -> list[tuple[DashboardSubmission, DashboardItem]]:
     """Approved summaries, newest first, joined to their item.
 
+    Har topshiriqdan FAQAT bittasi — eng so'nggi tasdiqlangani. Aks holda
+    kunlik topshiriq har kuni yangi kartochka qo'shib, dashboard bir xil
+    hisobotning nusxalari bilan to'lib ketardi.
+
     `uncategorized=True` (the dashboard default) narrows to items with no
     category; passing a `category_id` overrides it.
     """
     query = (
         select(DashboardSubmission, DashboardItem)
         .join(DashboardItem, DashboardSubmission.item_id == DashboardItem.id)
-        .where(DashboardSubmission.status == SubmissionStatus.APPROVED)
+        .where(DashboardSubmission.id.in_(_latest_approved_ids()))
     )
     if category_id is not None:
         query = query.where(DashboardItem.category_id == category_id)
