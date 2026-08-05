@@ -96,6 +96,13 @@ function shortLabel(value: unknown): string {
   return s.length > 12 ? `${s.slice(0, 11)}…` : s;
 }
 
+/** Gorizontal diagrammaning chap o'qi uchun — u yerda joy kengroq, nomni
+ *  12 belgida kesish esa aynan shu diagrammaning ma'nosini yo'qotardi. */
+function sideLabel(value: unknown): string {
+  const s = String(value ?? "");
+  return s.length > 22 ? `${s.slice(0, 21)}…` : s;
+}
+
 function ChartBlock({ chart }: { chart: ReportChart }) {
   const { type, x_key, series, data } = chart;
   const gradientId = `grad-${chart.title.replace(/\W+/g, "")}-${type}`;
@@ -108,11 +115,36 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
     className: "text-muted-foreground",
   } as const;
 
+  // Gorizontal ustunli diagramma — o'qlar almashadi: kategoriya chapda,
+  // qiymat pastda. Hudud/tuman nomlari uzun bo'lganda vertikal ustunda ular
+  // bir-birining ustiga tushib ketadi, shu yerda esa to'liq o'qiladi.
+  const horizontal = type === "hbar";
+
   const frame = (
     <>
-      <CartesianGrid strokeDasharray="4 6" className="stroke-border/40" vertical={false} />
-      <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
-      <YAxis tickFormatter={axisNumber} width={64} {...axis} />
+      <CartesianGrid
+        strokeDasharray="4 6"
+        className="stroke-border/40"
+        vertical={horizontal}
+        horizontal={!horizontal}
+      />
+      {horizontal ? (
+        <>
+          <XAxis type="number" tickFormatter={axisNumber} {...axis} />
+          <YAxis
+            type="category"
+            dataKey={x_key}
+            tickFormatter={sideLabel}
+            width={150}
+            {...axis}
+          />
+        </>
+      ) : (
+        <>
+          <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
+          <YAxis tickFormatter={axisNumber} width={64} {...axis} />
+        </>
+      )}
       <Tooltip
         formatter={(v: unknown) => formatUzValue(Number(v), chart.unit)}
         contentStyle={{
@@ -195,10 +227,23 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
     );
   } else {
     body = (
-      <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+      <BarChart
+        data={data}
+        layout={horizontal ? "vertical" : "horizontal"}
+        margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+      >
         <defs>
           {series.map((key, i) => (
-            <linearGradient key={key} id={`${gradientId}-${i}`} x1="0" y1="0" x2="0" y2="1">
+            // Gradient ustun yo'nalishi bo'yicha ketadi: vertikalda yuqoridan
+            // pastga, gorizontalda chapdan o'ngga.
+            <linearGradient
+              key={key}
+              id={`${gradientId}-${i}`}
+              x1="0"
+              y1="0"
+              x2={horizontal ? "1" : "0"}
+              y2={horizontal ? "0" : "1"}
+            >
               <stop offset="0%" stopColor={SERIES_COLORS[i % SERIES_COLORS.length]} stopOpacity={1} />
               {/* Pastki chekkasi juda och bo'lsa ustun fon bilan qo'shilib
                   ketadi — 0.65 da gradient ham ko'rinadi, ustun ham. */}
@@ -213,7 +258,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             key={key}
             dataKey={key}
             fill={`url(#${gradientId}-${i})`}
-            radius={[8, 8, 0, 0]}
+            radius={horizontal ? [0, 8, 8, 0] : [8, 8, 0, 0]}
             maxBarSize={46}
           />
         ))}
@@ -239,10 +284,12 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
           {chart.type === "line"
             ? "chiziqli"
             : chart.type === "bar"
-              ? "ustunli"
-              : chart.type === "pie"
-                ? "doiraviy"
-                : "maydonli"}
+              ? "vertikal ustunli"
+              : chart.type === "hbar"
+                ? "gorizontal ustunli"
+                : chart.type === "pie"
+                  ? "doiraviy"
+                  : "maydonli"}
         </span>
       </div>
       {data.length === 0 || series.length === 0 ? (
@@ -250,7 +297,12 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
           Diagramma uchun ma&apos;lumot yo&apos;q
         </p>
       ) : (
-        <ResponsiveContainer width="100%" height={260}>
+        <ResponsiveContainer
+          width="100%"
+          // Gorizontal ustunda har qator o'z joyini talab qiladi: 260px ga
+          // 20 ta hududni tiqishtirsa nomlar ham, ustunlar ham o'qilmaydi.
+          height={horizontal ? Math.max(260, data.length * 28 + 48) : 260}
+        >
           {body}
         </ResponsiveContainer>
       )}

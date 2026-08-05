@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi, usersApi } from "@hokimiyat/shared/api";
 import type {
   DashboardItem,
-  DashboardItemCategory,
   DashboardPeriod,
   ReportDashboardSpec,
   User,
@@ -13,6 +12,7 @@ import type {
 import DashboardSpecEditor, {
   isSpecEmpty,
 } from "@/components/reports/DashboardSpecEditor";
+import CategoryPicker, { NO_CATEGORY } from "@/components/reports/CategoryPicker";
 
 import { useHasPermission } from "@/hooks/use-permissions";
 import { Badge } from "@/components/ui/badge";
@@ -54,10 +54,6 @@ const PERIODS: { value: DashboardPeriod; label: string }[] = [
   { value: "quarterly", label: "Har chorak" },
 ];
 
-//: Radix Select cannot hold an empty-string value, so "no category" needs a
-//: sentinel. Same trick for the "create a new one" row.
-const NO_CATEGORY = "__none__";
-const NEW_CATEGORY = "__new__";
 
 function periodLabel(p: DashboardPeriod): string {
   return PERIODS.find((x) => x.value === p)?.label ?? p;
@@ -333,106 +329,9 @@ function UserPicker({
   );
 }
 
-/** Category select with an inline "add new" row — the admin never leaves the form. */
-function CategoryPicker({
-  value,
-  onChange,
-  categories,
-  onCreated,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  categories: DashboardItemCategory[];
-  onCreated: (c: DashboardItemCategory) => void;
-}) {
-  const qc = useQueryClient();
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-
-  const create = useMutation({
-    mutationFn: () =>
-      dashboardFilesApi
-        .createCategory({ name: name.trim() })
-        .then((r) => r.data as DashboardItemCategory),
-    onSuccess: (created) => {
-      qc.invalidateQueries({ queryKey: ["dashboard-file-categories"] });
-      onCreated(created);
-      setName("");
-      setAdding(false);
-      setErr(null);
-    },
-    onError: (e: unknown) => setErr(errorDetail(e)),
-  });
-
-  return (
-    <div className="space-y-2">
-      <Select
-        value={value}
-        onValueChange={(v) => {
-          if (v === NEW_CATEGORY) {
-            setAdding(true);
-            return;
-          }
-          onChange(v);
-        }}
-      >
-        <SelectTrigger>
-          <SelectValue placeholder="Kategoriya (ixtiyoriy)" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_CATEGORY}>Kategoriyasiz</SelectItem>
-          {categories.map((c) => (
-            <SelectItem key={c.id} value={c.id}>
-              {c.name}
-            </SelectItem>
-          ))}
-          <SelectItem value={NEW_CATEGORY}>+ Yangi kategoriya</SelectItem>
-        </SelectContent>
-      </Select>
-
-      {adding && (
-        <div className="flex gap-2">
-          <Input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Yangi kategoriya nomi"
-          />
-          <Button
-            type="button"
-            size="sm"
-            disabled={!name.trim() || create.isPending}
-            onClick={() => create.mutate()}
-          >
-            Qo&apos;shish
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setAdding(false);
-              setErr(null);
-            }}
-          >
-            Bekor
-          </Button>
-        </div>
-      )}
-      {err && <p className="text-xs text-destructive">{err}</p>}
-    </div>
-  );
-}
-
 function useFormData() {
-  const { data: categories } = useQuery({
-    queryKey: ["dashboard-file-categories"],
-    queryFn: () =>
-      dashboardFilesApi
-        .listCategories()
-        .then((r) => r.data as DashboardItemCategory[]),
-  });
+  // Kategoriyalarni `CategoryPicker` o'zi o'qiydi; bu yerda faqat qaysi
+  // xodimga biriktirish kerakligi qoladi.
   const { data: users } = useQuery({
     queryKey: ["users", "assignable-dashboard-items"],
     queryFn: () =>
@@ -445,7 +344,7 @@ function useFormData() {
       ),
     [users],
   );
-  return { categories: categories ?? [], users: sortedUsers };
+  return { users: sortedUsers };
 }
 
 function CreateItemDialog({
@@ -457,7 +356,7 @@ function CreateItemDialog({
   onOpenChange: (v: boolean) => void;
   onSaved: () => void;
 }) {
-  const { categories, users } = useFormData();
+  const { users } = useFormData();
   const fileRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState(NO_CATEGORY);
@@ -536,12 +435,7 @@ function CreateItemDialog({
 
           <div className="space-y-1.5">
             <Label>Kategoriya</Label>
-            <CategoryPicker
-              value={categoryId}
-              onChange={setCategoryId}
-              categories={categories}
-              onCreated={(c) => setCategoryId(c.id)}
-            />
+            <CategoryPicker value={categoryId} onChange={setCategoryId} />
           </div>
 
           <div className="space-y-1.5">
@@ -634,7 +528,7 @@ function EditItemDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { categories, users } = useFormData();
+  const { users } = useFormData();
   const [err, setErr] = useState<string | null>(null);
   // Safe to seed once: the parent mounts this keyed by item id.
   const [title, setTitle] = useState(item.title);
@@ -694,12 +588,7 @@ function EditItemDialog({
 
           <div className="space-y-1.5">
             <Label>Kategoriya</Label>
-            <CategoryPicker
-              value={categoryId}
-              onChange={setCategoryId}
-              categories={categories}
-              onCreated={(c) => setCategoryId(c.id)}
-            />
+            <CategoryPicker value={categoryId} onChange={setCategoryId} />
           </div>
 
           <div className="space-y-1.5">

@@ -19,11 +19,10 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   DashboardItem,
-  DashboardItemCategory,
   DashboardPeriod,
   ReportDashboardSpec,
 } from "@hokimiyat/shared/types";
@@ -31,6 +30,9 @@ import type {
 import DashboardSpecEditor, {
   isSpecEmpty,
 } from "@/components/reports/DashboardSpecEditor";
+import CategoryPicker, {
+  NO_CATEGORY,
+} from "@/components/reports/CategoryPicker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -52,9 +54,6 @@ const PERIODS: { value: DashboardPeriod; label: string }[] = [
   { value: "quarterly", label: "Har chorak" },
 ];
 
-//: Radix Select bo'sh qiymatni ushlay olmaydi — «kategoriyasiz» uchun belgi.
-const NO_CATEGORY = "__none__";
-
 function errorDetail(e: unknown): string {
   return (
     (e as { response?: { data?: { detail?: string } } })?.response?.data
@@ -75,14 +74,6 @@ export default function SelfDashboardItemPage() {
   const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-
-  const { data: categories } = useQuery({
-    queryKey: ["dashboard-file-categories"],
-    queryFn: () =>
-      dashboardFilesApi
-        .listCategories()
-        .then((r) => r.data as DashboardItemCategory[]),
-  });
 
   const save = useMutation({
     mutationFn: (publish: boolean) => {
@@ -184,19 +175,7 @@ export default function SelfDashboardItemPage() {
 
             <div className="space-y-1.5">
               <Label>Kategoriya</Label>
-              <Select value={categoryId} onValueChange={setCategoryId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Kategoriya (ixtiyoriy)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_CATEGORY}>Kategoriyasiz</SelectItem>
-                  {(categories ?? []).map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CategoryPicker value={categoryId} onChange={setCategoryId} />
             </div>
 
             <div className="space-y-1.5">

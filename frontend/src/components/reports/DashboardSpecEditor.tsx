@@ -60,7 +60,8 @@ const TONES: { value: ReportKpiTone; label: string }[] = [
 ];
 
 const CHART_TYPES: { value: ReportChartType; label: string }[] = [
-  { value: "bar", label: "Ustunli" },
+  { value: "bar", label: "Vertikal ustunli" },
+  { value: "hbar", label: "Gorizontal ustunli" },
   { value: "line", label: "Chiziqli" },
   { value: "area", label: "Maydonli" },
   { value: "pie", label: "Doiraviy" },

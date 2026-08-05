@@ -260,7 +260,8 @@ export type ReportAggregate =
   | "first"
   | "last";
 
-export type ReportChartType = "bar" | "line" | "area" | "pie";
+/** `bar` — vertikal ustunli, `hbar` — gorizontal ustunli. */
+export type ReportChartType = "bar" | "hbar" | "line" | "area" | "pie";
 
 export interface ReportKpiSpec {
   label: string;

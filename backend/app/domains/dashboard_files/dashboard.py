@@ -49,8 +49,9 @@ AGGREGATES = {"sum", "avg", "max", "min", "count", "first", "last"}
 #: Blok ranglari. Front shu nomlarni o'z palitrasiga bog'laydi.
 TONES = {"primary", "success", "warning", "danger", "info"}
 
-#: Diagramma turlari.
-CHART_TYPES = {"bar", "line", "area", "pie"}
+#: Diagramma turlari. `bar` — vertikal ustunli, `hbar` — gorizontal
+#: ustunli (hudud/tuman nomlari uzun bo'lganda o'qishga qulay).
+CHART_TYPES = {"bar", "hbar", "line", "area", "pie"}
 
 #: Ko'rsatkich bloklari soni. Ko'proq bo'lsa ekranda «raqamlar devori» paydo
 #: bo'lib, eng muhimi ko'zga tashlanmay qoladi.
@@ -106,7 +107,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
   "charts": [
     {"title": "diagramma sarlavhasi",
      "sheet": "varaq nomi",
-     "type": "bar|line|area|pie",
+     "type": "bar|hbar|line|area|pie",
      "x_column": "kategoriya yoki sana ustuni",
      "y_columns": ["o'lchanadigan ustun", "..."],
      "aggregate": "sum|avg|max|min|count",
@@ -127,9 +128,13 @@ MAJBURIY qoidalar:
 4. RAQAM YOZMA. Sen faqat qaysi ustundan qanday ko'rsatkich chiqishini
    aytasan; hisoblashni tizim o'zi bajaradi.
 5. `charts` — ko'rsatmada diagramma so'ralgan bo'lsa MAJBURIY. O'zbekcha
-   atamalar: "chiziqli"/"dinamika"/"o'sish" → line; "ustunli"/"gistogramma"/
-   "taqqoslash" → bar; "doiraviy"/"aylana"/"ulush"/"foiz taqsimoti" → pie;
-   "maydonli"/"to'ldirilgan" → area.
+   atamalar: "chiziqli"/"dinamika"/"o'sish" → line; "ustunli"/"vertikal
+   ustunli"/"gistogramma"/"taqqoslash" → bar; "gorizontal ustunli"/"yotiq
+   ustunli"/"reyting" → hbar; "doiraviy"/"aylana"/"ulush"/"foiz taqsimoti"
+   → pie; "maydonli"/"to'ldirilgan" → area.
+5b. Nomlari uzun (hudud, tuman, tashkilot) 8 tadan ko'p qatorni taqqoslash
+   so'ralsa — `bar` emas, `hbar` ol: vertikal ustunda bunday nomlar bir-biriga
+   kirib ketadi.
 5a. FAQAT SO'RALGAN DIAGRAMMANI BER. Ko'rsatmada diagramma so'ralmagan bo'lsa
    `charts` ni BO'SH massiv qoldir. So'ralgan bo'lsa ham — nechta so'ralgan
    bo'lsa shuncha, ortiqchasini «foydali bo'lar» deb qo'shma. Bir necha

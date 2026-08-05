@@ -101,7 +101,8 @@ class ReportChartSpec(BaseModel):
 
     title: str = Field(min_length=1, max_length=160)
     sheet: str = Field(default="", max_length=255)
-    type: Literal["bar", "line", "area", "pie"] = "bar"
+    #: `bar` — vertikal ustunli, `hbar` — gorizontal ustunli.
+    type: Literal["bar", "hbar", "line", "area", "pie"] = "bar"
     x_column: str = Field(min_length=1, max_length=255)
     y_columns: List[str] = Field(min_length=1)
     aggregate: Aggregate = "sum"

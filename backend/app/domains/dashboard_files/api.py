@@ -259,7 +259,10 @@ async def list_categories(
 @router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 async def create_category(
     body: CategoryCreate,
-    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    # Boshqaruv ruxsati talab qilinmaydi: xodim ham «Rahbar dashboardiga»
+    # formasida o'z hisobotiga kategoriya qo'sha oladi. Nomi takrorlanmasligi
+    # `svc.create_category` da tekshiriladi, ya'ni ro'yxat ko'payib ketmaydi.
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     try:
