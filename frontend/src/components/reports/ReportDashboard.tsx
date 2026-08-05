@@ -131,6 +131,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
     body = (
       <PieChart>
         <Pie
+          isAnimationActive={false}
           data={data}
           dataKey={series[0]}
           nameKey={x_key}
@@ -155,6 +156,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         {frame}
         {series.map((key, i) => (
           <Line
+            isAnimationActive={false}
             key={key}
             type="monotone"
             dataKey={key}
@@ -180,6 +182,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         {frame}
         {series.map((key, i) => (
           <Area
+            isAnimationActive={false}
             key={key}
             type="monotone"
             dataKey={key}
@@ -206,6 +209,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         {frame}
         {series.map((key, i) => (
           <Bar
+            isAnimationActive={false}
             key={key}
             dataKey={key}
             fill={`url(#${gradientId}-${i})`}

@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import quote
 
+import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +27,7 @@ from app.domains.dashboard_files.schemas import (
     DashboardPreviewOut,
     ReportDashboardSpec,
     SheetOut,
+    SubmissionDashboardUpdate,
     SubmissionOut,
     SubmissionUpdate,
     SummaryTicketOut,
@@ -33,7 +36,9 @@ from app.domains.dashboard_files.schemas import (
 from app.domains.dashboard_files import dashboard as dash
 from app.domains.dashboard_files.excel_text import WorkbookTextError, workbook_to_text
 from app.domains.data_reports.excel import ExcelParseError, parse_excel, parse_workbook
+from app.domains.permissions import service as perm_service
 from app.domains.users.models import User
+from app.shared.core.config import settings
 from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
 from app.shared.notifications import publisher as notifier
@@ -87,6 +92,7 @@ async def _submission_out(db: AsyncSession, submission: DashboardSubmission) -> 
         summary_text=submission.summary_text,
         ai_error=submission.ai_error,
         dashboard=submission.dashboard,
+        dashboard_spec=submission.dashboard_spec,
         status=submission.status,
         author_id=submission.author_id,
         author_name=await _user_name(db, submission.author_id),
@@ -154,6 +160,39 @@ async def _read_excel(file: UploadFile) -> tuple[bytes, dict, dict, dict]:
 
 def _safe_name(filename: str | None, fallback: str) -> str:
     return (filename or fallback).replace("/", "_")[:255]
+
+
+#: «Qaysi qator» tanlovi uchun bitta ustundan shuncha qiymat beriladi. Ro'yxat
+#: uzun bo'lsa tanlash osonlashmaydi, javob esa og'irlashadi.
+_MAX_DISTINCT_VALUES = 200
+
+
+def _distinct_values(sheet: dict) -> dict[str, list[str]]:
+    """Matn/sana ustunlaridagi takrorlanmas qiymatlar, jadvaldagi tartibda.
+
+    Admin ko'rsatkichni «Tuman = Chirchiq» qatoriga bog'laganda qiymatni
+    qo'lda yozmaydi — ro'yxatdan tanlaydi. Raqamli ustunlar chiqarilmaydi:
+    ular o'lchanadigan qiymat, qator belgisi emas.
+    """
+    rows = sheet.get("rows") or []
+    out: dict[str, list[str]] = {}
+    for col in sheet.get("columns") or []:
+        if col.get("type") == "number":
+            continue
+        name = col["name"]
+        seen: dict[str, None] = {}
+        for row in rows:
+            raw = row.get(name)
+            if raw is None:
+                continue
+            text = str(raw).strip()
+            if text and text not in seen:
+                seen[text] = None
+                if len(seen) >= _MAX_DISTINCT_VALUES:
+                    break
+        if seen:
+            out[name] = list(seen)
+    return out
 
 
 def _parse_spec_field(raw: str | None) -> dict | None:
@@ -543,6 +582,7 @@ async def dashboard_preview(
                 sheet_name=s["sheet_name"],
                 row_count=s.get("row_count") or 0,
                 columns=s.get("columns") or [],
+                values=_distinct_values(s),
             )
             for s in sheets.get("sheets") or []
         ],
@@ -574,6 +614,95 @@ async def update_submission(
     await db.commit()
     await db.refresh(submission)
     return await _submission_out(db, submission)
+
+
+def _read_stored_excel(minio_key: str) -> bytes:
+    """Saqlangan faylni MinIO'dan o'qish.
+
+    Dashboardni qayta hisoblash uchun HAMMA varaq kerak, `submission.parsed`
+    esa faqat asosiy varaqni saqlaydi. Faylning o'zi baribir turibdi, shuning
+    uchun uni qayta o'qigan ma'qul — bu yangi ustun qo'shishdan arzonroq.
+    """
+    stream = get_object_stream(minio_key)
+    try:
+        return stream.read()
+    finally:
+        stream.close()
+        stream.release_conn()
+
+
+@router.patch("/submissions/{submission_id}/dashboard", response_model=DashboardPreviewOut)
+async def update_submission_dashboard(
+    submission_id: uuid.UUID,
+    body: SubmissionDashboardUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Xodim (yoki admin) dashboardni o'z faylига moslab tahrirlaydi.
+
+    Admin topshiriq yaratishda ko'rinishni sozlab qo'yadi, lekin xodimning
+    jadvali har safar bir xil bo'lmaydi: ustun qo'shilishi, varaq nomi
+    o'zgarishi mumkin. Shuning uchun yuklagan odam ham AYNAN o'sha
+    tahrirlagichdan foydalanadi.
+
+    Natija ikki joyga yoziladi: shu yuklamaga (ko'rilgan holat) va
+    topshiriqning o'ziga (`dashboard_spec`) — keyingi safar xodim hech narsa
+    sozlamasdan fayl yuklasa ham dashboard shu ko'rinishda chiqadi.
+    """
+    submission = await svc.get_submission(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404)
+
+    redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+    is_manager = await perm_service.has_permission(
+        current_user, Permission.DASHBOARD_FILES_MANAGE, db=db, redis=redis
+    )
+    if submission.author_id != current_user.id and not is_manager:
+        raise HTTPException(status_code=403, detail="Faqat muallif tahrirlay oladi")
+    if submission.status is SubmissionStatus.APPROVED and not is_manager:
+        raise HTTPException(
+            status_code=400,
+            detail="Tasdiqlangan hisobot tahrirlanmaydi — yangi fayl yuklang",
+        )
+
+    try:
+        data = await run_in_threadpool(_read_stored_excel, submission.minio_key)
+        sheets = parse_workbook(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 — MinIO nosozligi 500 emas, aniq xabar
+        raise HTTPException(
+            status_code=503, detail=f"Saqlangan faylni o'qib bo'lmadi: {exc}"
+        )
+
+    spec = body.spec.model_dump()
+    effective, _rejects = dash.validate_spec(spec, sheets)
+    computed = dash.compute(effective, sheets)
+
+    submission.dashboard_spec = effective
+    submission.dashboard = computed
+    if body.save_to_item and not dash.is_empty(effective):
+        item = await db.get(DashboardItem, submission.item_id)
+        if item is not None:
+            item.dashboard_spec = effective
+    await db.commit()
+
+    return DashboardPreviewOut(
+        spec=ReportDashboardSpec.model_validate(effective),
+        dashboard=computed,
+        sheets=[
+            SheetOut(
+                sheet_name=s["sheet_name"],
+                row_count=s.get("row_count") or 0,
+                columns=s.get("columns") or [],
+                values=_distinct_values(s),
+            )
+            for s in sheets.get("sheets") or []
+        ],
+        columns=(sheets.get("sheets") or [{}])[0].get("columns") or [],
+        row_count=sum(s.get("row_count") or 0 for s in sheets.get("sheets") or []),
+        ai_error=None,
+    )
 
 
 @router.post("/submissions/{submission_id}/approve", response_model=SubmissionOut)

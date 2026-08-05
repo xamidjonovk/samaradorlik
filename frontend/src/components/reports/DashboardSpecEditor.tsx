@@ -46,6 +46,9 @@ const AGGREGATES: { value: ReportAggregate; label: string }[] = [
   { value: "max", label: "Eng katta" },
   { value: "min", label: "Eng kichik" },
   { value: "count", label: "Qatorlar soni" },
+  // «Aynan shu katak» — pastdagi «qator tanlash» bilan birga ishlaydi.
+  { value: "first", label: "Aniq qiymat (birinchi mos qator)" },
+  { value: "last", label: "Aniq qiymat (oxirgi mos qator)" },
 ];
 
 const TONES: { value: ReportKpiTone; label: string }[] = [
@@ -133,6 +136,66 @@ function Field({
   );
 }
 
+/** «Qaysi qatorlardan» — uchala blok turida bir xil ko'rinadi.
+ *
+ *  Hokimlik jadvallarida taqqoslanadigan qatorlar orasida yig'indi qatori
+ *  («Жами», «Toshkent viloyati») va o'rtada takrorlangan sarlavha
+ *  («Ҳудуд номи») uchraydi. Bayroq ularni avtomatik tashlab ketadi, oraliq
+ *  esa aniq chegara qo'yish kerak bo'lganda ishlatiladi. */
+function RowScopeFields({
+  value,
+  onChange,
+  rowCount,
+}: {
+  value: { row_from?: number | null; row_to?: number | null; skip_totals?: boolean };
+  onChange: (patch: {
+    row_from?: number | null;
+    row_to?: number | null;
+    skip_totals?: boolean;
+  }) => void;
+  rowCount?: number;
+}) {
+  const num = (raw: string) => {
+    const n = Number(raw);
+    return raw.trim() === "" || !Number.isFinite(n) || n < 1 ? null : Math.floor(n);
+  };
+  return (
+    <>
+      <Field label={`Qatordan${rowCount ? ` (jami ${rowCount})` : ""}`}>
+        <Input
+          className="h-9 text-xs"
+          type="number"
+          min={1}
+          placeholder="1"
+          value={value.row_from ?? ""}
+          onChange={(e) => onChange({ row_from: num(e.target.value) })}
+        />
+      </Field>
+      <Field label="Qatorgacha">
+        <Input
+          className="h-9 text-xs"
+          type="number"
+          min={1}
+          placeholder={rowCount ? String(rowCount) : "oxirigacha"}
+          value={value.row_to ?? ""}
+          onChange={(e) => onChange({ row_to: num(e.target.value) })}
+        />
+      </Field>
+      <Field label="Yig'indi qatorlari" className="col-span-2">
+        <label className="flex h-9 items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={value.skip_totals !== false}
+            onChange={(e) => onChange({ skip_totals: e.target.checked })}
+          />
+          «Jami», «Жами», «... viloyati» va takrorlangan sarlavha qatorlarini
+          tashlab ket
+        </label>
+      </Field>
+    </>
+  );
+}
+
 /** Bitta element uchun ramka: turi, tartibi va o'chirish tugmasi. */
 function Block({
   icon,
@@ -198,12 +261,22 @@ function Block({
   );
 }
 
+export type SpecPreview = {
+  spec: ReportDashboardSpec;
+  dashboard: ReportDashboardData;
+  sheets: ReportSheet[];
+  ai_error?: string | null;
+};
+
 export default function DashboardSpecEditor({
   file,
   promptText,
   title,
   spec,
   onSpecChange,
+  recompute,
+  initialPreview,
+  recomputeLabel = "Qayta hisoblash",
 }: {
   /** Shablon Excel. Bo'lmasa dashboard tuzib bo'lmaydi — nimadan hisoblash noma'lum. */
   file: File | null;
@@ -211,9 +284,19 @@ export default function DashboardSpecEditor({
   title: string;
   spec: ReportDashboardSpec | null;
   onSpecChange: (spec: ReportDashboardSpec | null) => void;
+  /** Berilsa — hisoblash shu funksiya orqali ketadi (yuklangan hisobotni
+   *  tahrirlash yo'li: fayl serverda turibdi, qayta yuklash shart emas), va
+   *  AI'ga qayta murojaat tugmasi ko'rsatilmaydi. */
+  recompute?: (spec: ReportDashboardSpec) => Promise<SpecPreview>;
+  /** Boshlang'ich ko'rinish — `recompute` rejimida birinchi renderdayoq
+   *  dashboard ko'rinib tursin. */
+  initialPreview?: SpecPreview | null;
+  recomputeLabel?: string;
 }) {
-  const [preview, setPreview] = useState<ReportDashboardData | null>(null);
-  const [sheets, setSheets] = useState<ReportSheet[]>([]);
+  const [preview, setPreview] = useState<ReportDashboardData | null>(
+    initialPreview?.dashboard ?? null,
+  );
+  const [sheets, setSheets] = useState<ReportSheet[]>(initialPreview?.sheets ?? []);
   const [busy, setBusy] = useState<"generate" | "recompute" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -228,6 +311,17 @@ export default function DashboardSpecEditor({
   function sheetOf(name?: string): ReportSheet | undefined {
     if (!sheets.length) return undefined;
     return sheets.find((s) => s.sheet_name === name) ?? sheets[0];
+  }
+
+  /** Tanlangan varaqdagi ustundagi takrorlanmas qiymatlar — «qaysi qator».
+   *
+   *  `selected` ro'yxatda bo'lmasa ham qo'shiladi: tahrirlash oynasida fayl
+   *  hali yuklanmagan bo'ladi va saqlangan qiymat («Chirchiq») ro'yxatga
+   *  tushmasdi — select bo'sh ko'rinib, admin qiymat yo'q deb o'ylardi. */
+  function valueOptions(sheetName: string | undefined, column: string, selected?: string) {
+    const list = sheetOf(sheetName)?.values?.[column] ?? [];
+    const all = selected && !list.includes(selected) ? [selected, ...list] : list;
+    return all.map((v) => ({ value: v, label: v }));
   }
 
   /** Ustun tanlovi — turi bilan birga ko'rsatiladi, shunda qaysi ustun
@@ -258,12 +352,42 @@ export default function DashboardSpecEditor({
     }));
   }
 
+  /** Diagramma Y o'qi uchun ustunlar: raqamlilari, X o'qidan boshqasi.
+   *  Raqamli ustun topilmasa (Excelda sonlar matn bo'lib yozilgan bo'lishi
+   *  mumkin) hammasi ko'rsatiladi — aks holda tanlov umuman chiqmasdi va
+   *  diagrammaga Y o'qini berib bo'lmasdi. */
+  function yOptions(chartSheet: string | undefined, xColumn: string) {
+    const numeric = columnOptions(chartSheet, true).filter((o) => o.value !== xColumn);
+    if (numeric.length) return numeric;
+    return columnOptions(chartSheet).filter((o) => o.value !== xColumn);
+  }
+
   const sheetOptions = sheets.map((s) => ({
     value: s.sheet_name,
     label: `${s.sheet_name} (${s.row_count} qator)`,
   }));
 
   async function run(mode: "generate" | "recompute") {
+    if (recompute) {
+      setBusy("recompute");
+      setErr(null);
+      setNote(null);
+      try {
+        const data = await recompute(current);
+        setSheets(data.sheets ?? []);
+        setPreview(data.dashboard);
+        onSpecChange(data.spec);
+        setNote(data.ai_error ?? null);
+      } catch (e: unknown) {
+        setErr(
+          (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+            "Dashboardni saqlab bo'lmadi.",
+        );
+      } finally {
+        setBusy(null);
+      }
+      return;
+    }
     if (!file) {
       setErr("Avval shablon Excel faylni tanlang.");
       return;
@@ -418,16 +542,54 @@ export default function DashboardSpecEditor({
     ]);
   }
 
-  const showEditor = preview !== null || !isSpecEmpty(spec);
+  /* Yangi element qo'shish paneli — tahrirlagichning ham boshida, ham
+     oxirida turadi: uzun ro'yxatdan keyin yuqoriga qaytish shart emas. */
+  const addBar = (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-[12px] border border-dashed p-2">
+              <span className="mr-1 text-[11px] font-medium text-muted-foreground">
+                Element qo&apos;shish:
+              </span>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets} onClick={addKpi}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Ko&apos;rsatkich
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets || !firstNumeric} onClick={addChart}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Diagramma
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets || !firstNumeric || !firstText} onClick={addHighlight}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Eng yaxshi/past
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                onClick={addManualKpi}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Qo&apos;lda raqam
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                onClick={addNote}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Izoh matni
+              </Button>
+            </div>
+  );
+
+  const showEditor = preview !== null || !isSpecEmpty(spec) || !!recompute;
 
   return (
     <div className="space-y-3 rounded-md border p-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium">Dashboard ko&apos;rinishi</span>
         <span className="text-[11px] text-muted-foreground">
-          shablon fayl va promt asosida
+          {recompute
+            ? "yuklagan faylingiz bo'yicha — tahrirlab saqlashingiz mumkin"
+            : "shablon fayl va promt asosida"}
         </span>
         <div className="ml-auto flex gap-2">
+          {!recompute && (
           <Button
             type="button"
             size="sm"
@@ -442,27 +604,28 @@ export default function DashboardSpecEditor({
                 ? "Qaytadan yaratish"
                 : "Dashboardni yaratish"}
           </Button>
-          {!isSpecEmpty(spec) && (
+          )}
+          {(recompute || !isSpecEmpty(spec)) && (
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={!file || busy !== null}
+              disabled={(!file && !recompute) || busy !== null}
               onClick={() => run("recompute")}
             >
               <MSIcon name="refresh" className="mr-1 h-4 w-4" />
-              {busy === "recompute" ? "Hisoblanmoqda..." : "Qayta hisoblash"}
+              {busy === "recompute" ? "Hisoblanmoqda..." : recomputeLabel}
             </Button>
           )}
         </div>
       </div>
 
-      {!file && (
+      {!file && !recompute && (
         <p className="text-[11px] text-muted-foreground">
           Dashboard shablon Excel ustunlari bo&apos;yicha quriladi — avval shablon
           faylni tanlang. Promtda diagramma yoki varaq nomi aytilsa (masalan
-          «Oylik dinamika varag&apos;idan chiziqli diagramma»), AI o&apos;shanga
-          amal qiladi.
+          &laquo;Oylik dinamika varag&apos;idan chiziqli diagramma&raquo;), AI
+          o&apos;shanga amal qiladi.
         </p>
       )}
       {err && <p className="text-xs text-destructive">{err}</p>}
@@ -478,37 +641,7 @@ export default function DashboardSpecEditor({
         <>
           {preview && <ReportDashboard data={preview} />}
 
-          {/* Yangi element qo'shish — bitta joyda, hamma turi ko'rinib turadi. */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-[12px] border border-dashed p-2">
-            <span className="mr-1 text-[11px] font-medium text-muted-foreground">
-              Element qo&apos;shish:
-            </span>
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-              disabled={!hasSheets} onClick={addKpi}>
-              <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-              Ko&apos;rsatkich
-            </Button>
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-              disabled={!hasSheets || !firstNumeric} onClick={addChart}>
-              <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-              Diagramma
-            </Button>
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-              disabled={!hasSheets || !firstNumeric || !firstText} onClick={addHighlight}>
-              <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-              Eng yaxshi/past
-            </Button>
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-              onClick={addManualKpi}>
-              <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-              Qo&apos;lda raqam
-            </Button>
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-              onClick={addNote}>
-              <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-              Izoh matni
-            </Button>
-          </div>
+          {addBar}
 
           {/* ── ko'rsatkichlar ── */}
           {current.kpis.length > 0 && (
@@ -583,6 +716,38 @@ export default function DashboardSpecEditor({
                               options={columnOptions(kpi.sheet)}
                             />
                           </Field>
+                          <Field label="Qaysi qator">
+                            {/* Bo'sh — butun ustun bo'yicha hisoblanadi.
+                                To'ldirilsa AYNAN o'sha qator olinadi. */}
+                            <Picker
+                              value={kpi.row_column ?? ""}
+                              onChange={(v) =>
+                                patch("kpis", i, {
+                                  row_column: v,
+                                  row_value: "",
+                                  // Aniq qator tanlangan zahoti «birinchi mos
+                                  // qator» ma'noliroq bo'ladi.
+                                  aggregate: v ? "first" : kpi.aggregate,
+                                })
+                              }
+                              options={[
+                                { value: "", label: "— butun ustun —" },
+                                ...columnOptions(kpi.sheet),
+                              ]}
+                            />
+                          </Field>
+                          {kpi.row_column ? (
+                            <Field label="Qator qiymati">
+                              <Picker
+                                value={kpi.row_value ?? ""}
+                                onChange={(v) => patch("kpis", i, { row_value: v })}
+                                options={[
+                                  { value: "", label: "— tanlang —" },
+                                  ...valueOptions(kpi.sheet, kpi.row_column, kpi.row_value),
+                                ]}
+                              />
+                            </Field>
+                          ) : null}
                           <Field label="Jamlash">
                             <Picker
                               value={kpi.aggregate}
@@ -601,6 +766,14 @@ export default function DashboardSpecEditor({
                           onChange={(e) => patch("kpis", i, { unit: e.target.value })}
                         />
                       </Field>
+
+                      {!manual && (
+                        <RowScopeFields
+                          value={kpi}
+                          rowCount={sheetOf(kpi.sheet)?.row_count}
+                          onChange={(v) => patch("kpis", i, v)}
+                        />
+                      )}
                     </div>
                   </Block>
                 );
@@ -676,14 +849,17 @@ export default function DashboardSpecEditor({
                       />
                     </Field>
 
-                    <Field label="Y o'qi — o'lchanadigan ustunlar" className="col-span-2 sm:col-span-4">
+                    <Field
+                      label={`Y o'qi — o'lchanadigan ustun${
+                        chart.type === "pie" ? " (bitta)" : "lar"
+                      } · tanlangan: ${chart.y_columns.length}`}
+                      className="col-span-2 sm:col-span-4"
+                    >
                       <div className="flex flex-wrap gap-1.5">
                         {/* X o'qidagi ustun o'lchov bo'la olmaydi — backend uni
                             baribir tashlab yuboradi, shuning uchun taklif ham
                             qilinmaydi. */}
-                        {columnOptions(chart.sheet, true)
-                          .filter((opt) => opt.value !== chart.x_column)
-                          .map((opt) => {
+                        {yOptions(chart.sheet, chart.x_column).map((opt) => {
                             const on = chart.y_columns.includes(opt.value);
                             return (
                               <button
@@ -711,7 +887,19 @@ export default function DashboardSpecEditor({
                             );
                           })}
                       </div>
+                      {chart.y_columns.length === 0 && (
+                        <p className="text-[11px] text-destructive">
+                          Kamida bitta ustun tanlang — aks holda diagramma
+                          chizilmaydi.
+                        </p>
+                      )}
                     </Field>
+
+                    <RowScopeFields
+                      value={chart}
+                      rowCount={sheetOf(chart.sheet)?.row_count}
+                      onChange={(v) => patch("charts", i, v)}
+                    />
                   </div>
                 </Block>
               ))}
@@ -802,6 +990,12 @@ export default function DashboardSpecEditor({
                         onChange={(e) => patch("highlights", i, { unit: e.target.value })}
                       />
                     </Field>
+
+                    <RowScopeFields
+                      value={h}
+                      rowCount={sheetOf(h.sheet)?.row_count}
+                      onChange={(v) => patch("highlights", i, v)}
+                    />
                   </div>
                 </Block>
               ))}
@@ -851,6 +1045,8 @@ export default function DashboardSpecEditor({
               ))}
             </div>
           )}
+
+          {addBar}
 
           <p className="text-[11px] text-muted-foreground">
             Tahrirlagandan keyin <b>Qayta hisoblash</b> tugmasi natijani shu

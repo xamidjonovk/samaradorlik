@@ -904,7 +904,9 @@ def test_dashboard_chart_drops_non_numeric_measures_and_caps_a_pie():
     assert rejects
 
 
-def test_dashboard_fallback_spec_includes_a_chart():
+def test_dashboard_fallback_spec_has_numbers_but_no_chart():
+    """Zaxira ta'rif diagramma QO'SHMAYDI: so'ralmagan diagramma dashboardni
+    to'ldirib tashlaydi. Kerak bo'lsa tahrirlagichdan qo'shiladi."""
     from app.domains.data_reports.excel import parse_workbook
     from app.domains.dashboard_files import dashboard as dash
 
@@ -912,7 +914,8 @@ def test_dashboard_fallback_spec_includes_a_chart():
     spec = dash.fallback_spec(book)
     out = dash.compute(spec, book)
 
-    assert out["kpis"] and out["highlights"] and out["charts"]
+    assert out["kpis"] and out["highlights"]
+    assert out["charts"] == []
     assert out["sheet_names"] == ["Tumanlar", "Oylar"]
 
 
@@ -1097,3 +1100,183 @@ def test_base_spec_block_tells_the_model_to_keep_existing_blocks():
     # Bo'sh ta'rif promtga umuman qo'shilmaydi.
     assert dash._base_spec_block({"kpis": [], "highlights": [], "charts": []}) == ""
     assert dash._base_spec_block(None) == ""
+
+
+# ── aniq qator qiymati ───────────────────────────────────────────────────────
+
+
+def test_kpi_can_take_one_exact_row_value():
+    """«Chirchiq tumanining fakti» — jamlama emas, aynan o'sha katak.
+
+    Ilgari faqat sum/avg/max/min bor edi, shuning uchun bitta qatorning
+    qiymatini ko'rsatishning iloji yo'q edi.
+    """
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, rejects = dash.validate_spec(
+        {"kpis": [
+            {"label": "Chirchiq fakti", "sheet": "Tumanlar", "column": "Fakt",
+             "aggregate": "first", "row_column": "Tuman", "row_value": "Chirchiq"},
+            # Bo'sh joy va katta-kichik harf farq qilmaydi.
+            {"label": "Angren rejasi", "sheet": "Tumanlar", "column": "Reja",
+             "aggregate": "first", "row_column": "Tuman", "row_value": "  angren "},
+        ]},
+        book,
+    )
+    assert rejects == []
+
+    values = {k["label"]: k["value"] for k in dash.compute(spec, book)["kpis"]}
+    assert values == {"Chirchiq fakti": 13400, "Angren rejasi": 9000}
+
+
+def test_kpi_without_a_row_filter_still_aggregates_the_whole_column():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, _ = dash.validate_spec(
+        {"kpis": [{"label": "Jami", "sheet": "Tumanlar", "column": "Fakt", "aggregate": "sum"}]},
+        book,
+    )
+    assert spec["kpis"][0]["row_column"] == ""
+    assert dash.compute(spec, book)["kpis"][0]["value"] == 13400 + 6100 + 7050
+
+
+def test_kpi_row_filter_is_dropped_when_the_row_column_is_unknown():
+    """Noto'g'ri ustun butun blokni yo'qotmaydi — filtr tushadi, sabab qaytadi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, rejects = dash.validate_spec(
+        {"kpis": [{"label": "X", "sheet": "Tumanlar", "column": "Fakt", "aggregate": "sum",
+                   "row_column": "Bunday ustun yo'q", "row_value": "Chirchiq"}]},
+        book,
+    )
+    assert spec["kpis"] and spec["kpis"][0]["row_column"] == ""
+    assert rejects
+
+
+def test_kpi_row_value_that_matches_nothing_yields_zero():
+    """Mos qator topilmasa 0 chiqadi — blok yo'qolmaydi, admin xatoni ko'radi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, _ = dash.validate_spec(
+        {"kpis": [{"label": "Yo'q", "sheet": "Tumanlar", "column": "Fakt",
+                   "aggregate": "first", "row_column": "Tuman", "row_value": "Toshkent"}]},
+        book,
+    )
+    assert dash.compute(spec, book)["kpis"][0]["value"] == 0
+
+
+# ── qator oralig'i va yig'indi qatorlari ─────────────────────────────────────
+
+
+def _hokimlik_sheet():
+    """Haqiqiy hokimlik jadvaliga o'xshash: o'rtada takrorlangan sarlavha,
+    oxirida viloyat va «Жами» qatorlari."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.domains.data_reports.excel import parse_workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Hududlar"
+    ws.append(["Ҳудуд номи", "Режа", "Факт"])
+    for row in [("Chirchiq", 12000, 13400), ("Angren", 9000, 6100), ("Bekobod", 7000, 7050)]:
+        ws.append(row)
+    ws.append(["Ҳудуд номи", None, None])          # takrorlangan sarlavha
+    ws.append(["Yangiyo'l", 15000, 9800])
+    ws.append(["Toshkent viloyati", 43000, 36350])  # viloyat yig'indisi
+    ws.append(["Жами", 43000, 36350])               # umumiy yig'indi
+    buf = io.BytesIO()
+    wb.save(buf)
+    return parse_workbook(buf.getvalue())
+
+
+def test_totals_and_repeated_headers_are_left_out_by_default():
+    """«Жами» va «Toshkent viloyati» tumanlar bilan bir qatorda solishtirilsa
+    diagramma ma'nosini yo'qotadi, KPI esa ikki barobar oshib ketadi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _hokimlik_sheet()
+    spec, _ = dash.validate_spec(
+        {
+            "kpis": [{"label": "Jami fakt", "sheet": "Hududlar", "column": "Факт",
+                      "aggregate": "sum"}],
+            "highlights": [{"title": "Eng yaxshi", "sheet": "Hududlar",
+                            "category_column": "Ҳудуд номи", "value_column": "Факт",
+                            "direction": "best", "limit": 10}],
+            "charts": [{"title": "Hududlar", "sheet": "Hududlar", "type": "bar",
+                        "x_column": "Ҳудуд номи", "y_columns": ["Факт"],
+                        "aggregate": "sum"}],
+        },
+        book,
+    )
+    out = dash.compute(spec, book)
+
+    assert out["kpis"][0]["value"] == 13400 + 6100 + 7050 + 9800
+    names = [p["x"] for p in out["charts"][0]["data"]]
+    assert names == ["Chirchiq", "Angren", "Bekobod", "Yangiyo'l"]
+    assert "Жами" not in [i["name"] for i in out["highlights"][0]["items"]]
+
+
+def test_skip_totals_can_be_turned_off():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _hokimlik_sheet()
+    spec, _ = dash.validate_spec(
+        {"charts": [{"title": "Hammasi", "sheet": "Hududlar", "type": "bar",
+                     "x_column": "Ҳудуд номи", "y_columns": ["Факт"],
+                     "aggregate": "sum", "skip_totals": False}]},
+        book,
+    )
+    names = [p["x"] for p in dash.compute(spec, book)["charts"][0]["data"]]
+    assert "Жами" in names and "Toshkent viloyati" in names
+    # Takrorlangan sarlavha baribir chiqmaydi: unda o'lchov qiymati yo'q.
+    assert "Ҳудуд номи" not in names
+
+
+def test_explicit_row_range_wins():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _hokimlik_sheet()
+    spec, _ = dash.validate_spec(
+        {"charts": [{"title": "1-3", "sheet": "Hududlar", "type": "bar",
+                     "x_column": "Ҳудуд номи", "y_columns": ["Факт"],
+                     "aggregate": "sum", "row_from": 1, "row_to": 3}]},
+        book,
+    )
+    assert [p["x"] for p in dash.compute(spec, book)["charts"][0]["data"]] == [
+        "Chirchiq", "Angren", "Bekobod",
+    ]
+
+
+def test_a_sheet_that_really_compares_regions_keeps_every_row():
+    """Filtr faqat KAMCHILIKNI olib tashlaydi: viloyatlar solishtirilayotgan
+    jadval bo'shab qolmasligi kerak."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.domains.data_reports.excel import parse_workbook
+    from app.domains.dashboard_files import dashboard as dash
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "V"
+    ws.append(["Hudud", "Fakt"])
+    for row in [("Toshkent viloyati", 100), ("Samarqand viloyati", 90), ("Buxoro viloyati", 80)]:
+        ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    book = parse_workbook(buf.getvalue())
+
+    spec, _ = dash.validate_spec(
+        {"charts": [{"title": "V", "sheet": "V", "type": "bar", "x_column": "Hudud",
+                     "y_columns": ["Fakt"], "aggregate": "sum"}]},
+        book,
+    )
+    assert len(dash.compute(spec, book)["charts"][0]["data"]) == 3

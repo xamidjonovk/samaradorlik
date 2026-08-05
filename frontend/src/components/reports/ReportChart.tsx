@@ -64,6 +64,7 @@ export function ReportChart({ chart }: { chart: DataReportChart }) {
       <ResponsiveContainer width="100%" height={260}>
         <PieChart>
           <Pie
+            isAnimationActive={false}
             data={data}
             dataKey={key}
             nameKey={x_key}
@@ -99,6 +100,7 @@ export function ReportChart({ chart }: { chart: DataReportChart }) {
           {common}
           {series.map((key, i) => (
             <Line
+              isAnimationActive={false}
               key={key}
               type="monotone"
               dataKey={key}
@@ -119,6 +121,7 @@ export function ReportChart({ chart }: { chart: DataReportChart }) {
           {common}
           {series.map((key, i) => (
             <Area
+              isAnimationActive={false}
               key={key}
               type="monotone"
               dataKey={key}
@@ -138,7 +141,13 @@ export function ReportChart({ chart }: { chart: DataReportChart }) {
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         {common}
         {series.map((key, i) => (
-          <Bar key={key} dataKey={key} fill={COLORS[i % COLORS.length]} radius={[4, 4, 0, 0]} />
+          <Bar
+            key={key}
+            dataKey={key}
+            fill={COLORS[i % COLORS.length]}
+            radius={[4, 4, 0, 0]}
+            isAnimationActive={false}
+          />
         ))}
       </BarChart>
     </ResponsiveContainer>

@@ -249,7 +249,16 @@ export interface DashboardItemCategory {
 //               yuklanganda qayta hisoblanadi.
 // Raqamlar har doim backendda hisoblanadi; front faqat ko'rsatadi.
 export type ReportKpiTone = "primary" | "success" | "warning" | "danger" | "info";
-export type ReportAggregate = "sum" | "avg" | "max" | "min" | "count";
+// `first`/`last` jamlamaydi: `row_column`/`row_value` bilan birga AYNAN
+// bitta qatorning katagini oladi.
+export type ReportAggregate =
+  | "sum"
+  | "avg"
+  | "max"
+  | "min"
+  | "count"
+  | "first"
+  | "last";
 
 export type ReportChartType = "bar" | "line" | "area" | "pie";
 
@@ -263,6 +272,16 @@ export interface ReportKpiSpec {
   // "column" — raqam jadvaldan hisoblanadi; "manual" — admin o'zi kiritgan.
   source?: "column" | "manual";
   manual_value?: number | null;
+  // Aniq qatorni tanlash: `row_column` ustunida `row_value` turgan qator.
+  // `aggregate: "first"` bilan birga — «shu qatordagi shu katak».
+  row_column?: string;
+  row_value?: string;
+  // Qaysi qatorlardan hisoblanadi: 1 dan boshlanadigan, ikki tomoni ham
+  // kiradigan oraliq (bo'sh — chegara yo'q). `skip_totals` «Jami»/«Жами»/
+  // «... viloyati» kabi yig'indi qatorlarini tashlab ketadi.
+  row_from?: number | null;
+  row_to?: number | null;
+  skip_totals?: boolean;
   unit: string;
   tone: ReportKpiTone;
 }
@@ -276,6 +295,12 @@ export interface ReportHighlightSpec {
   direction: "best" | "worst";
   // Blokda nechta qator ko'rsatiladi (2..10).
   limit?: number;
+  // Qaysi qatorlardan hisoblanadi: 1 dan boshlanadigan, ikki tomoni ham
+  // kiradigan oraliq (bo'sh — chegara yo'q). `skip_totals` «Jami»/«Жами»/
+  // «... viloyati» kabi yig'indi qatorlarini tashlab ketadi.
+  row_from?: number | null;
+  row_to?: number | null;
+  skip_totals?: boolean;
   unit: string;
 }
 
@@ -293,6 +318,12 @@ export interface ReportChartSpec {
   x_column: string;
   y_columns: string[];
   aggregate: ReportAggregate;
+  // Qaysi qatorlardan hisoblanadi: 1 dan boshlanadigan, ikki tomoni ham
+  // kiradigan oraliq (bo'sh — chegara yo'q). `skip_totals` «Jami»/«Жами»/
+  // «... viloyati» kabi yig'indi qatorlarini tashlab ketadi.
+  row_from?: number | null;
+  row_to?: number | null;
+  skip_totals?: boolean;
   unit: string;
 }
 
@@ -345,6 +376,8 @@ export interface ReportSheet {
   sheet_name: string;
   row_count: number;
   columns: { name: string; type: string }[];
+  // Matn ustunlaridagi takrorlanmas qiymatlar — «qaysi qator» tanlovi uchun.
+  values?: Record<string, string[]>;
 }
 
 export interface DashboardSubmission {
@@ -364,6 +397,8 @@ export interface DashboardSubmission {
   updated_at: string;
   // Yuklangan fayldan hisoblangan dashboard (bo'lmasligi mumkin).
   dashboard?: ReportDashboardData | null;
+  // Shu yuklamada ishlatilgan ta'rif — tahrirlagich shundan to'ladi.
+  dashboard_spec?: ReportDashboardSpec | null;
 }
 
 export interface DashboardItem {

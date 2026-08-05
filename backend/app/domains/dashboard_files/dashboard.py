@@ -39,7 +39,12 @@ from app.shared.core.config import settings
 logger = logging.getLogger(__name__)
 
 #: Jamlash usullari. `count` — qatorlar soni, raqamli ustun talab qilmaydi.
-AGGREGATES = {"sum", "avg", "max", "min", "count"}
+#: `first`/`last` — jamlash emas, AYNAN bitta qatorning qiymatini olish.
+#: Ular `row_column`/`row_value` bilan birga ishlatiladi: «Tuman = Chirchiq
+#: qatoridagi Fakt» degan ko'rsatkich shunday quriladi. Ilgari faqat
+#: yig'indi/o'rtacha/max/min bor edi va aniq katakni ko'rsatishning iloji
+#: yo'q edi.
+AGGREGATES = {"sum", "avg", "max", "min", "count", "first", "last"}
 
 #: Blok ranglari. Front shu nomlarni o'z palitrasiga bog'laydi.
 TONES = {"primary", "success", "warning", "danger", "info"}
@@ -82,7 +87,9 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
     {"label": "blok nomi (o'zbekcha, qisqa)",
      "sheet": "varaq nomi",
      "column": "ustun nomi",
-     "aggregate": "sum|avg|max|min|count",
+     "aggregate": "sum|avg|max|min|count|first",
+     "row_column": "(ixtiyoriy) qator tanlanadigan ustun",
+     "row_value": "(ixtiyoriy) o'sha ustundagi qiymat",
      "unit": "so'm|ta|%|(bo'sh)",
      "tone": "primary|success|warning|danger|info"}
   ],
@@ -93,6 +100,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "value_column": "o'lchanadigan ustun",
      "aggregate": "sum|avg|max|min|count",
      "direction": "best|worst",
+     "row_from": null, "row_to": null, "skip_totals": true,
      "unit": "so'm|ta|%|(bo'sh)"}
   ],
   "charts": [
@@ -102,6 +110,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "x_column": "kategoriya yoki sana ustuni",
      "y_columns": ["o'lchanadigan ustun", "..."],
      "aggregate": "sum|avg|max|min|count",
+     "row_from": null, "row_to": null, "skip_totals": true,
      "unit": "so'm|ta|%|(bo'sh)"}
   ]
 }
@@ -120,14 +129,31 @@ MAJBURIY qoidalar:
 5. `charts` — ko'rsatmada diagramma so'ralgan bo'lsa MAJBURIY. O'zbekcha
    atamalar: "chiziqli"/"dinamika"/"o'sish" → line; "ustunli"/"gistogramma"/
    "taqqoslash" → bar; "doiraviy"/"aylana"/"ulush"/"foiz taqsimoti" → pie;
-   "maydonli"/"to'ldirilgan" → area. Diagramma so'ralmagan bo'lsa ham
-   ma'lumotga mos 1-2 ta diagramma qo'shishing mumkin.
+   "maydonli"/"to'ldirilgan" → area.
+5a. FAQAT SO'RALGAN DIAGRAMMANI BER. Ko'rsatmada diagramma so'ralmagan bo'lsa
+   `charts` ni BO'SH massiv qoldir. So'ralgan bo'lsa ham — nechta so'ralgan
+   bo'lsa shuncha, ortiqchasini «foydali bo'lar» deb qo'shma. Bir necha
+   ustunni bitta diagrammada solishtirish so'ralsa, ularni AYNAN bitta
+   diagrammaning `y_columns` iga jamla — har biriga alohida diagramma
+   yasama.
 6. `pie` uchun `y_columns` da faqat BITTA ustun bo'lsin.
 7. `x_column` — odatda matn yoki sana ustuni; vaqt bo'yicha diagrammada
    albatta sana/oy ustuni.
 8. `aggregate="count"` dan tashqari holatda o'lchanadigan ustunlar faqat
    RAQAMLI bo'lsin.
 9. 3 tadan 8 tagacha `kpis`, 1 tadan 4 tagacha `highlights` ber.
+9a. AYNAN BITTA QATOR so'ralsa (masalan «Chirchiq tumani bo'yicha fakt»,
+   «Yanvar oyidagi tushum»), jamlama BERMA: `aggregate="first"` qil va
+   `row_column` ga o'sha nom turgan ustunni («Tuman», «Oy»), `row_value` ga
+   esa qiymatni («Chirchiq», «Yanvar») yoz. `row_value` ni jadvaldagi namuna
+   qatorlardan AYNAN ko'chir.
+9b. QATORLAR ORALIG'I. Jadvalda taqqoslanadigan qatorlar bilan bir qatorda
+   YIG'INDI qatori ham bo'ladi («Жами», «Toshkent viloyati», «Умумий») yoki
+   o'rtada sarlavha takrorlanadi («Ҳудуд номи»). Ularni taqqoslashga
+   QO'SHMA: `skip_totals` ni `true` qoldir. Agar namuna qatorlardan aniq
+   ko'rinsa (masalan ma'lumot 3-qatordan boshlanadi yoki oxirgi qator
+   yig'indi), `row_from`/`row_to` bilan aniq oraliqni ko'rsat — ular 1 dan
+   boshlanadi va ikki tomoni ham kiradi. Bilmasang null qoldir.
 10. `tone` — ma'noga qarab: umumiy hajm "primary", yaxshi natija "success",
    ogohlantirish "warning", muammo "danger"."""
 
@@ -231,6 +257,35 @@ def _column_resolver(sheet: dict[str, Any]):
     return resolve
 
 
+def _row_scope(item: dict[str, Any]) -> dict[str, Any]:
+    """Blokning qator oralig'i — uch blok turida ham bir xil o'qiladi.
+
+    `row_from`/`row_to` — 1 dan boshlanadigan, ikki tomoni kiradigan oraliq
+    (bo'sh = chegara yo'q). `skip_totals` — «Jami»/«... viloyati» qatorlarini
+    tashlab ketish, standart holatda YOQILGAN.
+    """
+    def _num(value: Any) -> int | None:
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return None
+        return n if n > 0 else None
+
+    return {
+        "row_from": _num(item.get("row_from")),
+        "row_to": _num(item.get("row_to")),
+        "skip_totals": bool(item.get("skip_totals", True)),
+    }
+
+
+def _first_text_column(sheet: dict[str, Any]) -> str | None:
+    """Varaqning birinchi matn ustuni — odatda hudud/tashkilot nomi turadi."""
+    for col in sheet.get("columns") or []:
+        if col.get("type") != "number":
+            return col["name"]
+    return None
+
+
 def _numeric_names(sheet: dict[str, Any]) -> set[str]:
     return {c["name"] for c in sheet.get("columns") or [] if c["type"] == "number"}
 
@@ -289,7 +344,8 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
                 break
             continue
 
-        column = _column_resolver(sheet)(item.get("column"))
+        resolve_col = _column_resolver(sheet)
+        column = resolve_col(item.get("column"))
         if column is None:
             rejects.append(f'ustun "{item.get("column")}" topilmadi')
             continue
@@ -297,6 +353,15 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         if aggregate != "count" and column not in _numeric_names(sheet):
             rejects.append(f'"{column}" raqamli ustun emas')
             continue
+
+        # Aniq qator tanlash: «Tuman = Chirchiq qatoridagi Fakt». `row_column`
+        # topilmasa filtr jimgina tashlanadi — butun blokni yo'qotgandan ko'ra
+        # jamlangan qiymatni ko'rsatgan ma'qul.
+        row_column = resolve_col(item.get("row_column"))
+        row_value = str(item.get("row_value") or "").strip()
+        if item.get("row_column") and row_column is None:
+            rejects.append(f'qator ustuni "{item.get("row_column")}" topilmadi')
+
         kpis.append({
             "label": str(item.get("label") or column)[:120],
             "sheet": sheet["sheet_name"],
@@ -304,6 +369,9 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             "aggregate": aggregate,
             "source": "column",
             "manual_value": None,
+            "row_column": row_column if (row_column and row_value) else "",
+            "row_value": row_value if (row_column and row_value) else "",
+            **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
             "tone": item.get("tone") if item.get("tone") in TONES else "primary",
         })
@@ -344,6 +412,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             "aggregate": aggregate,
             "direction": direction,
             "limit": max(MIN_HIGHLIGHT_ROWS, min(HIGHLIGHT_ROWS_CEILING, limit)),
+            **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
         })
         if len(highlights) >= MAX_HIGHLIGHTS:
@@ -392,6 +461,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             "x_column": x_col,
             "y_columns": y_cols[:MAX_SERIES],
             "aggregate": aggregate,
+            **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
         })
         if len(charts) >= MAX_CHARTS:
@@ -442,7 +512,27 @@ def _aggregate(values: list[float], aggregate: str) -> float:
         return max(values)
     if aggregate == "min":
         return min(values)
+    if aggregate == "first":
+        return values[0]
+    if aggregate == "last":
+        return values[-1]
     return sum(values)
+
+
+def _match_rows(
+    rows: list[dict[str, Any]], column: str | None, value: str | None
+) -> list[dict[str, Any]]:
+    """`column` ustunida `value` turgan qatorlar.
+
+    Solishtirish bo'sh joy va katta-kichik harfga bardoshli: Excelda
+    «Chirchiq » va «chirchiq» bir xil qatorni bildiradi. Hech narsa
+    topilmasa bo'sh ro'yxat qaytadi — bunda ko'rsatkich 0 bo'lib qoladi,
+    lekin blok yo'qolmaydi va admin xatoni ko'radi.
+    """
+    if not column or value is None or str(value).strip() == "":
+        return rows
+    needle = str(value).strip().casefold()
+    return [r for r in rows if str(r.get(column) or "").strip().casefold() == needle]
 
 
 def _column_values(rows: list[dict[str, Any]], column: str, aggregate: str) -> list[float]:
@@ -453,6 +543,88 @@ def _column_values(rows: list[dict[str, Any]], column: str, aggregate: str) -> l
         num = coerce_number(row.get(column))
         if num is not None:
             out.append(num)
+    return out
+
+
+#: «Bu qator ma'lumot emas, yig'indi» degan belgilar. Hokimlik jadvallarida
+#: oxirgi qator deyarli har doim shulardan biri bo'ladi, va u tumanlar bilan
+#: bir qatorda solishtirilsa diagramma ma'nosini yo'qotadi: «Toshkent
+#: viloyati» bitta tumandan o'nlab marta katta chiqadi.
+#: Lotin va KIRILL yozuvi birga: hokimlik jadvallarining ko'pi kirill.
+#: Faqat lotincha ro'yxat «Жами» qatorini ushlamasdi va u KPI yig'indisini
+#: ikki barobar oshirib yuborardi.
+_TOTAL_MARKERS = (
+    "jami", "jami:", "umumiy", "hammasi", "yakuni", "yakun",
+    "viloyat bo'yicha", "viloyati bo'yicha", "respublika", "jami hisobda",
+    "жами", "жами:", "умумий", "ҳаммаси", "хаммаси", "якуни", "якун",
+    "жами ҳисобда", "вилоят бўйича", "вилояти бўйича", "республика",
+    "итого", "всего", "общий", "total", "sum",
+)
+
+#: «... viloyati» / «... вилояти» — tumanlar orasidagi viloyat yig'indisi.
+_REGION_SUFFIXES = ("viloyati", "viloyat", "вилояти", "вилоят")
+
+#: Yig'indi qatorlari shu ulushdan ko'p bo'lsa — demak jadval ATAYLAB shunday
+#: tuzilgan (masalan viloyatlar solishtirilmoqda), va hech narsa tashlanmaydi.
+#: Filtr faqat kamchilikni olib tashlaydi.
+_TOTAL_ROW_MAX_SHARE = 0.4
+
+
+def _looks_like_total(label: str) -> bool:
+    text = label.strip().casefold()
+    if not text:
+        return False
+    if any(text == m or text.startswith(m + " ") or text.endswith(" " + m) for m in _TOTAL_MARKERS):
+        return True
+    # «Toshkent viloyati» — tumanlar orasidagi viloyat qatori.
+    return text.endswith(_REGION_SUFFIXES)
+
+
+def data_rows(
+    rows: list[dict[str, Any]],
+    *,
+    row_from: Any = None,
+    row_to: Any = None,
+    skip_totals: bool = True,
+    label_column: str | None = None,
+    value_columns: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Blok hisoblaydigan qatorlar: kerakli oraliq, keraksizlari tashlangan.
+
+    Uch bosqich:
+      1. `row_from`..`row_to` — 1 dan boshlanadigan, ikki tomoni ham kiradigan
+         oraliq (admin «5-qatordan 40-qatorgacha» deb ko'rsatishi mumkin);
+      2. o'lchov ustunlarining HAMMASI raqam bo'lmagan qatorlar tashlanadi —
+         jadval o'rtasida takrorlangan sarlavha («Ҳудуд номи») aynan shunday
+         bo'ladi va u hudud bo'lib diagrammaga tushib qolardi;
+      3. `skip_totals` bo'lsa yig'indi qatorlari («Jami», «Toshkent viloyati»)
+         tashlanadi — lekin ular kamchilik bo'lsagina (`_TOTAL_ROW_MAX_SHARE`),
+         aks holda viloyatlar solishtirilayotgan jadval bo'shab qolardi.
+    """
+    out = rows
+    try:
+        start = max(1, int(row_from)) if row_from else 1
+    except (TypeError, ValueError):
+        start = 1
+    try:
+        end = int(row_to) if row_to else None
+    except (TypeError, ValueError):
+        end = None
+    if start > 1 or end:
+        out = out[start - 1 : end]
+
+    if value_columns:
+        out = [
+            r for r in out
+            if any(coerce_number(r.get(c)) is not None for c in value_columns)
+        ]
+
+    if skip_totals and label_column:
+        flagged = [r for r in out if _looks_like_total(str(r.get(label_column) or ""))]
+        if flagged and len(flagged) <= max(1, int(len(out) * _TOTAL_ROW_MAX_SHARE)):
+            dropped = {id(r) for r in flagged}
+            out = [r for r in out if id(r) not in dropped]
+
     return out
 
 
@@ -519,7 +691,24 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             })
             continue
         rows, sheet_name = rows_of(item)
-        values = _column_values(rows, item["column"], item["aggregate"])
+        sheet = pick_sheet(item.get("sheet")) or default or {}
+        # Yig'indi qatori KPI'ni ikki barobar oshirib yuborardi, shuning uchun
+        # bu yerda ham filtr. Belgi ustuni ko'rsatilmagan bo'lsa varaqning
+        # birinchi matn ustuni olinadi — hokimlik jadvallarida u deyarli
+        # doim hudud/tashkilot nomi.
+        label_column = item.get("row_column") or _first_text_column(sheet)
+        scoped = data_rows(
+            rows,
+            row_from=item.get("row_from"),
+            row_to=item.get("row_to"),
+            skip_totals=item.get("skip_totals", True),
+            label_column=label_column,
+            value_columns=[item["column"]] if item["aggregate"] != "count" else None,
+        )
+        # Aniq qator tanlangan bo'lsa avval filtr, keyin jamlash. `first` bilan
+        # birga bu «shu qatordagi shu katak» degani bo'ladi.
+        matched = _match_rows(scoped, item.get("row_column"), item.get("row_value"))
+        values = _column_values(matched, item["column"], item["aggregate"])
         kpis.append({
             "label": item["label"],
             "value": round(_aggregate(values, item["aggregate"]), 2),
@@ -528,14 +717,24 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "column": item["column"],
             "aggregate": item["aggregate"],
             "source": "column",
+            "row_column": item.get("row_column") or "",
+            "row_value": item.get("row_value") or "",
             "sheet": sheet_name,
         })
 
     highlights: list[dict[str, Any]] = []
     for item in spec.get("highlights") or []:
         rows, sheet_name = rows_of(item)
+        scoped = data_rows(
+            rows,
+            row_from=item.get("row_from"),
+            row_to=item.get("row_to"),
+            skip_totals=item.get("skip_totals", True),
+            label_column=item["category_column"],
+            value_columns=[item["value_column"]] if item["aggregate"] != "count" else None,
+        )
         order, folded = _group(
-            rows, item["category_column"], [item["value_column"]], item["aggregate"]
+            scoped, item["category_column"], [item["value_column"]], item["aggregate"]
         )
         ranked = [{"name": key, "value": folded[key][item["value_column"]]} for key in order]
         # Bitta toifadan iborat ro'yxat «eng yaxshi/eng past» degani emas —
@@ -558,7 +757,15 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
     for item in spec.get("charts") or []:
         rows, sheet_name = rows_of(item)
         y_cols = item["y_columns"]
-        order, folded = _group(rows, item["x_column"], y_cols, item["aggregate"])
+        scoped = data_rows(
+            rows,
+            row_from=item.get("row_from"),
+            row_to=item.get("row_to"),
+            skip_totals=item.get("skip_totals", True),
+            label_column=item["x_column"],
+            value_columns=y_cols if item["aggregate"] != "count" else None,
+        )
+        order, folded = _group(scoped, item["x_column"], y_cols, item["aggregate"])
         points = [{"x": key, **folded[key]} for key in order]
         if not points:
             continue
@@ -653,16 +860,9 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
             {**base, "title": f"Eng past — {categorical[0]}", "direction": "worst",
              "limit": MAX_HIGHLIGHT_ROWS},
         ]
-        date_col = next((c["name"] for c in columns if c["type"] == "date"), None)
-        charts = [{
-            "title": f"{categorical[0]} bo'yicha {numeric[0]}",
-            "sheet": name,
-            "type": "line" if date_col else "bar",
-            "x_column": date_col or categorical[0],
-            "y_columns": numeric[:2],
-            "aggregate": "sum",
-            "unit": "",
-        }]
+    # Diagramma ATAYLAB qo'shilmaydi: so'ralmagan diagramma dashboardni
+    # to'ldirib tashlaydi. Zaxira ta'rif faqat raqamlarni ko'rsatadi, kerak
+    # bo'lsa admin (yoki xodim) tahrirlagichdan diagramma qo'shadi.
 
     return {"kpis": kpis, "highlights": highlights, "charts": charts, "notes": []}
 

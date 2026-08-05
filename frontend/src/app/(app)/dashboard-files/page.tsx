@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
+import SubmissionDashboardEditor from "@/components/reports/SubmissionDashboardEditor";
 
 const PERIOD_LABEL: Record<DashboardPeriod, string> = {
   daily: "Har kuni",
@@ -344,12 +344,19 @@ function SubmitForm({
 
       {err && <p className="text-xs text-destructive">{err}</p>}
 
-      {/* Tasdiqlashdan oldin xodim dashboardni ham ko'radi — dashboardda
-          aynan shu bloklar chiqadi. */}
-      {draft && !isDashboardEmpty(draft.dashboard) && (
+      {/* Tasdiqlashdan oldin xodim dashboardni ko'radi VA tahrirlaydi —
+          admin uchun ishlaydigan tahrirlagichning aynan o'zi. Saqlangan
+          ko'rinish topshiriqqa ham yoziladi, ya'ni keyingi fayl ham shunday
+          chiqadi. */}
+      {draft && (
         <div className="space-y-2 border-t pt-3">
           <Label>Dashboard ko&apos;rinishi</Label>
-          <ReportDashboard data={draft.dashboard} />
+          <SubmissionDashboardEditor
+            submissionId={draft.id}
+            dashboard={draft.dashboard}
+            spec={draft.dashboard_spec}
+            onSaved={(patch) => onDraft({ ...draft, ...patch })}
+          />
         </div>
       )}
 

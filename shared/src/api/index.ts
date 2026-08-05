@@ -549,6 +549,22 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     }),
   updateSummary: (submissionId: string, data: { summary_text: string }) =>
     api.patch(`/dashboard-files/submissions/${submissionId}`, data),
+  /**
+   * Yuklangan hisobot dashboardini tahrirlash (xodim ham, admin ham).
+   *
+   * Saqlangan fayl serverda qayta o'qiladi va ta'rif unga qo'llanadi, ya'ni
+   * raqamlar har doim jadvaldan chiqadi. `save_to_item` — ko'rinishni
+   * topshiriqqa ham yozish, keyingi yuklamalar uchun.
+   */
+  updateSubmissionDashboard: (
+    submissionId: string,
+    spec: ReportDashboardSpec,
+    save_to_item = true,
+  ) =>
+    api.patch(`/dashboard-files/submissions/${submissionId}/dashboard`, {
+      spec,
+      save_to_item,
+    }),
   approve: (submissionId: string) =>
     api.post(`/dashboard-files/submissions/${submissionId}/approve`),
 

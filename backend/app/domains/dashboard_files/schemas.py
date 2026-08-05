@@ -20,7 +20,9 @@ class CategoryOut(BaseModel):
 
 
 #: Jamlash usuli — `dashboard.AGGREGATES` bilan bir xil ro'yxat.
-Aggregate = Literal["sum", "avg", "max", "min", "count"]
+#: `first`/`last` jamlamaydi: `row_column`/`row_value` bilan birga AYNAN
+#: bitta qatorning katagini oladi.
+Aggregate = Literal["sum", "avg", "max", "min", "count", "first", "last"]
 
 
 Tone = Literal["primary", "success", "warning", "danger", "info"]
@@ -43,6 +45,17 @@ class ReportKpiSpec(BaseModel):
     aggregate: Aggregate = "sum"
     source: Literal["column", "manual"] = "column"
     manual_value: Optional[float] = None
+    #: Aniq qatorni tanlash: `row_column` ustunida `row_value` turgan qator(lar).
+    #: Ikkalasi ham to'ldirilganda ishlaydi; `aggregate="first"` bilan birga
+    #: bu «shu qatordagi shu katak» degani.
+    row_column: str = Field(default="", max_length=255)
+    row_value: str = Field(default="", max_length=255)
+    #: Qaysi qatorlardan hisoblanadi. 1 dan boshlanadigan, ikki tomoni ham
+    #: kiradigan oraliq; bo'sh — chegara yo'q. `skip_totals` «Jami» va
+    #: «... viloyati» kabi yig'indi qatorlarini tashlab ketadi (standart: ha).
+    row_from: Optional[int] = Field(default=None, ge=1)
+    row_to: Optional[int] = Field(default=None, ge=1)
+    skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
     tone: Tone = "primary"
 
@@ -58,6 +71,12 @@ class ReportHighlightSpec(BaseModel):
     direction: Literal["best", "worst"] = "best"
     #: Blokda nechta qator ko'rsatiladi.
     limit: int = Field(default=5, ge=2, le=10)
+    #: Qaysi qatorlardan hisoblanadi. 1 dan boshlanadigan, ikki tomoni ham
+    #: kiradigan oraliq; bo'sh — chegara yo'q. `skip_totals` «Jami» va
+    #: «... viloyati» kabi yig'indi qatorlarini tashlab ketadi (standart: ha).
+    row_from: Optional[int] = Field(default=None, ge=1)
+    row_to: Optional[int] = Field(default=None, ge=1)
+    skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
 
 
@@ -86,6 +105,12 @@ class ReportChartSpec(BaseModel):
     x_column: str = Field(min_length=1, max_length=255)
     y_columns: List[str] = Field(min_length=1)
     aggregate: Aggregate = "sum"
+    #: Qaysi qatorlardan hisoblanadi. 1 dan boshlanadigan, ikki tomoni ham
+    #: kiradigan oraliq; bo'sh — chegara yo'q. `skip_totals` «Jami» va
+    #: «... viloyati» kabi yig'indi qatorlarini tashlab ketadi (standart: ha).
+    row_from: Optional[int] = Field(default=None, ge=1)
+    row_to: Optional[int] = Field(default=None, ge=1)
+    skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
 
 
@@ -97,11 +122,17 @@ class ReportDashboardSpec(BaseModel):
 
 
 class SheetOut(BaseModel):
-    """Fayldagi bitta varaq — tahrirlash oynasidagi tanlovlar uchun."""
+    """Fayldagi bitta varaq — tahrirlash oynasidagi tanlovlar uchun.
+
+    `values` — har bir matn ustunidagi takrorlanmas qiymatlar (cheklangan).
+    Admin «qaysi qator» ni qo'lda yozmasdan ro'yxatdan tanlashi uchun kerak:
+    noto'g'ri yozilgan nom hech qanday qatorga tushmasdi.
+    """
 
     sheet_name: str
     row_count: int = 0
     columns: List[dict] = []
+    values: dict[str, List[str]] = {}
 
 
 class DashboardPreviewOut(BaseModel):
@@ -123,6 +154,18 @@ class DashboardPreviewOut(BaseModel):
     ai_error: Optional[str] = None
 
 
+class SubmissionDashboardUpdate(BaseModel):
+    """Yuklangan hisobot dashboardini tahrirlash.
+
+    `save_to_item` — tahrirlangan ko'rinishni topshiriqning o'ziga ham yozish.
+    Standart holatda yoqilgan: xodim bir marta moslab qo'ysa, keyingi fayl ham
+    shu ko'rinishda chiqishi kerak.
+    """
+
+    spec: ReportDashboardSpec
+    save_to_item: bool = True
+
+
 class SubmissionOut(BaseModel):
     id: UUID
     item_id: UUID
@@ -134,6 +177,8 @@ class SubmissionOut(BaseModel):
     ai_error: Optional[str] = None
     #: Fayldan hisoblangan raqamli ko'rinish (`dashboard.compute`).
     dashboard: Optional[dict] = None
+    #: Shu yuklamada ishlatilgan ta'rif — tahrirlagichni to'ldirish uchun.
+    dashboard_spec: Optional[ReportDashboardSpec] = None
     status: SubmissionStatus
     author_id: UUID
     author_name: Optional[str] = None
