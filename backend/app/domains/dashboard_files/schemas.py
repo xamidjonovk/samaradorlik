@@ -258,6 +258,15 @@ class SubmissionDashboardUpdate(BaseModel):
     #: olinadi. Tahrirlash rejimida admin promtni SAQLAMASDAN sinab ko'radi.
     prompt_override: Optional[str] = Field(default=None, max_length=4000)
 
+    #: ── bitta elementni promt bilan qayta yozish ───────────────────────────
+    #: Uchalasi birga to'ldirilganda AI FAQAT o'sha blokni qayta yozadi;
+    #: dashboardning qolgan bloklari umuman tegilmaydi.
+    block_kind: Optional[
+        Literal["kpis", "highlights", "charts", "notes", "tables"]
+    ] = None
+    block_index: Optional[int] = Field(default=None, ge=0)
+    block_prompt: Optional[str] = Field(default=None, max_length=2000)
+
 
 class SubmissionOut(BaseModel):
     id: UUID

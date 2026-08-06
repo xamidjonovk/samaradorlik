@@ -597,8 +597,14 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     /** `false` — natija faqat qaytariladi, hech qayerga yozilmaydi
      *  (tahrirlash rejimidagi oldindan ko'rish). */
     persist = true,
-    /** Ta'rifni NOLDAN tuzish: mavjud bloklar namuna ham bo'lmaydi. */
-    opts?: { regenerate?: boolean; prompt_override?: string },
+    /** `regenerate` — ta'rifni NOLDAN tuzish (mavjud bloklar namuna ham
+     *  bo'lmaydi); `block` — FAQAT bitta elementni promt bo'yicha qayta
+     *  yozish (qolgan bloklarga tegilmaydi). */
+    opts?: {
+      regenerate?: boolean;
+      prompt_override?: string;
+      block?: { kind: string; index: number; prompt: string };
+    },
   ) =>
     api.patch(
       `/dashboard-files/submissions/${submissionId}/dashboard`,
@@ -609,8 +615,13 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
         persist,
         regenerate: opts?.regenerate ?? false,
         prompt_override: opts?.prompt_override || null,
+        block_kind: opts?.block?.kind ?? null,
+        block_index: opts?.block?.index ?? null,
+        block_prompt: opts?.block?.prompt ?? null,
       },
-      ai_prompt || opts?.regenerate ? { timeout: LLM_TIMEOUT_MS } : undefined,
+      ai_prompt || opts?.regenerate || opts?.block
+        ? { timeout: LLM_TIMEOUT_MS }
+        : undefined,
     ),
   approve: (submissionId: string) =>
     api.post(`/dashboard-files/submissions/${submissionId}/approve`),

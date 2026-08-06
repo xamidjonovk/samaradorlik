@@ -1672,6 +1672,64 @@ async def generate_spec(
     return best or fallback_spec(parsed), error
 
 
+#: Blok turlarining o'zbekcha nomi — bitta blokni qayta yozdirishda modelga
+#: AYNAN qaysi blok ustida ishlayotgani shu nom bilan aytiladi.
+BLOCK_LABELS = {
+    "kpis": "ko'rsatkich kartochkasi",
+    "highlights": "eng yaxshi/eng past ro'yxati",
+    "charts": "diagramma",
+    "tables": "mini jadval",
+    "notes": "izoh matni",
+}
+
+
+async def edit_block(
+    *,
+    kind: str,
+    block: dict[str, Any] | None,
+    instruction: str,
+    title: str,
+    admin_prompt: str,
+    parsed: dict[str, Any],
+    summary_text: str | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """(yangi blok, xato). BITTA blokni promt bo'yicha qayta yozadi.
+
+    Dashboardning qolgan qismi umuman tegilmaydi: modelga faqat shu blok
+    namuna sifatida beriladi va javobdan faqat SHU turdagi birinchi blok
+    olinadi. Butun ta'rifni qayta so'rash xavfli edi — model bitta blokni
+    to'g'rilayotganda qolganlarini jimgina o'zgartirib yuborardi.
+    """
+    if kind not in BLOCK_LABELS:
+        return None, "noma'lum blok turi"
+
+    empty: dict[str, Any] = {
+        "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": [],
+    }
+    base = {**empty, kind: [block]} if block else None
+    label = BLOCK_LABELS[kind]
+    spec, error = await generate_spec(
+        title=title,
+        admin_prompt=admin_prompt,
+        user_prompt=(
+            f"FAQAT BITTA blok ustida ishlayapsan — «{label}». "
+            f"Ko'rsatma: {instruction}\n"
+            f"Javobda `{kind}` ro'yxatida AYNAN BITTA blok bo'lsin, qolgan "
+            "ro'yxatlarni bo'sh massiv qoldir. Dashboardning boshqa bloklariga "
+            "tegma — ular bu javobda umuman ishtirok etmaydi."
+        ),
+        summary_text=summary_text,
+        parsed=parsed,
+        base_spec=base,
+    )
+    if error:
+        return None, error
+    blocks = spec.get(kind) or []
+    if not blocks:
+        return None, f"AI so'ralgan {label} blokini qaytarmadi"
+    return blocks[0], None
+
+
 async def build(
     *,
     title: str,

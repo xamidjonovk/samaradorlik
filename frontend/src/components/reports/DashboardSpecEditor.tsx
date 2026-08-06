@@ -217,6 +217,7 @@ export default function DashboardSpecEditor({
   onSpecChange,
   recompute,
   askAi,
+  askBlockAi,
   availableSheets,
   initialPreview,
   recomputeLabel = "Qayta hisoblash",
@@ -236,6 +237,15 @@ export default function DashboardSpecEditor({
    *  MAVJUD ta'rif ustiga so'ralgan blokni qo'shadi — noldan tuzmaydi, ya'ni
    *  bir jumla butun ko'rinishni o'chirib yubormaydi. */
   askAi?: (spec: ReportDashboardSpec, prompt: string) => Promise<SpecPreview>;
+  /** AYNAN bitta elementni promt bo'yicha qayta yozish. Berilsa, har bir
+   *  blokning formasida o'ziga tegishli promt maydoni chiqadi. Qolgan
+   *  bloklarga tegilmaydi — server almashtirishni o'sha indeksda bajaradi. */
+  askBlockAi?: (
+    spec: ReportDashboardSpec,
+    kind: ReportBlockKind,
+    index: number,
+    prompt: string,
+  ) => Promise<SpecPreview>;
   /** Fayl varaqlari, tashqaridan yuklab berilgan. Berilmasa ro'yxat faqat
    *  birinchi qayta hisoblashdan keyin to'ladi — va unga qadar «Element
    *  qo'shish» tugmalari o'chiq turadi. */
@@ -279,6 +289,10 @@ export default function DashboardSpecEditor({
     kind: ReportBlockKind;
     index: number;
   } | null>(null);
+  // Har bir blokning O'Z promti — kalit `kind:index`. Bitta umumiy maydon
+  // bo'lsa, blokdan blokka o'tganda matn ergashib yurardi.
+  const [blockPrompt, setBlockPrompt] = useState<Record<string, string>>({});
+  const [blockBusy, setBlockBusy] = useState<string | null>(null);
 
   const current: ReportDashboardSpec = {
     kpis: spec?.kpis ?? [],
@@ -413,6 +427,37 @@ export default function DashboardSpecEditor({
       );
     } finally {
       setBusy(null);
+    }
+  }
+
+  /** Bitta blokni promt bo'yicha qayta yozdirish.
+   *
+   *  Natija butun ta'rif bo'lib qaytadi (server hisoblab beradi), lekin
+   *  o'zgargani FAQAT so'ralgan blok bo'ladi: almashtirish serverda aynan
+   *  o'sha indeksda bajariladi. */
+  async function askBlock(kind: ReportBlockKind, index: number) {
+    if (!askBlockAi) return;
+    const key = `${kind}:${index}`;
+    const prompt = (blockPrompt[key] ?? "").trim();
+    if (!prompt) return;
+    setBlockBusy(key);
+    setErr(null);
+    setNote(null);
+    try {
+      const data = await askBlockAi(current, kind, index, prompt);
+      setSheets(data.sheets ?? []);
+      setPreview(data.dashboard);
+      onSpecChange(data.spec);
+      setDirty(false);
+      setNote(data.ai_error ?? null);
+      if (!data.ai_error) setBlockPrompt((prev) => ({ ...prev, [key]: "" }));
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "AI bu elementni qayta yoza olmadi.",
+      );
+    } finally {
+      setBlockBusy(null);
     }
   }
 
@@ -1580,7 +1625,62 @@ export default function DashboardSpecEditor({
             </Button>
           </div>
         </div>
-        {open && <div className="border-t px-2.5 py-2.5">{meta.form(index)}</div>}
+        {open && (
+          <div className="space-y-2.5 border-t px-2.5 py-2.5">
+            {/* Shu elementning O'Z promti — u faqat shu blokni qayta yozadi,
+                qolganlariga tegmaydi. Qo'lda sozlashdan tezroq yo'l. */}
+            {askBlockAi && (
+              <div className="space-y-1.5 rounded-[10px] border border-dashed border-[#4F6BED]/40 bg-[#4F6BED]/[0.05] p-2">
+                <div className="flex items-center gap-1.5">
+                  <MSIcon name="auto_awesome" className="h-3.5 w-3.5 text-[#4F6BED]" />
+                  <span className="text-[11px] font-semibold text-[#4F6BED]">
+                    Shu elementni AI bilan o&apos;zgartirish
+                  </span>
+                </div>
+                <Textarea
+                  rows={2}
+                  className="text-xs"
+                  value={blockPrompt[`${kind}:${index}`] ?? ""}
+                  disabled={blockBusy !== null || busy !== null}
+                  placeholder={`Masalan: ${
+                    kind === "charts"
+                      ? "buni gorizontal ustunli qilib, faqat 10 ta hududni ko'rsat"
+                      : kind === "tables"
+                        ? "ustunlarni Tuman, Reja, Amalda qilib almashtir va amalda bo'yicha tartibla"
+                        : "sarlavhani qisqartir va boshqa ustundan hisobla"
+                  }`}
+                  onChange={(e) =>
+                    setBlockPrompt((prev) => ({
+                      ...prev,
+                      [`${kind}:${index}`]: e.target.value,
+                    }))
+                  }
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 px-2 text-xs"
+                    disabled={
+                      !(blockPrompt[`${kind}:${index}`] ?? "").trim() ||
+                      blockBusy !== null ||
+                      busy !== null
+                    }
+                    onClick={() => void askBlock(kind, index)}
+                  >
+                    {blockBusy === `${kind}:${index}`
+                      ? "Qayta yozilmoqda..."
+                      : "Qayta yozdirish"}
+                  </Button>
+                  <span className="text-[10px] text-muted-foreground">
+                    Faqat shu element o&apos;zgaradi — qolgan bloklar joyida qoladi.
+                  </span>
+                </div>
+              </div>
+            )}
+            {meta.form(index)}
+          </div>
+        )}
       </div>
     );
   }

@@ -327,6 +327,7 @@ function TicketEditor({
       next: ReportDashboardSpec,
       aiPrompt?: string,
       regenerate = false,
+      block?: { kind: string; index: number; prompt: string },
     ): Promise<SpecPreview> => {
       const res = await dashboardFilesApi.updateSubmissionDashboard(
         ticket.id,
@@ -334,7 +335,7 @@ function TicketEditor({
         false,
         aiPrompt,
         false, // persist=false — bu faqat ko'rish
-        { regenerate, prompt_override: prompt },
+        { regenerate, prompt_override: prompt, block },
       );
       return res.data as SpecPreview;
     },
@@ -347,6 +348,16 @@ function TicketEditor({
   );
   const askAi = useCallback(
     (next: ReportDashboardSpec, aiPrompt: string) => preview(next, aiPrompt),
+    [preview],
+  );
+  /** Bitta elementni promt bilan qayta yozdirish — qolganlariga tegmaydi. */
+  const askBlockAi = useCallback(
+    (
+      next: ReportDashboardSpec,
+      kind: string,
+      index: number,
+      blockPrompt: string,
+    ) => preview(next, undefined, false, { kind, index, prompt: blockPrompt }),
     [preview],
   );
 
@@ -487,6 +498,7 @@ function TicketEditor({
         onSpecChange={setDraftSpec}
         recompute={recompute}
         askAi={askAi}
+        askBlockAi={askBlockAi}
         availableSheets={sheets}
         initialPreview={previewData ?? initialPreview}
         recomputeLabel="Qayta hisoblash"

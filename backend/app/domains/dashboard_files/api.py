@@ -886,7 +886,38 @@ async def update_submission_dashboard(
     # noldan tuzilmaydi — aks holda bitta jumla butun ko'rinishni o'chirardi.
     ai_error: str | None = None
     ai_prompt = (body.ai_prompt or "").strip()
-    if ai_prompt or body.regenerate:
+    block_prompt = (body.block_prompt or "").strip()
+
+    if block_prompt and body.block_kind:
+        # BITTA element promt bo'yicha qayta yoziladi. Qolgan bloklar shu
+        # yerda o'z joyida qoladi — almashtirish ro'yxatning aynan o'sha
+        # o'rnida bo'ladi, ya'ni element dashboardda sakramaydi ham.
+        item_for_prompt = await db.get(DashboardItem, submission.item_id)
+        kind = body.block_kind
+        blocks = list(effective.get(kind) or [])
+        at = body.block_index if body.block_index is not None else -1
+        current_block = blocks[at] if 0 <= at < len(blocks) else None
+        new_block, ai_error = await dash.edit_block(
+            kind=kind,
+            block=current_block,
+            instruction=block_prompt,
+            title=submission.title,
+            admin_prompt=(body.prompt_override or "").strip()
+            or (item_for_prompt.prompt_text if item_for_prompt else ""),
+            parsed=sheets,
+            summary_text=submission.summary_text,
+        )
+        if new_block and not ai_error:
+            if 0 <= at < len(blocks):
+                blocks[at] = new_block
+            else:
+                blocks.append(new_block)
+            # Yangi blok ham jadvalga nisbatan tekshiriladi: model o'zidan
+            # raqam yozgan bo'lsa (`trusted=False`) u shu yerda tushadi.
+            effective, _ = dash.validate_spec(
+                {**effective, kind: blocks}, sheets, trusted=False
+            )
+    elif ai_prompt or body.regenerate:
         item_for_prompt = await db.get(DashboardItem, submission.item_id)
         # Tahrirlash rejimida promt hali saqlanmagan bo'lishi mumkin — admin
         # uni avval SINAB ko'radi, keyin saqlaydi.

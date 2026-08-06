@@ -1433,6 +1433,71 @@ async def test_employee_prompt_regenerates_and_keeps_the_admin_spec_as_base(monk
     assert [k["label"] for k in spec["kpis"]] == ["Jami fakt", "Yangi"]
 
 
+async def test_edit_block_rewrites_only_the_asked_block(monkeypatch):
+    """Bitta elementni promt bilan qayta yozish: modelga FAQAT o'sha blok
+    namuna sifatida beriladi va javobdan faqat o'sha turdagi blok olinadi.
+    Dashboardning qolgan qismi bu yo'lda umuman ishtirok etmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    seen: dict = {}
+
+    async def _fake_generate(**kwargs):
+        seen.update(kwargs)
+        return {
+            "kpis": [], "highlights": [], "notes": [], "tables": [],
+            "charts": [{
+                "title": "Yangi diagramma", "sheet": "Tumanlar", "type": "hbar",
+                "x_column": "Tuman", "y_columns": ["Fakt"], "aggregate": "sum",
+                "unit": "",
+            }],
+        }, None
+
+    monkeypatch.setattr(dash, "generate_spec", _fake_generate)
+
+    old_chart = {
+        "title": "Eski", "sheet": "Tumanlar", "type": "bar",
+        "x_column": "Tuman", "y_columns": ["Reja"], "aggregate": "sum", "unit": "",
+    }
+    block, error = await dash.edit_block(
+        kind="charts",
+        block=old_chart,
+        instruction="gorizontal ustunli qil va faktni ko'rsat",
+        title="T",
+        admin_prompt="admin ko'rsatmasi",
+        parsed=_simple_book(),
+    )
+
+    assert error is None
+    assert block["type"] == "hbar" and block["y_columns"] == ["Fakt"]
+    # Modelga namuna sifatida FAQAT shu blok berildi.
+    assert seen["base_spec"]["charts"] == [old_chart]
+    assert seen["base_spec"]["kpis"] == [] and seen["base_spec"]["tables"] == []
+    # Ko'rsatma matnida qaysi blok ustida ishlash aniq aytilgan.
+    assert "diagramma" in seen["user_prompt"]
+    assert "gorizontal ustunli qil" in seen["user_prompt"]
+
+
+async def test_edit_block_reports_when_the_model_returns_nothing(monkeypatch):
+    """Model so'ralgan turdagi blokni bermasa — blok o'zgarmaydi va sabab
+    qaytariladi. Jimgina «hech narsa bo'lmadi» eng yomon variant edi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    async def _empty(**_kwargs):
+        return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}, None
+
+    monkeypatch.setattr(dash, "generate_spec", _empty)
+
+    block, error = await dash.edit_block(
+        kind="tables",
+        block=None,
+        instruction="mini jadval qo'sh",
+        title="T",
+        admin_prompt="",
+        parsed=_simple_book(),
+    )
+    assert block is None and error and "mini jadval" in error
+
+
 def test_base_spec_block_tells_the_model_to_keep_existing_blocks():
     from app.domains.dashboard_files import dashboard as dash
 
