@@ -184,6 +184,13 @@ MAJBURIY qoidalar:
    nom bo'lishi kerak.
 4. RAQAM YOZMA. Sen faqat qaysi ustundan qanday ko'rsatkich chiqishini
    aytasan; hisoblashni tizim o'zi bajaradi.
+4a. QATOR HAM TO'QIMA. Javobingda `extra_rows`, `manual_value`,
+   `source: "manual"` kabi RAQAM YOZILADIGAN maydonlar BO'LMASIN va
+   yuqoridagi formatda ko'rsatilmagan maydon qo'shma. Mini jadval qatorlari
+   faqat `category_column` dagi haqiqiy qiymatlardan chiqadi: jadvalda
+   bo'lmagan hudud/tashkilotni qo'shma, yetishmayotgan raqamni taxmin qilma.
+   Jadvalda 3 ta qator bo'lsa jadval 3 qatorli bo'ladi — `limit` shunchaki
+   yuqori chegara.
 5. `charts` — ko'rsatmada diagramma so'ralgan bo'lsa MAJBURIY. O'zbekcha
    atamalar: "chiziqli"/"dinamika"/"o'sish" → line; "ustunli"/"vertikal
    ustunli"/"gistogramma"/"taqqoslash" → bar; "gorizontal ustunli"/"yotiq
@@ -478,12 +485,21 @@ def _clean_unit(raw: Any) -> str:
 # ── spec tekshiruvi ─────────────────────────────────────────────────────────
 
 
-def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def validate_spec(
+    raw: Any, parsed: dict[str, Any], *, trusted: bool = True
+) -> tuple[dict[str, Any], list[str]]:
     """(spec, rad etilganlar). Specni jadvalga nisbatan tozalaydi.
 
     Mavjud bo'lmagan ustunga tayangan blok tushib qoladi: to'liqmas dashboard —
     noto'g'ri raqam ko'rsatadigan dashboarddan yaxshiroq. Rad etish sabablari
     qaytariladi — ular LLM'ga ikkinchi urinishda ko'rsatiladi.
+
+    `trusted=False` — ta'rifni LLM yozgan. Bunda RAQAM O'ZI YOZILGAN maydonlar
+    (qo'lda kiritilgan KPI va mini jadvalning `extra_rows` qatorlari) tashlab
+    yuboriladi: ular faylda umuman yo'q raqamni dashboardga olib chiqadi, ya'ni
+    model «hisoblab» topgan qator haqiqiy ma'lumotdek ko'rinadi. Bu maydonlar
+    ODAM uchun — tahrirlagichdan kelgan ta'rif `trusted=True` bilan o'tadi va
+    o'sha qatorlar joyida qoladi.
     """
     workbook = as_workbook(parsed)
     rejects: list[str] = []
@@ -520,6 +536,14 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         # jadvaldan» qoidasi buzilmaydi: bu raqam odam kiritgan, o'ylab
         # topilgan emas.
         if item.get("source") == "manual":
+            if not trusted:
+                # Model o'ylab topgan raqam. Jadvalda tayanchi yo'q, shuning
+                # uchun blok tushadi va sabab modelga qaytariladi.
+                rejects.append(
+                    f'"{item.get("label") or "ko\'rsatkich"}" uchun raqam o\'zingdan '
+                    "yozilgan — KPI faqat jadval ustunidan olinadi"
+                )
+                continue
             value = coerce_number(item.get("manual_value"))
             if value is None:
                 rejects.append(f'"{item.get("label")}" uchun qiymat kiritilmagan')
@@ -692,6 +716,13 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         if non_numeric:
             rejects.append(f"mini jadvalda raqamli emas: {', '.join(non_numeric)}")
             continue
+        if not trusted and item.get("extra_rows"):
+            # Blok saqlanadi (ustunlari jadvaldan), faqat o'ylab topilgan
+            # qatorlar tashlanadi — va model buni ikkinchi urinishda biladi.
+            rejects.append(
+                "mini jadvalga o'zingdan qator qo'shilgan — qatorlar faqat "
+                "jadvaldagi qiymatlardan chiqadi"
+            )
         aggregate = item.get("aggregate") if item.get("aggregate") in AGGREGATES else "sum"
         direction = "worst" if item.get("direction") == "worst" else "best"
         try:
@@ -735,14 +766,17 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
                 for name in (item.get("exclude_rows") or [])
                 if str(name or "").strip()
             ][:TABLE_ROWS_CEILING * 4],
-            # Qo'lda qo'shilgan qatorlar — raqamni odam kiritadi.
+            # Qo'lda qo'shilgan qatorlar — raqamni ODAM kiritadi. LLM'dan
+            # kelgan ta'rifda (`trusted=False`) ular butunlay tashlanadi:
+            # faylda yo'q qator, faylda yo'q raqam bilan, jadvaldagi haqiqiy
+            # qatorlar orasida turib qolardi.
             "extra_rows": [
                 {
                     "name": str((row or {}).get("name") or "").strip()[:160],
                     "plan": coerce_number((row or {}).get("plan")) or 0.0,
                     "fact": coerce_number((row or {}).get("fact")) or 0.0,
                 }
-                for row in (item.get("extra_rows") or [])
+                for row in (item.get("extra_rows") or [] if trusted else [])
                 if isinstance(row, dict) and str((row or {}).get("name") or "").strip()
             ][:TABLE_ROWS_CEILING],
             "aggregate": aggregate,
@@ -1589,7 +1623,10 @@ async def generate_spec(
             )
             break  # transport/auth xatosi qayta urinishda ham tuzalmaydi
 
-        spec, rejects = validate_spec(raw, parsed)
+        # trusted=False — modelning o'zi yozgan raqamlari (qo'lda KPI,
+        # `extra_rows`) shu yerda tushadi: dashboardga faqat fayldan
+        # hisoblangan qiymat chiqadi.
+        spec, rejects = validate_spec(raw, parsed, trusted=False)
         if not is_empty(spec):
             # So'ralgan-u berilmagan blok turlari. Bo'sh bo'lsa — hammasi joyida.
             missing: list[tuple[str, str, str]] = []

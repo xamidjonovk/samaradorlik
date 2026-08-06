@@ -956,6 +956,41 @@ def test_manual_kpi_keeps_the_admin_value_and_needs_no_column():
     assert kpi["source"] == "manual"
 
 
+def test_ai_spec_may_not_invent_numbers_the_file_does_not_have():
+    """`trusted=False` — LLM yozgan ta'rifda raqam O'ZI yoziladigan maydonlar
+    tushadi: qo'lda KPI ham, mini jadvalning `extra_rows` qatori ham. Aks
+    holda faylda umuman yo'q qator haqiqiy ma'lumot orasida turib qolardi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    raw = {
+        "kpis": [
+            {"label": "O'ylab topilgan", "source": "manual", "manual_value": 999},
+            {"label": "Haqiqiy", "sheet": "Tumanlar", "column": "Fakt", "aggregate": "sum"},
+        ],
+        "tables": [{
+            "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
+            "plan_column": "Reja", "fact_column": "Fakt", "limit": 20,
+            "extra_rows": [{"name": "Yo'q hudud", "plan": 100, "fact": 250}],
+        }],
+    }
+
+    spec, rejects = dash.validate_spec(raw, book, trusted=False)
+
+    assert [k["label"] for k in spec["kpis"]] == ["Haqiqiy"]
+    assert spec["tables"][0]["extra_rows"] == []
+    # Model ikkinchi urinishda nima bo'lganini bilishi kerak.
+    assert len(rejects) == 2
+
+    names = [r["name"] for r in dash.compute(spec, book)["tables"][0]["rows"]]
+    assert "Yo'q hudud" not in names
+
+    # O'sha ta'rif tahrirlagichdan kelsa (odam kiritgan) — joyida qoladi.
+    trusted_spec, _ = dash.validate_spec(raw, book)
+    assert trusted_spec["tables"][0]["extra_rows"][0]["name"] == "Yo'q hudud"
+    assert [k["label"] for k in trusted_spec["kpis"]] == ["O'ylab topilgan", "Haqiqiy"]
+
+
 def test_highlight_row_count_is_editable_and_bounded():
     from app.domains.dashboard_files import dashboard as dash
 

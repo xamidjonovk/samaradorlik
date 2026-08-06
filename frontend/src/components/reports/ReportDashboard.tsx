@@ -76,6 +76,41 @@ const NOTE_TONE: Record<ReportKpiTone, string> = {
   info: "border-[#06B6D4]/30 bg-[#06B6D4]/[0.07]",
 };
 
+/** Ta'rifdagi blok turlari — tahrirlagich shu nom bilan murojaat qiladi. */
+export type ReportBlockKind = "kpis" | "notes" | "tables" | "charts" | "highlights";
+
+/**
+ * Blok + AYNAN o'sha blokning tahrirlagichi.
+ *
+ * Forma blokning ostida turadi, sahifaning pastida emas: «qaysi kartochkani
+ * tahrirlayapman» degan savol umuman tug'ilmasin. Forma ochilganda katak
+ * butun qatorni egallaydi (`col-span-full`) — 4 ustunli to'rda siqilgan
+ * forma o'qib bo'lmas holga kelardi.
+ */
+function BlockShell({
+  kind,
+  index,
+  render,
+  open,
+  children,
+}: {
+  kind: ReportBlockKind;
+  index: number;
+  render?: (kind: ReportBlockKind, index: number) => React.ReactNode;
+  open?: boolean;
+  children: React.ReactNode;
+}) {
+  // Tahrirlash rejimi yoqilmagan (oddiy ko'rish) — hech qanday qo'shimcha
+  // o'ram qo'shilmaydi, ko'rinish avvalgidek qoladi.
+  if (!render) return <>{children}</>;
+  return (
+    <div className={cn("min-w-0 space-y-2", open && "col-span-full")}>
+      {children}
+      {render(kind, index)}
+    </div>
+  );
+}
+
 export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
   if (!data) return true;
   return (
@@ -548,9 +583,17 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
 export default function ReportDashboard({
   data,
   className,
+  renderBlockEditor,
+  isBlockOpen,
 }: {
   data?: ReportDashboardData | null;
   className?: string;
+  /** Berilsa — har bir blok ostida shu funksiya qaytargan tahrirlagich
+   *  chiqadi (`kind` + ta'rifdagi indeks). Berilmasa dashboard sof
+   *  ko'rinish bo'lib qoladi. */
+  renderBlockEditor?: (kind: ReportBlockKind, index: number) => React.ReactNode;
+  /** Formasi ochiq blok butun qatorni egallaydi. */
+  isBlockOpen?: (kind: ReportBlockKind, index: number) => boolean;
 }) {
   if (isDashboardEmpty(data)) return null;
   const kpis = data?.kpis ?? [];
@@ -565,9 +608,16 @@ export default function ReportDashboard({
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
           {kpis.map((kpi, i) => {
             const t = tone(kpi.tone);
+            const at = kpi.index ?? i;
             return (
-              <div
+              <BlockShell
                 key={`${kpi.label}-${i}`}
+                kind="kpis"
+                index={at}
+                render={renderBlockEditor}
+                open={isBlockOpen?.("kpis", at)}
+              >
+              <div
                 className={cn(
                   "relative overflow-hidden rounded-[20px] p-4 text-white transition-transform duration-200 hover:-translate-y-0.5 sm:p-5",
                   TONE_CARD[t],
@@ -605,6 +655,7 @@ export default function ReportDashboard({
                   )}
                 </div>
               </div>
+              </BlockShell>
             );
           })}
         </div>
@@ -613,8 +664,14 @@ export default function ReportDashboard({
       {notes.length > 0 && (
         <div className={cn("grid gap-3", notes.length > 1 && "lg:grid-cols-2")}>
           {notes.map((note, i) => (
-            <div
+            <BlockShell
               key={`${note.title}-${i}`}
+              kind="notes"
+              index={note.index ?? i}
+              render={renderBlockEditor}
+              open={isBlockOpen?.("notes", note.index ?? i)}
+            >
+            <div
               className={cn(
                 "rounded-[16px] border p-3.5",
                 NOTE_TONE[tone(note.tone)],
@@ -629,6 +686,7 @@ export default function ReportDashboard({
                 {note.text}
               </p>
             </div>
+            </BlockShell>
           ))}
         </div>
       )}
@@ -638,7 +696,15 @@ export default function ReportDashboard({
       {tables.length > 0 && (
         <div className={cn("grid gap-3", tables.length > 1 && "xl:grid-cols-2")}>
           {tables.map((block, i) => (
-            <TableBlock key={`${block.title}-${i}`} block={block} />
+            <BlockShell
+              key={`${block.title}-${i}`}
+              kind="tables"
+              index={block.index ?? i}
+              render={renderBlockEditor}
+              open={isBlockOpen?.("tables", block.index ?? i)}
+            >
+              <TableBlock block={block} />
+            </BlockShell>
           ))}
         </div>
       )}
@@ -646,7 +712,15 @@ export default function ReportDashboard({
       {charts.length > 0 && (
         <div className={cn("grid gap-3", charts.length > 1 && "xl:grid-cols-2")}>
           {charts.map((chart, i) => (
-            <ChartBlock key={`${chart.title}-${i}`} chart={chart} />
+            <BlockShell
+              key={`${chart.title}-${i}`}
+              kind="charts"
+              index={chart.index ?? i}
+              render={renderBlockEditor}
+              open={isBlockOpen?.("charts", chart.index ?? i)}
+            >
+              <ChartBlock chart={chart} />
+            </BlockShell>
           ))}
         </div>
       )}
@@ -658,9 +732,16 @@ export default function ReportDashboard({
             // Ulush chizig'i eng katta qiymatga nisbatan — farq raqamni
             // o'qimasdan ham ko'rinadi.
             const peak = Math.max(...block.items.map((r) => Math.abs(r.value)), 1);
+            const at = block.index ?? i;
             return (
-              <div
+              <BlockShell
                 key={`${block.title}-${i}`}
+                kind="highlights"
+                index={at}
+                render={renderBlockEditor}
+                open={isBlockOpen?.("highlights", at)}
+              >
+              <div
                 className={cn(
                   CARD,
                   best
@@ -736,6 +817,7 @@ export default function ReportDashboard({
                   ))}
                 </ol>
               </div>
+              </BlockShell>
             );
           })}
         </div>

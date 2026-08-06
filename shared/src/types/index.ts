@@ -409,6 +409,8 @@ export interface ReportHighlight {
   category_column?: string | null;
   sheet?: string | null;
   items: { name: string; value: number }[];
+  // Ta'rifdagi o'rni — tahrirlagich blokni shu bo'yicha topib tahrirlaydi.
+  index?: number;
 }
 
 /** Hisoblangan diagramma — `data` recharts uchun tayyor. */

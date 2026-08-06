@@ -38,7 +38,9 @@ import { Label } from "@/components/ui/label";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import ReportDashboard from "@/components/reports/ReportDashboard";
+import ReportDashboard, {
+  type ReportBlockKind,
+} from "@/components/reports/ReportDashboard";
 
 const AGGREGATES: { value: ReportAggregate; label: string }[] = [
   { value: "sum", label: "Yig'indi" },
@@ -199,71 +201,6 @@ function RowScopeFields({
   );
 }
 
-/** Bitta element uchun ramka: turi, tartibi va o'chirish tugmasi. */
-function Block({
-  icon,
-  kind,
-  index,
-  total,
-  onMove,
-  onRemove,
-  children,
-}: {
-  icon: string;
-  kind: string;
-  index: number;
-  total: number;
-  onMove: (dir: -1 | 1) => void;
-  onRemove: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-[12px] border bg-muted/20 p-2.5">
-      <div className="mb-2 flex items-center gap-1.5">
-        <MSIcon name={icon} className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className="text-[11px] font-semibold text-muted-foreground">
-          {kind} #{index + 1}
-        </span>
-        <div className="ml-auto flex items-center gap-0.5">
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7"
-            aria-label="Yuqoriga"
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-          >
-            <MSIcon name="arrow_upward" className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7"
-            aria-label="Pastga"
-            disabled={index === total - 1}
-            onClick={() => onMove(1)}
-          >
-            <MSIcon name="arrow_downward" className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="h-7 w-7 text-destructive"
-            aria-label="O'chirish"
-            onClick={onRemove}
-          >
-            <MSIcon name="delete" className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-}
-
 export type SpecPreview = {
   spec: ReportDashboardSpec;
   dashboard: ReportDashboardData;
@@ -328,6 +265,12 @@ export default function DashboardSpecEditor({
   // ko'rsatib turibdi. Buni aytmasak, foydalanuvchi o'zgarish ishlamadi deb
   // o'ylaydi.
   const [dirty, setDirty] = useState(false);
+  // Ochiq forma — bir vaqtda bittasi. Ikkitasi ochiq tursa sahifa yana
+  // uzayib ketardi va «qaysi blokni tahrirlayapman» degan savol qaytardi.
+  const [openBlock, setOpenBlock] = useState<{
+    kind: ReportBlockKind;
+    index: number;
+  } | null>(null);
 
   const current: ReportDashboardSpec = {
     kpis: spec?.kpis ?? [],
@@ -779,6 +722,870 @@ export default function DashboardSpecEditor({
             </div>
   );
 
+  /** «kpis» blokining formasi — blokning AYNAN ostida chiziladi. */
+  function kpiForm(i: number) {
+    const kpi = current.kpis[i];
+    if (!kpi) return null;
+    const manual = kpi.source === "manual";
+    return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Nomi" className="col-span-2">
+        <Input
+          className="h-9 text-xs"
+          value={kpi.label}
+          onChange={(e) => patch("kpis", i, { label: e.target.value })}
+        />
+      </Field>
+      <Field label="Manba">
+        <Picker
+          value={kpi.source ?? "column"}
+          onChange={(v) =>
+            patch("kpis", i, {
+              source: v,
+              manual_value: v === "manual" ? (kpi.manual_value ?? 0) : null,
+            })
+          }
+          options={SOURCES}
+        />
+      </Field>
+      <Field label="Rang">
+        <Picker
+          value={kpi.tone}
+          onChange={(v) => patch("kpis", i, { tone: v })}
+          options={TONES}
+        />
+      </Field>
+
+      {manual ? (
+        <Field label="Qiymat" className="col-span-2">
+          <Input
+            className="h-9 text-xs"
+            type="number"
+            value={kpi.manual_value ?? 0}
+            onChange={(e) =>
+              patch("kpis", i, { manual_value: Number(e.target.value) })
+            }
+          />
+        </Field>
+      ) : (
+        <>
+          {sheets.length > 1 && (
+            <Field label="Varaq">
+              <Picker
+                value={kpi.sheet ?? ""}
+                onChange={(v) => patch("kpis", i, { sheet: v })}
+                options={sheetOptions}
+              />
+            </Field>
+          )}
+          <Field label="Excel ustuni">
+            <Picker
+              value={kpi.column}
+              onChange={(v) => patch("kpis", i, { column: v })}
+              options={columnOptions(kpi.sheet)}
+            />
+          </Field>
+          <Field label="Qaysi qator">
+            {/* Bo'sh — butun ustun bo'yicha hisoblanadi.
+                To'ldirilsa AYNAN o'sha qator olinadi. */}
+            <Picker
+              value={kpi.row_column ?? ""}
+              onChange={(v) =>
+                patch("kpis", i, {
+                  row_column: v,
+                  row_value: "",
+                  // Aniq qator tanlangan zahoti «birinchi mos
+                  // qator» ma'noliroq bo'ladi.
+                  aggregate: v ? "first" : kpi.aggregate,
+                })
+              }
+              options={[
+                { value: "", label: "— butun ustun —" },
+                ...columnOptions(kpi.sheet),
+              ]}
+            />
+          </Field>
+          {kpi.row_column ? (
+            <Field label="Qator qiymati">
+              <Picker
+                value={kpi.row_value ?? ""}
+                onChange={(v) => patch("kpis", i, { row_value: v })}
+                options={[
+                  { value: "", label: "— tanlang —" },
+                  ...valueOptions(kpi.sheet, kpi.row_column, kpi.row_value),
+                ]}
+              />
+            </Field>
+          ) : null}
+          <Field label="Jamlash">
+            <Picker
+              value={kpi.aggregate}
+              onChange={(v) => patch("kpis", i, { aggregate: v })}
+              options={AGGREGATES}
+            />
+          </Field>
+        </>
+      )}
+
+      <Field label="O'lchov birligi">
+        <Input
+          className="h-9 text-xs"
+          value={kpi.unit}
+          placeholder="so'm / ta / %"
+          onChange={(e) => patch("kpis", i, { unit: e.target.value })}
+        />
+      </Field>
+
+      {!manual && (
+        <RowScopeFields
+          value={kpi}
+          rowCount={sheetOf(kpi.sheet)?.row_count}
+          onChange={(v) => patch("kpis", i, v)}
+        />
+      )}
+    </div>
+    );
+  }
+
+  /** «charts» blokining formasi — blokning AYNAN ostida chiziladi. */
+  function chartForm(i: number) {
+    const chart = current.charts[i];
+    if (!chart) return null;
+    return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Sarlavha" className="col-span-2">
+        <Input
+          className="h-9 text-xs"
+          value={chart.title}
+          onChange={(e) => patch("charts", i, { title: e.target.value })}
+        />
+      </Field>
+      <Field label="Turi">
+        <Picker
+          value={chart.type}
+          onChange={(v) =>
+            patch("charts", i, {
+              type: v,
+              // Doiraviy diagramma bitta o'lchovni ko'rsatadi.
+              y_columns:
+                v === "pie" ? chart.y_columns.slice(0, 1) : chart.y_columns,
+            })
+          }
+          options={CHART_TYPES}
+        />
+      </Field>
+      {sheets.length > 1 && (
+        <Field label="Varaq">
+          <Picker
+            value={chart.sheet ?? ""}
+            onChange={(v) => patch("charts", i, { sheet: v })}
+            options={sheetOptions}
+          />
+        </Field>
+      )}
+      <Field label="X o'qi (kategoriya)">
+        <Picker
+          value={chart.x_column}
+          onChange={(v) => patch("charts", i, { x_column: v })}
+          options={columnOptions(chart.sheet)}
+        />
+      </Field>
+      <Field label="Jamlash">
+        <Picker
+          value={chart.aggregate}
+          onChange={(v) => patch("charts", i, { aggregate: v })}
+          options={AGGREGATES}
+        />
+      </Field>
+      <Field label="O'lchov birligi">
+        <Input
+          className="h-9 text-xs"
+          value={chart.unit}
+          placeholder="so'm / ta / %"
+          onChange={(e) => patch("charts", i, { unit: e.target.value })}
+        />
+      </Field>
+
+      <Field
+        label={`Y o'qi — o'lchanadigan ustun${
+          chart.type === "pie" ? " (bitta)" : "lar"
+        } · tanlangan: ${chart.y_columns.length}`}
+        className="col-span-2 sm:col-span-4"
+      >
+        <div className="flex flex-wrap gap-1.5">
+          {/* X o'qidagi ustun o'lchov bo'la olmaydi — backend uni
+              baribir tashlab yuboradi, shuning uchun taklif ham
+              qilinmaydi. */}
+          {yOptions(chart.sheet, chart.x_column).map((opt) => {
+              const on = chart.y_columns.includes(opt.value);
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    const next = on
+                      ? chart.y_columns.filter((y) => y !== opt.value)
+                      : [...chart.y_columns, opt.value];
+                    // Doiraviyda bitta, qolganida ko'pi bilan 5 ta.
+                    patch("charts", i, {
+                      y_columns:
+                        chart.type === "pie" ? next.slice(-1) : next.slice(0, 5),
+                    });
+                  }}
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                    on
+                      ? "border-transparent bg-[#4F6BED] text-white"
+                      : "border-input bg-background hover:bg-muted",
+                  )}
+                >
+                  {opt.value}
+                </button>
+              );
+            })}
+        </div>
+        {chart.y_columns.length === 0 && (
+          <p className="text-[11px] text-destructive">
+            Kamida bitta ustun tanlang — aks holda diagramma
+            chizilmaydi.
+          </p>
+        )}
+      </Field>
+
+      <RowScopeFields
+        value={chart}
+        rowCount={sheetOf(chart.sheet)?.row_count}
+        onChange={(v) => patch("charts", i, v)}
+      />
+    </div>
+    );
+  }
+
+  /** «highlights» blokining formasi — blokning AYNAN ostida chiziladi. */
+  function highlightForm(i: number) {
+    const h = current.highlights[i];
+    if (!h) return null;
+    return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Sarlavha" className="col-span-2">
+        <Input
+          className="h-9 text-xs"
+          value={h.title}
+          onChange={(e) => patch("highlights", i, { title: e.target.value })}
+        />
+      </Field>
+      <Field label="Yo'nalish">
+        <Picker
+          value={h.direction}
+          onChange={(v) => patch("highlights", i, { direction: v })}
+          options={[
+            { value: "best" as const, label: "Eng yaxshi" },
+            { value: "worst" as const, label: "Eng past" },
+          ]}
+        />
+      </Field>
+      <Field label="Nechta qator">
+        <Input
+          className="h-9 text-xs"
+          type="number"
+          min={2}
+          max={10}
+          value={h.limit ?? 5}
+          onChange={(e) =>
+            patch("highlights", i, {
+              limit: Math.max(2, Math.min(10, Number(e.target.value) || 5)),
+            })
+          }
+        />
+      </Field>
+      {sheets.length > 1 && (
+        <Field label="Varaq">
+          <Picker
+            value={h.sheet ?? ""}
+            onChange={(v) => patch("highlights", i, { sheet: v })}
+            options={sheetOptions}
+          />
+        </Field>
+      )}
+      <Field label="Nomlar ustuni">
+        <Picker
+          value={h.category_column}
+          onChange={(v) => patch("highlights", i, { category_column: v })}
+          options={columnOptions(h.sheet)}
+        />
+      </Field>
+      <Field label="Qiymat ustuni">
+        <Picker
+          value={h.value_column}
+          onChange={(v) => patch("highlights", i, { value_column: v })}
+          options={columnOptions(h.sheet, true)}
+        />
+      </Field>
+      <Field label="Jamlash">
+        <Picker
+          value={h.aggregate}
+          onChange={(v) => patch("highlights", i, { aggregate: v })}
+          options={AGGREGATES}
+        />
+      </Field>
+      <Field label="O'lchov birligi">
+        <Input
+          className="h-9 text-xs"
+          value={h.unit}
+          placeholder="so'm / ta / %"
+          onChange={(e) => patch("highlights", i, { unit: e.target.value })}
+        />
+      </Field>
+
+      <RowScopeFields
+        value={h}
+        rowCount={sheetOf(h.sheet)?.row_count}
+        onChange={(v) => patch("highlights", i, v)}
+      />
+    </div>
+    );
+  }
+
+  /** «tables» blokining formasi — blokning AYNAN ostida chiziladi. */
+  function tableForm(i: number) {
+    const t = current.tables[i];
+    if (!t) return null;
+    return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Sarlavha" className="col-span-2">
+        <Input
+          className="h-9 text-xs"
+          value={t.title}
+          onChange={(e) => patch("tables", i, { title: e.target.value })}
+        />
+      </Field>
+      <Field label="Yo'nalish (rang)">
+        <Picker
+          value={t.direction}
+          onChange={(v) => patch("tables", i, { direction: v })}
+          options={[
+            { value: "best" as const, label: "Eng yaxshi (yashil)" },
+            { value: "worst" as const, label: "Eng yomon (qizil)" },
+          ]}
+        />
+      </Field>
+      <Field label="Tartiblash">
+        <Picker
+          value={t.sort_by ?? "percent"}
+          onChange={(v) => patch("tables", i, { sort_by: v })}
+          options={[
+            { value: "percent" as const, label: "Foiz bo'yicha" },
+            { value: "fact" as const, label: "Amalda bo'yicha" },
+            { value: "plan" as const, label: "Reja bo'yicha" },
+            { value: "name" as const, label: "Nomi bo'yicha" },
+            { value: "sheet" as const, label: "Jadvaldagi tartib" },
+          ]}
+        />
+      </Field>
+      <Field label="Nechta qator">
+        <Input
+          className="h-9 text-xs"
+          type="number"
+          min={2}
+          max={20}
+          value={t.limit ?? 5}
+          onChange={(e) =>
+            patch("tables", i, {
+              limit: Math.max(2, Math.min(20, Number(e.target.value) || 5)),
+            })
+          }
+        />
+      </Field>
+      {sheets.length > 1 && (
+        <Field label="Varaq">
+          <Picker
+            value={t.sheet ?? ""}
+            onChange={(v) => patch("tables", i, { sheet: v })}
+            options={sheetOptions}
+          />
+        </Field>
+      )}
+      {/* Har bir ustun uchun ikkita narsa: QAYSI Excel ustunidan
+          olinadi va jadvalda QANDAY nomlanadi. Sarlavha bo'sh
+          qoldirilsa ustunning o'z nomi ishlatiladi. */}
+      <Field label="Nomlar ustuni">
+        <Picker
+          value={t.category_column}
+          onChange={(v) => patch("tables", i, { category_column: v })}
+          options={columnOptions(t.sheet)}
+        />
+      </Field>
+      <Field label="↑ sarlavhasi">
+        <Input
+          className="h-9 text-xs"
+          value={t.category_label ?? ""}
+          placeholder={t.category_column || "Nomi"}
+          onChange={(e) =>
+            patch("tables", i, { category_label: e.target.value })
+          }
+        />
+      </Field>
+      <Field label="Reja (prognoz) ustuni">
+        <Picker
+          value={t.plan_column}
+          onChange={(v) => patch("tables", i, { plan_column: v })}
+          options={columnOptions(t.sheet, true)}
+        />
+      </Field>
+      <Field label="↑ sarlavhasi">
+        <Input
+          className="h-9 text-xs"
+          value={t.plan_label ?? ""}
+          placeholder={t.plan_column || "Reja"}
+          onChange={(e) => patch("tables", i, { plan_label: e.target.value })}
+        />
+      </Field>
+      <Field label="Amalda (fakt) ustuni">
+        <Picker
+          value={t.fact_column}
+          onChange={(v) => patch("tables", i, { fact_column: v })}
+          options={columnOptions(t.sheet, true)}
+        />
+      </Field>
+      <Field label="↑ sarlavhasi">
+        <Input
+          className="h-9 text-xs"
+          value={t.fact_label ?? ""}
+          placeholder={t.fact_column || "Amalda"}
+          onChange={(e) => patch("tables", i, { fact_label: e.target.value })}
+        />
+      </Field>
+      <Field label="Foiz ustuni sarlavhasi">
+        <Input
+          className="h-9 text-xs"
+          value={t.percent_label ?? ""}
+          placeholder="Foiz"
+          onChange={(e) =>
+            patch("tables", i, { percent_label: e.target.value })
+          }
+        />
+      </Field>
+      <Field label="Jamlash">
+        <Picker
+          value={t.aggregate}
+          onChange={(v) => patch("tables", i, { aggregate: v })}
+          options={AGGREGATES}
+        />
+      </Field>
+      <Field label="O'lchov birligi">
+        <Input
+          className="h-9 text-xs"
+          value={t.unit}
+          placeholder="so'm / ta"
+          onChange={(e) => patch("tables", i, { unit: e.target.value })}
+        />
+      </Field>
+      <Field label="Ustunlarni ko'rsatish" className="col-span-2 sm:col-span-4">
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              ["plan", t.plan_label || t.plan_column || "Reja"],
+              ["fact", t.fact_label || t.fact_column || "Amalda"],
+              ["percent", t.percent_label || "Foiz"],
+            ] as const
+          ).map(([key, label]) => {
+            const on = !(t.hidden_columns ?? []).includes(key);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() =>
+                  patch("tables", i, {
+                    hidden_columns: on
+                      ? [...(t.hidden_columns ?? []), key]
+                      : (t.hidden_columns ?? []).filter((h) => h !== key),
+                  })
+                }
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                  on
+                    ? "border-transparent bg-[#4F6BED] text-white"
+                    : "border-input bg-background text-muted-foreground line-through hover:bg-muted",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[10px] text-muted-foreground">
+          Bosib o&apos;chiring/yoqing. Foiz yashirilsa ham
+          tartiblash o&apos;shanga tayanadi.
+        </p>
+      </Field>
+
+      {/* Qo'shimcha ustunlar — reja/amalda/foizdan tashqari. */}
+      <Field label="Qo'shimcha ustunlar" className="col-span-2 sm:col-span-4">
+        <div className="space-y-1.5">
+          {(t.extra_columns ?? []).map((c, ci) => (
+            <div key={ci} className="flex flex-wrap items-center gap-1.5">
+              <div className="min-w-[140px] flex-1">
+                <Picker
+                  value={c.column}
+                  onChange={(v) =>
+                    patch("tables", i, {
+                      extra_columns: (t.extra_columns ?? []).map((x, xi) =>
+                        xi === ci ? { ...x, column: v } : x,
+                      ),
+                    })
+                  }
+                  options={columnOptions(t.sheet, true)}
+                />
+              </div>
+              <Input
+                className="h-9 min-w-[120px] flex-1 text-xs"
+                value={c.label ?? ""}
+                placeholder={c.column || "sarlavha"}
+                onChange={(e) =>
+                  patch("tables", i, {
+                    extra_columns: (t.extra_columns ?? []).map((x, xi) =>
+                      xi === ci ? { ...x, label: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 shrink-0 text-destructive"
+                aria-label="Ustunni olib tashlash"
+                onClick={() =>
+                  patch("tables", i, {
+                    extra_columns: (t.extra_columns ?? []).filter(
+                      (_, xi) => xi !== ci,
+                    ),
+                  })
+                }
+              >
+                <MSIcon name="close" className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2 text-xs"
+            disabled={(t.extra_columns ?? []).length >= 4}
+            onClick={() => {
+              const free = columnOptions(t.sheet, true)
+                .map((o) => o.value)
+                .filter(
+                  (v) =>
+                    v !== t.plan_column &&
+                    v !== t.fact_column &&
+                    !(t.extra_columns ?? []).some((x) => x.column === v),
+                );
+              if (!free.length) return;
+              patch("tables", i, {
+                extra_columns: [
+                  ...(t.extra_columns ?? []),
+                  { column: free[0], label: "" },
+                ],
+              });
+            }}
+          >
+            <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+            Ustun qo&apos;shish
+          </Button>
+        </div>
+      </Field>
+
+      {/* Qatorlar: jadvaldan chiqarib tashlash va qo'lda qo'shish. */}
+      <Field label="Qatorlar" className="col-span-2 sm:col-span-4">
+        <div className="space-y-1.5">
+          {(t.exclude_rows ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {(t.exclude_rows ?? []).map((name, ri) => (
+                <button
+                  key={`${name}-${ri}`}
+                  type="button"
+                  title="Qaytarish"
+                  onClick={() =>
+                    patch("tables", i, {
+                      exclude_rows: (t.exclude_rows ?? []).filter(
+                        (_, xi) => xi !== ri,
+                      ),
+                    })
+                  }
+                  className="rounded-full border border-input bg-background px-2.5 py-1 text-[11px] text-muted-foreground line-through hover:bg-muted"
+                >
+                  {name} ×
+                </button>
+              ))}
+            </div>
+          )}
+          <Picker
+            value=""
+            onChange={(v) => {
+              if (!v) return;
+              patch("tables", i, {
+                exclude_rows: [...(t.exclude_rows ?? []), v],
+              });
+            }}
+            options={[
+              { value: "", label: "— qatorni chiqarib tashlash —" },
+              ...valueOptions(t.sheet, t.category_column).filter(
+                (o) => !(t.exclude_rows ?? []).includes(o.value),
+              ),
+            ]}
+          />
+
+          {(t.extra_rows ?? []).map((r, ri) => (
+            <div key={ri} className="flex flex-wrap items-center gap-1.5">
+              <Input
+                className="h-9 min-w-[120px] flex-1 text-xs"
+                value={r.name}
+                placeholder="Qator nomi"
+                onChange={(e) =>
+                  patch("tables", i, {
+                    extra_rows: (t.extra_rows ?? []).map((x, xi) =>
+                      xi === ri ? { ...x, name: e.target.value } : x,
+                    ),
+                  })
+                }
+              />
+              <Input
+                className="h-9 w-24 text-xs"
+                type="number"
+                value={r.plan}
+                placeholder="reja"
+                onChange={(e) =>
+                  patch("tables", i, {
+                    extra_rows: (t.extra_rows ?? []).map((x, xi) =>
+                      xi === ri ? { ...x, plan: Number(e.target.value) } : x,
+                    ),
+                  })
+                }
+              />
+              <Input
+                className="h-9 w-24 text-xs"
+                type="number"
+                value={r.fact}
+                placeholder="amalda"
+                onChange={(e) =>
+                  patch("tables", i, {
+                    extra_rows: (t.extra_rows ?? []).map((x, xi) =>
+                      xi === ri ? { ...x, fact: Number(e.target.value) } : x,
+                    ),
+                  })
+                }
+              />
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 shrink-0 text-destructive"
+                aria-label="Qatorni o'chirish"
+                onClick={() =>
+                  patch("tables", i, {
+                    extra_rows: (t.extra_rows ?? []).filter(
+                      (_, xi) => xi !== ri,
+                    ),
+                  })
+                }
+              >
+                <MSIcon name="close" className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2 text-xs"
+            onClick={() =>
+              patch("tables", i, {
+                extra_rows: [
+                  ...(t.extra_rows ?? []),
+                  { name: "", plan: 0, fact: 0 },
+                ],
+              })
+            }
+          >
+            <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+            Qator qo&apos;shish (qo&apos;lda)
+          </Button>
+          <p className="text-[10px] text-muted-foreground">
+            Qo&apos;lda qo&apos;shilgan qator jadvaldagilar bilan
+            birga foiz bo&apos;yicha tartiblanadi va
+            &laquo;qo&apos;lda&raquo; deb belgilanadi.
+          </p>
+        </div>
+      </Field>
+
+      <Field label="Foiz" className="col-span-2 sm:col-span-4">
+        <p className="text-[11px] text-muted-foreground">
+          Foiz <b>amalda ÷ reja × 100</b> bilan hisoblanadi va
+          jadval AYNAN shu foiz bo&apos;yicha tartiblanadi. Rejasi
+          nol bo&apos;lgan qatorlar jadvalga tushmaydi.
+        </p>
+      </Field>
+
+      <RowScopeFields
+        value={t}
+        rowCount={sheetOf(t.sheet)?.row_count}
+        onChange={(v) => patch("tables", i, v)}
+      />
+    </div>
+    );
+  }
+
+  /** «notes» blokining formasi — blokning AYNAN ostida chiziladi. */
+  function noteForm(i: number) {
+    const n = current.notes[i];
+    if (!n) return null;
+    return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Sarlavha (ixtiyoriy)" className="col-span-2 sm:col-span-3">
+        <Input
+          className="h-9 text-xs"
+          value={n.title ?? ""}
+          onChange={(e) => patch("notes", i, { title: e.target.value })}
+        />
+      </Field>
+      <Field label="Rang">
+        <Picker
+          value={n.tone}
+          onChange={(v) => patch("notes", i, { tone: v })}
+          options={TONES}
+        />
+      </Field>
+      <Field label="Matn" className="col-span-2 sm:col-span-4">
+        <Textarea
+          rows={2}
+          className="text-xs"
+          value={n.text}
+          placeholder="Dashboardda ko'rinadigan izoh"
+          onChange={(e) => patch("notes", i, { text: e.target.value })}
+        />
+      </Field>
+    </div>
+    );
+  }
+
+  /** Blok turi → ikonka va o'zbekcha nomi (tahrirlash panelining sarlavhasi). */
+  const BLOCK_META: Record<
+    ReportBlockKind,
+    { icon: string; label: string; form: (i: number) => React.ReactNode }
+  > = {
+    kpis: { icon: "donut_small", label: "Ko'rsatkich", form: kpiForm },
+    charts: { icon: "bar_chart", label: "Diagramma", form: chartForm },
+    highlights: { icon: "leaderboard", label: "Reyting", form: highlightForm },
+    tables: { icon: "table_chart", label: "Mini jadval", form: tableForm },
+    notes: { icon: "sticky_note_2", label: "Izoh", form: noteForm },
+  };
+
+  /**
+   * Blokning ostidagi tahrirlash qatori.
+   *
+   * Yopiq holatda — bitta ingichka panel (tahrirlash / ko'chirish / o'chirish),
+   * ochilganda esa AYNAN shu blokning formasi shu yerda ochiladi. Ilgari
+   * formalar sahifaning pastida turardi va foydalanuvchi kartochka bilan
+   * forma o'rtasida scroll qilib yurishga majbur edi.
+   */
+  function blockEditor(kind: ReportBlockKind, index: number) {
+    const meta = BLOCK_META[kind];
+    const total = current[kind].length;
+    const open = openBlock?.kind === kind && openBlock.index === index;
+    if (index >= total) return null;
+    return (
+      <div
+        className={cn(
+          "rounded-[12px] border transition-colors",
+          open ? "border-[#4F6BED]/50 bg-[#4F6BED]/[0.04]" : "border-border/60 bg-muted/20",
+        )}
+      >
+        <div className="flex items-center gap-1 px-2 py-1.5">
+          <MSIcon name={meta.icon} className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="text-[11px] font-semibold text-muted-foreground">
+            {meta.label} #{index + 1}
+          </span>
+          <div className="ml-auto flex items-center gap-0.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={open ? "default" : "ghost"}
+              className="h-7 px-2 text-[11px]"
+              onClick={() => setOpenBlock(open ? null : { kind, index })}
+            >
+              <MSIcon name={open ? "expand_less" : "edit"} className="mr-1 h-3.5 w-3.5" />
+              {open ? "Yopish" : "Tahrirlash"}
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7"
+              aria-label="Yuqoriga"
+              disabled={index === 0}
+              onClick={() => {
+                // Ochiq forma blok bilan BIRGA ko'chadi — aks holda u
+                // qo'shni blokning formasiga aylanib qolardi.
+                if (open) setOpenBlock({ kind, index: index - 1 });
+                move(kind, index, -1);
+              }}
+            >
+              <MSIcon name="arrow_upward" className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7"
+              aria-label="Pastga"
+              disabled={index === total - 1}
+              onClick={() => {
+                if (open) setOpenBlock({ kind, index: index + 1 });
+                move(kind, index, 1);
+              }}
+            >
+              <MSIcon name="arrow_downward" className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 text-destructive"
+              aria-label="O'chirish"
+              onClick={() => {
+                setOpenBlock(null);
+                removeAt(kind, index);
+              }}
+            >
+              <MSIcon name="delete" className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+        {open && <div className="border-t px-2.5 py-2.5">{meta.form(index)}</div>}
+      </div>
+    );
+  }
+
+  /** Ta'rifda bor, lekin hisoblangan dashboardda YO'Q bloklar.
+   *
+   *  Bunday blok bo'lishi mumkin: hozirgina qo'shilgan (hali hisoblanmagan)
+   *  yoki jadvaldan hech narsa chiqmagan. Ular preview ostida chiqa olmaydi,
+   *  shuning uchun alohida ro'yxatda beriladi — aks holda tahrirlab ham,
+   *  o'chirib ham bo'lmasdi. */
+  const orphanBlocks = (
+    ["kpis", "notes", "tables", "charts", "highlights"] as ReportBlockKind[]
+  ).flatMap((kind) => {
+    const shown = new Set(
+      ((preview?.[kind] ?? []) as { index?: number }[]).map((b, i) => b.index ?? i),
+    );
+    return current[kind]
+      .map((_, i) => i)
+      .filter((i) => !shown.has(i))
+      .map((i) => ({ kind, index: i }));
+  });
+
   const showEditor = preview !== null || !isSpecEmpty(spec) || !!recompute;
 
   return (
@@ -858,7 +1665,17 @@ export default function DashboardSpecEditor({
 
       {showEditor && (
         <>
-          {preview && <ReportDashboard data={preview} />}
+          {/* Har bir blokning formasi AYNAN o'sha blok ostida ochiladi —
+              tahrirlash uchun sahifaning pastiga tushish kerak emas. */}
+          {preview && (
+            <ReportDashboard
+              data={preview}
+              renderBlockEditor={blockEditor}
+              isBlockOpen={(kind, index) =>
+                openBlock?.kind === kind && openBlock.index === index
+              }
+            />
+          )}
 
           {/* AI'ga qo'shimcha ko'rsatma — «yangi element qo'shdirish» yo'li.
               Qo'lda qo'shish tugmalari bilan yonma-yon turadi: aniq blok kerak
@@ -899,816 +1716,21 @@ export default function DashboardSpecEditor({
 
           {addBar}
 
-          {/* ── ko'rsatkichlar ── */}
-          {current.kpis.length > 0 && (
+          {orphanBlocks.length > 0 && (
             <div className="space-y-2">
-              <Label className="text-xs">Ko&apos;rsatkich kartochkalari</Label>
-              {current.kpis.map((kpi, i) => {
-                const manual = kpi.source === "manual";
-                return (
-                  <Block
-                    key={i}
-                    icon="donut_small"
-                    kind="Ko'rsatkich"
-                    index={i}
-                    total={current.kpis.length}
-                    onMove={(d) => move("kpis", i, d)}
-                    onRemove={() => removeAt("kpis", i)}
-                  >
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <Field label="Nomi" className="col-span-2">
-                        <Input
-                          className="h-9 text-xs"
-                          value={kpi.label}
-                          onChange={(e) => patch("kpis", i, { label: e.target.value })}
-                        />
-                      </Field>
-                      <Field label="Manba">
-                        <Picker
-                          value={kpi.source ?? "column"}
-                          onChange={(v) =>
-                            patch("kpis", i, {
-                              source: v,
-                              manual_value: v === "manual" ? (kpi.manual_value ?? 0) : null,
-                            })
-                          }
-                          options={SOURCES}
-                        />
-                      </Field>
-                      <Field label="Rang">
-                        <Picker
-                          value={kpi.tone}
-                          onChange={(v) => patch("kpis", i, { tone: v })}
-                          options={TONES}
-                        />
-                      </Field>
-
-                      {manual ? (
-                        <Field label="Qiymat" className="col-span-2">
-                          <Input
-                            className="h-9 text-xs"
-                            type="number"
-                            value={kpi.manual_value ?? 0}
-                            onChange={(e) =>
-                              patch("kpis", i, { manual_value: Number(e.target.value) })
-                            }
-                          />
-                        </Field>
-                      ) : (
-                        <>
-                          {sheets.length > 1 && (
-                            <Field label="Varaq">
-                              <Picker
-                                value={kpi.sheet ?? ""}
-                                onChange={(v) => patch("kpis", i, { sheet: v })}
-                                options={sheetOptions}
-                              />
-                            </Field>
-                          )}
-                          <Field label="Excel ustuni">
-                            <Picker
-                              value={kpi.column}
-                              onChange={(v) => patch("kpis", i, { column: v })}
-                              options={columnOptions(kpi.sheet)}
-                            />
-                          </Field>
-                          <Field label="Qaysi qator">
-                            {/* Bo'sh — butun ustun bo'yicha hisoblanadi.
-                                To'ldirilsa AYNAN o'sha qator olinadi. */}
-                            <Picker
-                              value={kpi.row_column ?? ""}
-                              onChange={(v) =>
-                                patch("kpis", i, {
-                                  row_column: v,
-                                  row_value: "",
-                                  // Aniq qator tanlangan zahoti «birinchi mos
-                                  // qator» ma'noliroq bo'ladi.
-                                  aggregate: v ? "first" : kpi.aggregate,
-                                })
-                              }
-                              options={[
-                                { value: "", label: "— butun ustun —" },
-                                ...columnOptions(kpi.sheet),
-                              ]}
-                            />
-                          </Field>
-                          {kpi.row_column ? (
-                            <Field label="Qator qiymati">
-                              <Picker
-                                value={kpi.row_value ?? ""}
-                                onChange={(v) => patch("kpis", i, { row_value: v })}
-                                options={[
-                                  { value: "", label: "— tanlang —" },
-                                  ...valueOptions(kpi.sheet, kpi.row_column, kpi.row_value),
-                                ]}
-                              />
-                            </Field>
-                          ) : null}
-                          <Field label="Jamlash">
-                            <Picker
-                              value={kpi.aggregate}
-                              onChange={(v) => patch("kpis", i, { aggregate: v })}
-                              options={AGGREGATES}
-                            />
-                          </Field>
-                        </>
-                      )}
-
-                      <Field label="O'lchov birligi">
-                        <Input
-                          className="h-9 text-xs"
-                          value={kpi.unit}
-                          placeholder="so'm / ta / %"
-                          onChange={(e) => patch("kpis", i, { unit: e.target.value })}
-                        />
-                      </Field>
-
-                      {!manual && (
-                        <RowScopeFields
-                          value={kpi}
-                          rowCount={sheetOf(kpi.sheet)?.row_count}
-                          onChange={(v) => patch("kpis", i, v)}
-                        />
-                      )}
-                    </div>
-                  </Block>
-                );
-              })}
-            </div>
-          )}
-
-          {/* ── diagrammalar ── */}
-          {current.charts.length > 0 && (
-            <div className="space-y-2">
-              <Label className="text-xs">Diagrammalar</Label>
-              {current.charts.map((chart, i) => (
-                <Block
-                  key={i}
-                  icon="bar_chart"
-                  kind="Diagramma"
-                  index={i}
-                  total={current.charts.length}
-                  onMove={(d) => move("charts", i, d)}
-                  onRemove={() => removeAt("charts", i)}
-                >
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Field label="Sarlavha" className="col-span-2">
-                      <Input
-                        className="h-9 text-xs"
-                        value={chart.title}
-                        onChange={(e) => patch("charts", i, { title: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Turi">
-                      <Picker
-                        value={chart.type}
-                        onChange={(v) =>
-                          patch("charts", i, {
-                            type: v,
-                            // Doiraviy diagramma bitta o'lchovni ko'rsatadi.
-                            y_columns:
-                              v === "pie" ? chart.y_columns.slice(0, 1) : chart.y_columns,
-                          })
-                        }
-                        options={CHART_TYPES}
-                      />
-                    </Field>
-                    {sheets.length > 1 && (
-                      <Field label="Varaq">
-                        <Picker
-                          value={chart.sheet ?? ""}
-                          onChange={(v) => patch("charts", i, { sheet: v })}
-                          options={sheetOptions}
-                        />
-                      </Field>
-                    )}
-                    <Field label="X o'qi (kategoriya)">
-                      <Picker
-                        value={chart.x_column}
-                        onChange={(v) => patch("charts", i, { x_column: v })}
-                        options={columnOptions(chart.sheet)}
-                      />
-                    </Field>
-                    <Field label="Jamlash">
-                      <Picker
-                        value={chart.aggregate}
-                        onChange={(v) => patch("charts", i, { aggregate: v })}
-                        options={AGGREGATES}
-                      />
-                    </Field>
-                    <Field label="O'lchov birligi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={chart.unit}
-                        placeholder="so'm / ta / %"
-                        onChange={(e) => patch("charts", i, { unit: e.target.value })}
-                      />
-                    </Field>
-
-                    <Field
-                      label={`Y o'qi — o'lchanadigan ustun${
-                        chart.type === "pie" ? " (bitta)" : "lar"
-                      } · tanlangan: ${chart.y_columns.length}`}
-                      className="col-span-2 sm:col-span-4"
-                    >
-                      <div className="flex flex-wrap gap-1.5">
-                        {/* X o'qidagi ustun o'lchov bo'la olmaydi — backend uni
-                            baribir tashlab yuboradi, shuning uchun taklif ham
-                            qilinmaydi. */}
-                        {yOptions(chart.sheet, chart.x_column).map((opt) => {
-                            const on = chart.y_columns.includes(opt.value);
-                            return (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                onClick={() => {
-                                  const next = on
-                                    ? chart.y_columns.filter((y) => y !== opt.value)
-                                    : [...chart.y_columns, opt.value];
-                                  // Doiraviyda bitta, qolganida ko'pi bilan 5 ta.
-                                  patch("charts", i, {
-                                    y_columns:
-                                      chart.type === "pie" ? next.slice(-1) : next.slice(0, 5),
-                                  });
-                                }}
-                                className={cn(
-                                  "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-                                  on
-                                    ? "border-transparent bg-[#4F6BED] text-white"
-                                    : "border-input bg-background hover:bg-muted",
-                                )}
-                              >
-                                {opt.value}
-                              </button>
-                            );
-                          })}
-                      </div>
-                      {chart.y_columns.length === 0 && (
-                        <p className="text-[11px] text-destructive">
-                          Kamida bitta ustun tanlang — aks holda diagramma
-                          chizilmaydi.
-                        </p>
-                      )}
-                    </Field>
-
-                    <RowScopeFields
-                      value={chart}
-                      rowCount={sheetOf(chart.sheet)?.row_count}
-                      onChange={(v) => patch("charts", i, v)}
-                    />
-                  </div>
-                </Block>
+              <Label className="text-xs">
+                Hali hisoblanmagan / dashboardda ko&apos;rinmayotgan elementlar
+              </Label>
+              {orphanBlocks.map(({ kind, index }) => (
+                <div key={`${kind}-${index}`}>{blockEditor(kind, index)}</div>
               ))}
             </div>
           )}
-
-          {/* ── eng yaxshi / eng past ── */}
-          {current.highlights.length > 0 && (
-            <div className="space-y-2">
-              <Label className="text-xs">Eng yaxshi / eng past ro&apos;yxatlari</Label>
-              {current.highlights.map((h, i) => (
-                <Block
-                  key={i}
-                  icon="leaderboard"
-                  kind="Reyting"
-                  index={i}
-                  total={current.highlights.length}
-                  onMove={(d) => move("highlights", i, d)}
-                  onRemove={() => removeAt("highlights", i)}
-                >
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Field label="Sarlavha" className="col-span-2">
-                      <Input
-                        className="h-9 text-xs"
-                        value={h.title}
-                        onChange={(e) => patch("highlights", i, { title: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Yo'nalish">
-                      <Picker
-                        value={h.direction}
-                        onChange={(v) => patch("highlights", i, { direction: v })}
-                        options={[
-                          { value: "best" as const, label: "Eng yaxshi" },
-                          { value: "worst" as const, label: "Eng past" },
-                        ]}
-                      />
-                    </Field>
-                    <Field label="Nechta qator">
-                      <Input
-                        className="h-9 text-xs"
-                        type="number"
-                        min={2}
-                        max={10}
-                        value={h.limit ?? 5}
-                        onChange={(e) =>
-                          patch("highlights", i, {
-                            limit: Math.max(2, Math.min(10, Number(e.target.value) || 5)),
-                          })
-                        }
-                      />
-                    </Field>
-                    {sheets.length > 1 && (
-                      <Field label="Varaq">
-                        <Picker
-                          value={h.sheet ?? ""}
-                          onChange={(v) => patch("highlights", i, { sheet: v })}
-                          options={sheetOptions}
-                        />
-                      </Field>
-                    )}
-                    <Field label="Nomlar ustuni">
-                      <Picker
-                        value={h.category_column}
-                        onChange={(v) => patch("highlights", i, { category_column: v })}
-                        options={columnOptions(h.sheet)}
-                      />
-                    </Field>
-                    <Field label="Qiymat ustuni">
-                      <Picker
-                        value={h.value_column}
-                        onChange={(v) => patch("highlights", i, { value_column: v })}
-                        options={columnOptions(h.sheet, true)}
-                      />
-                    </Field>
-                    <Field label="Jamlash">
-                      <Picker
-                        value={h.aggregate}
-                        onChange={(v) => patch("highlights", i, { aggregate: v })}
-                        options={AGGREGATES}
-                      />
-                    </Field>
-                    <Field label="O'lchov birligi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={h.unit}
-                        placeholder="so'm / ta / %"
-                        onChange={(e) => patch("highlights", i, { unit: e.target.value })}
-                      />
-                    </Field>
-
-                    <RowScopeFields
-                      value={h}
-                      rowCount={sheetOf(h.sheet)?.row_count}
-                      onChange={(v) => patch("highlights", i, v)}
-                    />
-                  </div>
-                </Block>
-              ))}
-            </div>
-          )}
-
-          {/* ── mini jadvallar (nom · reja · amalda · foiz) ── */}
-          {current.tables.length > 0 && (
-            <div className="space-y-2">
-              <Label className="text-xs">Mini jadvallar</Label>
-              {current.tables.map((t, i) => (
-                <Block
-                  key={i}
-                  icon="table_chart"
-                  kind="Mini jadval"
-                  index={i}
-                  total={current.tables.length}
-                  onMove={(d) => move("tables", i, d)}
-                  onRemove={() => removeAt("tables", i)}
-                >
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Field label="Sarlavha" className="col-span-2">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.title}
-                        onChange={(e) => patch("tables", i, { title: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Yo'nalish (rang)">
-                      <Picker
-                        value={t.direction}
-                        onChange={(v) => patch("tables", i, { direction: v })}
-                        options={[
-                          { value: "best" as const, label: "Eng yaxshi (yashil)" },
-                          { value: "worst" as const, label: "Eng yomon (qizil)" },
-                        ]}
-                      />
-                    </Field>
-                    <Field label="Tartiblash">
-                      <Picker
-                        value={t.sort_by ?? "percent"}
-                        onChange={(v) => patch("tables", i, { sort_by: v })}
-                        options={[
-                          { value: "percent" as const, label: "Foiz bo'yicha" },
-                          { value: "fact" as const, label: "Amalda bo'yicha" },
-                          { value: "plan" as const, label: "Reja bo'yicha" },
-                          { value: "name" as const, label: "Nomi bo'yicha" },
-                          { value: "sheet" as const, label: "Jadvaldagi tartib" },
-                        ]}
-                      />
-                    </Field>
-                    <Field label="Nechta qator">
-                      <Input
-                        className="h-9 text-xs"
-                        type="number"
-                        min={2}
-                        max={20}
-                        value={t.limit ?? 5}
-                        onChange={(e) =>
-                          patch("tables", i, {
-                            limit: Math.max(2, Math.min(20, Number(e.target.value) || 5)),
-                          })
-                        }
-                      />
-                    </Field>
-                    {sheets.length > 1 && (
-                      <Field label="Varaq">
-                        <Picker
-                          value={t.sheet ?? ""}
-                          onChange={(v) => patch("tables", i, { sheet: v })}
-                          options={sheetOptions}
-                        />
-                      </Field>
-                    )}
-                    {/* Har bir ustun uchun ikkita narsa: QAYSI Excel ustunidan
-                        olinadi va jadvalda QANDAY nomlanadi. Sarlavha bo'sh
-                        qoldirilsa ustunning o'z nomi ishlatiladi. */}
-                    <Field label="Nomlar ustuni">
-                      <Picker
-                        value={t.category_column}
-                        onChange={(v) => patch("tables", i, { category_column: v })}
-                        options={columnOptions(t.sheet)}
-                      />
-                    </Field>
-                    <Field label="↑ sarlavhasi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.category_label ?? ""}
-                        placeholder={t.category_column || "Nomi"}
-                        onChange={(e) =>
-                          patch("tables", i, { category_label: e.target.value })
-                        }
-                      />
-                    </Field>
-                    <Field label="Reja (prognoz) ustuni">
-                      <Picker
-                        value={t.plan_column}
-                        onChange={(v) => patch("tables", i, { plan_column: v })}
-                        options={columnOptions(t.sheet, true)}
-                      />
-                    </Field>
-                    <Field label="↑ sarlavhasi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.plan_label ?? ""}
-                        placeholder={t.plan_column || "Reja"}
-                        onChange={(e) => patch("tables", i, { plan_label: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Amalda (fakt) ustuni">
-                      <Picker
-                        value={t.fact_column}
-                        onChange={(v) => patch("tables", i, { fact_column: v })}
-                        options={columnOptions(t.sheet, true)}
-                      />
-                    </Field>
-                    <Field label="↑ sarlavhasi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.fact_label ?? ""}
-                        placeholder={t.fact_column || "Amalda"}
-                        onChange={(e) => patch("tables", i, { fact_label: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Foiz ustuni sarlavhasi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.percent_label ?? ""}
-                        placeholder="Foiz"
-                        onChange={(e) =>
-                          patch("tables", i, { percent_label: e.target.value })
-                        }
-                      />
-                    </Field>
-                    <Field label="Jamlash">
-                      <Picker
-                        value={t.aggregate}
-                        onChange={(v) => patch("tables", i, { aggregate: v })}
-                        options={AGGREGATES}
-                      />
-                    </Field>
-                    <Field label="O'lchov birligi">
-                      <Input
-                        className="h-9 text-xs"
-                        value={t.unit}
-                        placeholder="so'm / ta"
-                        onChange={(e) => patch("tables", i, { unit: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Ustunlarni ko'rsatish" className="col-span-2 sm:col-span-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(
-                          [
-                            ["plan", t.plan_label || t.plan_column || "Reja"],
-                            ["fact", t.fact_label || t.fact_column || "Amalda"],
-                            ["percent", t.percent_label || "Foiz"],
-                          ] as const
-                        ).map(([key, label]) => {
-                          const on = !(t.hidden_columns ?? []).includes(key);
-                          return (
-                            <button
-                              key={key}
-                              type="button"
-                              onClick={() =>
-                                patch("tables", i, {
-                                  hidden_columns: on
-                                    ? [...(t.hidden_columns ?? []), key]
-                                    : (t.hidden_columns ?? []).filter((h) => h !== key),
-                                })
-                              }
-                              className={cn(
-                                "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-                                on
-                                  ? "border-transparent bg-[#4F6BED] text-white"
-                                  : "border-input bg-background text-muted-foreground line-through hover:bg-muted",
-                              )}
-                            >
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        Bosib o&apos;chiring/yoqing. Foiz yashirilsa ham
-                        tartiblash o&apos;shanga tayanadi.
-                      </p>
-                    </Field>
-
-                    {/* Qo'shimcha ustunlar — reja/amalda/foizdan tashqari. */}
-                    <Field label="Qo'shimcha ustunlar" className="col-span-2 sm:col-span-4">
-                      <div className="space-y-1.5">
-                        {(t.extra_columns ?? []).map((c, ci) => (
-                          <div key={ci} className="flex flex-wrap items-center gap-1.5">
-                            <div className="min-w-[140px] flex-1">
-                              <Picker
-                                value={c.column}
-                                onChange={(v) =>
-                                  patch("tables", i, {
-                                    extra_columns: (t.extra_columns ?? []).map((x, xi) =>
-                                      xi === ci ? { ...x, column: v } : x,
-                                    ),
-                                  })
-                                }
-                                options={columnOptions(t.sheet, true)}
-                              />
-                            </div>
-                            <Input
-                              className="h-9 min-w-[120px] flex-1 text-xs"
-                              value={c.label ?? ""}
-                              placeholder={c.column || "sarlavha"}
-                              onChange={(e) =>
-                                patch("tables", i, {
-                                  extra_columns: (t.extra_columns ?? []).map((x, xi) =>
-                                    xi === ci ? { ...x, label: e.target.value } : x,
-                                  ),
-                                })
-                              }
-                            />
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8 shrink-0 text-destructive"
-                              aria-label="Ustunni olib tashlash"
-                              onClick={() =>
-                                patch("tables", i, {
-                                  extra_columns: (t.extra_columns ?? []).filter(
-                                    (_, xi) => xi !== ci,
-                                  ),
-                                })
-                              }
-                            >
-                              <MSIcon name="close" className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        ))}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          className="h-7 px-2 text-xs"
-                          disabled={(t.extra_columns ?? []).length >= 4}
-                          onClick={() => {
-                            const free = columnOptions(t.sheet, true)
-                              .map((o) => o.value)
-                              .filter(
-                                (v) =>
-                                  v !== t.plan_column &&
-                                  v !== t.fact_column &&
-                                  !(t.extra_columns ?? []).some((x) => x.column === v),
-                              );
-                            if (!free.length) return;
-                            patch("tables", i, {
-                              extra_columns: [
-                                ...(t.extra_columns ?? []),
-                                { column: free[0], label: "" },
-                              ],
-                            });
-                          }}
-                        >
-                          <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-                          Ustun qo&apos;shish
-                        </Button>
-                      </div>
-                    </Field>
-
-                    {/* Qatorlar: jadvaldan chiqarib tashlash va qo'lda qo'shish. */}
-                    <Field label="Qatorlar" className="col-span-2 sm:col-span-4">
-                      <div className="space-y-1.5">
-                        {(t.exclude_rows ?? []).length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {(t.exclude_rows ?? []).map((name, ri) => (
-                              <button
-                                key={`${name}-${ri}`}
-                                type="button"
-                                title="Qaytarish"
-                                onClick={() =>
-                                  patch("tables", i, {
-                                    exclude_rows: (t.exclude_rows ?? []).filter(
-                                      (_, xi) => xi !== ri,
-                                    ),
-                                  })
-                                }
-                                className="rounded-full border border-input bg-background px-2.5 py-1 text-[11px] text-muted-foreground line-through hover:bg-muted"
-                              >
-                                {name} ×
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        <Picker
-                          value=""
-                          onChange={(v) => {
-                            if (!v) return;
-                            patch("tables", i, {
-                              exclude_rows: [...(t.exclude_rows ?? []), v],
-                            });
-                          }}
-                          options={[
-                            { value: "", label: "— qatorni chiqarib tashlash —" },
-                            ...valueOptions(t.sheet, t.category_column).filter(
-                              (o) => !(t.exclude_rows ?? []).includes(o.value),
-                            ),
-                          ]}
-                        />
-
-                        {(t.extra_rows ?? []).map((r, ri) => (
-                          <div key={ri} className="flex flex-wrap items-center gap-1.5">
-                            <Input
-                              className="h-9 min-w-[120px] flex-1 text-xs"
-                              value={r.name}
-                              placeholder="Qator nomi"
-                              onChange={(e) =>
-                                patch("tables", i, {
-                                  extra_rows: (t.extra_rows ?? []).map((x, xi) =>
-                                    xi === ri ? { ...x, name: e.target.value } : x,
-                                  ),
-                                })
-                              }
-                            />
-                            <Input
-                              className="h-9 w-24 text-xs"
-                              type="number"
-                              value={r.plan}
-                              placeholder="reja"
-                              onChange={(e) =>
-                                patch("tables", i, {
-                                  extra_rows: (t.extra_rows ?? []).map((x, xi) =>
-                                    xi === ri ? { ...x, plan: Number(e.target.value) } : x,
-                                  ),
-                                })
-                              }
-                            />
-                            <Input
-                              className="h-9 w-24 text-xs"
-                              type="number"
-                              value={r.fact}
-                              placeholder="amalda"
-                              onChange={(e) =>
-                                patch("tables", i, {
-                                  extra_rows: (t.extra_rows ?? []).map((x, xi) =>
-                                    xi === ri ? { ...x, fact: Number(e.target.value) } : x,
-                                  ),
-                                })
-                              }
-                            />
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8 shrink-0 text-destructive"
-                              aria-label="Qatorni o'chirish"
-                              onClick={() =>
-                                patch("tables", i, {
-                                  extra_rows: (t.extra_rows ?? []).filter(
-                                    (_, xi) => xi !== ri,
-                                  ),
-                                })
-                              }
-                            >
-                              <MSIcon name="close" className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        ))}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          className="h-7 px-2 text-xs"
-                          onClick={() =>
-                            patch("tables", i, {
-                              extra_rows: [
-                                ...(t.extra_rows ?? []),
-                                { name: "", plan: 0, fact: 0 },
-                              ],
-                            })
-                          }
-                        >
-                          <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
-                          Qator qo&apos;shish (qo&apos;lda)
-                        </Button>
-                        <p className="text-[10px] text-muted-foreground">
-                          Qo&apos;lda qo&apos;shilgan qator jadvaldagilar bilan
-                          birga foiz bo&apos;yicha tartiblanadi va
-                          &laquo;qo&apos;lda&raquo; deb belgilanadi.
-                        </p>
-                      </div>
-                    </Field>
-
-                    <Field label="Foiz" className="col-span-2 sm:col-span-4">
-                      <p className="text-[11px] text-muted-foreground">
-                        Foiz <b>amalda ÷ reja × 100</b> bilan hisoblanadi va
-                        jadval AYNAN shu foiz bo&apos;yicha tartiblanadi. Rejasi
-                        nol bo&apos;lgan qatorlar jadvalga tushmaydi.
-                      </p>
-                    </Field>
-
-                    <RowScopeFields
-                      value={t}
-                      rowCount={sheetOf(t.sheet)?.row_count}
-                      onChange={(v) => patch("tables", i, v)}
-                    />
-                  </div>
-                </Block>
-              ))}
-            </div>
-          )}
-
-          {/* ── izohlar ── */}
-          {current.notes.length > 0 && (
-            <div className="space-y-2">
-              <Label className="text-xs">Izoh matnlari</Label>
-              {current.notes.map((n, i) => (
-                <Block
-                  key={i}
-                  icon="sticky_note_2"
-                  kind="Izoh"
-                  index={i}
-                  total={current.notes.length}
-                  onMove={(d) => move("notes", i, d)}
-                  onRemove={() => removeAt("notes", i)}
-                >
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Field label="Sarlavha (ixtiyoriy)" className="col-span-2 sm:col-span-3">
-                      <Input
-                        className="h-9 text-xs"
-                        value={n.title ?? ""}
-                        onChange={(e) => patch("notes", i, { title: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Rang">
-                      <Picker
-                        value={n.tone}
-                        onChange={(v) => patch("notes", i, { tone: v })}
-                        options={TONES}
-                      />
-                    </Field>
-                    <Field label="Matn" className="col-span-2 sm:col-span-4">
-                      <Textarea
-                        rows={2}
-                        className="text-xs"
-                        value={n.text}
-                        placeholder="Dashboardda ko'rinadigan izoh"
-                        onChange={(e) => patch("notes", i, { text: e.target.value })}
-                      />
-                    </Field>
-                  </div>
-                </Block>
-              ))}
-            </div>
-          )}
-
-          {addBar}
 
           <p className="text-[11px] text-muted-foreground">
-            Tahrirlagandan keyin <b>Qayta hisoblash</b> tugmasi natijani shu
-            yerda ko&apos;rsatadi. Saqlangan ko&apos;rinish keyin o&apos;zgarmaydi:
+            Har bir blokning ostidagi <b>Tahrirlash</b> tugmasi o&apos;sha
+            blokning formasini shu yerda ochadi. Tahrirlagandan keyin{" "}
+            <b>Qayta hisoblash</b> tugmasi natijani shu yerda ko&apos;rsatadi. Saqlangan ko&apos;rinish keyin o&apos;zgarmaydi:
             xodim har safar yangi fayl yuklaganda aynan shu elementlar yangi
             raqamlar bilan qayta hisoblanadi.
           </p>
