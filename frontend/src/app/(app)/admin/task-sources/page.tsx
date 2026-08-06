@@ -2,6 +2,23 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { taskSourcesApi } from "@hokimiyat/shared/api";
 import type { TaskSource } from "@hokimiyat/shared/types";
@@ -51,6 +68,43 @@ export default function AdminTaskSourcesPage() {
 
   const refetch = () => qc.invalidateQueries({ queryKey: ["task-sources"] });
 
+  // Local copy so the row follows the pointer immediately; the server write is
+  // fire-and-reconcile. On failure we drop back to the server's order rather
+  // than leaving the admin looking at an order that was never saved.
+  const [order, setOrder] = useState<TaskSource[] | null>(null);
+  const rows = order ?? sources ?? [];
+  useEffect(() => setOrder(null), [sources]);
+
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => taskSourcesApi.reorder(ids),
+    onSuccess: () => {
+      // The dashboard table reads the same order — drop its cache too.
+      qc.invalidateQueries({ queryKey: ["task-sources"] });
+      qc.invalidateQueries({ queryKey: ["tasks", "source-stats"] });
+    },
+    onError: () => setOrder(null),
+  });
+
+  const sensors = useSensors(
+    // 6px activation distance: without it, a plain click on the row menu is
+    // swallowed as a drag start.
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+
+  const onDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const from = rows.findIndex((s) => s.id === active.id);
+    const to = rows.findIndex((s) => s.id === over.id);
+    if (from < 0 || to < 0) return;
+    const next = arrayMove(rows, from, to);
+    setOrder(next);
+    reorder.mutate(next.map((s) => s.id));
+  };
+
   if (!isAdmin) {
     return (
       <div className="p-6">
@@ -72,7 +126,8 @@ export default function AdminTaskSourcesPage() {
         <div className="flex-1 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold">Topshiriq manbalari</h1>
           <p className="text-xs text-muted-foreground">
-            Topshiriq yaratishda tanlanadigan manba nomlari
+            Topshiriq yaratishda tanlanadigan manba nomlari · tartibni
+            o&apos;zgartirish uchun ushlab suring
           </p>
         </div>
         <Button onClick={() => setCreateOpen(true)}>
@@ -87,7 +142,7 @@ export default function AdminTaskSourcesPage() {
             <Skeleton key={i} className="h-12 w-full" />
           ))}
         </div>
-      ) : (sources ?? []).length === 0 ? (
+      ) : rows.length === 0 ? (
         <Card className="p-8 text-center">
           <MSIcon
             name="source"
@@ -103,34 +158,35 @@ export default function AdminTaskSourcesPage() {
         </Card>
       ) : (
         <Card className="overflow-hidden">
-          <div className="divide-y">
-            {(sources ?? []).map((s) => (
-              <div
-                key={s.id}
-                className="p-3 flex items-center gap-2 hover:bg-muted/30"
-              >
-                <MSIcon
-                  name="source"
-                  className="h-4 w-4 text-muted-foreground shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <p className="font-medium text-sm break-words">{s.name}</p>
-                    {(s.task_count ?? 0) > 0 && (
-                      <Badge variant="outline" className="text-[10px]">
-                        {s.task_count} topshiriq
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-                <TaskSourceRowMenu
-                  onEdit={() => setEditTarget(s)}
-                  onDelete={() => setDeleteTarget(s)}
-                />
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={onDragEnd}
+          >
+            <SortableContext
+              items={rows.map((s) => s.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <div className="divide-y">
+                {rows.map((s, i) => (
+                  <SortableSourceRow
+                    key={s.id}
+                    source={s}
+                    position={i + 1}
+                    onEdit={() => setEditTarget(s)}
+                    onDelete={() => setDeleteTarget(s)}
+                  />
+                ))}
               </div>
-            ))}
-          </div>
+            </SortableContext>
+          </DndContext>
         </Card>
+      )}
+
+      {reorder.isError && (
+        <p className="text-xs text-red-600">
+          Tartibni saqlab bo&apos;lmadi — qayta urinib ko&apos;ring.
+        </p>
       )}
 
       <CreateTaskSourceDialog
@@ -150,6 +206,71 @@ export default function AdminTaskSourcesPage() {
         onClose={() => setDeleteTarget(null)}
         onDeleted={refetch}
       />
+    </div>
+  );
+}
+
+/**
+ * One draggable source row.
+ *
+ * The drag listeners live on the handle only, not the whole row — attaching
+ * them to the row would make the "…" menu unclickable on touch.
+ */
+function SortableSourceRow({
+  source,
+  position,
+  onEdit,
+  onDelete,
+}: {
+  source: TaskSource;
+  position: number;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: source.id });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={`p-3 flex items-center gap-2 bg-card hover:bg-muted/30 ${
+        isDragging ? "relative z-10 shadow-lg opacity-90" : ""
+      }`}
+    >
+      <button
+        type="button"
+        aria-label="Tartibni o'zgartirish"
+        className="shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground touch-none"
+        {...attributes}
+        {...listeners}
+      >
+        <MSIcon name="drag_indicator" className="h-4 w-4" />
+      </button>
+      <span className="shrink-0 w-5 text-center text-[11px] font-semibold text-muted-foreground tabular-nums">
+        {position}
+      </span>
+      <MSIcon
+        name="source"
+        className="h-4 w-4 text-muted-foreground shrink-0"
+      />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <p className="font-medium text-sm break-words">{source.name}</p>
+          {(source.task_count ?? 0) > 0 && (
+            <Badge variant="outline" className="text-[10px]">
+              {source.task_count} topshiriq
+            </Badge>
+          )}
+        </div>
+      </div>
+      <TaskSourceRowMenu onEdit={onEdit} onDelete={onDelete} />
     </div>
   );
 }

@@ -77,6 +77,7 @@ export const EMPTY_SPEC: ReportDashboardSpec = {
   highlights: [],
   charts: [],
   notes: [],
+  tables: [],
 };
 
 export function isSpecEmpty(spec: ReportDashboardSpec | null | undefined): boolean {
@@ -85,6 +86,7 @@ export function isSpecEmpty(spec: ReportDashboardSpec | null | undefined): boole
     (spec.kpis?.length ?? 0) === 0 &&
     (spec.highlights?.length ?? 0) === 0 &&
     (spec.charts?.length ?? 0) === 0 &&
+    (spec.tables?.length ?? 0) === 0 &&
     (spec.notes?.length ?? 0) === 0
   );
 }
@@ -276,6 +278,7 @@ export default function DashboardSpecEditor({
   spec,
   onSpecChange,
   recompute,
+  askAi,
   initialPreview,
   recomputeLabel = "Qayta hisoblash",
   autoApply = false,
@@ -290,6 +293,10 @@ export default function DashboardSpecEditor({
    *  tahrirlash yo'li: fayl serverda turibdi, qayta yuklash shart emas), va
    *  AI'ga qayta murojaat tugmasi ko'rsatilmaydi. */
   recompute?: (spec: ReportDashboardSpec) => Promise<SpecPreview>;
+  /** «Promtga qo'shimcha qo'shib yangi element qo'shdirish». Berilsa, AI
+   *  MAVJUD ta'rif ustiga so'ralgan blokni qo'shadi — noldan tuzmaydi, ya'ni
+   *  bir jumla butun ko'rinishni o'chirib yubormaydi. */
+  askAi?: (spec: ReportDashboardSpec, prompt: string) => Promise<SpecPreview>;
   /** Boshlang'ich ko'rinish — `recompute` rejimida birinchi renderdayoq
    *  dashboard ko'rinib tursin. */
   initialPreview?: SpecPreview | null;
@@ -303,7 +310,8 @@ export default function DashboardSpecEditor({
     initialPreview?.dashboard ?? null,
   );
   const [sheets, setSheets] = useState<ReportSheet[]>(initialPreview?.sheets ?? []);
-  const [busy, setBusy] = useState<"generate" | "recompute" | null>(null);
+  const [busy, setBusy] = useState<"generate" | "recompute" | "ask" | null>(null);
+  const [aiPrompt, setAiPrompt] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   // Ta'rif o'zgardi, lekin hali qayta hisoblanmadi — dashboard eski holatni
@@ -316,6 +324,7 @@ export default function DashboardSpecEditor({
     highlights: spec?.highlights ?? [],
     charts: spec?.charts ?? [],
     notes: spec?.notes ?? [],
+    tables: spec?.tables ?? [],
   };
 
   function sheetOf(name?: string): ReportSheet | undefined {
@@ -350,6 +359,11 @@ export default function DashboardSpecEditor({
       current.charts.forEach((c) => {
         names.add(c.x_column);
         c.y_columns.forEach((y) => names.add(y));
+      });
+      current.tables.forEach((t) => {
+        names.add(t.category_column);
+        names.add(t.plan_column);
+        names.add(t.fact_column);
       });
       return [...names].map((n) => ({ value: n, label: n }));
     }
@@ -429,6 +443,35 @@ export default function DashboardSpecEditor({
       setErr(
         (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
           "Dashboardni yaratib bo'lmadi.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Qo'shimcha ko'rsatma bilan AI'dan yangi blok so'rash.
+   *
+   *  Mavjud ta'rif backendga NAMUNA sifatida ketadi, shuning uchun qo'lda
+   *  sozlangan bloklar joyida qoladi va ustiga so'ralgani qo'shiladi. */
+  async function ask() {
+    if (!askAi) return;
+    const prompt = aiPrompt.trim();
+    if (!prompt) return;
+    setBusy("ask");
+    setErr(null);
+    setNote(null);
+    try {
+      const data = await askAi(current, prompt);
+      setSheets(data.sheets ?? []);
+      setPreview(data.dashboard);
+      onSpecChange(data.spec);
+      setNote(data.ai_error ?? null);
+      setDirty(false);
+      if (!data.ai_error) setAiPrompt("");
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "AI so'rovni bajara olmadi.",
       );
     } finally {
       setBusy(null);
@@ -610,6 +653,35 @@ export default function DashboardSpecEditor({
     ]);
   }
 
+  /** Mini jadval — nom / reja / amalda / foiz.
+   *
+   *  Reja va fakt uchun IKKI xil raqamli ustun kerak: bittasi bo'lsa foizni
+   *  hisoblab bo'lmaydi, shuning uchun tugma ham o'chirilgan turadi. Boshlang'ich
+   *  tanlov — varaqning birinchi ikkita raqamli ustuni; qolganini foydalanuvchi
+   *  shu yerdan almashtiradi. */
+  const numericColumns = firstSheet?.columns.filter((c) => c.type === "number") ?? [];
+
+  function addTable(direction: "best" | "worst") {
+    if (!firstSheet || !firstText || numericColumns.length < 2) return;
+    replace("tables", [
+      ...current.tables,
+      {
+        title:
+          direction === "best"
+            ? `Eng yaxshi 5 ta — ${firstText.name}`
+            : `Eng yomon 5 ta — ${firstText.name}`,
+        sheet: firstSheet.sheet_name,
+        category_column: firstText.name,
+        plan_column: numericColumns[0].name,
+        fact_column: numericColumns[1].name,
+        aggregate: "sum",
+        direction,
+        limit: 5,
+        unit: "",
+      },
+    ]);
+  }
+
   function addNote() {
     replace("notes", [
       ...current.notes,
@@ -638,6 +710,20 @@ export default function DashboardSpecEditor({
                 disabled={!hasSheets || !firstNumeric || !firstText} onClick={addHighlight}>
                 <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
                 Eng yaxshi/past
+              </Button>
+              {/* Mini jadval ikkita raqamli ustunni talab qiladi (reja va
+                  amalda) — bittasi bo'lsa foiz chiqmaydi. */}
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets || !firstText || numericColumns.length < 2}
+                onClick={() => addTable("best")}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Mini jadval (yashil)
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets || !firstText || numericColumns.length < 2}
+                onClick={() => addTable("worst")}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Mini jadval (qizil)
               </Button>
               <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
                 onClick={addManualKpi}>
@@ -732,6 +818,43 @@ export default function DashboardSpecEditor({
       {showEditor && (
         <>
           {preview && <ReportDashboard data={preview} />}
+
+          {/* AI'ga qo'shimcha ko'rsatma — «yangi element qo'shdirish» yo'li.
+              Qo'lda qo'shish tugmalari bilan yonma-yon turadi: aniq blok kerak
+              bo'lsa tugma tezroq, tavsif bilan aytish osonroq bo'lsa — shu. */}
+          {askAi && (
+            <div className="space-y-1.5 rounded-[12px] border border-dashed border-[#4F6BED]/40 bg-[#4F6BED]/[0.04] p-2.5">
+              <div className="flex items-center gap-1.5">
+                <MSIcon name="auto_awesome" className="h-3.5 w-3.5 text-[#4F6BED]" />
+                <span className="text-[11px] font-semibold text-[#4F6BED]">
+                  AI&apos;dan yangi element so&apos;rash
+                </span>
+              </div>
+              <Textarea
+                rows={2}
+                className="text-xs"
+                value={aiPrompt}
+                disabled={busy !== null}
+                placeholder="Masalan: eng yaxshi va eng yomon 5 ta hudud bo'yicha mini jadval qo'sh — nomi, reja, amalda, foiz"
+                onChange={(e) => setAiPrompt(e.target.value)}
+              />
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={!aiPrompt.trim() || busy !== null}
+                  onClick={() => void ask()}
+                >
+                  {busy === "ask" ? "So'ralmoqda..." : "Qo'shish"}
+                </Button>
+                <span className="text-[10px] text-muted-foreground">
+                  Mavjud bloklar saqlanadi — ustiga so&apos;ralgani qo&apos;shiladi.
+                  Javob o&apos;n soniyalar olishi mumkin.
+                </span>
+              </div>
+            </div>
+          )}
 
           {addBar}
 
@@ -1087,6 +1210,155 @@ export default function DashboardSpecEditor({
                       value={h}
                       rowCount={sheetOf(h.sheet)?.row_count}
                       onChange={(v) => patch("highlights", i, v)}
+                    />
+                  </div>
+                </Block>
+              ))}
+            </div>
+          )}
+
+          {/* ── mini jadvallar (nom · reja · amalda · foiz) ── */}
+          {current.tables.length > 0 && (
+            <div className="space-y-2">
+              <Label className="text-xs">Mini jadvallar</Label>
+              {current.tables.map((t, i) => (
+                <Block
+                  key={i}
+                  icon="table_chart"
+                  kind="Mini jadval"
+                  index={i}
+                  total={current.tables.length}
+                  onMove={(d) => move("tables", i, d)}
+                  onRemove={() => removeAt("tables", i)}
+                >
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <Field label="Sarlavha" className="col-span-2">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.title}
+                        onChange={(e) => patch("tables", i, { title: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Yo'nalish (rang)">
+                      <Picker
+                        value={t.direction}
+                        onChange={(v) => patch("tables", i, { direction: v })}
+                        options={[
+                          { value: "best" as const, label: "Eng yaxshi (yashil)" },
+                          { value: "worst" as const, label: "Eng yomon (qizil)" },
+                        ]}
+                      />
+                    </Field>
+                    <Field label="Nechta qator">
+                      <Input
+                        className="h-9 text-xs"
+                        type="number"
+                        min={2}
+                        max={20}
+                        value={t.limit ?? 5}
+                        onChange={(e) =>
+                          patch("tables", i, {
+                            limit: Math.max(2, Math.min(20, Number(e.target.value) || 5)),
+                          })
+                        }
+                      />
+                    </Field>
+                    {sheets.length > 1 && (
+                      <Field label="Varaq">
+                        <Picker
+                          value={t.sheet ?? ""}
+                          onChange={(v) => patch("tables", i, { sheet: v })}
+                          options={sheetOptions}
+                        />
+                      </Field>
+                    )}
+                    {/* Har bir ustun uchun ikkita narsa: QAYSI Excel ustunidan
+                        olinadi va jadvalda QANDAY nomlanadi. Sarlavha bo'sh
+                        qoldirilsa ustunning o'z nomi ishlatiladi. */}
+                    <Field label="Nomlar ustuni">
+                      <Picker
+                        value={t.category_column}
+                        onChange={(v) => patch("tables", i, { category_column: v })}
+                        options={columnOptions(t.sheet)}
+                      />
+                    </Field>
+                    <Field label="↑ sarlavhasi">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.category_label ?? ""}
+                        placeholder={t.category_column || "Nomi"}
+                        onChange={(e) =>
+                          patch("tables", i, { category_label: e.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Reja (prognoz) ustuni">
+                      <Picker
+                        value={t.plan_column}
+                        onChange={(v) => patch("tables", i, { plan_column: v })}
+                        options={columnOptions(t.sheet, true)}
+                      />
+                    </Field>
+                    <Field label="↑ sarlavhasi">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.plan_label ?? ""}
+                        placeholder={t.plan_column || "Reja"}
+                        onChange={(e) => patch("tables", i, { plan_label: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Amalda (fakt) ustuni">
+                      <Picker
+                        value={t.fact_column}
+                        onChange={(v) => patch("tables", i, { fact_column: v })}
+                        options={columnOptions(t.sheet, true)}
+                      />
+                    </Field>
+                    <Field label="↑ sarlavhasi">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.fact_label ?? ""}
+                        placeholder={t.fact_column || "Amalda"}
+                        onChange={(e) => patch("tables", i, { fact_label: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Foiz ustuni sarlavhasi">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.percent_label ?? ""}
+                        placeholder="Foiz"
+                        onChange={(e) =>
+                          patch("tables", i, { percent_label: e.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Jamlash">
+                      <Picker
+                        value={t.aggregate}
+                        onChange={(v) => patch("tables", i, { aggregate: v })}
+                        options={AGGREGATES}
+                      />
+                    </Field>
+                    <Field label="O'lchov birligi">
+                      <Input
+                        className="h-9 text-xs"
+                        value={t.unit}
+                        placeholder="so'm / ta"
+                        onChange={(e) => patch("tables", i, { unit: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Foiz" className="col-span-2 sm:col-span-4">
+                      <p className="text-[11px] text-muted-foreground">
+                        Foiz <b>amalda ÷ reja × 100</b> bilan hisoblanadi va
+                        jadval AYNAN shu foiz bo&apos;yicha tartiblanadi. Rejasi
+                        nol bo&apos;lgan qatorlar jadvalga tushmaydi.
+                      </p>
+                    </Field>
+
+                    <RowScopeFields
+                      value={t}
+                      rowCount={sheetOf(t.sheet)?.row_count}
+                      onChange={(v) => patch("tables", i, v)}
                     />
                   </div>
                 </Block>

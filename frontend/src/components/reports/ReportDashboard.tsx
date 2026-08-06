@@ -38,6 +38,7 @@ import type {
   ReportChart,
   ReportDashboardData,
   ReportKpiTone,
+  ReportTable,
 } from "@hokimiyat/shared/types";
 
 /** Kartochka gradientlari — to'q fon, oq matn: raqam uzoqdan ham o'qiladi. */
@@ -81,7 +82,142 @@ export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
     (data.kpis?.length ?? 0) === 0 &&
     (data.highlights?.length ?? 0) === 0 &&
     (data.charts?.length ?? 0) === 0 &&
+    (data.tables?.length ?? 0) === 0 &&
     (data.notes?.length ?? 0) === 0
+  );
+}
+
+/**
+ * Mini jadval — nom · reja (prognoz) · amalda · foiz.
+ *
+ * Foiz backendda hisoblangan va tartiblash ham o'sha yerda bo'lgan: bu yerda
+ * faqat ko'rinish. Yashil/qizil `direction` dan keladi, foiz ustunidagi
+ * chiziqcha esa 100% ga nisbatan — «rejani bajardimi» degan savolga jadvalni
+ * o'qimasdan javob beradi.
+ */
+function TableBlock({ block }: { block: ReportTable }) {
+  const best = block.direction === "best";
+  const accent = best ? "#10B981" : "#F43F5E";
+  const strong = best
+    ? "text-[#047857] dark:text-[#6EE7B7]"
+    : "text-[#BE123C] dark:text-[#FDA4AF]";
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-[20px] border",
+        best
+          ? "border-[#10B981]/35 bg-[#10B981]/[0.05]"
+          : "border-[#F43F5E]/35 bg-[#F43F5E]/[0.05]",
+      )}
+    >
+      <div className="flex items-center gap-2 px-4 pb-3 pt-4 sm:px-5">
+        <span
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+          style={{ background: accent }}
+        >
+          <MSIcon
+            name={best ? "trending_up" : "trending_down"}
+            className="h-4 w-4"
+          />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">
+            {block.title}
+          </span>
+          {block.sheet && (
+            <span className="block truncate text-[10px] text-muted-foreground">
+              {block.sheet}
+              {block.plan_column && block.fact_column
+                ? ` · ${block.plan_column} / ${block.fact_column}`
+                : ""}
+            </span>
+          )}
+        </span>
+        <span
+          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+          style={{ background: accent }}
+        >
+          {block.rows.length} ta
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[420px] border-collapse text-[13px]">
+          <thead>
+            <tr className="border-y border-border/50 bg-background/50">
+              {/* Sarlavhalar ta'rifdan keladi (AI jadvaldan yoki promtdan
+                  oladi, foydalanuvchi tahrirlaydi) — bu yerda hech narsa
+                  qotirib yozilmagan. */}
+              <th className="px-4 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground sm:px-5">
+                {block.category_label || block.category_column || "Nomi"}
+              </th>
+              <th className="px-2 py-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {block.plan_label || block.plan_column || "Reja"}
+              </th>
+              <th className="px-2 py-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {block.fact_label || block.fact_column || "Amalda"}
+              </th>
+              <th className="px-4 py-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground sm:px-5">
+                {block.percent_label || "Foiz"}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, i) => (
+              <tr
+                key={`${row.name}-${i}`}
+                className="border-b border-border/30 last:border-0 hover:bg-background/60"
+              >
+                <td className="px-4 py-2.5 sm:px-5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+                      style={{ background: accent }}
+                    >
+                      {i + 1}
+                    </span>
+                    <span className="min-w-0 truncate font-medium" title={row.name}>
+                      {row.name}
+                    </span>
+                  </div>
+                </td>
+                <td
+                  className="px-2 py-2.5 text-right tabular-nums text-muted-foreground"
+                  title={String(row.plan)}
+                >
+                  {formatUzValue(row.plan, block.unit, 1)}
+                </td>
+                <td
+                  className="px-2 py-2.5 text-right font-semibold tabular-nums"
+                  title={String(row.fact)}
+                >
+                  {formatUzValue(row.fact, block.unit, 1)}
+                </td>
+                <td className="px-4 py-2.5 sm:px-5">
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={cn("text-[13px] font-extrabold tabular-nums", strong)}>
+                      {formatUzNumber(row.percent, 1)}%
+                    </span>
+                    {/* 100% — to'liq kenglik. Undan oshgani kesiladi, lekin
+                        raqam yuqorida turgani uchun ma'lumot yo'qolmaydi. */}
+                    <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+                      <span
+                        className="block h-full rounded-full"
+                        style={{
+                          width: `${Math.max(4, Math.min(100, Math.abs(row.percent)))}%`,
+                          background: accent,
+                        }}
+                      />
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
@@ -366,6 +502,7 @@ export default function ReportDashboard({
   const kpis = data?.kpis ?? [];
   const highlights = data?.highlights ?? [];
   const charts = data?.charts ?? [];
+  const tables = data?.tables ?? [];
   const notes = data?.notes ?? [];
 
   return (
@@ -438,6 +575,16 @@ export default function ReportDashboard({
                 {note.text}
               </p>
             </div>
+          ))}
+        </div>
+      )}
+
+      {/* Mini jadvallar diagrammalardan OLDIN: «reja / amalda / foiz» aynan
+          shu uchtasi so'ralganda, u dashboardning javobi bo'ladi. */}
+      {tables.length > 0 && (
+        <div className={cn("grid gap-3", tables.length > 1 && "xl:grid-cols-2")}>
+          {tables.map((block, i) => (
+            <TableBlock key={`${block.title}-${i}`} block={block} />
           ))}
         </div>
       )}

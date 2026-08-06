@@ -819,11 +819,10 @@ async def update_submission_dashboard(
     )
     if submission.author_id != current_user.id and not is_manager:
         raise HTTPException(status_code=403, detail="Faqat muallif tahrirlay oladi")
-    if submission.status is SubmissionStatus.APPROVED and not is_manager:
-        raise HTTPException(
-            status_code=400,
-            detail="Tasdiqlangan hisobot tahrirlanmaydi — yangi fayl yuklang",
-        )
+    # Tasdiqlangan yuklamaning KO'RINISHI tahrirlanadi, XULOSA MATNI esa yo'q
+    # (uni `update_submission` hamon qulflaydi). Sabab: rahbar dashboardida
+    # allaqachon chiqib turgan blokni to'g'rilash — eng ko'p so'raladigan ish,
+    # va uning yagona yo'li faylni qaytadan yuklash bo'lib qolgan edi.
 
     try:
         data = await run_in_threadpool(_read_stored_excel, submission.minio_key)
@@ -837,6 +836,27 @@ async def update_submission_dashboard(
 
     spec = body.spec.model_dump()
     effective, _rejects = dash.validate_spec(spec, sheets)
+
+    # «Promtga qo'shimcha qo'shib yangi element qo'shdirish»: mavjud ta'rif
+    # AI'ga NAMUNA sifatida beriladi, ustiga so'ralgan blok qo'shiladi. Ta'rif
+    # noldan tuzilmaydi — aks holda bitta jumla butun ko'rinishni o'chirardi.
+    ai_error: str | None = None
+    ai_prompt = (body.ai_prompt or "").strip()
+    if ai_prompt:
+        item_for_prompt = await db.get(DashboardItem, submission.item_id)
+        generated, ai_error = await dash.generate_spec(
+            title=submission.title,
+            admin_prompt=(item_for_prompt.prompt_text if item_for_prompt else ""),
+            user_prompt=ai_prompt,
+            summary_text=submission.summary_text,
+            parsed=sheets,
+            base_spec=effective,
+        )
+        # Zaxira ta'rif (AI ishlamadi) mavjud ko'rinishni yo'q qilib
+        # yubormasin — xato bo'lsa tahrirlangan ta'rif o'z holicha qoladi.
+        if not dash.is_empty(generated) and ai_error is None:
+            effective = generated
+
     computed = dash.compute(effective, sheets)
 
     submission.dashboard_spec = effective
@@ -861,7 +881,7 @@ async def update_submission_dashboard(
         ],
         columns=(sheets.get("sheets") or [{}])[0].get("columns") or [],
         row_count=sum(s.get("row_count") or 0 for s in sheets.get("sheets") or []),
-        ai_error=None,
+        ai_error=ai_error,
     )
 
 

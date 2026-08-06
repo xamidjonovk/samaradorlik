@@ -301,6 +301,9 @@ class AssigneeOut(BaseModel):
     # bo'limdan ekani ko'rinmasdi.
     job_title: Optional[str] = None
     department_name: Optional[str] = None
+    # Stream-proxy URL, same shape UserOut.from_user builds. None when the
+    # user never uploaded an avatar — the UI falls back to initials.
+    avatar_url: Optional[str] = None
     completed_at: Optional[datetime] = None
     # samaradorlik-hpj: review-wizard state. reviewed_at is the "wizard done"
     # marker the re-nag pass keys off; the UI opens the wizard while it is null.
@@ -328,6 +331,11 @@ class AssigneeOut(BaseModel):
                 "email": user.email if user else "",
                 "job_title": getattr(user, "job_title", None) if user else None,
                 "department_name": _dept_name(user),
+                "avatar_url": (
+                    f"/api/v1/users/{data.user_id}/avatar"
+                    if user is not None and getattr(user, "avatar_key", None)
+                    else None
+                ),
                 "is_responsible": data.is_responsible,
                 "status": data.status,
                 "completed_at": data.completed_at,

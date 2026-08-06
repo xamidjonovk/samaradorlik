@@ -8,6 +8,7 @@ from app.domains.task_sources import service as source_svc
 from app.domains.task_sources.schemas import (
     TaskSourceCreate,
     TaskSourceOut,
+    TaskSourceReorder,
     TaskSourceUpdate,
 )
 from app.domains.users.models import User
@@ -51,6 +52,27 @@ async def create_task_source(
     except source_svc.SourceConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     return TaskSourceOut.model_validate(source)
+
+
+@router.put("/reorder", response_model=list[TaskSourceOut])
+async def reorder_task_sources(
+    body: TaskSourceReorder,
+    current_user: User = Depends(require_permission(Permission.ADMIN_SETTINGS)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist the admin's drag-and-drop order — the dashboard reads it too."""
+    try:
+        sources = await source_svc.reorder_sources(db, body.ids)
+    except source_svc.SourceConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    counts = await source_svc.task_counts(db)
+    return [
+        TaskSourceOut.model_validate(s).model_copy(
+            update={"task_count": counts.get(s.id, 0)}
+        )
+        for s in sources
+    ]
 
 
 @router.patch("/{source_id}", response_model=TaskSourceOut)

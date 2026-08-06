@@ -115,11 +115,45 @@ class ReportChartSpec(BaseModel):
     unit: str = Field(default="", max_length=24)
 
 
+class ReportTableSpec(BaseModel):
+    """«Mini jadval» — nom · reja (prognoz) · amalda · foiz.
+
+    `ReportHighlightSpec` bitta o'lchovni reytinglaydi; bu blok esa rejani va
+    faktni bir qatorda ko'rsatib, bajarilish foizini o'zi hisoblaydi va AYNAN
+    o'sha foiz bo'yicha tartiblaydi. Foiz ta'rifda yo'q — u har safar jadvaldan
+    chiqadi, ya'ni «raqam har doim jadvaldan» qoidasi buzilmaydi.
+    """
+
+    title: str = Field(min_length=1, max_length=120)
+    sheet: str = Field(default="", max_length=255)
+    category_column: str = Field(min_length=1, max_length=255)
+    #: Reja/prognoz ustuni. Nol bo'lgan qator foizsiz qoladi va tartiblashga
+    #: kirmaydi — nolga bo'lib bo'lmaydi.
+    plan_column: str = Field(min_length=1, max_length=255)
+    fact_column: str = Field(min_length=1, max_length=255)
+    #: Jadvalda KO'RINADIGAN ustun sarlavhalari. Bo'sh qoldirilsa Excel
+    #: ustunining o'z nomi ishlatiladi — «Nomi/Reja/Amalda» hech qayerda qotib
+    #: qolmagan, chunki har bir hisobotda ular boshqacha ataladi.
+    category_label: str = Field(default="", max_length=60)
+    plan_label: str = Field(default="", max_length=60)
+    fact_label: str = Field(default="", max_length=60)
+    percent_label: str = Field(default="", max_length=60)
+    aggregate: Aggregate = "sum"
+    #: `best` — foizi eng yuqori (yashil), `worst` — eng past (qizil).
+    direction: Literal["best", "worst"] = "best"
+    limit: int = Field(default=5, ge=2, le=20)
+    row_from: Optional[int] = Field(default=None, ge=1)
+    row_to: Optional[int] = Field(default=None, ge=1)
+    skip_totals: bool = True
+    unit: str = Field(default="", max_length=24)
+
+
 class ReportDashboardSpec(BaseModel):
     kpis: List[ReportKpiSpec] = []
     highlights: List[ReportHighlightSpec] = []
     charts: List[ReportChartSpec] = []
     notes: List[ReportNoteSpec] = []
+    tables: List[ReportTableSpec] = []
 
 
 class SheetOut(BaseModel):
@@ -165,6 +199,10 @@ class SubmissionDashboardUpdate(BaseModel):
 
     spec: ReportDashboardSpec
     save_to_item: bool = True
+    #: To'ldirilsa — AI mavjud ta'rif USTIGA shu ko'rsatmani qo'shadi (blok
+    #: qo'shadi yoki so'ralganini to'g'rilaydi) va natija qayta hisoblanadi.
+    #: Bo'sh bo'lsa AI umuman chaqirilmaydi: oddiy tahrir tez va arzon qoladi.
+    ai_prompt: Optional[str] = Field(default=None, max_length=2000)
 
 
 class SubmissionOut(BaseModel):

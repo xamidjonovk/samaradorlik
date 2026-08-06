@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
-from sqlalchemy import Integer, and_, func, or_, select, update
+from sqlalchemy import Integer, and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -468,6 +468,92 @@ def _mine_filter(current_user: User):
 _DONE_STATUSES = (TaskStatus.COMPLETED, TaskStatus.ARCHIVED)
 
 
+# ── Source-table buckets ────────────────────────────────────────────────
+# One definition shared by the dashboard's per-source counters and the
+# drill-down list behind each number, so a cell that reads "7" opens exactly
+# seven rows. CANCELLED belongs to no bucket on purpose: it counts towards
+# "jami" but is neither new, in-flight, nor done.
+_BUCKET_STATUSES: dict[str, tuple[TaskStatus, ...]] = {
+    "new": (TaskStatus.CREATED, TaskStatus.ASSIGNED),
+    "in_progress": (
+        TaskStatus.LOCKED,
+        TaskStatus.IN_PROGRESS,
+        TaskStatus.BLOCKED,
+        TaskStatus.IN_REVIEW,
+    ),
+    "completed": (TaskStatus.COMPLETED, TaskStatus.ARCHIVED),
+}
+
+SourceBucket = Literal["total", "new", "in_progress", "completed", "overdue"]
+
+
+def _overdue_filter():
+    """Kechikkan = an ACTIVE delayed flag on a non-finished task.
+
+    Deliberately the FLAG, not `deadline < now` — same rule as
+    `overdue_count`, so the dashboard's numbers agree with the sidebar badge.
+    """
+    from app.domains.tasks.models import TaskFlag
+
+    return and_(
+        Task.id.in_(
+            select(TaskFlag.task_id).where(
+                TaskFlag.flag_type == TaskFlagType.DELAYED,
+                TaskFlag.resolved_at.is_(None),
+            )
+        ),
+        Task.status.notin_(_DONE_STATUSES),
+    )
+
+
+def _bucket_filter(bucket: str):
+    if bucket == "overdue":
+        return _overdue_filter()
+    statuses = _BUCKET_STATUSES.get(bucket)
+    return Task.status.in_(statuses) if statuses else None
+
+
+def _visibility_filter(current_user: User, scope: str):
+    """Shared by `list_tasks` and the source-stats rollup.
+
+    Elevated roles see wider slices; everyone else sees only what they created
+    or were assigned. Raises 403 rather than silently narrowing, so a leader
+    never mistakes a truncated table for the real org-wide picture.
+    """
+    mine_filter = _mine_filter(current_user)
+    if scope == "mine":
+        return mine_filter
+    if scope == "department":
+        if current_user.role not in (
+            Role.BOLIM_BOSHLIGHI, Role.RAHBAR, Role.SUPER_ADMIN,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=department requires elevated role",
+            )
+        if current_user.department_id is not None:
+            return or_(mine_filter, Task.department_id == current_user.department_id)
+        return mine_filter
+    if scope == "all":
+        if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=all requires elevated role",
+            )
+        return None
+    return mine_filter
+
+
+def _effective_scope(current_user: User) -> str:
+    """Widest scope this caller is allowed — the source table wants the whole
+    picture for leaders without forcing the client to guess the role."""
+    if current_user.role in (Role.RAHBAR, Role.SUPER_ADMIN):
+        return "all"
+    if current_user.role == Role.BOLIM_BOSHLIGHI:
+        return "department"
+    return "mine"
+
+
 _ACTIVE_WORKLOAD_STATUSES = (
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
@@ -852,6 +938,15 @@ async def list_tasks(
     deadline_from: datetime | None = Query(None),
     deadline_to: datetime | None = Query(None),
     needs_review: bool | None = Query(None),
+    source_id: UUID | None = Query(None),
+    unsourced: bool = Query(
+        False,
+        description="Only tasks with no source — the «Manbasiz» dashboard row.",
+    ),
+    bucket: SourceBucket | None = Query(
+        None,
+        description="Dashboard source-table bucket — same definition as /tasks/source-stats.",
+    ),
     scope: Literal["mine", "department", "all"] = Query("mine"),
     page: int = 1,
     page_size: int = 20,
@@ -913,6 +1008,14 @@ async def list_tasks(
     if needs_review is not None:
         # task-flow review queue: reviewers filter for flagged tasks.
         filters.append(Task.needs_review.is_(needs_review))
+    if source_id:
+        filters.append(Task.source_id == source_id)
+    elif unsourced:
+        filters.append(Task.source_id.is_(None))
+    if bucket:
+        bucket_filter = _bucket_filter(bucket)
+        if bucket_filter is not None:
+            filters.append(bucket_filter)
 
     count_result = await db.execute(select(func.count()).select_from(Task).where(*filters))
     total = count_result.scalar()
@@ -931,6 +1034,78 @@ async def list_tasks(
         "page_size": page_size,
         "items": outs,
     }
+
+
+@router.get("/source-stats", response_model=dict)
+async def source_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Per-source task rollup for the dashboard's «Topshiriq manbalari» table.
+
+    One row per admin-defined source, in the admin's drag-and-drop order, plus
+    a trailing «Manbasiz» row for tasks created before a source was picked —
+    without it the column totals would not add up to the task count leaders
+    see elsewhere, which reads as a bug.
+
+    Visibility follows the caller's widest allowed scope (`_effective_scope`),
+    and every counter reuses `_bucket_filter`, so clicking a number opens
+    exactly the rows it counted.
+    """
+    from app.domains.task_sources.models import TaskSource
+
+    scope_filter = _visibility_filter(current_user, _effective_scope(current_user))
+    base = [scope_filter] if scope_filter is not None else []
+
+    def _bucket_sum(bucket: str):
+        # COUNT over a CASE — rows outside the bucket yield NULL and are not
+        # counted. (NULLIF(bool_expr, false) would leave Postgres unable to
+        # infer the bound parameter's type.)
+        return func.count(case((_bucket_filter(bucket), 1)))
+
+    rows = await db.execute(
+        select(
+            Task.source_id,
+            func.count(Task.id),
+            _bucket_sum("completed"),
+            _bucket_sum("in_progress"),
+            _bucket_sum("new"),
+            _bucket_sum("overdue"),
+        )
+        .where(*base)
+        .group_by(Task.source_id)
+    )
+    by_source = {
+        source_id: {
+            "total": int(total or 0),
+            "completed": int(completed or 0),
+            "in_progress": int(in_progress or 0),
+            "new": int(new or 0),
+            "overdue": int(overdue or 0),
+        }
+        for source_id, total, completed, in_progress, new, overdue in rows.all()
+    }
+
+    empty = {"total": 0, "completed": 0, "in_progress": 0, "new": 0, "overdue": 0}
+    sources = (
+        await db.execute(
+            select(TaskSource).order_by(TaskSource.sort_order, TaskSource.name)
+        )
+    ).scalars().all()
+
+    items = [
+        {
+            "source_id": str(s.id),
+            "source_name": s.name,
+            **by_source.get(s.id, empty),
+        }
+        for s in sources
+    ]
+    unsourced = by_source.get(None)
+    if unsourced and unsourced["total"]:
+        items.append({"source_id": None, "source_name": "Manbasiz", **unsourced})
+
+    return {"items": items}
 
 
 @router.get("/overdue-count", response_model=dict)

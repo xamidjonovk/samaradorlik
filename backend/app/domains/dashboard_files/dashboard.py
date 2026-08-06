@@ -67,6 +67,15 @@ HIGHLIGHT_ROWS_CEILING = 10
 #: Erkin matnli izoh bloklari (admin yozadi, jadvaldan olinmaydi).
 MAX_NOTES = 4
 
+#: «Mini jadval» bloklari — reja/amalda/foiz ustunli reyting jadvali.
+#: «Eng yaxshi/eng past» ro'yxatidan farqi: u BITTA raqamni ko'rsatadi, bu esa
+#: rejani, faktni va bajarilish foizini bir qatorda beradi — rahbar aynan shu
+#: uchtasini birga so'raydi.
+MAX_TABLES = 4
+MAX_TABLE_ROWS = 5
+MIN_TABLE_ROWS = 2
+TABLE_ROWS_CEILING = 20
+
 #: Diagrammalar soni va bittasidagi ustunlar (seriyalar).
 MAX_CHARTS = 6
 MAX_SERIES = 5
@@ -82,6 +91,19 @@ SAMPLE_ROWS = 8
 _CHART_WORDS = re.compile(
     r"diagramm|grafik|chart|dinamik|ustunli|doiraviy|chiziqli|maydonli|"
     r"gistogramma|диаграмм|график|динамик",
+    re.IGNORECASE,
+)
+
+#: Ko'rsatmada MINI JADVAL so'ralganini bildiradigan so'zlar. `charts` bilan
+#: bir xil sabab: so'ralgan-u berilmagan blok jimgina yo'qolib ketmasin, model
+#: aynan shuni so'rab qayta chaqirilsin.
+#: ATAYLAB tor: yolg'iz «jadval» so'zi deyarli har bir promtda uchraydi
+#: («jadvaldan ol», «jadvalning 2-varag'i») va uni ushlash har safar keraksiz
+#: ikkinchi LLM chaqiruviga olib kelardi.
+_TABLE_WORDS = re.compile(
+    r"mini jadval|jadval ko'rinish|jadval korinish|jadval shakl|"
+    r"reja.{0,20}amalda|amalda.{0,20}reja|bajarilish foiz|foiz bo'yicha|"
+    r"мини жадвал|жадвал кўриниш|режа.{0,20}амалда|прогноз.{0,20}факт",
     re.IGNORECASE,
 )
 
@@ -121,6 +143,22 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "aggregate": "sum|avg|max|min|count",
      "row_from": null, "row_to": null, "skip_totals": true,
      "unit": "so'm|ta|%|(bo'sh)"}
+  ],
+  "tables": [
+    {"title": "jadval sarlavhasi (masalan: Eng yaxshi 5 ta hudud)",
+     "sheet": "varaq nomi",
+     "category_column": "nom/hudud/tashkilot ustuni",
+     "plan_column": "REJA (prognoz) ustuni",
+     "fact_column": "AMALDA (fakt) ustuni",
+     "category_label": "jadval sarlavhasidagi 1-ustun nomi",
+     "plan_label": "jadval sarlavhasidagi 2-ustun nomi",
+     "fact_label": "jadval sarlavhasidagi 3-ustun nomi",
+     "percent_label": "jadval sarlavhasidagi 4-ustun nomi (odatda: Foiz)",
+     "aggregate": "sum|avg|max|min",
+     "direction": "best|worst",
+     "limit": 5,
+     "row_from": null, "row_to": null, "skip_totals": true,
+     "unit": "so'm|ta|(bo'sh)"}
   ]
 }
 
@@ -171,7 +209,31 @@ MAJBURIY qoidalar:
    yig'indi), `row_from`/`row_to` bilan aniq oraliqni ko'rsat — ular 1 dan
    boshlanadi va ikki tomoni ham kiradi. Bilmasang null qoldir.
 10. `tone` — ma'noga qarab: umumiy hajm "primary", yaxshi natija "success",
-   ogohlantirish "warning", muammo "danger"."""
+   ogohlantirish "warning", muammo "danger".
+11. MINI JADVAL (`tables`). Ko'rsatmada «mini jadval», «jadval ko'rinishida»,
+   «reja va amalda», «bajarilish foizi», «eng yaxshi/eng yomon N ta ...»
+   so'ralsa — `highlights` EMAS, `tables` ber. Farqi: `highlights` bitta
+   raqamli ro'yxat, `tables` esa nom + reja + amalda + foiz ustunli jadval.
+11a. `plan_column` — «Reja», «Прогноз», «Режа», «Belgilangan» kabi ustun;
+   `fact_column` — «Amalda», «Fakt», «Ижро», «Бажарилди» kabi ustun. Ikkalasi
+   ham RAQAMLI bo'lsin. Ikkalasidan biri jadvalda yo'q bo'lsa `tables` berma.
+11b. Foizni SEN HISOBLAMA — tizim uni amalda/reja dan o'zi chiqaradi va
+   jadvalni AYNAN o'sha foiz bo'yicha tartiblaydi.
+11c. «Eng yaxshi va eng yomon N ta» so'ralsa IKKITA blok ber: biri
+   `direction: "best"`, ikkinchisi `direction: "worst"`, `limit` esa
+   so'ralgan son (aytilmasa 5). Rang tizim tomonidan qo'yiladi: best —
+   yashil, worst — qizil.
+11d. USTUN SARLAVHALARI (`*_label`) — jadvalda ko'rinadigan matn. Ularni
+   QOTIB QOLGAN «Nomi/Reja/Amalda» deb yozma:
+   • ko'rsatmada sarlavha aytilgan bo'lsa («ustunlar: Tuman, Prognoz,
+     Ijro, Bajarilish») — AYNAN o'sha so'zlarni yoz;
+   • aytilmagan bo'lsa — Excel ustunining O'Z NOMINI qisqartirib yoz
+     («Инвестиция режаси (млрд сўм)» → «Reja (mlrd so'm)»), ya'ni
+     `category_label` ni `category_column` dan, `plan_label` ni
+     `plan_column` dan, `fact_label` ni `fact_column` dan ol;
+   • `percent_label` — odatda «Foiz», lekin ko'rsatmada boshqacha aytilsa
+     («bajarilish %», «ижро фоизи») o'shani yoz.
+   Har bir sarlavha qisqa bo'lsin (2-3 so'z)."""
 
 _USER_TEMPLATE = """Fayl: {title}
 
@@ -306,6 +368,20 @@ def _numeric_names(sheet: dict[str, Any]) -> set[str]:
     return {c["name"] for c in sheet.get("columns") or [] if c["type"] == "number"}
 
 
+def _label(raw: Any, fallback: str) -> str:
+    """Ko'rinadigan ustun sarlavhasi.
+
+    Bo'sh yoki namunadagi ko'rsatma matni («jadval sarlavhasidagi 1-ustun
+    nomi») qaytsa — jadvalning o'z ustun nomiga tushadi. Model ba'zan JSON
+    namunasidagi tavsifni aynan ko'chirib qo'yadi, va u jadval sarlavhasiga
+    tushib qolsa ko'rinish buzilardi.
+    """
+    text = str(raw or "").strip()
+    if not text or "ustun nomi" in text.casefold() or "sarlavhasidagi" in text.casefold():
+        return fallback[:60]
+    return text[:60]
+
+
 def _clean_unit(raw: Any) -> str:
     unit = str(raw or "").strip()
     return "" if unit.lower() in {"(bo'sh)", "(bosh)", "none", "null"} else unit[:24]
@@ -324,7 +400,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
     workbook = as_workbook(parsed)
     rejects: list[str] = []
     if not isinstance(raw, dict) or not (workbook.get("sheets") or []):
-        return {"kpis": [], "highlights": [], "charts": [], "notes": []}, rejects
+        return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}, rejects
 
     pick_sheet = _sheet_resolver(workbook)
 
@@ -483,6 +559,65 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         if len(charts) >= MAX_CHARTS:
             break
 
+    # Mini jadvallar — nom / reja / amalda / foiz. Reja va fakt ustunlarining
+    # IKKALASI ham kerak: bittasi yo'q bo'lsa foizni hisoblab bo'lmaydi va
+    # blokning butun ma'nosi yo'qoladi, shuning uchun bunday blok o'tmaydi.
+    tables: list[dict[str, Any]] = []
+    for item in raw.get("tables") or []:
+        if not isinstance(item, dict):
+            continue
+        sheet = pick_sheet(item.get("sheet"))
+        if sheet is None:
+            continue
+        resolve = _column_resolver(sheet)
+        category = resolve(item.get("category_column"))
+        plan = resolve(item.get("plan_column"))
+        fact = resolve(item.get("fact_column"))
+        if category is None or plan is None or fact is None:
+            rejects.append(
+                f'mini jadval uchun "{item.get("category_column")}"/'
+                f'"{item.get("plan_column")}"/"{item.get("fact_column")}" topilmadi'
+            )
+            continue
+        if plan == fact:
+            rejects.append("mini jadvalda reja va amalda ustuni bir xil")
+            continue
+        numeric = _numeric_names(sheet)
+        non_numeric = [c for c in (plan, fact) if c not in numeric]
+        if non_numeric:
+            rejects.append(f"mini jadvalda raqamli emas: {', '.join(non_numeric)}")
+            continue
+        aggregate = item.get("aggregate") if item.get("aggregate") in AGGREGATES else "sum"
+        direction = "worst" if item.get("direction") == "worst" else "best"
+        try:
+            limit = int(item.get("limit") or MAX_TABLE_ROWS)
+        except (TypeError, ValueError):
+            limit = MAX_TABLE_ROWS
+        tables.append({
+            "title": str(
+                item.get("title")
+                or ("Eng yaxshi ko'rsatkichlar" if direction == "best" else "Eng past ko'rsatkichlar")
+            )[:120],
+            "sheet": sheet["sheet_name"],
+            "category_column": category,
+            "plan_column": plan,
+            "fact_column": fact,
+            # Ustun sarlavhalari. Berilmasa jadvalning O'Z ustun nomi olinadi —
+            # «Nomi/Reja/Amalda» degan qotib qolgan matn hech qayerda yozilmagan,
+            # chunki har bir hisobotda ular boshqacha ataladi.
+            "category_label": _label(item.get("category_label"), category),
+            "plan_label": _label(item.get("plan_label"), plan),
+            "fact_label": _label(item.get("fact_label"), fact),
+            "percent_label": _label(item.get("percent_label"), "Foiz"),
+            "aggregate": aggregate,
+            "direction": direction,
+            "limit": max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit)),
+            **_row_scope(item),
+            "unit": _clean_unit(item.get("unit")),
+        })
+        if len(tables) >= MAX_TABLES:
+            break
+
     # Izohlar — admin yozadigan erkin matn. Jadvalga bog'liq emas, shuning
     # uchun tekshiradigan narsa faqat uzunlik.
     notes: list[dict[str, Any]] = []
@@ -505,13 +640,16 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         "highlights": highlights,
         "charts": charts,
         "notes": notes,
+        "tables": tables,
     }, rejects
 
 
 def is_empty(spec: Any) -> bool:
     if not isinstance(spec, dict):
         return True
-    return not any(spec.get(key) for key in ("kpis", "highlights", "charts", "notes"))
+    return not any(
+        spec.get(key) for key in ("kpis", "highlights", "charts", "notes", "tables")
+    )
 
 
 # ── hisoblash (LLM'siz) ─────────────────────────────────────────────────────
@@ -776,6 +914,62 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "items": ranked[:max(MIN_HIGHLIGHT_ROWS, min(HIGHLIGHT_ROWS_CEILING, limit))],
         })
 
+    # Mini jadval: nom · reja · amalda · foiz. Foiz SHU YERDA hisoblanadi
+    # (fakt / reja × 100) va tartiblash AYNAN shu foiz bo'yicha ketadi — bu
+    # blokning butun mazmuni shunda.
+    tables: list[dict[str, Any]] = []
+    for position, item in enumerate(spec.get("tables") or []):
+        rows, sheet_name = rows_of(item)
+        value_columns = [item["plan_column"], item["fact_column"]]
+        scoped = data_rows(
+            rows,
+            row_from=item.get("row_from"),
+            row_to=item.get("row_to"),
+            skip_totals=item.get("skip_totals", True),
+            label_column=item["category_column"],
+            value_columns=value_columns,
+        )
+        order, folded = _group(
+            scoped, item["category_column"], value_columns, item.get("aggregate") or "sum"
+        )
+        ranked: list[dict[str, Any]] = []
+        for key in order:
+            plan = folded[key][item["plan_column"]]
+            fact = folded[key][item["fact_column"]]
+            # Reja nol bo'lsa foiz yo'q (nolga bo'lish). Bunday qator
+            # tartiblanmaydi — «foiz bo'yicha eng yaxshi 5 ta» degan blokda
+            # foizi yo'q qator birinchi o'ringa chiqib qolishi mumkin emas.
+            if not plan:
+                continue
+            ranked.append({
+                "name": key,
+                "plan": plan,
+                "fact": fact,
+                "percent": round(fact / plan * 100, 1),
+            })
+        # Bitta qatorli «reyting» taqqoslash emas — highlights bilan bir xil qoida.
+        if len(ranked) < MIN_TABLE_ROWS:
+            continue
+        ranked.sort(key=lambda r: r["percent"], reverse=item.get("direction") == "best")
+        limit = int(item.get("limit") or MAX_TABLE_ROWS)
+        tables.append({
+            "title": item["title"],
+            "direction": item.get("direction") or "best",
+            "unit": item.get("unit") or "",
+            "category_column": item["category_column"],
+            "plan_column": item["plan_column"],
+            "fact_column": item["fact_column"],
+            # Sarlavhalar ta'rifdan keladi; eski (label'siz) ta'riflar uchun
+            # ustun nomining o'ziga tushadi, «Foiz» esa yagona standart matn.
+            "category_label": item.get("category_label") or item["category_column"],
+            "plan_label": item.get("plan_label") or item["plan_column"],
+            "fact_label": item.get("fact_label") or item["fact_column"],
+            "percent_label": item.get("percent_label") or "Foiz",
+            "sheet": sheet_name,
+            "index": position,
+            "rows": ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))],
+        })
+
     charts: list[dict[str, Any]] = []
     for position, item in enumerate(spec.get("charts") or []):
         rows, sheet_name = rows_of(item)
@@ -818,6 +1012,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         "kpis": kpis,
         "highlights": highlights,
         "charts": charts,
+        "tables": tables,
         # Izohlar hisoblanmaydi — ular admin matni, o'zgarishsiz o'tadi.
         "notes": [
             {**n, "index": i} for i, n in enumerate(spec.get("notes") or [])
@@ -841,7 +1036,7 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     workbook = as_workbook(parsed)
     sheet = _default_sheet(workbook)
     if sheet is None:
-        return {"kpis": [], "highlights": [], "charts": [], "notes": []}
+        return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}
 
     name = sheet["sheet_name"]
     columns = sheet.get("columns") or []
@@ -890,7 +1085,10 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     # to'ldirib tashlaydi. Zaxira ta'rif faqat raqamlarni ko'rsatadi, kerak
     # bo'lsa admin (yoki xodim) tahrirlagichdan diagramma qo'shadi.
 
-    return {"kpis": kpis, "highlights": highlights, "charts": charts, "notes": []}
+    # Mini jadval ham ATAYLAB qo'shilmaydi: u reja/fakt juftligini talab qiladi
+    # va uni ustun nomidan taxmin qilish noto'g'ri raqam berish xavfini
+    # tug'diradi. So'ralsa AI beradi, yoki tahrirlagichdan qo'lda qo'shiladi.
+    return {"kpis": kpis, "highlights": highlights, "charts": charts, "notes": [], "tables": []}
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -1039,7 +1237,9 @@ async def generate_spec(
     # ilgari u jimgina o'tib ketardi (kpis bo'lgani uchun spec «bo'sh emas»
     # sanalardi), foydalanuvchi esa diagrammasiz dashboard olib, sababini
     # bilmasdi.
-    wants_charts = bool(_CHART_WORDS.search(f"{admin_prompt or ''} {user_prompt or ''}"))
+    asked = f"{admin_prompt or ''} {user_prompt or ''}"
+    wants_charts = bool(_CHART_WORDS.search(asked))
+    wants_tables = bool(_TABLE_WORDS.search(asked))
     best: dict[str, Any] | None = None
 
     for attempt in (1, 2):
@@ -1070,18 +1270,37 @@ async def generate_spec(
 
         spec, rejects = validate_spec(raw, parsed)
         if not is_empty(spec):
-            if not (wants_charts and not spec["charts"]):
+            # So'ralgan-u berilmagan blok turlari. Bo'sh bo'lsa — hammasi joyida.
+            missing: list[tuple[str, str, str]] = []
+            if wants_charts and not spec["charts"]:
+                missing.append((
+                    "charts",
+                    "diagramma so'ralgan edi, lekin `charts` bo'sh qaytdi — "
+                    "so'ralgan har bir diagramma uchun `charts` ga blok qo'sh",
+                    "AI diagramma bermadi — quyidan «Diagramma» qo'shib o'zingiz sozlashingiz mumkin",
+                ))
+            if wants_tables and not spec["tables"]:
+                missing.append((
+                    "tables",
+                    "mini jadval so'ralgan edi, lekin `tables` bo'sh qaytdi — "
+                    "nom/reja/amalda ustunlarini topib `tables` ga blok qo'sh "
+                    "(eng yaxshi va eng yomon uchun alohida)",
+                    "AI mini jadval bermadi — quyidan «Mini jadval» qo'shib o'zingiz sozlashingiz mumkin",
+                ))
+            if not missing:
                 return spec, None
-            # Bloklar bor, lekin so'ralgan diagramma yo'q: ta'rifni saqlab
-            # qo'yamiz va modeldan AYNAN diagramma so'raymiz.
+            # Bloklar bor, lekin so'ralganining bir qismi yo'q: ta'rifni saqlab
+            # qo'yamiz va modeldan AYNAN o'shani so'raymiz.
             best = spec
-            feedback = (
-                "diagramma so'ralgan edi, lekin `charts` bo'sh qaytdi — "
-                "so'ralgan har bir diagramma uchun `charts` ga blok qo'sh"
-                + (f"; rad etilgan: {'; '.join(dict.fromkeys(rejects))[:300]}" if rejects else "")
+            feedback = "; ".join(m[1] for m in missing) + (
+                f"; rad etilgan: {'; '.join(dict.fromkeys(rejects))[:300]}" if rejects else ""
             )
-            error = "AI diagramma bermadi — quyidan «Diagramma» qo'shib o'zingiz sozlashingiz mumkin"
-            logger.warning("dashboard_files: charts bo'sh chiqdi (%s urinish)", attempt)
+            error = " · ".join(m[2] for m in missing)
+            logger.warning(
+                "dashboard_files: %s bo'sh chiqdi (%s urinish)",
+                ", ".join(m[0] for m in missing),
+                attempt,
+            )
             continue
         feedback = "; ".join(dict.fromkeys(rejects))[:500] or "blok berilmadi"
         error = f"AI bergan bloklar jadvalga mos kelmadi ({feedback}) — avtomatik dashboard ishlatildi"

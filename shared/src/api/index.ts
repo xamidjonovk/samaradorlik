@@ -163,6 +163,10 @@ export const createAuthApi = (api: AxiosInstance) => ({
 
 export const createTasksApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) => api.get("/tasks", { params }),
+  // Per-source rollup behind the dashboard's «Topshiriq manbalari» table.
+  // Buckets match the `bucket` param of list(), so a cell and its drill-down
+  // can never disagree.
+  sourceStats: () => api.get("/tasks/source-stats"),
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
@@ -579,11 +583,15 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     submissionId: string,
     spec: ReportDashboardSpec,
     save_to_item = true,
+    /** To'ldirilsa AI mavjud ta'rif USTIGA blok qo'shadi — o'n soniyalar
+     *  ketadi, shuning uchun so'rov LLM taymauti bilan ketadi. */
+    ai_prompt?: string,
   ) =>
-    api.patch(`/dashboard-files/submissions/${submissionId}/dashboard`, {
-      spec,
-      save_to_item,
-    }),
+    api.patch(
+      `/dashboard-files/submissions/${submissionId}/dashboard`,
+      { spec, save_to_item, ai_prompt: ai_prompt || null },
+      ai_prompt ? { timeout: LLM_TIMEOUT_MS } : undefined,
+    ),
   approve: (submissionId: string) =>
     api.post(`/dashboard-files/submissions/${submissionId}/approve`),
 
@@ -610,6 +618,9 @@ export const createTaskSourcesApi = (api: AxiosInstance) => ({
   create: (data: { name: string }) => api.post("/task-sources", data),
   update: (id: string, data: { name?: string }) =>
     api.patch(`/task-sources/${id}`, data),
+  // Whole ordered id list — index becomes sort_order. Idempotent, so a
+  // dropped drag can simply be re-sent.
+  reorder: (ids: string[]) => api.put("/task-sources/reorder", { ids }),
   remove: (id: string) => api.delete(`/task-sources/${id}`),
 });
 

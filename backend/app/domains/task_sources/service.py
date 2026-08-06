@@ -28,8 +28,36 @@ async def get_source(db: AsyncSession, source_id: UUID) -> TaskSource | None:
 
 
 async def list_sources(db: AsyncSession) -> list[TaskSource]:
-    result = await db.execute(select(TaskSource).order_by(TaskSource.name))
+    result = await db.execute(
+        select(TaskSource).order_by(TaskSource.sort_order, TaskSource.name)
+    )
     return list(result.scalars().all())
+
+
+async def reorder_sources(db: AsyncSession, ids: list[UUID]) -> list[TaskSource]:
+    """Position in `ids` becomes sort_order.
+
+    Ids the caller did not send (a source created in another tab mid-drag) keep
+    their row but are pushed behind the reordered block, so nothing silently
+    disappears from the dashboard table.
+    """
+    sources = {s.id: s for s in await list_sources(db)}
+    unknown = [i for i in ids if i not in sources]
+    if unknown:
+        raise SourceConflict("Noma'lum manba — ro'yxatni yangilang")
+
+    for position, source_id in enumerate(ids):
+        sources[source_id].sort_order = position
+
+    sent = set(ids)
+    tail = len(ids)
+    for source_id, source in sources.items():
+        if source_id not in sent:
+            source.sort_order = tail
+            tail += 1
+
+    await db.commit()
+    return await list_sources(db)
 
 
 async def name_taken(db: AsyncSession, name: str, *, exclude_id: UUID | None = None) -> bool:

@@ -56,15 +56,32 @@ export default function SubmissionDashboardEditor({
     [dashboard, spec],
   );
 
-  const recompute = useCallback(
-    async (next: ReportDashboardSpec): Promise<SpecPreview> => {
-      const res = await dashboardFilesApi.updateSubmissionDashboard(submissionId, next);
+  const apply = useCallback(
+    async (next: ReportDashboardSpec, aiPrompt?: string): Promise<SpecPreview> => {
+      const res = await dashboardFilesApi.updateSubmissionDashboard(
+        submissionId,
+        next,
+        true,
+        aiPrompt,
+      );
       const data = res.data as SpecPreview;
       setSavedAt(new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" }));
       onSaved?.({ dashboard: data.dashboard, dashboard_spec: data.spec });
       return data;
     },
     [submissionId, onSaved],
+  );
+
+  const recompute = useCallback(
+    (next: ReportDashboardSpec) => apply(next),
+    [apply],
+  );
+
+  // Qo'shimcha ko'rsatma AI'ga boradi va natija AYNAN shu yo'l bilan
+  // saqlanadi — «so'radim, chiqdi, lekin saqlanmadi» holati bo'lmasin.
+  const askAi = useCallback(
+    (next: ReportDashboardSpec, prompt: string) => apply(next, prompt),
+    [apply],
   );
 
   return (
@@ -76,6 +93,7 @@ export default function SubmissionDashboardEditor({
         spec={draftSpec}
         onSpecChange={setDraftSpec}
         recompute={recompute}
+        askAi={askAi}
         initialPreview={initialPreview}
         recomputeLabel="Saqlash va qayta hisoblash"
         autoApply

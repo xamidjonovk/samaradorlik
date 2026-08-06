@@ -329,11 +329,44 @@ export interface ReportChartSpec {
   unit: string;
 }
 
+/**
+ * «Mini jadval» — nom · reja (prognoz) · amalda · foiz.
+ *
+ * `ReportHighlightSpec` bitta o'lchovni reytinglaydi; bu blok rejani va faktni
+ * bir qatorda ko'rsatib, bajarilish foizini backendda hisoblaydi va AYNAN o'sha
+ * foiz bo'yicha tartiblaydi. `direction` rangni ham belgilaydi: best — yashil,
+ * worst — qizil.
+ */
+export interface ReportTableSpec {
+  title: string;
+  sheet?: string;
+  category_column: string;
+  plan_column: string;
+  fact_column: string;
+  // Jadvalda ko'rinadigan ustun sarlavhalari. Bo'sh — Excel ustunining o'z
+  // nomi ishlatiladi; foiz uchun «Foiz».
+  category_label?: string;
+  plan_label?: string;
+  fact_label?: string;
+  percent_label?: string;
+  aggregate: ReportAggregate;
+  direction: "best" | "worst";
+  // Jadvalda nechta qator ko'rinadi (2..20).
+  limit?: number;
+  row_from?: number | null;
+  row_to?: number | null;
+  skip_totals?: boolean;
+  unit: string;
+}
+
 export interface ReportDashboardSpec {
   kpis: ReportKpiSpec[];
   highlights: ReportHighlightSpec[];
   charts: ReportChartSpec[];
   notes: ReportNoteSpec[];
+  // `kpis`/`notes` kabi majburiy — tahrirlagichning umumiy ro'yxat amallari
+  // (`replace`/`patch`/`move`/`removeAt`) har bir kalitni massiv deb biladi.
+  tables: ReportTableSpec[];
 }
 
 export interface ReportKpi extends ReportKpiSpec {
@@ -366,10 +399,31 @@ export interface ReportChart {
   index?: number;
 }
 
+/** Hisoblangan mini jadval. `percent` = fact / plan × 100, backendda
+ *  yumaloqlangan; reja noldan iborat qatorlar umuman kelmaydi. */
+export interface ReportTable {
+  title: string;
+  direction: "best" | "worst";
+  unit: string;
+  category_column?: string | null;
+  plan_column?: string | null;
+  fact_column?: string | null;
+  // Ko'rinadigan sarlavhalar — backend ularni ta'rifdan yoki ustun nomidan
+  // to'ldirib beradi, shuning uchun front hech narsani qotirib yozmaydi.
+  category_label?: string | null;
+  plan_label?: string | null;
+  fact_label?: string | null;
+  percent_label?: string | null;
+  sheet?: string | null;
+  rows: { name: string; plan: number; fact: number; percent: number }[];
+  index?: number;
+}
+
 export interface ReportDashboardData {
   kpis: ReportKpi[];
   highlights: ReportHighlight[];
   charts?: ReportChart[];
+  tables?: ReportTable[];
   notes?: ReportNoteSpec[];
   row_count?: number;
   sheet_name?: string | null;
@@ -460,9 +514,32 @@ export interface DashboardTicketCategory {
 export interface TaskSource {
   id: string;
   name: string;
+  // Admin drag-and-drop position; the dashboard table and the create-task
+  // dropdown both render in this order.
+  sort_order?: number;
   created_at: string;
   task_count?: number;
 }
+
+// One row of the dashboard's per-source rollup. `source_id` is null for the
+// trailing "Manbasiz" row (tasks created before a source was picked).
+export interface TaskSourceStat {
+  source_id: string | null;
+  source_name: string;
+  total: number;
+  completed: number;
+  in_progress: number;
+  new: number;
+  overdue: number;
+}
+
+// Cell → drill-down mapping. Mirrors the backend's `bucket` query param.
+export type TaskSourceBucket =
+  | "total"
+  | "new"
+  | "in_progress"
+  | "completed"
+  | "overdue";
 
 export interface TaskAssignee {
   user_id: string;
@@ -472,6 +549,8 @@ export interface TaskAssignee {
   // ixtiyoriy — eski mijozlar ularsiz ham ishlaydi.
   job_title?: string | null;
   department_name?: string | null;
+  // Stream-proxy URL; null when the user has no uploaded avatar.
+  avatar_url?: string | null;
   is_responsible: boolean;
   status: TaskStatus;
   completed_at?: string;

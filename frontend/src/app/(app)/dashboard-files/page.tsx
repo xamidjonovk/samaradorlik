@@ -41,7 +41,9 @@ export default function DashboardFilesPage() {
   });
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 max-w-3xl">
+    // Dashboard tahrirlagichi endi kartaning ichida turadi — 3xl da
+    // diagrammalar va mini jadvallar siqilib qolardi.
+    <div className="p-4 sm:p-6 space-y-4 max-w-5xl">
       <div className="flex items-start gap-2 flex-wrap">
         <div className="flex-1 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold">Hisobotlar tahlili</h1>
@@ -151,13 +153,53 @@ function ItemCard({ item }: { item: DashboardItem }) {
 
         {expanded && (
           <>
-            <p className="text-xs text-muted-foreground whitespace-pre-wrap">
-              {item.prompt_text}
-            </p>
+            {/* Topshiriq promti — dashboard AYNAN shundan quriladi, shuning
+                uchun u tahrirlagichdan oldin, alohida ramkada turadi. */}
+            <div className="rounded-md border bg-muted/25 p-3">
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Topshiriq ko&apos;rsatmasi (promt)
+              </p>
+              <p className="whitespace-pre-wrap text-xs">{item.prompt_text}</p>
+              {draft?.user_prompt && (
+                <>
+                  <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
+                  </p>
+                  <p className="whitespace-pre-wrap text-xs">{draft.user_prompt}</p>
+                </>
+              )}
+            </div>
+
+            {/* Oxirgi yuklangan fayl — «yangi fayl yuklash» tugmasi yonida
+                turadi, shunda qaysi fayl ustida ishlanayotgani ko'rinadi. */}
+            {draft && <LastFileRow submission={draft} />}
 
             {approved && draft?.summary_text && !formOpen && (
               <div className="rounded-md bg-muted/40 p-3">
                 <p className="text-sm whitespace-pre-wrap">{draft.summary_text}</p>
+              </div>
+            )}
+
+            {/* Yuklangan fayl bo'yicha HOZIR dashboardda nima turgani — va
+                uni to'liq tahrirlash. Tasdiqlangan yuklamada ham ochiq:
+                rahbar dashboardida chiqib turgan blokni to'g'rilashning
+                yagona yo'li faylni qaytadan yuklash bo'lib qolgan edi. */}
+            {draft && !formOpen && (
+              <div className="space-y-2 border-t pt-3">
+                <Label>Dashboard ko&apos;rinishi — tahrirlash mumkin</Label>
+                <SubmissionDashboardEditor
+                  key={draft.id}
+                  submissionId={draft.id}
+                  dashboard={draft.dashboard}
+                  spec={draft.dashboard_spec}
+                  onSaved={(patch) => {
+                    setDraft({ ...draft, ...patch });
+                    refresh();
+                    // Rahbar dashboardidagi kartochka ham shu ta'rifni
+                    // ko'rsatadi — keshi eskirmasin.
+                    qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
+                  }}
+                />
               </div>
             )}
 
@@ -167,7 +209,7 @@ function ItemCard({ item }: { item: DashboardItem }) {
                 variant="outline"
                 onClick={() => setFormOpen(true)}
               >
-                <MSIcon name="edit_note" className="h-4 w-4 mr-1" />
+                <MSIcon name="upload_file" className="h-4 w-4 mr-1" />
                 {approved
                   ? "Yangi fayl yuklash"
                   : draft
@@ -204,6 +246,68 @@ function ItemCard({ item }: { item: DashboardItem }) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function fmtSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function fmtWhen(iso?: string | null) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
+}
+
+/** Oxirgi yuklangan Excel — nomi, hajmi, sanasi va yuklab olish tugmasi.
+ *
+ *  Dashboard raqamlari AYNAN shu fayldan chiqadi, shuning uchun tahrirlashdan
+ *  oldin qaysi fayl ustida ishlanayotganini ko'rsatib turish kerak. */
+function LastFileRow({ submission }: { submission: DashboardSubmission }) {
+  const [busy, setBusy] = useState(false);
+
+  const download = async () => {
+    setBusy(true);
+    try {
+      const res = await dashboardFilesApi.downloadSubmissionFile(submission.id);
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = submission.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-2 rounded-md border bg-muted/25 p-2.5">
+      <MSIcon name="description" className="h-5 w-5 shrink-0 text-emerald-600" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-xs font-medium" title={submission.filename}>
+          {submission.filename}
+        </p>
+        <p className="text-[11px] text-muted-foreground">
+          Oxirgi yuklangan fayl · {fmtSize(submission.size_bytes)}
+          {submission.created_at ? ` · ${fmtWhen(submission.created_at)}` : ""}
+        </p>
+      </div>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="shrink-0"
+        disabled={busy}
+        onClick={download}
+      >
+        <MSIcon name="download" className="h-4 w-4 mr-1" />
+        Yuklab olish
+      </Button>
+    </div>
   );
 }
 

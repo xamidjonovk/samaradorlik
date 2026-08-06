@@ -45,6 +45,15 @@ const SummaryTickets = dynamic(
     ),
   { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
 );
+// Per-source rollup table — sits under the reports section. Lazy for the same
+// reason: it is below the fold and costs its own aggregate request.
+const TaskSourceStatsTable = dynamic(
+  () =>
+    import("@/components/dashboard/TaskSourceStatsTable").then(
+      (m) => m.TaskSourceStatsTable,
+    ),
+  { ssr: false, loading: () => <Skeleton className="h-64 rounded-[20px]" /> },
+);
 import type {
   Task,
   TaskFlagType,
@@ -496,6 +505,12 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       )}
+
+      {/* Per-source task rollup — every number drills into the matching task
+          list. Row order comes from /admin/task-sources drag-and-drop. Sits
+          above the leaderboard: it answers "where is the work coming from",
+          which leaders read before the per-person ranking. */}
+      <TaskSourceStatsTable />
 
       {/* ── D2b leaderboard — Samaradorlik reytingi (report:view) ──────── */}
       {canLeaderboard && leaderboard && leaderboard.length > 0 && (
