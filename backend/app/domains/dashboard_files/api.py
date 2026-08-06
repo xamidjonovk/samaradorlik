@@ -886,15 +886,22 @@ async def update_submission_dashboard(
     # noldan tuzilmaydi — aks holda bitta jumla butun ko'rinishni o'chirardi.
     ai_error: str | None = None
     ai_prompt = (body.ai_prompt or "").strip()
-    if ai_prompt:
+    if ai_prompt or body.regenerate:
         item_for_prompt = await db.get(DashboardItem, submission.item_id)
+        # Tahrirlash rejimida promt hali saqlanmagan bo'lishi mumkin — admin
+        # uni avval SINAB ko'radi, keyin saqlaydi.
+        admin_prompt = (body.prompt_override or "").strip() or (
+            item_for_prompt.prompt_text if item_for_prompt else ""
+        )
         generated, ai_error = await dash.generate_spec(
             title=submission.title,
-            admin_prompt=(item_for_prompt.prompt_text if item_for_prompt else ""),
-            user_prompt=ai_prompt,
+            admin_prompt=admin_prompt,
+            user_prompt=ai_prompt or None,
             summary_text=submission.summary_text,
             parsed=sheets,
-            base_spec=effective,
+            # `regenerate` — namuna berilmaydi, ya'ni natija mavjud ta'rif
+            # bilan BIRLASHTIRILMAYDI, uni butunlay almashtiradi.
+            base_spec=None if body.regenerate else effective,
         )
         # Zaxira ta'rif (AI ishlamadi) mavjud ko'rinishni yo'q qilib
         # yubormasin — xato bo'lsa tahrirlangan ta'rif o'z holicha qoladi.
@@ -903,18 +910,30 @@ async def update_submission_dashboard(
         # bir qismini qaytarib qolganini tashlab ketardi, ya'ni bitta blok
         # qo'shdirgan odam ikkitasini yo'qotardi.
         if not dash.is_empty(generated) and ai_error is None:
-            merged, _ = dash.validate_spec(dash.merge_specs(effective, generated), sheets)
-            effective = merged
+            if body.regenerate:
+                effective, _ = dash.validate_spec(generated, sheets)
+            else:
+                merged, _ = dash.validate_spec(
+                    dash.merge_specs(effective, generated), sheets
+                )
+                effective = merged
 
     computed = dash.compute(effective, sheets)
 
-    submission.dashboard_spec = effective
-    submission.dashboard = computed
-    if body.save_to_item and not dash.is_empty(effective):
-        item = await db.get(DashboardItem, submission.item_id)
-        if item is not None:
-            item.dashboard_spec = effective
-    await db.commit()
+    # `persist=False` — tahrirlash rejimidagi oldindan ko'rish. Natija
+    # qaytariladi, lekin DB'ga tegilmaydi: boshqalar ko'radigan dashboard
+    # faqat «Saqlash» bosilganda (persist=True) o'zgaradi.
+    if body.persist:
+        submission.dashboard_spec = effective
+        submission.dashboard = computed
+        if body.save_to_item and not dash.is_empty(effective):
+            item = await db.get(DashboardItem, submission.item_id)
+            if item is not None:
+                item.dashboard_spec = effective
+        await db.commit()
+    else:
+        # Yuklanmagan o'zgarishlar sessiyada osilib qolmasin.
+        db.expunge_all()
 
     return DashboardPreviewOut(
         spec=ReportDashboardSpec.model_validate(effective),
@@ -1033,6 +1052,8 @@ async def list_tickets(
             size_bytes=submission.size_bytes,
             uploaded_at=submission.created_at,
             dashboard=submission.dashboard,
+            dashboard_spec=submission.dashboard_spec,
+            prompt_text=item.prompt_text,
         )
         for submission, item in rows
     ]

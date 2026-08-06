@@ -1,20 +1,52 @@
 "use client";
-import { use, useState } from "react";
+
+/**
+ * Bitta kategoriyadagi tasdiqlangan hisobot xulosalari.
+ *
+ * Ko'rinish dashboarddagi «Hisobotlar» kafellari bilan bir oilada: shaffof
+ * shisha sirt va ortidagi rangli dog'lar.
+ *
+ * Admin (`dashboard_files:manage`) uchun har bir kartochkada «Tahrirlash
+ * rejimi» tugmasi bor: u o'sha dashboardni AYNAN o'sha yuklangan fayl va
+ * o'sha promt bo'yicha to'liq tahrirlash imkonini beradi. Tahrir davomida
+ * hech narsa saqlanmaydi (`persist=false`) — boshqalar ko'radigan dashboard
+ * faqat «Saqlash» bosilganda o'zgaradi, «Bekor qilish» esa eski holatga
+ * qaytaradi.
+ */
+
+import { use, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   DashboardSummaryTicket,
   DashboardTicketCategory,
+  ReportDashboardSpec,
+  ReportSheet,
 } from "@hokimiyat/shared/types";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { useHasPermission } from "@/hooks/use-permissions";
 import { UNCATEGORIZED_SLUG } from "@/components/dashboard-files/SummaryTickets";
 import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
+import DashboardSpecEditor, {
+  EMPTY_SPEC,
+  type SpecPreview,
+} from "@/components/reports/DashboardSpecEditor";
 import { formatUzDate } from "@/lib/businessCalendar";
+import { cn } from "@/lib/utils";
+
+/** Shisha sirt — dashboarddagi «Hisobotlar» bloki bilan bir xil retsept. */
+const GLASS = cn(
+  "relative overflow-hidden rounded-[24px] border border-white/50 dark:border-white/10",
+  "bg-gradient-to-br from-white/80 via-white/60 to-white/40",
+  "dark:from-white/[.10] dark:via-white/[.06] dark:to-white/[.03]",
+  "backdrop-blur-2xl shadow-[0_20px_60px_-24px_rgba(20,24,60,.45)]",
+);
 
 function formatSize(bytes: number): string {
   if (bytes <= 0) return "";
@@ -53,37 +85,48 @@ export default function CategorySummariesPage({
 
   return (
     // No max-width: the tickets span the full content area, edge to edge.
-    <div className="p-4 sm:p-6 space-y-4">
-      <div className="flex items-center gap-2">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div className="flex items-center gap-3">
         <Link href="/dashboard">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
             <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
         </Link>
-        {/* Same header scale as the other pages (see calendar/page.tsx). */}
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4F6BED] to-[#7C3AED] shadow-[0_8px_20px_-8px_rgba(79,107,237,.9)]">
+          <MSIcon name="lab_profile" className="h-6 w-6 text-white" />
+        </span>
         <div className="flex-1 min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold break-words">{title}</h1>
-          <p className="text-xs text-muted-foreground">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight break-words">
+            {title}
+          </h1>
+          <p className="text-[13px] text-muted-foreground">
             Tasdiqlangan hisobot xulosalari
+            {(tickets ?? []).length > 0 && ` · ${(tickets ?? []).length} ta`}
           </p>
         </div>
       </div>
 
       {isLoading ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-32 w-full rounded-[16px]" />
+            <Skeleton key={i} className="h-40 w-full rounded-[24px]" />
           ))}
         </div>
       ) : (tickets ?? []).length === 0 ? (
-        <Card className="p-8 text-center">
-          <p className="text-sm">Bu bo&apos;limda xulosa yo&apos;q</p>
+        <Card className={cn(GLASS, "p-10 text-center")}>
+          <MSIcon
+            name="inbox"
+            className="mx-auto mb-2 h-9 w-9 text-muted-foreground/60"
+          />
+          <p className="text-sm text-muted-foreground">
+            Bu bo&apos;limda xulosa yo&apos;q
+          </p>
         </Card>
       ) : (
         // One ticket per row.
-        <div className="space-y-3">
+        <div className="space-y-4 sm:space-y-5">
           {(tickets ?? []).map((t) => (
-            <Ticket key={t.id} ticket={t} />
+            <Ticket key={t.id} ticket={t} categoryId={categoryId} />
           ))}
         </div>
       )}
@@ -91,12 +134,20 @@ export default function CategorySummariesPage({
   );
 }
 
-function Ticket({ ticket }: { ticket: DashboardSummaryTicket }) {
+function Ticket({
+  ticket,
+  categoryId,
+}: {
+  ticket: DashboardSummaryTicket;
+  categoryId: string;
+}) {
   // Matn endi ASOSIY blok emas: asosiy blokda raqamli dashboard turadi, matn
   // esa Excel fayl chipi kabi tugma ostida ochiladi. Shuning uchun boshlang'ich
   // holat — yopiq.
   const [showText, setShowText] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const canManage = useHasPermission("dashboard_files:manage");
   const hasDashboard = !isDashboardEmpty(ticket.dashboard);
 
   const download = async () => {
@@ -115,70 +166,335 @@ function Ticket({ ticket }: { ticket: DashboardSummaryTicket }) {
   };
 
   return (
-    <Card className="rounded-[16px] p-4 space-y-3">
-      <div className="flex items-start gap-2">
-        <span className="flex-1 min-w-0 break-words font-bold">{ticket.title}</span>
-        <span className="text-xs shrink-0">{ticket.author_name ?? ""}</span>
+    <Card className={cn(GLASS, "p-5 sm:p-6 space-y-4")}>
+      {/* Shisha ortidagi rang — blur aynan shuni sindiradi. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 -right-16 h-56 w-56 rounded-full bg-[#4F6BED]/20 blur-3xl"
+      />
+
+      <div className="relative flex items-start gap-3 flex-wrap">
+        <span className="flex-1 min-w-0 break-words text-[16px] font-extrabold text-[#343C6A] dark:text-foreground">
+          {ticket.title}
+        </span>
+        {ticket.author_name && (
+          <span className="shrink-0 rounded-full border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/10 px-3 py-1 text-[12px] font-medium text-muted-foreground backdrop-blur-sm">
+            {ticket.author_name}
+          </span>
+        )}
+        {canManage && !editing && (
+          <Button
+            size="sm"
+            className="h-8 shrink-0 px-3 text-xs"
+            onClick={() => setEditing(true)}
+          >
+            <MSIcon name="tune" className="mr-1 h-4 w-4" />
+            Tahrirlash rejimi
+          </Button>
+        )}
       </div>
 
-      {/* Asosiy blok — raqamlar. Dashboard bo'lmasa (eski yuklamalar) matn
-          o'sha eski o'rnida qoladi, aks holda bo'lim bo'm-bo'sh ko'rinardi. */}
-      {hasDashboard ? (
-        <ReportDashboard data={ticket.dashboard} />
+      {editing ? (
+        <TicketEditor
+          ticket={ticket}
+          categoryId={categoryId}
+          onClose={() => setEditing(false)}
+        />
       ) : (
-        <p className="text-sm whitespace-pre-wrap">{ticket.summary_text}</p>
-      )}
+        <>
+          {/* Asosiy blok — raqamlar. Dashboard bo'lmasa (eski yuklamalar) matn
+              o'sha eski o'rnida qoladi, aks holda bo'lim bo'm-bo'sh ko'rinardi. */}
+          {hasDashboard ? (
+            <div className="relative">
+              <ReportDashboard data={ticket.dashboard} />
+            </div>
+          ) : (
+            <p className="relative text-sm whitespace-pre-wrap">{ticket.summary_text}</p>
+          )}
 
-      {/* The two controls do different things, so they do not look alike: the
-          text toggle is filled, the file is an outlined chip carrying its own
-          name — no chance of reading one as the other. */}
+          {/* The two controls do different things, so they do not look alike: the
+              text toggle is filled, the file is an outlined chip carrying its own
+              name — no chance of reading one as the other. */}
+          <div className="relative flex items-center gap-2 flex-wrap">
+            {hasDashboard && ticket.summary_text && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-8 px-3 text-xs font-normal"
+                onClick={() => setShowText((v) => !v)}
+              >
+                <MSIcon
+                  name={showText ? "unfold_less" : "description"}
+                  className="h-4 w-4 mr-1"
+                />
+                Xulosa matni
+              </Button>
+            )}
+
+            {ticket.filename && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 max-w-full px-3 text-xs font-normal border-dashed"
+                disabled={downloading}
+                onClick={download}
+                title={ticket.filename}
+              >
+                <MSIcon name="download" className="h-4 w-4 mr-1 shrink-0" />
+                <span className="truncate">{ticket.filename}</span>
+                {ticket.size_bytes > 0 && (
+                  <span className="ml-1 shrink-0">({formatSize(ticket.size_bytes)})</span>
+                )}
+              </Button>
+            )}
+
+            {/* Upload time sits with the file it describes, not with the title —
+                it is the sheet's date, not the summary's. */}
+            {ticket.uploaded_at && (
+              <span className="text-xs text-muted-foreground">
+                {formatUzDate(ticket.uploaded_at, { year: true, time: true })}
+              </span>
+            )}
+          </div>
+
+          {hasDashboard && showText && (
+            <p className="relative whitespace-pre-wrap rounded-[16px] border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/[.06] p-4 text-sm backdrop-blur-sm">
+              {ticket.summary_text}
+            </p>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Tahrirlash rejimi — bitta dashboardning to'liq tahriri.
+ *
+ * Uch narsa bir joyda: topshiriq PROMTI, dashboard ELEMENTLARI (blok ostidagi
+ * formalar, sudrab tartiblash, qo'lda qo'shish) va AI'ga qo'shimcha ko'rsatma.
+ * Har bir qadam serverda hisoblanadi, lekin `persist=false` bilan — ya'ni
+ * hech kim ko'radigan holat o'zgarmaydi. «Saqlash» esa ta'rifni ham shu
+ * yuklamaga, ham TOPSHIRIQNING o'ziga yozadi: keyingi fayl ham shu ko'rinishda
+ * hisoblanadi.
+ */
+function TicketEditor({
+  ticket,
+  categoryId,
+  onClose,
+}: {
+  ticket: DashboardSummaryTicket;
+  categoryId: string;
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const savedSpec = ticket.dashboard_spec ?? EMPTY_SPEC;
+  const savedPrompt = ticket.prompt_text ?? "";
+
+  const [draftSpec, setDraftSpec] = useState<ReportDashboardSpec | null>(savedSpec);
+  const [prompt, setPrompt] = useState(savedPrompt);
+  const [saving, setSaving] = useState(false);
+  const [busyAi, setBusyAi] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // Qaytadan yaratilgan ko'rinish tahrirlagichga BOSHLANG'ICH holat sifatida
+  // uzatiladi — `key` bilan birga u tahrirlagichni yangi ta'rif bilan qayta
+  // quradi (aks holda eski preview ekranda qolib ketardi).
+  const [previewData, setPreviewData] = useState<SpecPreview | null>(null);
+
+  const { data: sheets } = useQuery({
+    queryKey: ["submission-sheets", ticket.id],
+    queryFn: () =>
+      dashboardFilesApi
+        .submissionSheets(ticket.id)
+        .then((r) => r.data as ReportSheet[]),
+    staleTime: 5 * 60_000,
+  });
+
+  const initialPreview = useMemo<SpecPreview | null>(
+    () =>
+      ticket.dashboard
+        ? { spec: savedSpec, dashboard: ticket.dashboard, sheets: [], ai_error: null }
+        : null,
+    [ticket.dashboard, savedSpec],
+  );
+
+  /** Oldindan ko'rish — natija qaytariladi, lekin saqlanmaydi.
+   *
+   *  Promt saqlanmagan bo'lsa ham AI shu yerdagi QORALAMA promtni oladi:
+   *  admin avval sinab ko'radi, keyin saqlaydi. */
+  const preview = useCallback(
+    async (
+      next: ReportDashboardSpec,
+      aiPrompt?: string,
+      regenerate = false,
+    ): Promise<SpecPreview> => {
+      const res = await dashboardFilesApi.updateSubmissionDashboard(
+        ticket.id,
+        next,
+        false,
+        aiPrompt,
+        false, // persist=false — bu faqat ko'rish
+        { regenerate, prompt_override: prompt },
+      );
+      return res.data as SpecPreview;
+    },
+    [ticket.id, prompt],
+  );
+
+  const recompute = useCallback(
+    (next: ReportDashboardSpec) => preview(next),
+    [preview],
+  );
+  const askAi = useCallback(
+    (next: ReportDashboardSpec, aiPrompt: string) => preview(next, aiPrompt),
+    [preview],
+  );
+
+  const promptChanged = prompt.trim() !== savedPrompt.trim();
+
+  /** «Promt bo'yicha qaytadan yaratish» — ko'rinish NOLDAN tuziladi.
+   *  Mavjud bloklar namuna ham bo'lmaydi, shuning uchun tasdiq so'raladi. */
+  const regenerate = async () => {
+    if (
+      !window.confirm(
+        "Dashboard promt bo'yicha qaytadan tuziladi va hozirgi bloklar " +
+          "o'rnini yangilari egallaydi. Davom etilsinmi?",
+      )
+    )
+      return;
+    setBusyAi(true);
+    setErr(null);
+    try {
+      const data = await preview(draftSpec ?? EMPTY_SPEC, undefined, true);
+      setDraftSpec(data.spec);
+      setPreviewData(data);
+      setErr(data.ai_error ?? null);
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "AI qaytadan tuza olmadi.",
+      );
+    } finally {
+      setBusyAi(false);
+    }
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setErr(null);
+    try {
+      // Promt topshiriqning o'ziga tegishli — u dashboard ta'rifidan alohida
+      // saqlanadi va keyingi yuklamalarda AI'ga shu matn boradi.
+      if (promptChanged && prompt.trim()) {
+        await dashboardFilesApi.updateItem(ticket.item_id, {
+          prompt_text: prompt.trim(),
+        });
+      }
+      await dashboardFilesApi.updateSubmissionDashboard(
+        ticket.id,
+        draftSpec ?? EMPTY_SPEC,
+        true, // topshiriqqa ham yoziladi — ko'rinish doimiy bo'lib qoladi
+        undefined,
+        true, // persist
+      );
+      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
+      onClose();
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "Saqlab bo'lmadi.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="relative space-y-3 rounded-[20px] border border-[#4F6BED]/40 bg-[#4F6BED]/[0.05] p-4 backdrop-blur-sm">
       <div className="flex items-center gap-2 flex-wrap">
-        {hasDashboard && ticket.summary_text && (
+        <MSIcon name="tune" className="h-4 w-4 text-[#4F6BED]" />
+        <span className="text-sm font-bold text-[#4F6BED]">Tahrirlash rejimi</span>
+        <span className="text-[11px] text-muted-foreground">
+          o&apos;zgarishlar «Saqlash» bosilgunicha hech kimga ko&apos;rinmaydi
+        </span>
+        <div className="ml-auto flex items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
-            className="h-8 px-3 text-xs font-normal"
-            onClick={() => setShowText((v) => !v)}
+            className="h-8 px-3 text-xs"
+            disabled={saving || busyAi}
+            onClick={() => void regenerate()}
+            title="Ko'rinish promt bo'yicha noldan tuziladi"
           >
-            <MSIcon
-              name={showText ? "unfold_less" : "description"}
-              className="h-4 w-4 mr-1"
-            />
-            Xulosa matni
+            <MSIcon name="auto_awesome" className="mr-1 h-4 w-4" />
+            {busyAi ? "Yaratilmoqda..." : "Promt bo'yicha qaytadan yaratish"}
           </Button>
-        )}
-
-        {ticket.filename && (
           <Button
             size="sm"
             variant="outline"
-            className="h-8 px-3 text-xs font-normal border-dashed max-w-full"
-            disabled={downloading}
-            onClick={download}
-            title={ticket.filename}
+            className="h-8 px-3 text-xs"
+            disabled={saving}
+            onClick={onClose}
           >
-            <MSIcon name="download" className="h-4 w-4 mr-1 shrink-0" />
-            <span className="truncate">{ticket.filename}</span>
-            {ticket.size_bytes > 0 && (
-              <span className="ml-1 shrink-0">({formatSize(ticket.size_bytes)})</span>
-            )}
+            Bekor qilish
           </Button>
-        )}
-
-        {/* Upload time sits with the file it describes, not with the title —
-            it is the sheet's date, not the summary's. */}
-        {ticket.uploaded_at && (
-          <span className="text-xs">
-            {formatUzDate(ticket.uploaded_at, { year: true, time: true })}
-          </span>
-        )}
+          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving} onClick={save}>
+            <MSIcon name="save" className="mr-1 h-4 w-4" />
+            {saving ? "Saqlanmoqda..." : "Saqlash"}
+          </Button>
+        </div>
       </div>
 
-      {hasDashboard && showText && (
-        <p className="whitespace-pre-wrap rounded-[12px] bg-muted/40 p-3 text-sm">
-          {ticket.summary_text}
+      {err && <p className="text-xs text-destructive">{err}</p>}
+
+      {/* Topshiriq promti — dashboard shu matndan tug'iladi, shuning uchun u
+          tahrirlagichning boshida turadi. */}
+      <div className="space-y-1.5 rounded-[14px] border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/[.06] p-3">
+        <label
+          htmlFor={`prompt-${ticket.id}`}
+          className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"
+        >
+          <MSIcon name="edit_note" className="h-3.5 w-3.5" />
+          Topshiriq promti
+          {promptChanged && (
+            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-600">
+              o&apos;zgardi
+            </span>
+          )}
+        </label>
+        <Textarea
+          id={`prompt-${ticket.id}`}
+          rows={3}
+          className="text-xs"
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="Masalan: hududlar kesimida reja va amalda ustunlari bo'yicha mini jadval"
+        />
+        <p className="text-[10px] text-muted-foreground">
+          Saqlanganda promt topshiriqqa yoziladi — keyingi yuklamalarda AI shu
+          ko&apos;rsatmaga amal qiladi.
         </p>
-      )}
-    </Card>
+      </div>
+
+      <DashboardSpecEditor
+        // Qaytadan yaratilganda tahrirlagich yangi ta'rif bilan qayta
+        // quriladi — ichki `preview` holati eskisida qolib ketmasin.
+        key={previewData ? "regenerated" : "initial"}
+        file={null}
+        promptText={prompt}
+        title={ticket.title}
+        spec={draftSpec}
+        onSpecChange={setDraftSpec}
+        recompute={recompute}
+        askAi={askAi}
+        availableSheets={sheets}
+        initialPreview={previewData ?? initialPreview}
+        recomputeLabel="Qayta hisoblash"
+        // Blok qo'shilgan/o'chirilgan/sudralganda natija DARHOL qayta
+        // hisoblanadi. Bu xavfsiz, chunki tahrirlash rejimida hisoblash
+        // `persist=false` bilan ketadi — DB'ga hech narsa yozilmaydi.
+        autoApply
+      />
+    </div>
   );
 }

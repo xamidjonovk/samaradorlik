@@ -3,7 +3,7 @@
 /**
  * Drill-down behind every cell of the dashboard's «Topshiriq manbalari» table.
  *
- * The route param is the source id, or the literal "none" for the «Manbasiz»
+ * The route param is the source id, or the literal "none" for the «Boshqa»
  * row. `?bucket=` selects which counter was clicked; the bucket chips let the
  * reader switch without going back to the dashboard.
  *
@@ -98,7 +98,7 @@ function TaskSourceDetailPage({
   });
 
   const sourceName = unsourced
-    ? "Manbasiz"
+    ? "Boshqa"
     : (sources ?? []).find((s) => s.id === id)?.name ?? "Topshiriq manbaasi";
 
   const { data, isLoading } = useQuery({

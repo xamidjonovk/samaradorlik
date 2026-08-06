@@ -523,6 +523,11 @@ export interface DashboardSummaryTicket {
   uploaded_at?: string | null;
   // Shu faylning raqamli ko'rinishi — asosiy blokda matndan oldin turadi.
   dashboard?: ReportDashboardData | null;
+  // Ko'rinish qaysi ta'rifdan chiqqani — admin tahrirlash rejimi shundan
+  // boshlanadi.
+  dashboard_spec?: ReportDashboardSpec | null;
+  // Topshiriqning oxirgi promti — tahrirlash rejimida o'zgartiriladi.
+  prompt_text?: string | null;
 }
 
 // A dashboard tile. `id` is null for the uncategorised bucket.
@@ -545,7 +550,7 @@ export interface TaskSource {
 }
 
 // One row of the dashboard's per-source rollup. `source_id` is null for the
-// trailing "Manbasiz" row (tasks created before a source was picked).
+// trailing "Boshqa" row (tasks created before a source was picked).
 export interface TaskSourceStat {
   source_id: string | null;
   source_name: string;

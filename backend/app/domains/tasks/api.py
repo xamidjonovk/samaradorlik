@@ -941,7 +941,7 @@ async def list_tasks(
     source_id: UUID | None = Query(None),
     unsourced: bool = Query(
         False,
-        description="Only tasks with no source — the «Manbasiz» dashboard row.",
+        description="Only tasks with no source — the «Boshqa» dashboard row.",
     ),
     bucket: SourceBucket | None = Query(
         None,
@@ -1032,7 +1032,7 @@ async def source_stats(
     """Per-source task rollup for the dashboard's «Topshiriq manbalari» table.
 
     One row per admin-defined source, in the admin's drag-and-drop order, plus
-    a trailing «Manbasiz» row for tasks created before a source was picked —
+    a trailing «Boshqa» row for tasks created before a source was picked —
     without it the column totals would not add up to the task count leaders
     see elsewhere, which reads as a bug.
 
@@ -1091,7 +1091,7 @@ async def source_stats(
     ]
     unsourced = by_source.get(None)
     if unsourced and unsourced["total"]:
-        items.append({"source_id": None, "source_name": "Manbasiz", **unsourced})
+        items.append({"source_id": None, "source_name": "Boshqa", **unsourced})
 
     return {"items": items}
 

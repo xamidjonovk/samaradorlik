@@ -246,6 +246,17 @@ class SubmissionDashboardUpdate(BaseModel):
     #: qo'shadi yoki so'ralganini to'g'rilaydi) va natija qayta hisoblanadi.
     #: Bo'sh bo'lsa AI umuman chaqirilmaydi: oddiy tahrir tez va arzon qoladi.
     ai_prompt: Optional[str] = Field(default=None, max_length=2000)
+    #: `False` — natija QAYTARILADI, lekin hech qayerga yozilmaydi. Tahrirlash
+    #: rejimi shu bilan ishlaydi: har bir qadam oldindan ko'rinadi, ammo
+    #: boshqalar ko'radigan dashboard faqat «Saqlash» bosilganda o'zgaradi.
+    persist: bool = True
+    #: `True` — ta'rif NOLDAN tuziladi: yuborilgan `spec` namuna sifatida ham
+    #: ishlatilmaydi. «Promt bo'yicha qaytadan yaratish» aynan shu (blok
+    #: qo'shish emas, butun ko'rinishni almashtirish).
+    regenerate: bool = False
+    #: Generatsiyada ishlatiladigan promt. Bo'sh bo'lsa topshiriqda saqlangani
+    #: olinadi. Tahrirlash rejimida admin promtni SAQLAMASDAN sinab ko'radi.
+    prompt_override: Optional[str] = Field(default=None, max_length=4000)
 
 
 class SubmissionOut(BaseModel):
@@ -334,6 +345,11 @@ class SummaryTicketOut(BaseModel):
     uploaded_at: Optional[datetime] = None
     #: Shu faylning raqamli ko'rinishi — sahifada matndan oldin turadi.
     dashboard: Optional[dict] = None
+    #: Shu ko'rinish qaysi ta'rifdan chiqqani — tahrirlash rejimi shundan
+    #: boshlanadi (admin uchun; oddiy foydalanuvchi uni ishlatmaydi).
+    dashboard_spec: Optional[ReportDashboardSpec] = None
+    #: Topshiriqning oxirgi promti — tahrirlash rejimida u ham o'zgartiriladi.
+    prompt_text: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

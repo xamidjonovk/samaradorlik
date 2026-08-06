@@ -594,11 +594,23 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     /** To'ldirilsa AI mavjud ta'rif USTIGA blok qo'shadi — o'n soniyalar
      *  ketadi, shuning uchun so'rov LLM taymauti bilan ketadi. */
     ai_prompt?: string,
+    /** `false` — natija faqat qaytariladi, hech qayerga yozilmaydi
+     *  (tahrirlash rejimidagi oldindan ko'rish). */
+    persist = true,
+    /** Ta'rifni NOLDAN tuzish: mavjud bloklar namuna ham bo'lmaydi. */
+    opts?: { regenerate?: boolean; prompt_override?: string },
   ) =>
     api.patch(
       `/dashboard-files/submissions/${submissionId}/dashboard`,
-      { spec, save_to_item, ai_prompt: ai_prompt || null },
-      ai_prompt ? { timeout: LLM_TIMEOUT_MS } : undefined,
+      {
+        spec,
+        save_to_item,
+        ai_prompt: ai_prompt || null,
+        persist,
+        regenerate: opts?.regenerate ?? false,
+        prompt_override: opts?.prompt_override || null,
+      },
+      ai_prompt || opts?.regenerate ? { timeout: LLM_TIMEOUT_MS } : undefined,
     ),
   approve: (submissionId: string) =>
     api.post(`/dashboard-files/submissions/${submissionId}/approve`),

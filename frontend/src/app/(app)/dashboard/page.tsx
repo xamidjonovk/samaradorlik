@@ -27,23 +27,15 @@ const StaffMonitorWidget = dynamic(
   () => import("@/components/staff/StaffMonitorWidget"),
   { ssr: false, loading: () => <Skeleton className="h-[420px] rounded-[20px]" /> },
 );
-// Recharts-backed report section → browser only, lazy so charts never weigh
-// down the dashboard's first paint.
-const DashboardReports = dynamic(
-  () =>
-    import("@/components/reports/DashboardReports").then(
-      (m) => m.DashboardReports,
-    ),
-  { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
-);
-// Approved LLM summaries from "Dashboardga fayllar" — lazy for the same reason
-// as the report section: it sits below the fold.
+// Approved LLM summaries from "Dashboardga fayllar" — lazy: it costs its own
+// request and the glass surface is browser-only anyway. Skeleton height matches
+// the loaded block so the page does not jump (CLS).
 const SummaryTickets = dynamic(
   () =>
     import("@/components/dashboard-files/SummaryTickets").then(
       (m) => m.SummaryTickets,
     ),
-  { ssr: false, loading: () => <Skeleton className="h-40 rounded-[20px]" /> },
+  { ssr: false, loading: () => <Skeleton className="h-[260px] rounded-[24px]" /> },
 );
 // Per-source rollup table — sits under the reports section. Lazy for the same
 // reason: it is below the fold and costs its own aggregate request.
@@ -596,11 +588,6 @@ export default function DashboardPage() {
       {/* permission-gated region widget — sits beneath the task blocks; its
           "Hududiy tahlil" title lives inside the card (before the selects). */}
       {canRegionMap && <RegionMapWidget />}
-
-      {/* AI-analysed Excel reports — own reports plus, for leaders, everything
-          authored in the department subtree. Lazy: recharts is heavy and the
-          section sits below the fold. */}
-      <DashboardReports />
     </div>
   );
 }

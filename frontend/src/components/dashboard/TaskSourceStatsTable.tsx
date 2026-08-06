@@ -73,7 +73,7 @@ const COLUMNS: {
 ];
 
 function detailHref(row: TaskSourceStat, bucket: TaskSourceBucket) {
-  // The "Manbasiz" row has no id — its drill-down is keyed by the literal
+  // The "Boshqa" row has no id — its drill-down is keyed by the literal
   // "none", which the detail page translates back into "no source".
   const id = row.source_id ?? "none";
   return `/dashboard/task-sources/${id}?bucket=${bucket}`;

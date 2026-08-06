@@ -272,6 +272,13 @@ export default function DashboardSpecEditor({
     kind: ReportBlockKind;
     index: number;
   } | null>(null);
+  // Sudrab tartiblash: ushlab turilgan blok. Faqat BIR XIL turdagi bloklar
+  // o'rin almashadi — ko'rsatkich kartochkasini diagrammalar orasiga
+  // qo'yib bo'lmaydi, chunki ular ta'rifda alohida ro'yxatlarda yotadi.
+  const [dragging, setDragging] = useState<{
+    kind: ReportBlockKind;
+    index: number;
+  } | null>(null);
 
   const current: ReportDashboardSpec = {
     kpis: spec?.kpis ?? [],
@@ -496,6 +503,23 @@ export default function DashboardSpecEditor({
         i === index ? { ...row, ...value } : row,
       ) as ReportDashboardSpec[K],
     );
+  }
+
+  /** Blokni `from` o'rnidan `to` o'rniga surish — sudrab tartiblash uchun.
+   *  `move` qo'shni bilan o'rin almashtiradi, bu esa uzoqroqqa tashlashni
+   *  ham to'g'ri bajaradi (oradagi bloklar siljiydi, sakramaydi). */
+  function reorder<K extends keyof ReportDashboardSpec>(key: K, from: number, to: number) {
+    if (from === to) return;
+    // Ro'yxat turi K bo'yicha aniqlanadi; splice uchun bir jinsli massiv
+    // kerak, shuning uchun elementlar `unknown[]` sifatida ko'chiriladi.
+    const list = [...(current[key] as unknown[])];
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    replace(key, list as ReportDashboardSpec[K]);
+    setOpenBlock((prev) =>
+      prev && prev.kind === key && prev.index === from ? { ...prev, index: to } : null,
+    );
+    void afterStructuralChange({ ...current, [key]: list });
   }
 
   function move<K extends keyof ReportDashboardSpec>(key: K, index: number, dir: -1 | 1) {
@@ -1455,14 +1479,47 @@ export default function DashboardSpecEditor({
     const total = current[kind].length;
     const open = openBlock?.kind === kind && openBlock.index === index;
     if (index >= total) return null;
+    const dragged = dragging?.kind === kind && dragging.index === index;
+    const dropTarget = !!dragging && dragging.kind === kind && !dragged;
     return (
       <div
+        // Tashlash zonasi butun panel: kichkina tutqichga aniq tushirishga
+        // majburlash sudrashni asabiy qiladi.
+        onDragOver={(e) => {
+          if (dropTarget) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!dropTarget) return;
+          e.preventDefault();
+          reorder(kind, dragging.index, index);
+          setDragging(null);
+        }}
         className={cn(
-          "rounded-[12px] border transition-colors",
+          "rounded-[12px] border transition-all",
           open ? "border-[#4F6BED]/50 bg-[#4F6BED]/[0.04]" : "border-border/60 bg-muted/20",
+          dragged && "opacity-40",
+          dropTarget && "border-[#4F6BED] border-dashed bg-[#4F6BED]/[0.06]",
         )}
       >
         <div className="flex items-center gap-1 px-2 py-1.5">
+          {/* Sudrash tutqichi — faqat shu joydan ushlanadi, aks holda forma
+              ichidagi matnni belgilash ham sudrashni boshlab yuborardi. */}
+          <span
+            draggable={total > 1}
+            onDragStart={(e) => {
+              setDragging({ kind, index });
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onDragEnd={() => setDragging(null)}
+            title={total > 1 ? "Ushlab tartibini o'zgartiring" : undefined}
+            aria-label="Tartibini o'zgartirish"
+            className={cn(
+              "flex h-6 w-5 items-center justify-center rounded text-muted-foreground",
+              total > 1 ? "cursor-grab active:cursor-grabbing hover:bg-muted" : "opacity-30",
+            )}
+          >
+            <MSIcon name="drag_indicator" className="h-4 w-4" />
+          </span>
           <MSIcon name={meta.icon} className="h-3.5 w-3.5 text-muted-foreground" />
           <span className="text-[11px] font-semibold text-muted-foreground">
             {meta.label} #{index + 1}
