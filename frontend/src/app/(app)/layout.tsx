@@ -109,7 +109,7 @@ const NAV: NavItem[] = [
     href: "/dashboard",
     label: "Dashboard",
     icon: "dashboard",
-    roles: ["super_admin", "rahbar", "bolim_boshlighi"],
+    roles: null,
   },
   { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
   {
@@ -125,7 +125,12 @@ const NAV: NavItem[] = [
     // parametri ham, sahifa ichidagi filtr ham yo'q, aks holda bitta narsa
     // ikki joydan boshqarilardi.
     children: [
-      { href: "/tasks", label: "Barcha topshiriqlar", icon: "list", roles: null },
+      {
+        href: "/tasks",
+        label: "Barcha topshiriqlar",
+        icon: "list",
+        roles: null,
+      },
       {
         href: "/tasks/kechikkan/bajarilmagan",
         label: "Kechikkan — bajarilmagan",
@@ -149,7 +154,12 @@ const NAV: NavItem[] = [
     // Bugungi, hali tugamagan majlislar soni. Nolda chizilmaydi.
     badge: MajlisBadge,
     children: [
-      { href: "/majlis", label: "Kalendar", icon: "calendar_month", roles: null },
+      {
+        href: "/majlis",
+        label: "Kalendar",
+        icon: "calendar_month",
+        roles: null,
+      },
       {
         href: "/majlis/meniki",
         label: "Mening majlislarim",
@@ -181,7 +191,7 @@ const NAV: NavItem[] = [
     href: "/reports",
     label: "Hisobotlar",
     icon: "monitoring",
-    roles: ["super_admin", "rahbar", "bolim_boshlighi", "kuzatuvchi"],
+    roles: ["super_admin"],
   },
   {
     href: "/messaging",
@@ -650,7 +660,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   const isVisible = (item: NavItem): boolean => {
-    if (item.permissionAnyOf && !item.permissionAnyOf.some((k) => permSet.has(k)))
+    if (
+      item.permissionAnyOf &&
+      !item.permissionAnyOf.some((k) => permSet.has(k))
+    )
       return false;
     if (item.permissionKey && !permSet.has(item.permissionKey)) return false;
     if (item.permission) return user ? item.permission(user) : false;

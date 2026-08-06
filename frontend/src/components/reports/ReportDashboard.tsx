@@ -33,7 +33,7 @@ import {
 } from "recharts";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { cn } from "@/lib/utils";
-import { formatUzNumber, formatUzValue } from "@/lib/numberFormat";
+import { formatUzNumber, formatUzValue, parseUnitScale } from "@/lib/numberFormat";
 import type {
   ReportChart,
   ReportDashboardData,
@@ -85,10 +85,16 @@ export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
   );
 }
 
-/** O'q va tooltipdagi raqamlar ham «300 mlrd» ko'rinishida — jadvaldagidek emas. */
-function axisNumber(value: unknown): string {
-  const n = Number(value);
-  return Number.isFinite(n) ? formatUzNumber(n, 1) : String(value ?? "");
+/** O'q va tooltipdagi raqamlar ham «300 mlrd» ko'rinishida — jadvaldagidek emas.
+ *
+ *  O'q ham birlikning miqyosini hisobga oladi: aks holda tooltipda «254 mlrd»,
+ *  o'qda esa «254 ming» turib, bitta diagramma ikki xil raqam ko'rsatardi. */
+function axisNumber(unit?: string | null) {
+  const { factor } = parseUnitScale(unit);
+  return (value: unknown): string => {
+    const n = Number(value);
+    return Number.isFinite(n) ? formatUzNumber(n * factor, 1) : String(value ?? "");
+  };
 }
 
 function shortLabel(value: unknown): string {
@@ -103,9 +109,40 @@ function sideLabel(value: unknown): string {
   return s.length > 22 ? `${s.slice(0, 21)}…` : s;
 }
 
+/** Ko'p pog'onali sarlavhadan kelgan ustun nomlarining UMUMIY qismi.
+ *
+ *  Backend birlashtirilgan sarlavhani «Investitsiyalar (mlrd so'm) · Reja» va
+ *  «... · Fakt» qilib beradi (`excel.py` dagi `_header_names`). Legendada
+ *  ikkalasini to'liq yozish joyni yeydi va farqni ko'rsatmaydi, shuning uchun
+ *  bir xil bosh qismi olib tashlanadi: legendada «Reja» va «Fakt» qoladi.
+ *  Umumiy qism yo'q bo'lsa nom o'zgarmaydi.
+ *
+ *  AJRATGICH `excel.py._header_names` bilan bir xil bo'lishi SHART — u yerda
+ *  o'zgarsa bu yer ham o'zgaradi, aks holda legend qisqarmay qoladi.
+ */
+function seriesLabeller(series: string[]) {
+  const SEP = " · ";
+  const split = series.map((s) => s.split(SEP));
+  let shared = 0;
+  if (split.length > 1) {
+    const [head, ...tail] = split;
+    while (
+      shared < head.length - 1 &&
+      tail.every((p) => p.length > shared + 1 && p[shared] === head[shared])
+    ) {
+      shared += 1;
+    }
+  }
+  return (key: string): string => {
+    const parts = key.split(SEP);
+    return parts.slice(shared).join(SEP) || key;
+  };
+}
+
 function ChartBlock({ chart }: { chart: ReportChart }) {
   const { type, x_key, series, data } = chart;
   const gradientId = `grad-${chart.title.replace(/\W+/g, "")}-${type}`;
+  const seriesLabel = seriesLabeller(series);
 
   const axis = {
     stroke: "currentColor",
@@ -130,7 +167,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
       />
       {horizontal ? (
         <>
-          <XAxis type="number" tickFormatter={axisNumber} {...axis} />
+          <XAxis type="number" tickFormatter={axisNumber(chart.unit)} {...axis} />
           <YAxis
             type="category"
             dataKey={x_key}
@@ -142,11 +179,16 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
       ) : (
         <>
           <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
-          <YAxis tickFormatter={axisNumber} width={64} {...axis} />
+          <YAxis tickFormatter={axisNumber(chart.unit)} width={64} {...axis} />
         </>
       )}
       <Tooltip
-        formatter={(v: unknown) => formatUzValue(Number(v), chart.unit)}
+        // Ikkinchi qiymat — qator nomi: recharts uni `dataKey` dan oladi,
+        // bizga esa qisqartirilgani kerak.
+        formatter={(v: unknown, name: unknown) => [
+          formatUzValue(Number(v), chart.unit, 3),
+          seriesLabel(String(name ?? "")),
+        ]}
         contentStyle={{
           borderRadius: 14,
           border: "1px solid rgba(120,120,140,.25)",
@@ -179,7 +221,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             <Cell key={i} fill={SERIES_COLORS[i % SERIES_COLORS.length]} />
           ))}
         </Pie>
-        <Tooltip formatter={(v: unknown) => formatUzValue(Number(v), chart.unit)} />
+        <Tooltip formatter={(v: unknown) => formatUzValue(Number(v), chart.unit, 3)} />
       </PieChart>
     );
   } else if (type === "line") {
@@ -192,6 +234,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             key={key}
             type="monotone"
             dataKey={key}
+            name={seriesLabel(key)}
             stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
             strokeWidth={3}
             dot={{ r: 3, strokeWidth: 0, fill: SERIES_COLORS[i % SERIES_COLORS.length] }}
@@ -218,6 +261,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             key={key}
             type="monotone"
             dataKey={key}
+            name={seriesLabel(key)}
             stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
             strokeWidth={2.5}
             fill={`url(#${gradientId}-${i})`}
@@ -257,6 +301,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             isAnimationActive={false}
             key={key}
             dataKey={key}
+            name={seriesLabel(key)}
             fill={`url(#${gradientId}-${i})`}
             radius={horizontal ? [0, 8, 8, 0] : [8, 8, 0, 0]}
             maxBarSize={46}
@@ -351,12 +396,17 @@ export default function ReportDashboard({
                 </div>
                 <p
                   className="mt-2 text-[24px] font-extrabold leading-tight tracking-tight sm:text-[30px]"
-                  title={String(kpi.value)}
+                  title={`${kpi.value}${kpi.unit ? ` ${kpi.unit}` : ""}`}
                 >
-                  {formatUzNumber(kpi.value)}
+                  {/* Miqyos («mlrd so'm») raqamga qo'shiladi, chunki katakdagi
+                      254789.2 aslida 254 mlrd 789 mln degani. Birlikning
+                      qolgan qismi («so'm») pastda alohida ko'rsatiladi. */}
+                  {formatUzNumber(kpi.value * parseUnitScale(kpi.unit).factor, 3)}
                 </p>
                 <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/75">
-                  {kpi.unit && <span>{kpi.unit}</span>}
+                  {parseUnitScale(kpi.unit).rest && (
+                    <span>{parseUnitScale(kpi.unit).rest}</span>
+                  )}
                   {kpi.sheet && (
                     <span className="truncate rounded-full bg-white/15 px-1.5 py-0.5 text-[10px]">
                       {kpi.sheet}

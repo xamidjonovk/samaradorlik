@@ -41,47 +41,130 @@ function small(n: number): string {
  * Asosiy formatlovchi. `maxUnits = 1` bo'lsa faqat eng katta birlik
  * qoladi ("300 mlrd") — tor joylarda ishlatiladi.
  */
-export function formatUzNumber(value: number | null | undefined, maxUnits: 1 | 2 = 2): string {
+//: Birliklar kattadan kichikka. Oxirgisi — birlik («ming» dan keyin qoldiq
+//: shunchaki son bo'lib qo'shilmaydi, u tashlanadi: 254 mlrd 789 mln 200 ming
+//: dan keyingi 15 so'm rahbarga kerak emas).
+const UNITS: { limit: number; label: string }[] = [
+  { limit: TRILLION, label: "trln" },
+  { limit: BILLION, label: "mlrd" },
+  { limit: MILLION, label: "mln" },
+  { limit: THOUSAND, label: "ming" },
+];
+
+export function formatUzNumber(
+  value: number | null | undefined,
+  maxUnits: 1 | 2 | 3 = 2,
+): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   if (!Number.isFinite(value)) return "—";
 
   const sign = value < 0 ? "-" : "";
-  const abs = Math.abs(value);
+  let abs = Math.abs(value);
 
-  const steps: { limit: number; label: string; next: number; nextLabel: string }[] = [
-    { limit: TRILLION, label: "trln", next: BILLION, nextLabel: "mlrd" },
-    { limit: BILLION, label: "mlrd", next: MILLION, nextLabel: "mln" },
-    { limit: MILLION, label: "mln", next: THOUSAND, nextLabel: "ming" },
-  ];
+  const start = UNITS.findIndex((u) => abs >= u.limit);
+  if (start === -1) return small(value);
 
-  for (const step of steps) {
-    if (abs < step.limit) continue;
-    const head = Math.floor(abs / step.limit);
-    const rest = abs - head * step.limit;
-    const tail = Math.floor(rest / step.next);
-    if (maxUnits === 1 || tail <= 0) {
-      // Bitta birlik qolganda kasr foydali: 1,4 mlrd — 1 mlrd dan aniqroq.
-      const withFraction = abs / step.limit;
-      const shown = tail > 0 && maxUnits === 1 ? small(Number(withFraction.toFixed(1))) : group(head);
-      return `${sign}${shown} ${step.label}`;
-    }
-    return `${sign}${group(head)} ${step.label} ${group(tail)} ${step.nextLabel}`;
+  // `maxUnits === 1` da kasr ko'rsatiladi («1,4 mlrd»), ko'p birlikda esa
+  // butun bo'laklar sanaladi («1 mlrd 400 mln»).
+  if (maxUnits === 1) {
+    const step = UNITS[start];
+    const scaled = abs / step.limit;
+    // Butun bo'lsa kasr yozilmaydi: «254 mlrd», «254,8 mlrd» emas.
+    const shown = Number.isInteger(scaled) ? group(scaled) : small(Number(scaled.toFixed(1)));
+    return `${sign}${shown} ${step.label}`;
   }
 
-  return small(value);
+  const parts: string[] = [];
+  for (let i = start; i < UNITS.length && parts.length < maxUnits; i += 1) {
+    const { limit, label } = UNITS[i];
+    const head = Math.floor(abs / limit);
+    // Nol bo'lak yozilmaydi («300 mlrd 0 mln» — shovqin), lekin oraliqdagi
+    // nolni o'tkazib yuborib keyingisini olish mumkin: «1 trln 5 mln».
+    if (head > 0) {
+      parts.push(`${group(head)} ${label}`);
+      abs -= head * limit;
+    }
+  }
+
+  return `${sign}${parts.join(" ")}`;
+}
+
+/**
+ * O'lchov birligidagi MIQYOS so'zi va uning ko'paytmasi.
+ *
+ * NEGA: Excel jadvalining sarlavhasi o'lchov birligini aytadi, katakda esa
+ * shu birlikdagi son turadi. «(mln so'm)» sarlavhasi ostidagi 254789.2 —
+ * 254 789 200 000 so'm, ya'ni «254 mlrd 789 mln 200 ming so'm». Miqyosni
+ * hisobga olmasak ekranda «254 ming 789» chiqadi va rahbar mlrd o'rniga
+ * ming ko'radi.
+ *
+ * Lotin ham, kirill ham: hokimlik jadvallarining ko'pi kirill yozuvda.
+ */
+//: `\b` kirill harflari bilan ishlamaydi (JS uni so'z chegarasi deb bilmaydi),
+//: shuning uchun chegara qo'lda: boshi/oxiri yoki harf bo'lmagan belgi.
+const EDGE = "(?:^|[^\\p{L}])";
+const EDGE_END = "(?:$|[^\\p{L}])";
+const scaleRe = (words: string) =>
+  new RegExp(`${EDGE}(?:${words})${EDGE_END}`, "iu");
+
+const SCALE_WORDS: { re: RegExp; factor: number; label: string }[] = [
+  { re: scaleRe("trln|trillion|трлн|триллион"), factor: TRILLION, label: "trln" },
+  { re: scaleRe("mlrd|milliard|млрд|миллиард"), factor: BILLION, label: "mlrd" },
+  { re: scaleRe("mln|million|млн|миллион"), factor: MILLION, label: "mln" },
+  { re: scaleRe("ming|минг"), factor: THOUSAND, label: "ming" },
+];
+
+/**
+ * Birlikdan miqyosni ajratadi: "mlrd so'm" → {factor: 1e9, rest: "so'm"}.
+ * Miqyos so'zi bo'lmasa factor = 1 va birlik o'zgarmaydi.
+ */
+export function parseUnitScale(unit?: string | null): { factor: number; rest: string } {
+  const u = (unit ?? "").trim();
+  if (!u) return { factor: 1, rest: "" };
+  for (const scale of SCALE_WORDS) {
+    const match = scale.re.exec(u);
+    if (match) {
+      // Miqyos so'zi olib tashlanadi: qolgan qismi haqiqiy birlik ("so'm").
+      // Aks holda "254 mlrd ... mlrd so'm" bo'lib ikki marta yozilardi.
+      // Chegara belgilari (qavs, probel) saqlanadi — ular `match` ichida.
+      const head = u.slice(0, match.index + (/^[^\p{L}]/u.test(match[0]) ? 1 : 0));
+      const tail =
+        (/[^\p{L}]$/u.test(match[0]) ? match[0].slice(-1) : "") +
+        u.slice(match.index + match[0].length);
+      const rest = (head + tail)
+        .replace(/\s+/g, " ")
+        // Miqyos so'zi qavs ichida yolg'iz qolsa qavs ham keraksiz:
+        // "(mlrd so'm)" → "(so'm)" emas, "so'm".
+        .replace(/\(\s*/g, "(")
+        .replace(/\s*\)/g, ")")
+        .replace(/^\((.*)\)$/, "$1")
+        .replace(/\(\s*\)/g, "")
+        .trim();
+      return { factor: scale.factor, rest };
+    }
+  }
+  return { factor: 1, rest: u };
 }
 
 /**
  * Raqam + o'lchov birligi. Birlik bo'sh bo'lsa faqat raqam qaytadi.
  * Foiz belgisi raqamga yopishtiriladi ("87%"), qolganlari bo'sh joy bilan.
+ *
+ * Birlikda miqyos bo'lsa ("mlrd so'm") qiymat avval unga ko'paytiriladi:
+ * 254789.2 + "mlrd so'm" → "254 mlrd 789 mln so'm".
  */
 export function formatUzValue(
   value: number | null | undefined,
   unit?: string | null,
-  maxUnits: 1 | 2 = 2,
+  maxUnits: 1 | 2 | 3 = 2,
 ): string {
-  const num = formatUzNumber(value, maxUnits);
-  const u = (unit ?? "").trim();
+  const { factor, rest } = parseUnitScale(unit);
+  const scaled =
+    value === null || value === undefined || !Number.isFinite(value)
+      ? value
+      : value * factor;
+  const num = formatUzNumber(scaled, maxUnits);
+  const u = rest;
   if (!u || num === "—") return num;
   return u === "%" ? `${num}%` : `${num} ${u}`;
 }
