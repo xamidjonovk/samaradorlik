@@ -123,12 +123,11 @@ export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
 }
 
 /**
- * Mini jadval — nom · reja (prognoz) · amalda · foiz.
+ * Mini jadval — tanlangan Excel ustunlaridan iborat ODDIY jadval.
  *
- * Foiz backendda hisoblangan va tartiblash ham o'sha yerda bo'lgan: bu yerda
- * faqat ko'rinish. Yashil/qizil `direction` dan keladi, foiz ustunidagi
- * chiziqcha esa 100% ga nisbatan — «rejani bajardimi» degan savolga jadvalni
- * o'qimasdan javob beradi.
+ * Ustunlar ro'yxati ta'rifdan keladi (`block.columns`), birinchisi — qatorlar
+ * nomi. Hech qanday ustun ajratib qo'yilmagan va hech narsa hisoblanmaydi:
+ * har bir katak — fayldagi katak. Yashil/qizil `direction` dan keladi.
  */
 function TableBlock({ block }: { block: ReportTable }) {
   const best = block.direction === "best";
@@ -137,18 +136,12 @@ function TableBlock({ block }: { block: ReportTable }) {
     ? "text-[#047857] dark:text-[#6EE7B7]"
     : "text-[#BE123C] dark:text-[#FDA4AF]";
 
-  const hidden = new Set(block.hidden_columns ?? []);
-  const extras = block.extra_columns ?? [];
-  // Har bir yashirilgan/qo'shilgan ustun sarlavha va katak tomonida bir xil
-  // qoidaga bo'ysunishi uchun kenglik shu yerda bir marta hisoblanadi.
-  const numCols =
-    1 +
-    (hidden.has("plan") ? 0 : 1) +
-    (hidden.has("fact") ? 0 : 1) +
-    extras.length +
-    (hidden.has("percent") ? 0 : 1);
+  const columns = block.columns ?? [];
+  const [nameCol, ...valueCols] = columns;
   const th =
     "px-2 py-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground";
+
+  if (!nameCol) return null;
 
   return (
     <div
@@ -164,10 +157,7 @@ function TableBlock({ block }: { block: ReportTable }) {
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
           style={{ background: accent }}
         >
-          <MSIcon
-            name={best ? "trending_up" : "trending_down"}
-            className="h-4 w-4"
-          />
+          <MSIcon name={best ? "trending_up" : "trending_down"} className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">
@@ -176,9 +166,7 @@ function TableBlock({ block }: { block: ReportTable }) {
           {block.sheet && (
             <span className="block truncate text-[10px] text-muted-foreground">
               {block.sheet}
-              {block.plan_column && block.fact_column
-                ? ` · ${block.plan_column} / ${block.fact_column}`
-                : ""}
+              {block.sort_by ? ` · ${block.sort_by} bo'yicha` : ""}
             </span>
           )}
         </span>
@@ -193,36 +181,27 @@ function TableBlock({ block }: { block: ReportTable }) {
       <div className="overflow-x-auto">
         <table
           className="w-full border-collapse text-[13px]"
-          style={{ minWidth: Math.max(420, 180 + numCols * 90) }}
+          style={{ minWidth: Math.max(420, 180 + valueCols.length * 90) }}
         >
           <thead>
             <tr className="border-y border-border/50 bg-background/50">
-              {/* Sarlavhalar ta'rifdan keladi (AI jadvaldan yoki promtdan
-                  oladi, foydalanuvchi tahrirlaydi) — bu yerda hech narsa
-                  qotirib yozilmagan. */}
+              {/* Sarlavhalar ta'rifdan keladi (bo'sh bo'lsa — Excel ustunining
+                  o'z nomi); bu yerda hech narsa qotirib yozilmagan. */}
               <th className="px-4 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground sm:px-5">
-                {block.category_label || block.category_column || "Nomi"}
+                {nameCol.label || nameCol.column}
               </th>
-              {!hidden.has("plan") && (
-                <th className={th}>
-                  {block.plan_label || block.plan_column || "Reja"}
-                </th>
-              )}
-              {!hidden.has("fact") && (
-                <th className={th}>
-                  {block.fact_label || block.fact_column || "Amalda"}
-                </th>
-              )}
-              {extras.map((c) => (
-                <th key={c.column} className={th}>
+              {valueCols.map((c, i) => (
+                <th
+                  key={c.column}
+                  className={cn(
+                    th,
+                    !c.numeric && "text-left",
+                    i === valueCols.length - 1 && "px-4 sm:px-5",
+                  )}
+                >
                   {c.label || c.column}
                 </th>
               ))}
-              {!hidden.has("percent") && (
-                <th className={cn(th, "px-4 sm:px-5")}>
-                  {block.percent_label || "Foiz"}
-                </th>
-              )}
             </tr>
           </thead>
           <tbody>
@@ -242,7 +221,7 @@ function TableBlock({ block }: { block: ReportTable }) {
                     <span className="min-w-0 truncate font-medium" title={row.name}>
                       {row.name}
                     </span>
-                    {/* Qo'lda kiritilgan qator — raqami jadvaldan emas, shuni
+                    {/* Qo'lda kiritilgan qator — raqami fayldan emas, shuni
                         yashirish o'quvchini chalg'itadi. */}
                     {row.manual && (
                       <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[9px] font-semibold uppercase text-muted-foreground">
@@ -251,56 +230,45 @@ function TableBlock({ block }: { block: ReportTable }) {
                     )}
                   </div>
                 </td>
-                {!hidden.has("plan") && (
-                  <td
-                    className="px-2 py-2.5 text-right tabular-nums text-muted-foreground"
-                    title={String(row.plan)}
-                  >
-                    {formatUzValue(row.plan, block.unit, 1)}
-                  </td>
-                )}
-                {!hidden.has("fact") && (
-                  <td
-                    className="px-2 py-2.5 text-right font-semibold tabular-nums"
-                    title={String(row.fact)}
-                  >
-                    {formatUzValue(row.fact, block.unit, 1)}
-                  </td>
-                )}
-                {extras.map((c) => {
-                  const v = row.extra?.[c.column];
+                {valueCols.map((c, ci) => {
+                  const v = row.values?.[c.column];
+                  const last = ci === valueCols.length - 1;
+                  if (!c.numeric) {
+                    return (
+                      <td
+                        key={c.column}
+                        className={cn(
+                          "px-2 py-2.5 text-muted-foreground",
+                          last && "px-4 sm:px-5",
+                        )}
+                        title={String(v ?? "")}
+                      >
+                        <span className="block max-w-[220px] truncate">
+                          {v === undefined || v === "" ? "—" : String(v)}
+                        </span>
+                      </td>
+                    );
+                  }
                   return (
                     <td
                       key={c.column}
-                      className="px-2 py-2.5 text-right tabular-nums text-muted-foreground"
+                      className={cn(
+                        "px-2 py-2.5 text-right tabular-nums",
+                        // Tartiblangan ustun — jadvalning javobi, shuning
+                        // uchun u ajralib turadi.
+                        c.column === block.sort_by
+                          ? cn("font-extrabold", strong)
+                          : "text-muted-foreground",
+                        last && "px-4 sm:px-5",
+                      )}
                       title={v === undefined ? "" : String(v)}
                     >
-                      {/* Qo'lda qo'shilgan qatorda qo'shimcha ustun qiymati
-                          yo'q — jadvalda 0 emas, chiziqcha turishi kerak. */}
-                      {v === undefined ? "—" : formatUzValue(v, block.unit, 1)}
+                      {v === undefined || v === ""
+                        ? "—"
+                        : formatUzValue(Number(v), block.unit, 1)}
                     </td>
                   );
                 })}
-                {!hidden.has("percent") && (
-                  <td className="px-4 py-2.5 sm:px-5">
-                    <div className="flex flex-col items-end gap-1">
-                      <span className={cn("text-[13px] font-extrabold tabular-nums", strong)}>
-                        {formatUzNumber(row.percent, 1)}%
-                      </span>
-                      {/* 100% — to'liq kenglik. Undan oshgani kesiladi, lekin
-                          raqam yuqorida turgani uchun ma'lumot yo'qolmaydi. */}
-                      <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className="block h-full rounded-full"
-                          style={{
-                            width: `${Math.max(4, Math.min(100, Math.abs(row.percent)))}%`,
-                            background: accent,
-                          }}
-                        />
-                      </span>
-                    </div>
-                  </td>
-                )}
               </tr>
             ))}
           </tbody>

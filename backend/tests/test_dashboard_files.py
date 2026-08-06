@@ -956,10 +956,57 @@ def test_manual_kpi_keeps_the_admin_value_and_needs_no_column():
     assert kpi["source"] == "manual"
 
 
+def _percent_book():
+    """Foiz ustuni TAYYOR yozilgan fayl — hokimlik jadvallarining odatiy holi.
+
+    «Ijro foizi» ataylab `fakt/reja*100` ga teng EMAS (boshqa maxraj bilan
+    hisoblangan), shunda foiz fayldan olinganini test aniq ko'rsatadi."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.domains.data_reports.excel import parse_workbook
+
+    wb = Workbook()
+    s = wb.active
+    s.title = "Tumanlar"
+    s.append(["Tuman", "Reja", "Fakt", "Ijro foizi"])
+    for row in [("Chirchiq", 100, 50, 88.0), ("Angren", 200, 50, 71.0), ("Bekobod", 0, 40, 64.0)]:
+        s.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return parse_workbook(buf.getvalue())
+
+
+def test_percent_is_just_another_column_from_the_file():
+    """Foiz — ajratilgan maydon emas, oddiy Excel ustuni: u ham `columns` ga
+    yoziladi va hech qachon hisoblanmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _percent_book()
+    spec, _ = dash.validate_spec(
+        {"tables": [{
+            "title": "Ijro", "sheet": "Tumanlar", "limit": 20,
+            "columns": ["Tuman", "Reja", "Fakt", "Ijro foizi"],
+            "sort_by": "Ijro foizi", "direction": "best",
+        }]},
+        book,
+    )
+    rows = dash.compute(spec, book)["tables"][0]["rows"]
+    # Fayldagi foiz `Fakt/Reja*100` ga teng emas — aynan fayldagisi chiqadi.
+    assert [(r["name"], r["values"]["Ijro foizi"]) for r in rows] == [
+        ("Chirchiq", 88.0),
+        ("Angren", 71.0),
+        ("Bekobod", 64.0),
+    ]
+    # Rejasi nol qator ham jadvalda: hech narsa nolga bo'linmaydi.
+    assert rows[-1]["values"]["Reja"] == 0.0
+
+
 def test_ai_spec_may_not_invent_numbers_the_file_does_not_have():
-    """`trusted=False` — LLM yozgan ta'rifda raqam O'ZI yoziladigan maydonlar
-    tushadi: qo'lda KPI ham, mini jadvalning `extra_rows` qatori ham. Aks
-    holda faylda umuman yo'q qator haqiqiy ma'lumot orasida turib qolardi."""
+    """`trusted=False` — LLM yozgan ta'rifda raqam O'ZI yoziladigan maydon
+    (qo'lda KPI) tushadi. Mini jadvalda bunday maydon umuman yo'q: uning
+    har bir katagi Excel ustunidan keladi."""
     from app.domains.dashboard_files import dashboard as dash
 
     book = _simple_book()
@@ -969,9 +1016,10 @@ def test_ai_spec_may_not_invent_numbers_the_file_does_not_have():
             {"label": "Haqiqiy", "sheet": "Tumanlar", "column": "Fakt", "aggregate": "sum"},
         ],
         "tables": [{
-            "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
-            "plan_column": "Reja", "fact_column": "Fakt", "limit": 20,
-            "extra_rows": [{"name": "Yo'q hudud", "plan": 100, "fact": 250}],
+            "title": "T", "sheet": "Tumanlar", "limit": 20,
+            "columns": ["Tuman", "Reja", "Fakt"],
+            # Model o'ylab topgan qator — faqat odam qo'sha oladi.
+            "extra_rows": [{"name": "Yo'q hudud", "values": {"Fakt": 250}}],
         }],
     }
 
@@ -979,15 +1027,13 @@ def test_ai_spec_may_not_invent_numbers_the_file_does_not_have():
 
     assert [k["label"] for k in spec["kpis"]] == ["Haqiqiy"]
     assert spec["tables"][0]["extra_rows"] == []
-    # Model ikkinchi urinishda nima bo'lganini bilishi kerak.
-    assert len(rejects) == 2
+    assert rejects
 
     names = [r["name"] for r in dash.compute(spec, book)["tables"][0]["rows"]]
     assert "Yo'q hudud" not in names
 
-    # O'sha ta'rif tahrirlagichdan kelsa (odam kiritgan) — joyida qoladi.
+    # Tahrirlagichdan kelgan ta'rifda esa qo'lda KPI joyida qoladi.
     trusted_spec, _ = dash.validate_spec(raw, book)
-    assert trusted_spec["tables"][0]["extra_rows"][0]["name"] == "Yo'q hudud"
     assert [k["label"] for k in trusted_spec["kpis"]] == ["O'ylab topilgan", "Haqiqiy"]
 
 
@@ -1139,62 +1185,136 @@ def test_merge_specs_never_drops_an_existing_block():
     assert [t["title"] for t in merged["tables"]] == ["T"]
 
 
-def test_mini_table_sort_by_covers_every_mode():
+def test_mini_table_sorts_by_a_chosen_column_or_keeps_sheet_order():
+    """Tartiblash — `columns` dagi RAQAMLI ustunlardan biri bo'yicha. Boshqa
+    nom (yoki eski «percent» kabi qiymat) berilsa jadvaldagi tartib qoladi."""
     from app.domains.dashboard_files import dashboard as dash
 
     book = _simple_book()
     base = {
-        "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
-        "plan_column": "Reja", "fact_column": "Fakt",
-        "direction": "best", "limit": 20,
+        "title": "T", "sheet": "Tumanlar", "direction": "best", "limit": 20,
+        "columns": ["Tuman", "Reja", "Fakt"],
     }
-    ordered = {}
-    for mode in ("percent", "fact", "plan", "name", "sheet"):
+
+    spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": "Fakt"}]}, book)
+    assert spec["tables"][0]["sort_by"] == "Fakt"
+    assert [c["column"] for c in spec["tables"][0]["columns"]] == ["Tuman", "Reja", "Fakt"]
+    rows = dash.compute(spec, book)["tables"][0]["rows"]
+    assert [r["name"] for r in rows] == ["Chirchiq", "Bekobod", "Angren"]
+
+    # `worst` — teskarisiga.
+    spec, _ = dash.validate_spec(
+        {"tables": [{**base, "sort_by": "Fakt", "direction": "worst"}]}, book
+    )
+    rows = dash.compute(spec, book)["tables"][0]["rows"]
+    assert [r["name"] for r in rows] == ["Angren", "Bekobod", "Chirchiq"]
+
+    # Ro'yxatda yo'q ustun (yoki eski "percent") — jadvaldagi tartib.
+    for mode in ("percent", "Yo'q ustun", ""):
         spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": mode}]}, book)
-        assert spec["tables"][0]["sort_by"] == mode
-        ordered[mode] = [r["name"] for r in dash.compute(spec, book)["tables"][0]["rows"]]
-
-    # «sheet» tartiblamaydi — jadvaldagi ketma-ketlik saqlanadi.
-    assert ordered["sheet"] == sorted(ordered["sheet"], key=ordered["sheet"].index)
-    # «name» — alifbo bo'yicha teskari (direction=best → kattadan kichikka).
-    assert ordered["name"] == sorted(ordered["name"], key=str.casefold, reverse=True)
-    # Noma'lum qiymat standartga tushadi.
-    spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": "xyz"}]}, book)
-    assert spec["tables"][0]["sort_by"] == "percent"
+        assert spec["tables"][0]["sort_by"] == ""
+        rows = dash.compute(spec, book)["tables"][0]["rows"]
+        assert [r["name"] for r in rows] == ["Chirchiq", "Angren", "Bekobod"]
 
 
-def test_mini_table_columns_and_rows_are_editable():
-    """Ustun qo'shish/yashirish va qator chiqarib tashlash/qo'lda qo'shish."""
+def test_mini_table_is_a_plain_column_list_and_computes_nothing():
+    """Jadvalning har bir katagi — Excel katagi; ustunlar oddiy ro'yxat."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, rejects = dash.validate_spec(
+        {"tables": [{
+            "title": "T", "sheet": "Tumanlar", "limit": 20,
+            # Mavjud bo'lmagan ustun jimgina tushadi, blok yo'qolmaydi.
+            "columns": [
+                "Tuman",
+                {"column": "Reja", "label": "Prognoz"},
+                "Fakt",
+                "Yo'q ustun",
+            ],
+        }]},
+        book,
+    )
+    table = spec["tables"][0]
+    assert [c["column"] for c in table["columns"]] == ["Tuman", "Reja", "Fakt"]
+    # Sarlavha berilmasa ustunning O'Z nomi ishlatiladi.
+    assert [c["label"] for c in table["columns"]] == ["Tuman", "Prognoz", "Fakt"]
+    assert rejects  # topilmagan ustun sababi bilan aytiladi
+
+    out = dash.compute(spec, book)["tables"][0]
+    assert out["columns"][0]["numeric"] is False
+    assert out["columns"][1]["numeric"] is True
+    # Qiymatlar AYNAN fayldagi kataklar — hech narsa hisoblanmagan.
+    assert out["rows"][0] == {
+        "name": "Chirchiq",
+        "values": {"Reja": 12000.0, "Fakt": 13400.0},
+    }
+
+    # Qatorni chiqarib tashlash (katta-kichik harfga bardoshli).
+    spec["tables"][0]["exclude_rows"] = ["chirCHIQ"]
+    names = [r["name"] for r in dash.compute(spec, book)["tables"][0]["rows"]]
+    assert names == ["Angren", "Bekobod"]
+
+    # Nomlar ustunidan boshqa hech narsa qolmasa — blok o'tmaydi.
+    spec2, rejects2 = dash.validate_spec(
+        {"tables": [{"title": "T", "sheet": "Tumanlar", "columns": ["Tuman"]}]}, book
+    )
+    assert spec2["tables"] == [] and rejects2
+
+
+def test_mini_table_rows_can_be_renamed_removed_and_added_by_hand():
+    """Qator ustida uch amal: chiqarib tashlash, nomini o'zgartirish va
+    qo'lda qo'shish. Birinchi ikkitasi qiymatlarga TEGMAYDI — fayldagi
+    katak o'z joyida qoladi; uchinchisi esa faqat ODAM uchun."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    raw = {"tables": [{
+        "title": "T", "sheet": "Tumanlar", "limit": 20,
+        "columns": ["Tuman", "Reja", "Fakt"],
+        "sort_by": "Fakt", "direction": "best",
+        "exclude_rows": ["bekoBOD"],
+        "row_labels": {"Chirchiq": "Chirchiq shahri"},
+        "extra_rows": [{"name": "Qo'lda", "values": {"Reja": 1, "Fakt": 99999}}],
+    }]}
+    spec, _ = dash.validate_spec(raw, book)
+    rows = dash.compute(spec, book)["tables"][0]["rows"]
+
+    # Qo'lda qator fayldagilar bilan BIRGA tartiblanadi (99999 — eng katta).
+    assert [r["name"] for r in rows] == ["Qo'lda", "Chirchiq shahri", "Angren"]
+    # Nomi o'zgargan qatorning qiymatlari fayldagicha qoladi.
+    chirchiq = rows[1]
+    assert chirchiq["values"] == {"Reja": 12000.0, "Fakt": 13400.0}
+    assert rows[0]["manual"] is True and chirchiq.get("manual") is None
+
+    # AI yozgan ta'rifda qo'lda qator saqlanmaydi (nom o'zgartirish esa
+    # raqam emas — u qolaveradi).
+    ai_spec, rejects = dash.validate_spec(raw, book, trusted=False)
+    assert ai_spec["tables"][0]["extra_rows"] == []
+    assert ai_spec["tables"][0]["row_labels"] == {"Chirchiq": "Chirchiq shahri"}
+    assert rejects
+
+
+def test_mini_table_reads_a_legacy_saved_spec():
+    """Saqlangan eski ta'rif (category/plan/fact/percent) yangi `columns` ga
+    o'giriladi — DB'dagi dashboardlar tahrirlanmasdan ishlayveradi."""
     from app.domains.dashboard_files import dashboard as dash
 
     book = _simple_book()
     spec, _ = dash.validate_spec(
         {"tables": [{
-            "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
-            "plan_column": "Reja", "fact_column": "Fakt",
-            "direction": "best", "limit": 20,
-            # Mavjud bo'lmagan ustun jimgina tushadi, butun blok yo'qolmaydi.
-            "extra_columns": [{"column": "Yo'q ustun", "label": "x"}],
-            "hidden_columns": ["plan", "shovqin"],
-            "extra_rows": [{"name": "Qo'lda", "plan": 10, "fact": 20}],
+            "title": "Eski", "sheet": "Tumanlar",
+            "category_column": "Tuman", "plan_column": "Reja",
+            "fact_column": "Fakt", "plan_label": "Prognoz",
+            # Yashirilgan ustun ko'chirilmaydi — u ko'rinmasligi kerak edi.
+            "hidden_columns": ["fact"],
         }]},
         book,
     )
     table = spec["tables"][0]
-    assert table["extra_columns"] == []
-    assert table["hidden_columns"] == ["plan"]
-
-    out = dash.compute(spec, book)["tables"][0]
-    manual = [r for r in out["rows"] if r.get("manual")]
-    # Qo'lda qator jadvaldagilar bilan BIRGA tartiblanadi — 200% eng yuqori.
-    assert manual and manual[0]["percent"] == 200.0
-    assert out["rows"][0]["name"] == "Qo'lda"
-
-    # Endi o'sha qatorni chiqarib tashlaymiz (katta-kichik harfga bardoshli).
-    spec["tables"][0]["exclude_rows"] = ["qo'LDA"]
-    assert not [
-        r for r in dash.compute(spec, book)["tables"][0]["rows"] if r.get("manual")
-    ]
+    assert [c["column"] for c in table["columns"]] == ["Tuman", "Reja"]
+    assert table["columns"][1]["label"] == "Prognoz"
+    assert "plan_column" not in table
 
 
 def test_notes_pass_through_untouched_and_drop_empty_text():

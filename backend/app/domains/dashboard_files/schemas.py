@@ -116,74 +116,79 @@ class ReportChartSpec(BaseModel):
 
 
 class ReportTableColumnSpec(BaseModel):
-    """Mini jadvalga qo'shilgan qo'shimcha ustun.
+    """Mini jadvalning bitta ustuni — Excelning oddiy ustuni.
 
-    Reja/amalda/foiz uchligi blokning o'zagi (tartiblash o'shanga tayanadi);
-    bu esa uning yoniga qo'yiladigan istalgan boshqa raqamli ustun.
+    Ajratib qo'yilgan «reja/amalda/foiz» ustunlari YO'Q: jadval qanday
+    ustunlardan iborat bo'lsa, blok ham aynan shulardan iborat bo'ladi va
+    hech bir qiymat hisoblab chiqarilmaydi.
     """
 
     column: str = Field(min_length=1, max_length=255)
-    #: Ko'rinadigan sarlavha. Bo'sh — ustunning o'z nomi.
+    #: Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
     label: str = Field(default="", max_length=60)
 
 
 class ReportTableRowSpec(BaseModel):
-    """Qo'lda kiritilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
+    """Qo'lda qo'shilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
 
-    `ReportKpiSpec.source="manual"` bilan bir xil mantiq: raqamni ODAM
-    kiritadi, AI emas, shuning uchun «raqam har doim jadvaldan» qoidasi
-    buzilmaydi.
+    `ReportKpiSpec.source="manual"` bilan bir xil mantiq: qiymatni ODAM
+    kiritadi, AI emas. Jadvalda «qo'lda» deb belgilanadi, ya'ni o'quvchi uni
+    fayldan kelgan qatordan ajrata oladi.
     """
 
     name: str = Field(min_length=1, max_length=160)
-    plan: float = 0
-    fact: float = 0
+    #: {ustun nomi: qiymat}. Ustun jadvalda bo'lmasa e'tiborsiz qoladi.
+    values: dict[str, float | str] = {}
 
 
 class ReportTableSpec(BaseModel):
-    """«Mini jadval» — nom · reja (prognoz) · amalda · foiz.
+    """«Mini jadval» — tanlangan Excel ustunlaridan iborat oddiy jadval.
 
-    `ReportHighlightSpec` bitta o'lchovni reytinglaydi; bu blok esa rejani va
-    faktni bir qatorda ko'rsatib, bajarilish foizini o'zi hisoblaydi va AYNAN
-    o'sha foiz bo'yicha tartiblaydi. Foiz ta'rifda yo'q — u har safar jadvaldan
-    chiqadi, ya'ni «raqam har doim jadvaldan» qoidasi buzilmaydi.
+    BIRINCHI ustun — qatorlar nomi (hudud/tashkilot); qolganlari o'sha nom
+    bo'yicha guruhlanib ko'rsatiladi. Raqamli ustunlar `aggregate` bilan
+    jamlanadi, matnli ustundan guruhning birinchi qiymati olinadi. Foiz ham,
+    boshqa har qanday ko'rsatkich ham — Excelning o'z ustuni: dashboardda
+    fayldagi kataklardan boshqa raqam ko'rinmaydi.
     """
 
     title: str = Field(min_length=1, max_length=120)
     sheet: str = Field(default="", max_length=255)
-    category_column: str = Field(min_length=1, max_length=255)
-    #: Reja/prognoz ustuni. Nol bo'lgan qator foizsiz qoladi va tartiblashga
-    #: kirmaydi — nolga bo'lib bo'lmaydi.
-    plan_column: str = Field(min_length=1, max_length=255)
-    fact_column: str = Field(min_length=1, max_length=255)
-    #: Jadvalda KO'RINADIGAN ustun sarlavhalari. Bo'sh qoldirilsa Excel
-    #: ustunining o'z nomi ishlatiladi — «Nomi/Reja/Amalda» hech qayerda qotib
-    #: qolmagan, chunki har bir hisobotda ular boshqacha ataladi.
-    category_label: str = Field(default="", max_length=60)
-    plan_label: str = Field(default="", max_length=60)
-    fact_label: str = Field(default="", max_length=60)
-    percent_label: str = Field(default="", max_length=60)
-    #: Reja/amalda/foizdan TASHQARI ustunlar.
-    extra_columns: List[ReportTableColumnSpec] = []
-    #: Jadvalda KO'RSATILMAYDIGAN o'zak ustunlar. Foiz yashirilsa ham u
-    #: hisoblanaveradi — tartiblash o'shanga tayanadi.
-    hidden_columns: List[Literal["plan", "fact", "percent"]] = []
+    #: Jadval ustunlari, ko'rinadigan tartibda. Birinchisi — nomlar ustuni.
+    columns: List[ReportTableColumnSpec] = Field(default_factory=list)
+    #: Qaysi ustun bo'yicha tartiblanadi. Bo'sh — jadvaldagi tartib saqlanadi.
+    sort_by: str = Field(default="", max_length=255)
     #: Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha, katta-kichik
     #: harfga bardoshli).
     exclude_rows: List[str] = []
-    #: Qo'lda qo'shilgan qatorlar — jadvaldagilar bilan birga tartiblanadi.
-    extra_rows: List[ReportTableRowSpec] = []
+    #: Qatorning KO'RINADIGAN nomi: {Exceldagi nom: yangi nom}. Faqat yozuv
+    #: almashadi, qiymatlar o'sha qatorning o'z kataklaridan olinaveradi.
+    row_labels: dict[str, str] = {}
+    #: Qo'lda qo'shilgan qatorlar — qiymatlarni ODAM kiritadi (AI emas:
+    #: `dashboard.validate_spec(trusted=False)` ularni tashlab yuboradi).
+    extra_rows: List["ReportTableRowSpec"] = []
     aggregate: Aggregate = "sum"
-    #: `best` — foizi eng yuqori (yashil), `worst` — eng past (qizil).
+    #: `best` — kattadan kichikka (yashil), `worst` — teskarisiga (qizil).
     direction: Literal["best", "worst"] = "best"
-    #: Nima bo'yicha tartiblanadi. `sheet` — jadvaldagi tartib saqlanadi
-    #: (reytingsiz oddiy jadval kerak bo'lganda).
-    sort_by: Literal["percent", "fact", "plan", "name", "sheet"] = "percent"
     limit: int = Field(default=5, ge=2, le=20)
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
+
+    #: ── eski ta'riflar bilan moslik ────────────────────────────────────────
+    #: Saqlangan dashboardlarda ustunlar shu maydonlarda yotardi. Ular faqat
+    #: O'QILADI: `dashboard.validate_spec` ularni `columns` ga aylantiradi va
+    #: keyin ta'rifda yangi shakl saqlanadi. Migratsiya shu — DB'da JSON.
+    category_column: str = Field(default="", max_length=255)
+    plan_column: str = Field(default="", max_length=255)
+    fact_column: str = Field(default="", max_length=255)
+    percent_column: str = Field(default="", max_length=255)
+    category_label: str = Field(default="", max_length=60)
+    plan_label: str = Field(default="", max_length=60)
+    fact_label: str = Field(default="", max_length=60)
+    percent_label: str = Field(default="", max_length=60)
+    extra_columns: List[ReportTableColumnSpec] = []
+    hidden_columns: List[Literal["plan", "fact", "percent"]] = []
 
 
 class ReportDashboardSpec(BaseModel):

@@ -25,6 +25,7 @@ import { useState } from "react";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   ReportAggregate,
+  ReportTableSpec,
   ReportChartType,
   ReportDashboardData,
   ReportDashboardSpec,
@@ -321,9 +322,7 @@ export default function DashboardSpecEditor({
         c.y_columns.forEach((y) => names.add(y));
       });
       current.tables.forEach((t) => {
-        names.add(t.category_column);
-        names.add(t.plan_column);
-        names.add(t.fact_column);
+        (t.columns ?? []).forEach((c) => c.column && names.add(c.column));
       });
       return [...names].map((n) => ({ value: n, label: n }));
     }
@@ -614,12 +613,6 @@ export default function DashboardSpecEditor({
     ]);
   }
 
-  /** Mini jadval — nom / reja / amalda / foiz.
-   *
-   *  Reja va fakt uchun IKKI xil raqamli ustun kerak: bittasi bo'lsa foizni
-   *  hisoblab bo'lmaydi, shuning uchun tugma ham o'chirilgan turadi. Boshlang'ich
-   *  tanlov — varaqning birinchi ikkita raqamli ustuni; qolganini foydalanuvchi
-   *  shu yerdan almashtiradi. */
   // Raqamlilari oldinda, lekin matn ustunlari ham qoladi: katta jadvallarda
   // son ko'pincha matn bo'lib yozilgan va qat'iy filtr tugmani o'chirib
   // qo'yardi.
@@ -630,34 +623,26 @@ export default function DashboardSpecEditor({
       ]
     : [];
 
-  /** «Reja» / «amalda» ustunini nomidan taxmin qilish — backenddagi
-   *  `_PLAN_WORDS`/`_FACT_WORDS` bilan bir xil ro'yxat. Topilmasa birinchi
-   *  ikkita ustun olinadi; foydalanuvchi baribir ro'yxatdan almashtiradi. */
-  function guessColumn(words: string[], skip?: string) {
-    const hit = numericColumns.find(
-      (c) => c.name !== skip && words.some((w) => c.name.toLowerCase().includes(w)),
-    );
-    return hit?.name ?? numericColumns.find((c) => c.name !== skip)?.name ?? "";
-  }
-
+  /** Mini jadval — oddiy jadval: nomlar ustuni + varaqning birinchi
+   *  ko'rsatkich ustunlari. Qaysi ustunlar kerakligini foydalanuvchi
+   *  formadan almashtiradi, shuning uchun bu yerda hech narsa taxmin
+   *  qilinmaydi — fayl tartibi qanday bo'lsa shunday olinadi. */
   function addTable(direction: "best" | "worst") {
-    if (!firstSheet || !firstText || numericColumns.length < 2) return;
-    const planCol = guessColumn(["reja", "режа", "prognoz", "прогноз", "plan", "план"]);
-    const factCol = guessColumn(
-      ["amalda", "амалда", "fakt", "факт", "ijro", "ижро", "bajaril", "бажарил"],
-      planCol,
-    );
+    if (!firstSheet || !firstText || !numericColumns.length) return;
+    const valueCols = numericColumns.slice(0, 3).map((c) => c.name);
     replace("tables", [
       ...current.tables,
       {
         title:
           direction === "best"
-            ? `Eng yaxshi 5 ta — ${firstText.name}`
-            : `Eng yomon 5 ta — ${firstText.name}`,
+            ? `Eng yuqori 5 ta — ${firstText.name}`
+            : `Eng past 5 ta — ${firstText.name}`,
         sheet: firstSheet.sheet_name,
-        category_column: firstText.name,
-        plan_column: planCol,
-        fact_column: factCol,
+        columns: [
+          { column: firstText.name, label: "" },
+          ...valueCols.map((c) => ({ column: c, label: "" })),
+        ],
+        sort_by: valueCols[0] ?? "",
         aggregate: "sum",
         direction,
         limit: 5,
@@ -698,13 +683,13 @@ export default function DashboardSpecEditor({
               {/* Mini jadval ikkita raqamli ustunni talab qiladi (reja va
                   amalda) — bittasi bo'lsa foiz chiqmaydi. */}
               <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-                disabled={!hasSheets || !firstText || numericColumns.length < 2}
+                disabled={!hasSheets || !firstText || !numericColumns.length}
                 onClick={() => addTable("best")}>
                 <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
                 Mini jadval (yashil)
               </Button>
               <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
-                disabled={!hasSheets || !firstText || numericColumns.length < 2}
+                disabled={!hasSheets || !firstText || !numericColumns.length}
                 onClick={() => addTable("worst")}>
                 <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
                 Mini jadval (qizil)
@@ -1046,10 +1031,31 @@ export default function DashboardSpecEditor({
     );
   }
 
-  /** «tables» blokining formasi — blokning AYNAN ostida chiziladi. */
+  /** «tables» blokining formasi — blokning AYNAN ostida chiziladi.
+   *
+   *  Mini jadval — oddiy jadval: ustunlar ro'yxati va tartiblash. Ajratib
+   *  qo'yilgan «reja/amalda/foiz» maydonlari yo'q, shuning uchun forma ham
+   *  bitta ustunlar ro'yxatidan iborat. */
   function tableForm(i: number) {
     const t = current.tables[i];
     if (!t) return null;
+    const cols = t.columns ?? [];
+    const numericNames = new Set(
+      (sheetOf(t.sheet)?.columns ?? [])
+        .filter((c) => c.type === "number")
+        .map((c) => c.name),
+    );
+    // Nomlar ustunidagi qiymatlar — «qaysi qator» tanlovlari uchun. Bir
+    // ro'yxat uch joyda ishlatiladi: chiqarib tashlash, nomini o'zgartirish
+    // va (bilvosita) qo'lda qator qo'shish.
+    const rowOptions = valueOptions(t.sheet, cols[0]?.column ?? "");
+    const setCols = (next: ReportTableSpec["columns"]) =>
+      patch("tables", i, {
+        columns: next,
+        // Tartiblash ustuni ro'yxatdan chiqib ketgan bo'lsa tartib bekor
+        // qilinadi — aks holda backend uni jimgina tashlab yuborardi.
+        sort_by: next.some((c) => c.column === t.sort_by) ? t.sort_by : "",
+      });
     return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Field label="Sarlavha" className="col-span-2">
@@ -1059,29 +1065,15 @@ export default function DashboardSpecEditor({
           onChange={(e) => patch("tables", i, { title: e.target.value })}
         />
       </Field>
-      <Field label="Yo'nalish (rang)">
-        <Picker
-          value={t.direction}
-          onChange={(v) => patch("tables", i, { direction: v })}
-          options={[
-            { value: "best" as const, label: "Eng yaxshi (yashil)" },
-            { value: "worst" as const, label: "Eng yomon (qizil)" },
-          ]}
-        />
-      </Field>
-      <Field label="Tartiblash">
-        <Picker
-          value={t.sort_by ?? "percent"}
-          onChange={(v) => patch("tables", i, { sort_by: v })}
-          options={[
-            { value: "percent" as const, label: "Foiz bo'yicha" },
-            { value: "fact" as const, label: "Amalda bo'yicha" },
-            { value: "plan" as const, label: "Reja bo'yicha" },
-            { value: "name" as const, label: "Nomi bo'yicha" },
-            { value: "sheet" as const, label: "Jadvaldagi tartib" },
-          ]}
-        />
-      </Field>
+      {sheets.length > 1 && (
+        <Field label="Varaq">
+          <Picker
+            value={t.sheet ?? ""}
+            onChange={(v) => patch("tables", i, { sheet: v, columns: [], sort_by: "" })}
+            options={sheetOptions}
+          />
+        </Field>
+      )}
       <Field label="Nechta qator">
         <Input
           className="h-9 text-xs"
@@ -1096,76 +1088,31 @@ export default function DashboardSpecEditor({
           }
         />
       </Field>
-      {sheets.length > 1 && (
-        <Field label="Varaq">
-          <Picker
-            value={t.sheet ?? ""}
-            onChange={(v) => patch("tables", i, { sheet: v })}
-            options={sheetOptions}
-          />
-        </Field>
-      )}
-      {/* Har bir ustun uchun ikkita narsa: QAYSI Excel ustunidan
-          olinadi va jadvalda QANDAY nomlanadi. Sarlavha bo'sh
-          qoldirilsa ustunning o'z nomi ishlatiladi. */}
-      <Field label="Nomlar ustuni">
+      <Field label="Tartiblash ustuni">
         <Picker
-          value={t.category_column}
-          onChange={(v) => patch("tables", i, { category_column: v })}
-          options={columnOptions(t.sheet)}
+          value={t.sort_by ?? ""}
+          onChange={(v) => patch("tables", i, { sort_by: v })}
+          options={[
+            { value: "", label: "— jadvaldagi tartib —" },
+            ...cols
+              .slice(1)
+              .filter((c) => numericNames.has(c.column))
+              .map((c) => ({ value: c.column, label: c.label || c.column })),
+          ]}
         />
       </Field>
-      <Field label="↑ sarlavhasi">
-        <Input
-          className="h-9 text-xs"
-          value={t.category_label ?? ""}
-          placeholder={t.category_column || "Nomi"}
-          onChange={(e) =>
-            patch("tables", i, { category_label: e.target.value })
-          }
-        />
-      </Field>
-      <Field label="Reja (prognoz) ustuni">
+      <Field label="Yo'nalish (rang)">
         <Picker
-          value={t.plan_column}
-          onChange={(v) => patch("tables", i, { plan_column: v })}
-          options={columnOptions(t.sheet, true)}
-        />
-      </Field>
-      <Field label="↑ sarlavhasi">
-        <Input
-          className="h-9 text-xs"
-          value={t.plan_label ?? ""}
-          placeholder={t.plan_column || "Reja"}
-          onChange={(e) => patch("tables", i, { plan_label: e.target.value })}
-        />
-      </Field>
-      <Field label="Amalda (fakt) ustuni">
-        <Picker
-          value={t.fact_column}
-          onChange={(v) => patch("tables", i, { fact_column: v })}
-          options={columnOptions(t.sheet, true)}
-        />
-      </Field>
-      <Field label="↑ sarlavhasi">
-        <Input
-          className="h-9 text-xs"
-          value={t.fact_label ?? ""}
-          placeholder={t.fact_column || "Amalda"}
-          onChange={(e) => patch("tables", i, { fact_label: e.target.value })}
-        />
-      </Field>
-      <Field label="Foiz ustuni sarlavhasi">
-        <Input
-          className="h-9 text-xs"
-          value={t.percent_label ?? ""}
-          placeholder="Foiz"
-          onChange={(e) =>
-            patch("tables", i, { percent_label: e.target.value })
-          }
+          value={t.direction}
+          onChange={(v) => patch("tables", i, { direction: v })}
+          options={[
+            { value: "best" as const, label: "Kattadan kichikka (yashil)" },
+            { value: "worst" as const, label: "Kichikdan kattaga (qizil)" },
+          ]}
         />
       </Field>
       <Field label="Jamlash">
+        {/* Bir nom bir necha qatorda uchrasa raqamlar shu usulda birlashadi. */}
         <Picker
           value={t.aggregate}
           onChange={(v) => patch("tables", i, { aggregate: v })}
@@ -1180,61 +1127,26 @@ export default function DashboardSpecEditor({
           onChange={(e) => patch("tables", i, { unit: e.target.value })}
         />
       </Field>
-      <Field label="Ustunlarni ko'rsatish" className="col-span-2 sm:col-span-4">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ["plan", t.plan_label || t.plan_column || "Reja"],
-              ["fact", t.fact_label || t.fact_column || "Amalda"],
-              ["percent", t.percent_label || "Foiz"],
-            ] as const
-          ).map(([key, label]) => {
-            const on = !(t.hidden_columns ?? []).includes(key);
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() =>
-                  patch("tables", i, {
-                    hidden_columns: on
-                      ? [...(t.hidden_columns ?? []), key]
-                      : (t.hidden_columns ?? []).filter((h) => h !== key),
-                  })
-                }
-                className={cn(
-                  "rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-                  on
-                    ? "border-transparent bg-[#4F6BED] text-white"
-                    : "border-input bg-background text-muted-foreground line-through hover:bg-muted",
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-        <p className="text-[10px] text-muted-foreground">
-          Bosib o&apos;chiring/yoqing. Foiz yashirilsa ham
-          tartiblash o&apos;shanga tayanadi.
-        </p>
-      </Field>
 
-      {/* Qo'shimcha ustunlar — reja/amalda/foizdan tashqari. */}
-      <Field label="Qo'shimcha ustunlar" className="col-span-2 sm:col-span-4">
+      {/* Ustunlar — jadvalning o'zagi. Birinchisi nomlar ustuni, qolganlari
+          ko'rsatiladigan ustunlar; tartibi jadvaldagi tartib. */}
+      <Field
+        label={`Ustunlar · birinchisi — nomlar ustuni (${cols.length})`}
+        className="col-span-2 sm:col-span-4"
+      >
         <div className="space-y-1.5">
-          {(t.extra_columns ?? []).map((c, ci) => (
+          {cols.map((c, ci) => (
             <div key={ci} className="flex flex-wrap items-center gap-1.5">
+              <span className="w-16 shrink-0 text-[10px] font-semibold uppercase text-muted-foreground">
+                {ci === 0 ? "Nomlar" : `${ci + 1}-ustun`}
+              </span>
               <div className="min-w-[140px] flex-1">
                 <Picker
                   value={c.column}
                   onChange={(v) =>
-                    patch("tables", i, {
-                      extra_columns: (t.extra_columns ?? []).map((x, xi) =>
-                        xi === ci ? { ...x, column: v } : x,
-                      ),
-                    })
+                    setCols(cols.map((x, xi) => (xi === ci ? { ...x, column: v } : x)))
                   }
-                  options={columnOptions(t.sheet, true)}
+                  options={columnOptions(t.sheet, ci > 0)}
                 />
               </div>
               <Input
@@ -1242,26 +1154,34 @@ export default function DashboardSpecEditor({
                 value={c.label ?? ""}
                 placeholder={c.column || "sarlavha"}
                 onChange={(e) =>
-                  patch("tables", i, {
-                    extra_columns: (t.extra_columns ?? []).map((x, xi) =>
-                      xi === ci ? { ...x, label: e.target.value } : x,
-                    ),
-                  })
+                  setCols(
+                    cols.map((x, xi) => (xi === ci ? { ...x, label: e.target.value } : x)),
+                  )
                 }
               />
               <Button
                 type="button"
                 size="icon"
                 variant="ghost"
+                className="h-8 w-8 shrink-0"
+                aria-label="Yuqoriga"
+                disabled={ci === 0}
+                onClick={() => {
+                  const next = [...cols];
+                  [next[ci - 1], next[ci]] = [next[ci], next[ci - 1]];
+                  setCols(next);
+                }}
+              >
+                <MSIcon name="arrow_upward" className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
                 className="h-8 w-8 shrink-0 text-destructive"
                 aria-label="Ustunni olib tashlash"
-                onClick={() =>
-                  patch("tables", i, {
-                    extra_columns: (t.extra_columns ?? []).filter(
-                      (_, xi) => xi !== ci,
-                    ),
-                  })
-                }
+                disabled={cols.length <= 2}
+                onClick={() => setCols(cols.filter((_, xi) => xi !== ci))}
               >
                 <MSIcon name="close" className="h-3.5 w-3.5" />
               </Button>
@@ -1272,34 +1192,33 @@ export default function DashboardSpecEditor({
             size="sm"
             variant="secondary"
             className="h-7 px-2 text-xs"
-            disabled={(t.extra_columns ?? []).length >= 4}
+            disabled={cols.length >= 6}
             onClick={() => {
               const free = columnOptions(t.sheet, true)
                 .map((o) => o.value)
-                .filter(
-                  (v) =>
-                    v !== t.plan_column &&
-                    v !== t.fact_column &&
-                    !(t.extra_columns ?? []).some((x) => x.column === v),
-                );
+                .filter((v) => !cols.some((x) => x.column === v));
               if (!free.length) return;
-              patch("tables", i, {
-                extra_columns: [
-                  ...(t.extra_columns ?? []),
-                  { column: free[0], label: "" },
-                ],
-              });
+              setCols([...cols, { column: free[0], label: "" }]);
             }}
           >
             <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
             Ustun qo&apos;shish
           </Button>
+          <p className="text-[10px] text-muted-foreground">
+            Jadvaldagi hamma katak Excelning o&apos;zidan olinadi — hech bir
+            ustun hisoblab chiqarilmaydi. Foiz kerak bo&apos;lsa, faylda foiz
+            ustuni bo&apos;lishi va shu yerda tanlanishi kerak.
+          </p>
         </div>
       </Field>
 
-      {/* Qatorlar: jadvaldan chiqarib tashlash va qo'lda qo'shish. */}
+      {/* Qatorlarni jadvaldan chiqarib tashlash (masalan «Jami»). */}
+      {/* Qatorlar: chiqarib tashlash, nomini o'zgartirish va qo'lda qo'shish.
+          Uchalasi ham qiymatlarga tegmaydi — fayldagi qator o'z kataklari
+          bilan qoladi, faqat ko'rinadigan nomi yoki ro'yxatdagi o'rni
+          o'zgaradi. */}
       <Field label="Qatorlar" className="col-span-2 sm:col-span-4">
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {(t.exclude_rows ?? []).length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {(t.exclude_rows ?? []).map((name, ri) => (
@@ -1309,9 +1228,7 @@ export default function DashboardSpecEditor({
                   title="Qaytarish"
                   onClick={() =>
                     patch("tables", i, {
-                      exclude_rows: (t.exclude_rows ?? []).filter(
-                        (_, xi) => xi !== ri,
-                      ),
+                      exclude_rows: (t.exclude_rows ?? []).filter((_, xi) => xi !== ri),
                     })
                   }
                   className="rounded-full border border-input bg-background px-2.5 py-1 text-[11px] text-muted-foreground line-through hover:bg-muted"
@@ -1331,14 +1248,69 @@ export default function DashboardSpecEditor({
             }}
             options={[
               { value: "", label: "— qatorni chiqarib tashlash —" },
-              ...valueOptions(t.sheet, t.category_column).filter(
+              ...rowOptions.filter(
                 (o) => !(t.exclude_rows ?? []).includes(o.value),
               ),
             ]}
           />
 
+          {/* Nomini o'zgartirish: chapda fayldagi nom, o'ngda ko'rinadigani. */}
+          {Object.entries(t.row_labels ?? {}).map(([from, to]) => (
+            <div key={from} className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="min-w-[120px] flex-1 truncate rounded-md border border-input bg-muted/40 px-2 py-1.5 text-[11px] text-muted-foreground"
+                title={from}
+              >
+                {from}
+              </span>
+              <MSIcon name="arrow_forward" className="h-3.5 w-3.5 text-muted-foreground" />
+              <Input
+                className="h-9 min-w-[140px] flex-1 text-xs"
+                value={to}
+                placeholder="ko'rinadigan nom"
+                onChange={(e) =>
+                  patch("tables", i, {
+                    row_labels: { ...(t.row_labels ?? {}), [from]: e.target.value },
+                  })
+                }
+              />
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 shrink-0 text-destructive"
+                aria-label="Nomni qaytarish"
+                onClick={() => {
+                  const next = { ...(t.row_labels ?? {}) };
+                  delete next[from];
+                  patch("tables", i, { row_labels: next });
+                }}
+              >
+                <MSIcon name="close" className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+          <Picker
+            value=""
+            onChange={(v) => {
+              if (!v) return;
+              patch("tables", i, {
+                row_labels: { ...(t.row_labels ?? {}), [v]: v },
+              });
+            }}
+            options={[
+              { value: "", label: "— qator nomini o'zgartirish —" },
+              ...rowOptions.filter((o) => !(t.row_labels ?? {})[o.value]),
+            ]}
+          />
+
+          {/* Qo'lda qator: har bir ustun uchun qiymat odam tomonidan
+              kiritiladi va jadvalda «qo'lda» deb belgilanadi. */}
           {(t.extra_rows ?? []).map((r, ri) => (
-            <div key={ri} className="flex flex-wrap items-center gap-1.5">
+            <div
+              key={ri}
+              className="flex flex-wrap items-center gap-1.5 rounded-[10px] border border-dashed p-1.5"
+            >
               <Input
                 className="h-9 min-w-[120px] flex-1 text-xs"
                 value={r.name}
@@ -1351,32 +1323,32 @@ export default function DashboardSpecEditor({
                   })
                 }
               />
-              <Input
-                className="h-9 w-24 text-xs"
-                type="number"
-                value={r.plan}
-                placeholder="reja"
-                onChange={(e) =>
-                  patch("tables", i, {
-                    extra_rows: (t.extra_rows ?? []).map((x, xi) =>
-                      xi === ri ? { ...x, plan: Number(e.target.value) } : x,
-                    ),
-                  })
-                }
-              />
-              <Input
-                className="h-9 w-24 text-xs"
-                type="number"
-                value={r.fact}
-                placeholder="amalda"
-                onChange={(e) =>
-                  patch("tables", i, {
-                    extra_rows: (t.extra_rows ?? []).map((x, xi) =>
-                      xi === ri ? { ...x, fact: Number(e.target.value) } : x,
-                    ),
-                  })
-                }
-              />
+              {cols.slice(1).map((c) => (
+                <Input
+                  key={c.column}
+                  className="h-9 w-28 text-xs"
+                  type={numericNames.has(c.column) ? "number" : "text"}
+                  value={String(r.values?.[c.column] ?? "")}
+                  placeholder={c.label || c.column}
+                  onChange={(e) =>
+                    patch("tables", i, {
+                      extra_rows: (t.extra_rows ?? []).map((x, xi) =>
+                        xi === ri
+                          ? {
+                              ...x,
+                              values: {
+                                ...(x.values ?? {}),
+                                [c.column]: numericNames.has(c.column)
+                                  ? Number(e.target.value)
+                                  : e.target.value,
+                              },
+                            }
+                          : x,
+                      ),
+                    })
+                  }
+                />
+              ))}
               <Button
                 type="button"
                 size="icon"
@@ -1385,9 +1357,7 @@ export default function DashboardSpecEditor({
                 aria-label="Qatorni o'chirish"
                 onClick={() =>
                   patch("tables", i, {
-                    extra_rows: (t.extra_rows ?? []).filter(
-                      (_, xi) => xi !== ri,
-                    ),
+                    extra_rows: (t.extra_rows ?? []).filter((_, xi) => xi !== ri),
                   })
                 }
               >
@@ -1402,10 +1372,7 @@ export default function DashboardSpecEditor({
             className="h-7 px-2 text-xs"
             onClick={() =>
               patch("tables", i, {
-                extra_rows: [
-                  ...(t.extra_rows ?? []),
-                  { name: "", plan: 0, fact: 0 },
-                ],
+                extra_rows: [...(t.extra_rows ?? []), { name: "", values: {} }],
               })
             }
           >
@@ -1413,19 +1380,11 @@ export default function DashboardSpecEditor({
             Qator qo&apos;shish (qo&apos;lda)
           </Button>
           <p className="text-[10px] text-muted-foreground">
-            Qo&apos;lda qo&apos;shilgan qator jadvaldagilar bilan
-            birga foiz bo&apos;yicha tartiblanadi va
-            &laquo;qo&apos;lda&raquo; deb belgilanadi.
+            Qo&apos;lda qo&apos;shilgan qator jadvalda &laquo;qo&apos;lda&raquo;
+            deb belgilanadi — uning raqamlari fayldan emas, siz kiritganingizdan
+            keladi.
           </p>
         </div>
-      </Field>
-
-      <Field label="Foiz" className="col-span-2 sm:col-span-4">
-        <p className="text-[11px] text-muted-foreground">
-          Foiz <b>amalda ÷ reja × 100</b> bilan hisoblanadi va
-          jadval AYNAN shu foiz bo&apos;yicha tartiblanadi. Rejasi
-          nol bo&apos;lgan qatorlar jadvalga tushmaydi.
-        </p>
       </Field>
 
       <RowScopeFields
@@ -1436,6 +1395,7 @@ export default function DashboardSpecEditor({
     </div>
     );
   }
+
 
   /** «notes» blokining formasi — blokning AYNAN ostida chiziladi. */
   function noteForm(i: number) {

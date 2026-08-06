@@ -337,46 +337,42 @@ export interface ReportChartSpec {
  * foiz bo'yicha tartiblaydi. `direction` rangni ham belgilaydi: best — yashil,
  * worst — qizil.
  */
-/** Mini jadvalga qo'shilgan qo'shimcha ustun (reja/amalda/foizdan tashqari). */
+/** Mini jadvalning bitta ustuni — Excelning oddiy ustuni. */
 export interface ReportTableColumnSpec {
   column: string;
-  // Ko'rinadigan sarlavha. Bo'sh — ustunning o'z nomi.
+  // Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
   label?: string;
 }
 
-/** Qo'lda kiritilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
- *  Raqamni odam kiritadi, AI emas. */
+/** Qo'lda qo'shilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
+ *  Qiymatni odam kiritadi, AI emas. */
 export interface ReportTableRowSpec {
   name: string;
-  plan: number;
-  fact: number;
+  // {ustun nomi: qiymat}
+  values: Record<string, number | string>;
 }
 
+/** «Mini jadval» — tanlangan Excel ustunlaridan iborat ODDIY jadval.
+ *  Ajratilgan «reja/amalda/foiz» maydonlari yo'q: birinchi ustun — qatorlar
+ *  nomi, qolganlari o'sha nom bo'yicha ko'rsatiladigan ustunlar. Hech bir
+ *  qiymat hisoblab chiqarilmaydi. `direction` rangni belgilaydi: best —
+ *  yashil, worst — qizil. */
 export interface ReportTableSpec {
   title: string;
   sheet?: string;
-  category_column: string;
-  plan_column: string;
-  fact_column: string;
-  // Jadvalda ko'rinadigan ustun sarlavhalari. Bo'sh — Excel ustunining o'z
-  // nomi ishlatiladi; foiz uchun «Foiz».
-  category_label?: string;
-  plan_label?: string;
-  fact_label?: string;
-  percent_label?: string;
-  // Reja/amalda/foizdan TASHQARI ustunlar.
-  extra_columns?: ReportTableColumnSpec[];
-  // Jadvalda ko'rsatilmaydigan o'zak ustunlar. Foiz yashirilsa ham u
-  // hisoblanaveradi — tartiblash o'shanga tayanadi.
-  hidden_columns?: ("plan" | "fact" | "percent")[];
+  // Ustunlar, ko'rinadigan tartibda. Birinchisi — nomlar ustuni.
+  columns: ReportTableColumnSpec[];
+  // Qaysi ustun bo'yicha tartiblanadi. Bo'sh — jadvaldagi tartib saqlanadi.
+  sort_by?: string;
   // Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha).
   exclude_rows?: string[];
-  // Qo'lda qo'shilgan qatorlar — jadvaldagilar bilan birga tartiblanadi.
+  // Qatorning KO'RINADIGAN nomi: {Exceldagi nom: yangi nom}. Qiymatlar
+  // o'zgarmaydi — faqat yozuv.
+  row_labels?: Record<string, string>;
+  // Qo'lda qo'shilgan qatorlar — qiymatlarni odam kiritadi, AI emas.
   extra_rows?: ReportTableRowSpec[];
   aggregate: ReportAggregate;
   direction: "best" | "worst";
-  // Nima bo'yicha tartiblanadi. `sheet` — jadvaldagi tartib saqlanadi.
-  sort_by?: "percent" | "fact" | "plan" | "name" | "sheet";
   // Jadvalda nechta qator ko'rinadi (2..20).
   limit?: number;
   row_from?: number | null;
@@ -427,32 +423,20 @@ export interface ReportChart {
   index?: number;
 }
 
-/** Hisoblangan mini jadval. `percent` = fact / plan × 100, backendda
- *  yumaloqlangan; reja noldan iborat qatorlar umuman kelmaydi. */
+/** Hisoblangan mini jadval — har bir qiymat Excel katagidan olingan. */
 export interface ReportTable {
   title: string;
   direction: "best" | "worst";
   unit: string;
-  category_column?: string | null;
-  plan_column?: string | null;
-  fact_column?: string | null;
-  // Ko'rinadigan sarlavhalar — backend ularni ta'rifdan yoki ustun nomidan
-  // to'ldirib beradi, shuning uchun front hech narsani qotirib yozmaydi.
-  category_label?: string | null;
-  plan_label?: string | null;
-  fact_label?: string | null;
-  percent_label?: string | null;
-  extra_columns?: ReportTableColumnSpec[];
-  hidden_columns?: ("plan" | "fact" | "percent")[];
+  // Ko'rinadigan ustunlar, tartibda. Birinchisi — nomlar ustuni.
+  columns: { column: string; label: string; numeric: boolean }[];
+  sort_by?: string;
   sheet?: string | null;
   rows: {
     name: string;
-    plan: number;
-    fact: number;
-    percent: number;
-    // Qo'shimcha ustun qiymatlari, ustun nomi bo'yicha.
-    extra?: Record<string, number>;
-    // Qo'lda kiritilgan qator.
+    // Ustun nomi → qiymat (raqamli ustunda son, matnlisida satr).
+    values: Record<string, number | string>;
+    // Qo'lda kiritilgan qator — raqami fayldan emas.
     manual?: boolean;
   }[];
   index?: number;
