@@ -745,7 +745,12 @@ def test_dashboard_fallback_spec_needs_no_ai():
     spec = dash.fallback_spec(_parsed_sheet())
     assert not dash.is_empty(spec)
     out = dash.compute(spec, _parsed_sheet())
-    assert out["kpis"] and out["highlights"]
+    # Standart dashboard = ko'rsatkich kartochkalari + mini jadval. Jadvalda
+    # reja/fakt juftligi bor, shuning uchun reyting ro'yxati emas, foizli
+    # mini jadval chiqadi — eng ko'p ishlatiladigan ko'rinish aynan shu.
+    assert out["kpis"] and out["tables"]
+    assert [t["direction"] for t in out["tables"]] == ["best", "worst"]
+    assert out["highlights"] == []
 
 
 def test_dashboard_skips_single_category_highlight():
@@ -914,7 +919,7 @@ def test_dashboard_fallback_spec_has_numbers_but_no_chart():
     spec = dash.fallback_spec(book)
     out = dash.compute(spec, book)
 
-    assert out["kpis"] and out["highlights"]
+    assert out["kpis"] and out["tables"]
     assert out["charts"] == []
     assert out["sheet_names"] == ["Tumanlar", "Oylar"]
 
@@ -981,6 +986,180 @@ def test_highlight_row_count_is_editable_and_bounded():
     ]
     # Jadvalda 3 ta tuman bor — limit=2 bo'lganda ikkitasi ko'rinadi.
     assert len(dash.compute(spec, book)["highlights"][0]["items"]) == 2
+
+
+def _three_level_header_bytes():
+    """Uch pog'onali sarlavha: guruh → reja/fakt → o'lchov birligi."""
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "Hududlar kesimida"
+    sheet.append(["Hudud", "Sanoat", None, None, None, "Qishloq", None])
+    sheet.append([None, "Reja", None, "Fakt", None, "Reja", "Fakt"])
+    sheet.append([None, "mlrd", "%", "mlrd", "%", None, None])
+    sheet.append(["Chirchiq", 10, 5, 12, 6, 7, 8])
+    sheet.append(["Angren", 20, 5, 15, 4, 9, 10])
+
+    other = wb.create_sheet("Oylar")
+    other.append(["Oy", "Reja", "Fakt"])
+    other.append(["Yanvar", 1, 2])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_three_level_header_names_every_column():
+    """Uch pog'onali sarlavhada har bir ustun o'z to'liq nomini oladi.
+
+    Ilgari faqat bitta qo'shimcha pog'ona o'qilardi: uchinchisi birinchi
+    MA'LUMOT qatori bo'lib qolardi va ustunlar bir-biridan farq qilmasdi.
+    """
+    from app.domains.data_reports.excel import parse_workbook
+
+    book = parse_workbook(_three_level_header_bytes())
+    sheet = next(s for s in book["sheets"] if s["sheet_name"] == "Hududlar kesimida")
+    names = [c["name"] for c in sheet["columns"]]
+
+    assert names == [
+        "Hudud",
+        "Sanoat · Reja · mlrd",
+        "Sanoat · Reja · %",
+        "Sanoat · Fakt · mlrd",
+        "Sanoat · Fakt · %",
+        # «%» qo'shni guruhga O'TMAYDI: yangi ota-nom birlashtirish
+        # chegarasini bildiradi.
+        "Qishloq · Reja",
+        "Qishloq · Fakt",
+    ]
+    # Sarlavha qatorlari ma'lumotga tushib qolmagan.
+    assert sheet["row_count"] == 2
+    assert sheet["rows"][0]["Hudud"] == "Chirchiq"
+
+
+def test_named_sheet_is_used_and_a_wrong_name_drops_the_block():
+    """«Falon varaqdan ol» — jimgina boshqa varaqqa tushib ketmasin.
+
+    Ilgari topilmagan varaq nomi asosiy varaqqa tushardi: dashboard to'lgan
+    bo'lardi, lekin raqamlar BOSHQA varaqdan — xato ko'rinmasdi.
+    """
+    from app.domains.dashboard_files import dashboard as dash
+
+    from app.domains.data_reports.excel import parse_workbook
+
+    book = parse_workbook(_three_level_header_bytes())
+
+    spec, _ = dash.validate_spec(
+        {"kpis": [{"label": "Oylik reja", "sheet": "Oylar",
+                   "column": "Reja", "aggregate": "sum"}]},
+        book,
+    )
+    assert spec["kpis"][0]["sheet"] == "Oylar"
+
+    spec, rejects = dash.validate_spec(
+        {"kpis": [{"label": "Yo'q", "sheet": "Mavjud emas varaq",
+                   "column": "Reja", "aggregate": "sum"}]},
+        book,
+    )
+    assert spec["kpis"] == []
+    assert any("Mavjud emas varaq" in r for r in rejects)
+
+
+def test_skipped_sheets_are_reported_not_swallowed():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = {"sheets": [], "skipped": [
+        {"sheet_name": "Hududlar", "reason": "Jadval sarlavhasi topilmadi"},
+    ]}
+    note = dash.skipped_note(book)
+    assert "Hududlar" in note and "sarlavhasi topilmadi" in note
+    # O'qilmagan varaq bo'lmasa promtga hech narsa qo'shilmaydi.
+    assert dash.skipped_note({"sheets": [], "skipped": []}) == ""
+
+
+def test_merge_specs_never_drops_an_existing_block():
+    """«Element qo'sh» so'rovi hech qachon o'chirishga aylanmasligi kerak."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    base = {
+        "kpis": [{"label": "A", "column": "X", "source": "column"},
+                 {"label": "B", "column": "Y", "source": "column"}],
+        "charts": [{"title": "C1", "type": "bar", "x_column": "X", "y_columns": ["Y"]}],
+        "highlights": [], "notes": [], "tables": [],
+    }
+    added = {
+        # Takror — ikkinchi marta qo'shilmaydi.
+        "kpis": [{"label": "B", "column": "Y", "source": "column"}],
+        "tables": [{"title": "T", "category_column": "X", "plan_column": "Y",
+                    "fact_column": "Z", "direction": "best"}],
+        "charts": [], "highlights": [], "notes": [],
+    }
+
+    merged = dash.merge_specs(base, added)
+    assert [k["label"] for k in merged["kpis"]] == ["A", "B"]
+    assert [c["title"] for c in merged["charts"]] == ["C1"]
+    assert [t["title"] for t in merged["tables"]] == ["T"]
+
+
+def test_mini_table_sort_by_covers_every_mode():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    base = {
+        "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
+        "plan_column": "Reja", "fact_column": "Fakt",
+        "direction": "best", "limit": 20,
+    }
+    ordered = {}
+    for mode in ("percent", "fact", "plan", "name", "sheet"):
+        spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": mode}]}, book)
+        assert spec["tables"][0]["sort_by"] == mode
+        ordered[mode] = [r["name"] for r in dash.compute(spec, book)["tables"][0]["rows"]]
+
+    # «sheet» tartiblamaydi — jadvaldagi ketma-ketlik saqlanadi.
+    assert ordered["sheet"] == sorted(ordered["sheet"], key=ordered["sheet"].index)
+    # «name» — alifbo bo'yicha teskari (direction=best → kattadan kichikka).
+    assert ordered["name"] == sorted(ordered["name"], key=str.casefold, reverse=True)
+    # Noma'lum qiymat standartga tushadi.
+    spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": "xyz"}]}, book)
+    assert spec["tables"][0]["sort_by"] == "percent"
+
+
+def test_mini_table_columns_and_rows_are_editable():
+    """Ustun qo'shish/yashirish va qator chiqarib tashlash/qo'lda qo'shish."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, _ = dash.validate_spec(
+        {"tables": [{
+            "title": "T", "sheet": "Tumanlar", "category_column": "Tuman",
+            "plan_column": "Reja", "fact_column": "Fakt",
+            "direction": "best", "limit": 20,
+            # Mavjud bo'lmagan ustun jimgina tushadi, butun blok yo'qolmaydi.
+            "extra_columns": [{"column": "Yo'q ustun", "label": "x"}],
+            "hidden_columns": ["plan", "shovqin"],
+            "extra_rows": [{"name": "Qo'lda", "plan": 10, "fact": 20}],
+        }]},
+        book,
+    )
+    table = spec["tables"][0]
+    assert table["extra_columns"] == []
+    assert table["hidden_columns"] == ["plan"]
+
+    out = dash.compute(spec, book)["tables"][0]
+    manual = [r for r in out["rows"] if r.get("manual")]
+    # Qo'lda qator jadvaldagilar bilan BIRGA tartiblanadi — 200% eng yuqori.
+    assert manual and manual[0]["percent"] == 200.0
+    assert out["rows"][0]["name"] == "Qo'lda"
+
+    # Endi o'sha qatorni chiqarib tashlaymiz (katta-kichik harfga bardoshli).
+    spec["tables"][0]["exclude_rows"] = ["qo'LDA"]
+    assert not [
+        r for r in dash.compute(spec, book)["tables"][0]["rows"] if r.get("manual")
+    ]
 
 
 def test_notes_pass_through_untouched_and_drop_empty_text():
@@ -1093,7 +1272,10 @@ async def test_employee_prompt_regenerates_and_keeps_the_admin_spec_as_base(monk
     assert seen["user_prompt"] == "rejani ham ko'rsat"
     # Mavjud ta'rif modelga uzatildi.
     assert seen["base_spec"]["kpis"][0]["label"] == "Jami fakt"
-    assert [k["label"] for k in spec["kpis"]] == ["Yangi"]
+    # Model javobi ALMASHTIRMAYDI, BIRLASHTIRADI: avval mavjud bloklar, keyin
+    # yangisi. Ilgari model ta'rifning bir qismini qaytarib qolganini tashlab
+    # ketsa, bitta blok qo'shdirgan odam boshqasini yo'qotardi.
+    assert [k["label"] for k in spec["kpis"]] == ["Jami fakt", "Yangi"]
 
 
 def test_base_spec_block_tells_the_model_to_keep_existing_blocks():

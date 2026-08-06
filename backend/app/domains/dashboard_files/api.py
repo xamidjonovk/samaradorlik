@@ -675,6 +675,12 @@ async def create_submission(
         # lekin xodim nega zaxira ko'rinish turganini bilishi kerak.
         ai_error = dash_error
 
+    # O'qib bo'lmagan varaqlar — ular jimgina yo'qolsa, «falon varaqdan ol»
+    # degan ko'rsatma bajarilmagani sababsiz ko'rinadi.
+    skipped = dash.skipped_note(sheets).strip()
+    if skipped:
+        ai_error = f"{ai_error}\n{skipped}" if ai_error else skipped
+
     submission = DashboardSubmission(
         item_id=item.id,
         author_id=current_user.id,
@@ -791,6 +797,44 @@ def _read_stored_excel(minio_key: str) -> bytes:
         stream.release_conn()
 
 
+@router.get("/submissions/{submission_id}/sheets", response_model=list[SheetOut])
+async def submission_sheets(
+    submission_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Yuklangan faylning varaqlari va ustunlari — tahrirlagich tanlovlari uchun.
+
+    Ularsiz «Element qo'shish» tugmalari o'chiq turadi: yangi blok qaysi
+    ustundan quriladi — noma'lum. Ilgari ro'yxat faqat «qayta hisoblash»
+    javobida kelardi, ya'ni birinchi ochilishda hech qanday blok qo'shib
+    bo'lmasdi.
+    """
+    submission = await svc.get_submission(db, submission_id)
+    if not submission:
+        raise HTTPException(status_code=404)
+
+    try:
+        data = await run_in_threadpool(_read_stored_excel, submission.minio_key)
+        sheets = parse_workbook(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 — MinIO nosozligi 500 emas
+        raise HTTPException(
+            status_code=503, detail=f"Saqlangan faylni o'qib bo'lmadi: {exc}"
+        )
+
+    return [
+        SheetOut(
+            sheet_name=s["sheet_name"],
+            row_count=s.get("row_count") or 0,
+            columns=s.get("columns") or [],
+            values=_distinct_values(s),
+        )
+        for s in sheets.get("sheets") or []
+    ]
+
+
 @router.patch("/submissions/{submission_id}/dashboard", response_model=DashboardPreviewOut)
 async def update_submission_dashboard(
     submission_id: uuid.UUID,
@@ -854,8 +898,13 @@ async def update_submission_dashboard(
         )
         # Zaxira ta'rif (AI ishlamadi) mavjud ko'rinishni yo'q qilib
         # yubormasin — xato bo'lsa tahrirlangan ta'rif o'z holicha qoladi.
+        #
+        # Va natija ALMASHTIRILMAYDI, BIRLASHTIRILADI: model ba'zan ta'rifning
+        # bir qismini qaytarib qolganini tashlab ketardi, ya'ni bitta blok
+        # qo'shdirgan odam ikkitasini yo'qotardi.
         if not dash.is_empty(generated) and ai_error is None:
-            effective = generated
+            merged, _ = dash.validate_spec(dash.merge_specs(effective, generated), sheets)
+            effective = merged
 
     computed = dash.compute(effective, sheets)
 

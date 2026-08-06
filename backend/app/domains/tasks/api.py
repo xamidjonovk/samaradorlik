@@ -947,7 +947,13 @@ async def list_tasks(
         None,
         description="Dashboard source-table bucket — same definition as /tasks/source-stats.",
     ),
-    scope: Literal["mine", "department", "all"] = Query("mine"),
+    scope: Literal["mine", "department", "all", "auto"] = Query(
+        "mine",
+        description=(
+            "`auto` = the caller's widest allowed scope — same rule as "
+            "/tasks/source-stats, so a dashboard cell and its drill-down agree."
+        ),
+    ),
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db),
@@ -965,31 +971,13 @@ async def list_tasks(
     # rule would drift, and a sidebar badge that disagrees with the page is
     # worse than no badge.
 
-    mine_filter = _mine_filter(current_user)
-
-    if scope == "mine":
-        filters.append(mine_filter)
-    elif scope == "department":
-        if current_user.role not in (
-            Role.BOLIM_BOSHLIGHI, Role.RAHBAR, Role.SUPER_ADMIN,
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="scope=department requires elevated role",
-            )
-        if current_user.department_id is not None:
-            filters.append(
-                or_(mine_filter, Task.department_id == current_user.department_id)
-            )
-        else:
-            filters.append(mine_filter)
-    elif scope == "all":
-        if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="scope=all requires elevated role",
-            )
-        # no scope filter — full visibility
+    # `auto` resolves to the caller's widest allowed scope — the same rule
+    # /tasks/source-stats counts with, so a dashboard cell and the drill-down
+    # behind it can never disagree.
+    effective = _effective_scope(current_user) if scope == "auto" else scope
+    scope_filter = _visibility_filter(current_user, effective)
+    if scope_filter is not None:
+        filters.append(scope_filter)
 
     if status_filter:
         filters.append(Task.status == status_filter)

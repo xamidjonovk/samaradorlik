@@ -180,6 +180,35 @@ _SUB_HEADER_SCAN = 6
 _MAX_BLANK_GAP = 3
 
 
+#: Sarlavha ko'pi bilan shuncha QO'SHIMCHA qatordan iborat bo'lishi mumkin
+#: (ya'ni jami 1 + 3 = 4 pog'ona). Hokimlik formalarida uch pog'ona odatiy:
+#: «Саноат» → «Режа / Факт» → «млрд сўм / %». Ilgari faqat bittasi olinardi va
+#: uchinchi pog'ona birinchi MA'LUMOT qatori bo'lib qolardi — ustunlar esa
+#: bir-biridan farq qilmay, LLM ularni ajrata olmasdi.
+_MAX_SUB_HEADERS = 3
+
+
+def _sub_headers(raw: list[tuple], header_idx: int) -> tuple[int | None, list[tuple]]:
+    """Ko'p pog'onali sarlavhaning QOLGAN qatorlari.
+
+    Har bir pog'ona uchun `_sub_header` bilan bir xil qat'iy shartlar
+    qo'llanadi, shuning uchun oddiy jadvalning birinchi ma'lumot qatori
+    sarlavhaga qo'shilib ketmaydi. Qaytadi: oxirgi sarlavha qatorining
+    indeksi va topilgan qatorlar ro'yxati (yuqoridan pastga).
+    """
+    rows: list[tuple] = []
+    last_idx: int | None = None
+    cursor = header_idx
+    for _ in range(_MAX_SUB_HEADERS):
+        idx, row = _sub_header(raw, cursor)
+        if idx is None or row is None:
+            break
+        rows.append(row)
+        last_idx = idx
+        cursor = idx
+    return last_idx, rows
+
+
 def _sub_header(raw: list[tuple], header_idx: int) -> tuple[int | None, tuple | None]:
     """Ikki qatorli (birlashtirilgan) sarlavhaning ikkinchi qatori.
 
@@ -219,25 +248,68 @@ def _sub_header(raw: list[tuple], header_idx: int) -> tuple[int | None, tuple | 
     return None, None
 
 
-def _header_names(header: tuple, sub: tuple | None, width: int) -> list[str]:
-    """Ustun nomlari. Ikki qatorli sarlavhada «Yuqori · Pastki» birlashtiriladi.
+def _header_names(header: tuple, subs: tuple | list[tuple] | None, width: int) -> list[str]:
+    """Ustun nomlari. Ko'p pog'onali sarlavhada «Yuqori · O'rta · Pastki».
 
-    Yuqori qatorning bo'sh kataklari oldingi nom bilan to'ldiriladi: Excelda
-    bu birlashtirilgan sarlavhaning davomi degani.
+    HAR BIR pog'onaning bo'sh kataklari o'sha pog'onadagi oldingi nom bilan
+    to'ldiriladi: Excelda bu birlashtirilgan katakning davomi degani. Ilgari
+    to'ldirish faqat yuqori qatorga qo'llanardi, shuning uchun uch pog'onali
+    formada o'rta pog'ona («Режа»/«Факт») faqat birinchi ustunga tegib,
+    qolganlari nomsiz qolardi.
+
+    `subs` bitta qator ham, ro'yxat ham bo'lishi mumkin — eski chaqiruvlar
+    (va testlar) o'zgarishsiz ishlayveradi.
     """
+    if subs is None:
+        levels: list[tuple] = []
+    elif isinstance(subs, list):
+        levels = subs
+    else:
+        levels = [subs]
+
+    def _raw_level(row: tuple) -> list[str | None]:
+        return [
+            normalize_header(_cell_value(row[i]))
+            if i < len(row) and _cell_value(row[i]) is not None
+            else None
+            for i in range(width)
+        ]
+
+    raw_levels = [_raw_level(header), *(_raw_level(row) for row in levels)]
+
+    # Birlashtirilgan katakning davomini oldingi nom bilan to'ldiramiz, LEKIN
+    # yuqoriroq pog'ona yangi guruh boshlagan joyda to'ldirish UZILADI.
+    # Aks holda «Sanoat · Reja · %» dagi «%» qo'shni «Qishloq» guruhiga ham
+    # o'tib ketardi: Excel birlashtirish chegarasini bermaydi, yangi ota-nom
+    # esa aynan o'sha chegarani bildiradi.
+    #
+    # Bir qatorli sarlavhada to'ldirish umuman qilinmaydi: oddiy jadvalda
+    # bo'sh ustun nomi haqiqatan bo'sh, oldingisining davomi emas.
+    filled: list[list[str | None]] = []
+    for depth, level in enumerate(raw_levels):
+        if depth == 0 and len(raw_levels) == 1:
+            filled.append(level)
+            continue
+        out: list[str | None] = []
+        carry: str | None = None
+        for i in range(width):
+            if depth > 0 and any(raw_levels[up][i] is not None for up in range(depth)):
+                carry = None  # yuqorida yangi guruh boshlandi
+            if level[i] is not None:
+                carry = level[i]
+            out.append(carry)
+        filled.append(out)
+
+    top_level, sub_levels = filled[0], filled[1:]
+
     names: list[str] = []
-    parent = ""
     for i in range(width):
-        top = _cell_value(header[i]) if i < len(header) else None
-        if top is not None:
-            parent = normalize_header(top)
-        elif sub is None:
-            parent = ""  # ikki qatorli sarlavha yo'q — to'ldirish ham yo'q
-        bottom = None
-        if sub is not None and i < len(sub):
-            raw_bottom = _cell_value(sub[i])
-            bottom = normalize_header(raw_bottom) if raw_bottom is not None else None
-        parts = [p for p in (parent, bottom) if p]
+        parts: list[str] = []
+        for level in (top_level, *sub_levels):
+            value = level[i]
+            # Takrorni qo'shmaymiz: «Режа · Режа» emas, «Режа».
+            if value and (not parts or parts[-1] != value):
+                parts.append(value)
         names.append(" · ".join(parts) if parts else f"Ustun {i + 1}")
     return names
 
@@ -261,11 +333,11 @@ def _parse_rows(sheet_name: str, raw: list[tuple]) -> dict[str, Any]:
         )
 
     header = raw[header_idx]
-    sub_idx, sub = _sub_header(raw, header_idx)
-    # Trailing empty header cells mark the right edge of the table. Ikki
-    # qatorli sarlavhada chekka ustun faqat pastki qatorda bo'lishi mumkin.
-    width = max(_filled_width(header), _filled_width(sub) if sub is not None else 0)
-    names = _dedupe(_header_names(header, sub, width))
+    sub_idx, subs = _sub_headers(raw, header_idx)
+    # Trailing empty header cells mark the right edge of the table. Ko'p
+    # pog'onali sarlavhada chekka ustun faqat pastki qatorlarda bo'lishi mumkin.
+    width = max(_filled_width(header), *(_filled_width(s) for s in subs), 0)
+    names = _dedupe(_header_names(header, subs, width))
 
     rows: list[dict[str, Any]] = []
     truncated = False

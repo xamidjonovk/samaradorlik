@@ -337,6 +337,21 @@ export interface ReportChartSpec {
  * foiz bo'yicha tartiblaydi. `direction` rangni ham belgilaydi: best — yashil,
  * worst — qizil.
  */
+/** Mini jadvalga qo'shilgan qo'shimcha ustun (reja/amalda/foizdan tashqari). */
+export interface ReportTableColumnSpec {
+  column: string;
+  // Ko'rinadigan sarlavha. Bo'sh — ustunning o'z nomi.
+  label?: string;
+}
+
+/** Qo'lda kiritilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
+ *  Raqamni odam kiritadi, AI emas. */
+export interface ReportTableRowSpec {
+  name: string;
+  plan: number;
+  fact: number;
+}
+
 export interface ReportTableSpec {
   title: string;
   sheet?: string;
@@ -349,8 +364,19 @@ export interface ReportTableSpec {
   plan_label?: string;
   fact_label?: string;
   percent_label?: string;
+  // Reja/amalda/foizdan TASHQARI ustunlar.
+  extra_columns?: ReportTableColumnSpec[];
+  // Jadvalda ko'rsatilmaydigan o'zak ustunlar. Foiz yashirilsa ham u
+  // hisoblanaveradi — tartiblash o'shanga tayanadi.
+  hidden_columns?: ("plan" | "fact" | "percent")[];
+  // Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha).
+  exclude_rows?: string[];
+  // Qo'lda qo'shilgan qatorlar — jadvaldagilar bilan birga tartiblanadi.
+  extra_rows?: ReportTableRowSpec[];
   aggregate: ReportAggregate;
   direction: "best" | "worst";
+  // Nima bo'yicha tartiblanadi. `sheet` — jadvaldagi tartib saqlanadi.
+  sort_by?: "percent" | "fact" | "plan" | "name" | "sheet";
   // Jadvalda nechta qator ko'rinadi (2..20).
   limit?: number;
   row_from?: number | null;
@@ -414,8 +440,19 @@ export interface ReportTable {
   plan_label?: string | null;
   fact_label?: string | null;
   percent_label?: string | null;
+  extra_columns?: ReportTableColumnSpec[];
+  hidden_columns?: ("plan" | "fact" | "percent")[];
   sheet?: string | null;
-  rows: { name: string; plan: number; fact: number; percent: number }[];
+  rows: {
+    name: string;
+    plan: number;
+    fact: number;
+    percent: number;
+    // Qo'shimcha ustun qiymatlari, ustun nomi bo'yicha.
+    extra?: Record<string, number>;
+    // Qo'lda kiritilgan qator.
+    manual?: boolean;
+  }[];
   index?: number;
 }
 

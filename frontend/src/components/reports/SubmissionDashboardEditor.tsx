@@ -15,11 +15,13 @@
  */
 
 import { useCallback, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   DashboardSubmission,
   ReportDashboardData,
   ReportDashboardSpec,
+  ReportSheet,
 } from "@hokimiyat/shared/types";
 
 import DashboardSpecEditor, {
@@ -45,6 +47,18 @@ export default function SubmissionDashboardEditor({
     spec ?? EMPTY_SPEC,
   );
   const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  // Varaqlar/ustunlar ro'yxati — «Element qo'shish» tugmalari shusiz o'chiq
+  // turadi. Saqlangan fayl serverda qayta o'qiladi, shuning uchun bu so'rov
+  // hisoblashdan alohida va tahrirlagich ochilishi bilan ketadi.
+  const { data: availableSheets } = useQuery({
+    queryKey: ["submission-sheets", submissionId],
+    queryFn: () =>
+      dashboardFilesApi
+        .submissionSheets(submissionId)
+        .then((r) => r.data as ReportSheet[]),
+    staleTime: 5 * 60_000,
+  });
 
   // Birinchi renderda dashboard darhol ko'rinsin — u yuklashda allaqachon
   // hisoblangan, qayta so'rash shart emas.
@@ -94,6 +108,7 @@ export default function SubmissionDashboardEditor({
         onSpecChange={setDraftSpec}
         recompute={recompute}
         askAi={askAi}
+        availableSheets={availableSheets}
         initialPreview={initialPreview}
         recomputeLabel="Saqlash va qayta hisoblash"
         autoApply

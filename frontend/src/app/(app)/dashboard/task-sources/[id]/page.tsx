@@ -110,6 +110,10 @@ function TaskSourceDetailPage({
           // `total` means "no bucket filter" — sending it would be a no-op
           // server-side, but leaving it out keeps the query string honest.
           ...(bucket === "total" ? {} : { bucket }),
+          // The table counts with the caller's widest allowed scope; without
+          // `auto` the list would fall back to `mine` and show fewer rows
+          // than the number that was clicked.
+          scope: "auto",
           page_size: 200,
         })
         .then((r) => r.data.items as Task[]),

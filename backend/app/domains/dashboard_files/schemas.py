@@ -115,6 +115,31 @@ class ReportChartSpec(BaseModel):
     unit: str = Field(default="", max_length=24)
 
 
+class ReportTableColumnSpec(BaseModel):
+    """Mini jadvalga qo'shilgan qo'shimcha ustun.
+
+    Reja/amalda/foiz uchligi blokning o'zagi (tartiblash o'shanga tayanadi);
+    bu esa uning yoniga qo'yiladigan istalgan boshqa raqamli ustun.
+    """
+
+    column: str = Field(min_length=1, max_length=255)
+    #: Ko'rinadigan sarlavha. Bo'sh — ustunning o'z nomi.
+    label: str = Field(default="", max_length=60)
+
+
+class ReportTableRowSpec(BaseModel):
+    """Qo'lda kiritilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
+
+    `ReportKpiSpec.source="manual"` bilan bir xil mantiq: raqamni ODAM
+    kiritadi, AI emas, shuning uchun «raqam har doim jadvaldan» qoidasi
+    buzilmaydi.
+    """
+
+    name: str = Field(min_length=1, max_length=160)
+    plan: float = 0
+    fact: float = 0
+
+
 class ReportTableSpec(BaseModel):
     """«Mini jadval» — nom · reja (prognoz) · amalda · foiz.
 
@@ -138,9 +163,22 @@ class ReportTableSpec(BaseModel):
     plan_label: str = Field(default="", max_length=60)
     fact_label: str = Field(default="", max_length=60)
     percent_label: str = Field(default="", max_length=60)
+    #: Reja/amalda/foizdan TASHQARI ustunlar.
+    extra_columns: List[ReportTableColumnSpec] = []
+    #: Jadvalda KO'RSATILMAYDIGAN o'zak ustunlar. Foiz yashirilsa ham u
+    #: hisoblanaveradi — tartiblash o'shanga tayanadi.
+    hidden_columns: List[Literal["plan", "fact", "percent"]] = []
+    #: Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha, katta-kichik
+    #: harfga bardoshli).
+    exclude_rows: List[str] = []
+    #: Qo'lda qo'shilgan qatorlar — jadvaldagilar bilan birga tartiblanadi.
+    extra_rows: List[ReportTableRowSpec] = []
     aggregate: Aggregate = "sum"
     #: `best` — foizi eng yuqori (yashil), `worst` — eng past (qizil).
     direction: Literal["best", "worst"] = "best"
+    #: Nima bo'yicha tartiblanadi. `sheet` — jadvaldagi tartib saqlanadi
+    #: (reytingsiz oddiy jadval kerak bo'lganda).
+    sort_by: Literal["percent", "fact", "plan", "name", "sheet"] = "percent"
     limit: int = Field(default=5, ge=2, le=20)
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)

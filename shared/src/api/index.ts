@@ -579,6 +579,14 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
    * raqamlar har doim jadvaldan chiqadi. `save_to_item` — ko'rinishni
    * topshiriqqa ham yozish, keyingi yuklamalar uchun.
    */
+  /**
+   * Yuklangan faylning varaqlari va ustunlari.
+   *
+   * Tahrirlagichdagi «Element qo'shish» tugmalari shu ro'yxatsiz o'chiq
+   * turadi — yangi blok qaysi ustundan qurilishi noma'lum bo'ladi.
+   */
+  submissionSheets: (submissionId: string) =>
+    api.get(`/dashboard-files/submissions/${submissionId}/sheets`),
   updateSubmissionDashboard: (
     submissionId: string,
     spec: ReportDashboardSpec,

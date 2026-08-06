@@ -75,6 +75,9 @@ MAX_TABLES = 4
 MAX_TABLE_ROWS = 5
 MIN_TABLE_ROWS = 2
 TABLE_ROWS_CEILING = 20
+#: Reja/amalda/foizdan tashqari qo'shiladigan ustunlar. Undan ortig'i
+#: telefonda gorizontal siljitishsiz umuman o'qilmaydi.
+MAX_TABLE_EXTRA_COLUMNS = 4
 
 #: Diagrammalar soni va bittasidagi ustunlar (seriyalar).
 MAX_CHARTS = 6
@@ -169,6 +172,11 @@ MAJBURIY qoidalar:
 2. Ko'rsatmada varaq nomi aytilgan bo'lsa (masalan "2-varaqdan ol",
    "Hududlar varag'i bo'yicha"), o'sha blokning `sheet` maydoniga AYNAN
    o'sha varaq nomini yoz. Aytilmagan bo'lsa ham `sheet` ni har doim to'ldir.
+2a. `sheet` ga FAQAT «### VARAQ:» ro'yxatidagi nomni yoz — so'zma-so'z, xuddi
+   shu yozilishda. Ko'rsatmadagi nom ro'yxatda BO'LMASA, unga eng yaqin
+   varaqni tanla va boshqa nom TO'QIB CHIQARMA: mavjud bo'lmagan varaq nomi
+   butun blokni yo'q qiladi. «O'QIB BO'LMAGAN VARAQLAR» ro'yxatidagi
+   varaqdan blok qurma — ular umuman o'qilmagan.
 3. Varaq va ustun nomlarini FAQAT quyidagi ro'yxatdan, AYNAN xuddi shu
    yozilishda ol. Nom to'qib chiqarma, qisqartirma, tarjima qilma.
 3a. Ko'rsatmada ustun HARFI aytilsa («E, F, G, H ustunlarni ol»), ro'yxatdagi
@@ -195,7 +203,14 @@ MAJBURIY qoidalar:
    albatta sana/oy ustuni.
 8. `aggregate="count"` dan tashqari holatda o'lchanadigan ustunlar faqat
    RAQAMLI bo'lsin.
-9. 3 tadan 8 tagacha `kpis`, 1 tadan 4 tagacha `highlights` ber.
+9. STANDART DASHBOARD = `kpis` + `tables`. Boshqacha aytilmagan bo'lsa AYNAN
+   shu ikkisini ber: 3 tadan 8 tagacha `kpis`, va jadvalda reja/fakt juftligi
+   bo'lsa 2 ta `tables` (biri "best", biri "worst"). Eng ko'p ishlatiladigani
+   shu — «ko'rsatkich kartochkasi + mini jadval».
+9c. `highlights` — FAQAT so'ralganda. Reja/fakt juftligi bo'lsa u mini jadval
+   bilan bir xil narsani takrorlaydi, faqat kambag'alroq ko'rinishda. Juftlik
+   umuman yo'q bo'lsa (o'lchanadigan bitta ustun) — `tables` o'rniga 1-2 ta
+   `highlights` ber.
 9a. AYNAN BITTA QATOR so'ralsa (masalan «Chirchiq tumani bo'yicha fakt»,
    «Yanvar oyidagi tushum»), jamlama BERMA: `aggregate="first"` qil va
    `row_column` ga o'sha nom turgan ustunni («Tuman», «Oy»), `row_value` ga
@@ -210,10 +225,12 @@ MAJBURIY qoidalar:
    boshlanadi va ikki tomoni ham kiradi. Bilmasang null qoldir.
 10. `tone` — ma'noga qarab: umumiy hajm "primary", yaxshi natija "success",
    ogohlantirish "warning", muammo "danger".
-11. MINI JADVAL (`tables`). Ko'rsatmada «mini jadval», «jadval ko'rinishida»,
-   «reja va amalda», «bajarilish foizi», «eng yaxshi/eng yomon N ta ...»
-   so'ralsa — `highlights` EMAS, `tables` ber. Farqi: `highlights` bitta
-   raqamli ro'yxat, `tables` esa nom + reja + amalda + foiz ustunli jadval.
+11. MINI JADVAL (`tables`) — dashboardning ASOSIY bloki, diagramma emas.
+   Jadvalda reja/fakt juftligi bo'lsa uni SO'RAMASDAN ham ber. «Mini jadval»,
+   «jadval ko'rinishida», «reja va amalda», «bajarilish foizi», «eng
+   yaxshi/eng yomon N ta ...» so'ralsa — `highlights` EMAS, AYNAN `tables`.
+   Farqi: `highlights` bitta raqamli ro'yxat, `tables` esa nom + reja +
+   amalda + foiz ustunli jadval.
 11a. `plan_column` — «Reja», «Прогноз», «Режа», «Belgilangan» kabi ustun;
    `fact_column` — «Amalda», «Fakt», «Ижро», «Бажарилди» kabi ustun. Ikkalasi
    ham RAQAMLI bo'lsin. Ikkalasidan biri jadvalda yo'q bo'lsa `tables` berma.
@@ -239,6 +256,7 @@ _USER_TEMPLATE = """Fayl: {title}
 
 VARAQLAR VA USTUNLAR (faqat shu nomlardan foydalan):
 {sheets}
+{skipped}
 
 {summary}FOYDALANUVCHI KO'RSATMASI (eng muhim qism — shunga amal qil):
 {admin_prompt}{user_prompt}{feedback}"""
@@ -261,6 +279,24 @@ def as_workbook(parsed: dict[str, Any]) -> dict[str, Any]:
     return {"sheets": [parsed]}
 
 
+def skipped_note(workbook: dict[str, Any]) -> str:
+    """O'qib bo'lmagan varaqlar haqida bir qatorli ogohlantirish, yoki "".
+
+    `parse_workbook` sarlavhasi topilmagan varaqni jimgina `skipped` ga
+    qo'yardi va u hech qayerda ko'rinmasdi. Natijada «Hududlar varag'idan ol»
+    degan ko'rsatma bajarilmay, dashboard boshqa varaqdan qurilardi va
+    foydalanuvchi sababini bilmasdi. Endi bu matn ham promtga, ham
+    foydalanuvchiga ko'rsatiladigan xatoga qo'shiladi.
+    """
+    skipped = workbook.get("skipped") or []
+    if not skipped:
+        return ""
+    parts = "; ".join(
+        f'"{s.get("sheet_name")}" ({s.get("reason")})' for s in skipped[:6]
+    )
+    return f"\nO'QIB BO'LMAGAN VARAQLAR (ulardan blok QURMA): {parts}"
+
+
 def _default_sheet(workbook: dict[str, Any]) -> dict[str, Any] | None:
     """Varaq ko'rsatilmaganda ishlatiladigan varaq — eng ko'p ma'lumotlisi.
 
@@ -273,14 +309,19 @@ def _default_sheet(workbook: dict[str, Any]) -> dict[str, Any] | None:
     return max(sheets, key=lambda s: (s.get("row_count") or 0) * len(s.get("columns") or []))
 
 
-def _sheet_resolver(workbook: dict[str, Any]):
+def _sheet_resolver(workbook: dict[str, Any], *, strict: bool = False):
     """Varaq nomini haqiqiy varaqqa moslashtiradi.
 
     Model varaq nomini «2-varaq», «Hududlar » kabi yozishi mumkin, shuning
-    uchun aynan moslik → normallashtirilgan moslik → noyob ichki moslik →
-    tartib raqami («2-varaq») bo'yicha qidiriladi. Topilmasa asosiy varaq
-    qaytadi: noto'g'ri varaqdan raqam olishdan ko'ra, asosiy varaqni ishlatib
-    blokni saqlab qolgan ma'qul (ustun nomlari baribir tekshiriladi).
+    uchun aynan moslik → normallashtirilgan moslik → ichki moslik → so'zlar
+    kesishmasi → tartib raqami («2-varaq») bo'yicha qidiriladi.
+
+    `strict=True` — nom BERILGAN-u topilmasa `None` qaytadi. Tekshiruv
+    bosqichida aynan shu kerak: nomi aytilgan varaq topilmaganda jimgina
+    boshqa varaqdan raqam olish — «falon varaqdan ol» degan ko'rsatmani
+    bajarmaslikning eng yomon ko'rinishi, chunki dashboard to'ladi va xato
+    ko'rinmaydi. `strict=False` (hisoblash bosqichi) — eski xatti-harakat:
+    ta'rif allaqachon tekshirilgan, blokni yo'qotishning ma'nosi yo'q.
     """
     sheets = workbook.get("sheets") or []
     by_name = {s["sheet_name"]: s for s in sheets}
@@ -300,13 +341,32 @@ def _sheet_resolver(workbook: dict[str, Any]):
         hits = [s for f, s in folded.items() if key and (key in f or f in key)]
         if len(hits) == 1:
             return hits[0]
+        if len(hits) > 1:
+            # Bir nechta varaq mos keldi — eng uzun mos keluvchisi aniqrog'i
+            # («Hududlar» so'rovi «Hududlar 2024» va «Hududlar» ga tushsa,
+            # ikkinchisi tanlanadi). Ilgari bunday holat jimgina asosiy
+            # varaqqa tushib ketardi.
+            return min(
+                hits,
+                key=lambda s: abs(len(normalize_header(s["sheet_name"])) - len(key)),
+            )
+        # So'zlar kesishmasi — «Tumanlar kesimida» ↔ «Tumanlar bo'yicha».
+        words = {w for w in re.split(r"\W+", key) if len(w) > 2}
+        if words:
+            scored = [
+                (len(words & {w for w in re.split(r"\W+", f) if len(w) > 2}), s)
+                for f, s in folded.items()
+            ]
+            best_score, best_sheet = max(scored, key=lambda p: p[0])
+            if best_score:
+                return best_sheet
         # «2-varaq» / «varaq 2» / «sheet 3» — tartib raqami bo'yicha.
         match = re.search(r"(\d+)", key)
         if match:
             idx = int(match.group(1)) - 1
             if 0 <= idx < len(sheets):
                 return sheets[idx]
-        return fallback
+        return None if strict else fallback
 
     return resolve
 
@@ -356,6 +416,34 @@ def _row_scope(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: «Reja» va «amalda» ustunlarini nomidan tanish. Lotin va kirill birga —
+#: hokimlik jadvallarining ko'pi kirill. Bu FAQAT taxmin qilish uchun
+#: (zaxira ta'rif va tahrirlagichdagi boshlang'ich tanlov); noto'g'ri chiqsa
+#: foydalanuvchi ustunni ro'yxatdan almashtiradi.
+_PLAN_WORDS = ("reja", "режа", "prognoz", "прогноз", "plan", "план", "belgilangan", "белгиланган")
+_FACT_WORDS = ("amalda", "амалда", "fakt", "факт", "ijro", "ижро", "bajaril", "бажарил", "haqiqiy", "ҳақиқий")
+
+
+def _match_word(name: str, words: tuple[str, ...]) -> bool:
+    text = normalize_header(name).casefold()
+    return any(w in text for w in words)
+
+
+def plan_fact_pair(sheet: dict[str, Any]) -> tuple[str, str] | None:
+    """Varaqdagi birinchi «reja → amalda» juftligi, yoki None.
+
+    Juftlik topilmasa mini jadval QURILMAYDI: reja/faktni ustun tartibidan
+    taxmin qilish noto'g'ri foiz berish demakdir, va noto'g'ri foiz — bloksiz
+    dashboarddan yomonroq.
+    """
+    numeric = [c["name"] for c in sheet.get("columns") or [] if c.get("type") == "number"]
+    plan = next((c for c in numeric if _match_word(c, _PLAN_WORDS)), None)
+    fact = next((c for c in numeric if _match_word(c, _FACT_WORDS)), None)
+    if plan and fact and plan != fact:
+        return plan, fact
+    return None
+
+
 def _first_text_column(sheet: dict[str, Any]) -> str | None:
     """Varaqning birinchi matn ustuni — odatda hudud/tashkilot nomi turadi."""
     for col in sheet.get("columns") or []:
@@ -402,7 +490,20 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
     if not isinstance(raw, dict) or not (workbook.get("sheets") or []):
         return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}, rejects
 
-    pick_sheet = _sheet_resolver(workbook)
+    # strict: nomi aytilgan varaq topilmasa blok TUSHADI va sabab modelga
+    # qaytariladi. Ilgari u jimgina asosiy varaqqa tushib ketardi — «3-varaqdan
+    # ol» degan ko'rsatma bajarilmagani shundan edi, va natija to'g'ridek
+    # ko'rinardi, chunki bloklar to'lgan bo'lardi.
+    pick_sheet = _sheet_resolver(workbook, strict=True)
+    known = ", ".join(s["sheet_name"] for s in workbook.get("sheets") or [])
+
+    def _sheet_reject(item: dict[str, Any]) -> None:
+        label = str(item.get("sheet") or "").strip()
+        rejects.append(
+            f'varaq "{label}" topilmadi — fayldagi varaqlar: {known}'
+            if label
+            else "varaq topilmadi"
+        )
 
     kpis: list[dict[str, Any]] = []
     for item in raw.get("kpis") or []:
@@ -410,6 +511,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             continue
         sheet = pick_sheet(item.get("sheet"))
         if sheet is None:
+            _sheet_reject(item)
             continue
 
         # Qo'lda kiritilgan ko'rsatkich: jadvalda yo'q, lekin dashboardda
@@ -476,6 +578,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             continue
         sheet = pick_sheet(item.get("sheet"))
         if sheet is None:
+            _sheet_reject(item)
             continue
         resolve = _column_resolver(sheet)
         category = resolve(item.get("category_column"))
@@ -516,6 +619,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             continue
         sheet = pick_sheet(item.get("sheet"))
         if sheet is None:
+            _sheet_reject(item)
             continue
         resolve = _column_resolver(sheet)
         x_col = resolve(item.get("x_column"))
@@ -568,6 +672,7 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             continue
         sheet = pick_sheet(item.get("sheet"))
         if sheet is None:
+            _sheet_reject(item)
             continue
         resolve = _column_resolver(sheet)
         category = resolve(item.get("category_column"))
@@ -609,8 +714,44 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
             "plan_label": _label(item.get("plan_label"), plan),
             "fact_label": _label(item.get("fact_label"), fact),
             "percent_label": _label(item.get("percent_label"), "Foiz"),
+            # Qo'shimcha ustunlar: jadvalda topilmagani jimgina tushib qoladi —
+            # bitta noto'g'ri ustun butun blokni yo'q qilmasligi kerak.
+            "extra_columns": [
+                {
+                    "column": resolved,
+                    "label": _label((extra or {}).get("label"), resolved),
+                }
+                for extra in (item.get("extra_columns") or [])
+                if isinstance(extra, dict)
+                for resolved in [resolve((extra or {}).get("column"))]
+                if resolved and resolved not in (category, plan, fact)
+            ][:MAX_TABLE_EXTRA_COLUMNS],
+            "hidden_columns": [
+                h for h in (item.get("hidden_columns") or [])
+                if h in ("plan", "fact", "percent")
+            ],
+            "exclude_rows": [
+                str(name).strip()
+                for name in (item.get("exclude_rows") or [])
+                if str(name or "").strip()
+            ][:TABLE_ROWS_CEILING * 4],
+            # Qo'lda qo'shilgan qatorlar — raqamni odam kiritadi.
+            "extra_rows": [
+                {
+                    "name": str((row or {}).get("name") or "").strip()[:160],
+                    "plan": coerce_number((row or {}).get("plan")) or 0.0,
+                    "fact": coerce_number((row or {}).get("fact")) or 0.0,
+                }
+                for row in (item.get("extra_rows") or [])
+                if isinstance(row, dict) and str((row or {}).get("name") or "").strip()
+            ][:TABLE_ROWS_CEILING],
             "aggregate": aggregate,
             "direction": direction,
+            "sort_by": (
+                item.get("sort_by")
+                if item.get("sort_by") in ("percent", "fact", "plan", "name", "sheet")
+                else "percent"
+            ),
             "limit": max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit)),
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
@@ -642,6 +783,80 @@ def validate_spec(raw: Any, parsed: dict[str, Any]) -> tuple[dict[str, Any], lis
         "notes": notes,
         "tables": tables,
     }, rejects
+
+
+#: Blokning «o'zligi» — birlashtirishda takrorni shu bo'yicha topamiz.
+#: Nomi va tayanch ustunlari bir xil blok — o'sha blokning o'zi.
+def _block_key(kind: str, block: dict[str, Any]) -> tuple:
+    if kind == "kpis":
+        return (
+            str(block.get("label") or "").casefold(),
+            block.get("column"),
+            block.get("source"),
+            block.get("manual_value"),
+        )
+    if kind == "highlights":
+        return (
+            str(block.get("title") or "").casefold(),
+            block.get("category_column"),
+            block.get("value_column"),
+            block.get("direction"),
+        )
+    if kind == "charts":
+        return (
+            str(block.get("title") or "").casefold(),
+            block.get("type"),
+            block.get("x_column"),
+            tuple(block.get("y_columns") or []),
+        )
+    if kind == "tables":
+        return (
+            str(block.get("title") or "").casefold(),
+            block.get("category_column"),
+            block.get("plan_column"),
+            block.get("fact_column"),
+            block.get("direction"),
+        )
+    return (str(block.get("title") or "").casefold(), str(block.get("text") or "")[:200])
+
+
+_LIMITS = {
+    "kpis": MAX_KPIS,
+    "highlights": MAX_HIGHLIGHTS,
+    "charts": MAX_CHARTS,
+    "notes": MAX_NOTES,
+    "tables": MAX_TABLES,
+}
+
+
+def merge_specs(base: dict[str, Any] | None, added: dict[str, Any] | None) -> dict[str, Any]:
+    """Mavjud ta'rif + AI qo'shgani. Mavjud bloklar HECH QACHON yo'qolmaydi.
+
+    Modelga «bloklarni o'chirma» deb aytish yetarli emas edi: u ba'zan
+    ta'rifning bir qismini qaytarib, qolganini tashlab ketardi va foydalanuvchi
+    bitta blok qo'shdirgani uchun ikkitasini yo'qotardi. Shuning uchun qaror
+    modelga qoldirilmaydi — natija shu yerda birlashtiriladi: avval BAZA
+    bloklari o'z tartibida, keyin modelning YANGI bloklari.
+
+    Blokni o'chirish tahrirlagichdagi «×» tugmasi orqali bo'ladi, promt orqali
+    emas — «qo'sh» degan so'rov hech qachon o'chirishga aylanib ketmasin.
+    """
+    base = base if isinstance(base, dict) else {}
+    added = added if isinstance(added, dict) else {}
+    out: dict[str, Any] = {}
+    for kind, cap in _LIMITS.items():
+        merged = list(base.get(kind) or [])
+        seen = {_block_key(kind, b) for b in merged if isinstance(b, dict)}
+        for block in added.get(kind) or []:
+            if not isinstance(block, dict):
+                continue
+            key = _block_key(kind, block)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(block)
+        out[kind] = merged[:cap]
+    return out
 
 
 def is_empty(spec: Any) -> bool:
@@ -920,20 +1135,29 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     for position, item in enumerate(spec.get("tables") or []):
         rows, sheet_name = rows_of(item)
-        value_columns = [item["plan_column"], item["fact_column"]]
+        extra_columns = list(item.get("extra_columns") or [])
+        extra_names = [c["column"] for c in extra_columns]
+        value_columns = [item["plan_column"], item["fact_column"], *extra_names]
         scoped = data_rows(
             rows,
             row_from=item.get("row_from"),
             row_to=item.get("row_to"),
             skip_totals=item.get("skip_totals", True),
             label_column=item["category_column"],
-            value_columns=value_columns,
+            # Filtr faqat o'zak ustunlar bo'yicha: qo'shimcha ustuni bo'sh
+            # qator ham jadvalda qolishi kerak.
+            value_columns=[item["plan_column"], item["fact_column"]],
         )
         order, folded = _group(
             scoped, item["category_column"], value_columns, item.get("aggregate") or "sum"
         )
+        # Qo'lda o'chirilgan qatorlar — nomi bo'yicha, katta-kichik harfga
+        # bardoshli (Excelda «Chirchiq » va «chirchiq» bir xil hudud).
+        excluded = {str(n).strip().casefold() for n in (item.get("exclude_rows") or [])}
         ranked: list[dict[str, Any]] = []
         for key in order:
+            if key.strip().casefold() in excluded:
+                continue
             plan = folded[key][item["plan_column"]]
             fact = folded[key][item["fact_column"]]
             # Reja nol bo'lsa foiz yo'q (nolga bo'lish). Bunday qator
@@ -946,11 +1170,37 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 "plan": plan,
                 "fact": fact,
                 "percent": round(fact / plan * 100, 1),
+                "extra": {name: folded[key][name] for name in extra_names},
+            })
+        # Qo'lda qo'shilgan qatorlar jadvaldagilar bilan BIRGA tartiblanadi —
+        # aks holda ular har doim oxirida turib, reytingdan tashqarida
+        # qolgandek ko'rinardi.
+        for manual in item.get("extra_rows") or []:
+            plan = float(manual.get("plan") or 0)
+            fact = float(manual.get("fact") or 0)
+            if not plan or str(manual.get("name") or "").strip().casefold() in excluded:
+                continue
+            ranked.append({
+                "name": manual["name"],
+                "plan": round(plan, 2),
+                "fact": round(fact, 2),
+                "percent": round(fact / plan * 100, 1),
+                "extra": {},
+                "manual": True,
             })
         # Bitta qatorli «reyting» taqqoslash emas — highlights bilan bir xil qoida.
         if len(ranked) < MIN_TABLE_ROWS:
             continue
-        ranked.sort(key=lambda r: r["percent"], reverse=item.get("direction") == "best")
+        # `sheet` — jadvaldagi tartib saqlanadi (reytingsiz oddiy jadval).
+        # Qolgan hollarda `direction` yo'nalishni belgilaydi: best — kattadan
+        # kichikka, worst — teskarisiga.
+        sort_by = item.get("sort_by") or "percent"
+        if sort_by != "sheet":
+            descending = item.get("direction") == "best"
+            if sort_by == "name":
+                ranked.sort(key=lambda r: str(r["name"]).casefold(), reverse=descending)
+            else:
+                ranked.sort(key=lambda r: r[sort_by], reverse=descending)
         limit = int(item.get("limit") or MAX_TABLE_ROWS)
         tables.append({
             "title": item["title"],
@@ -965,6 +1215,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "plan_label": item.get("plan_label") or item["plan_column"],
             "fact_label": item.get("fact_label") or item["fact_column"],
             "percent_label": item.get("percent_label") or "Foiz",
+            "extra_columns": extra_columns,
+            "hidden_columns": list(item.get("hidden_columns") or []),
+            "sort_by": item.get("sort_by") or "percent",
             "sheet": sheet_name,
             "index": position,
             "rows": ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))],
@@ -1066,8 +1319,29 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
         }]
 
     highlights: list[dict[str, Any]] = []
-    charts: list[dict[str, Any]] = []
-    if categorical and numeric:
+    tables: list[dict[str, Any]] = []
+    pair = plan_fact_pair(sheet)
+    if categorical and pair:
+        # Standart dashboard = ko'rsatkich kartochkalari + mini jadval.
+        plan_col, fact_col = pair
+        base = {
+            "sheet": name,
+            "category_column": categorical[0],
+            "plan_column": plan_col,
+            "fact_column": fact_col,
+            "aggregate": "sum",
+            "limit": MAX_TABLE_ROWS,
+            "unit": "",
+        }
+        tables = [
+            {**base, "title": f"Eng yaxshi {MAX_TABLE_ROWS} ta — {categorical[0]}",
+             "direction": "best"},
+            {**base, "title": f"Eng yomon {MAX_TABLE_ROWS} ta — {categorical[0]}",
+             "direction": "worst"},
+        ]
+    elif categorical and numeric:
+        # Reja/fakt juftligi yo'q — foiz hisoblab bo'lmaydi, shuning uchun
+        # mini jadval o'rniga oddiy reyting ro'yxati.
         base = {
             "sheet": name,
             "category_column": categorical[0],
@@ -1082,13 +1356,15 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
              "limit": MAX_HIGHLIGHT_ROWS},
         ]
     # Diagramma ATAYLAB qo'shilmaydi: so'ralmagan diagramma dashboardni
-    # to'ldirib tashlaydi. Zaxira ta'rif faqat raqamlarni ko'rsatadi, kerak
-    # bo'lsa admin (yoki xodim) tahrirlagichdan diagramma qo'shadi.
-
-    # Mini jadval ham ATAYLAB qo'shilmaydi: u reja/fakt juftligini talab qiladi
-    # va uni ustun nomidan taxmin qilish noto'g'ri raqam berish xavfini
-    # tug'diradi. So'ralsa AI beradi, yoki tahrirlagichdan qo'lda qo'shiladi.
-    return {"kpis": kpis, "highlights": highlights, "charts": charts, "notes": [], "tables": []}
+    # to'ldirib tashlaydi. Kerak bo'lsa promtda so'raladi yoki tahrirlagichdan
+    # qo'lda qo'shiladi.
+    return {
+        "kpis": kpis,
+        "highlights": highlights,
+        "charts": [],
+        "notes": [],
+        "tables": tables,
+    }
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -1146,22 +1422,60 @@ def _column_letter(index: int) -> str:
     return letters
 
 
+#: Ustuni shundan ko'p bo'lgan varaqda namuna qatorlar JSON emas, jadval
+#: ko'rinishida beriladi. JSON har qatorda HAMMA ustun nomini takrorlaydi:
+#: 60 ustunli faylda 8 ta namuna qator promtning yarmini yeb, ustunlar
+#: ro'yxati modelning e'tiboridan tushib qolardi — «aytgan ustunimni
+#: olmayapti» degan holat aynan shundan.
+_WIDE_SHEET_COLUMNS = 12
+#: Keng varaqda har bir ustun uchun shuncha namuna qiymat ko'rsatiladi.
+_WIDE_SAMPLE_VALUES = 3
+
+
 def _sheet_block(sheet: dict[str, Any]) -> str:
     columns = sheet.get("columns") or []
+    rows = sheet.get("rows") or []
     numeric = [c["name"] for c in columns if c["type"] == "number"]
     categorical = [c["name"] for c in columns if c["type"] != "number"]
-    lines = [
-        f'### VARAQ: "{sheet["sheet_name"]}" ({sheet.get("row_count") or 0} qator)',
-        "Ustunlar:",
-        # Harf ham beriladi: ko'rsatmalarda ustun ko'pincha «E, F, G ustunlarni
-        # ol» deb harf bilan aytiladi, nom bilan emas.
-        *[f'  - {_column_letter(i)}: "{c["name"]}" — {c["type"]}' for i, c in enumerate(columns)],
+
+    if len(columns) > _WIDE_SHEET_COLUMNS:
+        # Keng varaq: namunani ustun BO'YICHA beramiz. Ustun nomi bir marta
+        # yoziladi va yonida uning haqiqiy qiymatlari turadi — model uchun
+        # aynan shu kerak, chunki u nomni tanlaydi, qatorni emas.
+        sample_lines = [
+            "  {}: \"{}\" — {} | namuna: {}".format(
+                _column_letter(i),
+                c["name"],
+                c["type"],
+                ", ".join(
+                    str(r.get(c["name"]))
+                    for r in rows[:_WIDE_SAMPLE_VALUES]
+                    if r.get(c["name"]) is not None
+                ) or "(bo'sh)",
+            )
+            for i, c in enumerate(columns)
+        ]
+        body = ["Ustunlar va namuna qiymatlari:", *sample_lines]
+    else:
+        body = [
+            "Ustunlar:",
+            # Harf ham beriladi: ko'rsatmalarda ustun ko'pincha «E, F, G
+            # ustunlarni ol» deb harf bilan aytiladi, nom bilan emas.
+            *[
+                f'  - {_column_letter(i)}: "{c["name"]}" — {c["type"]}'
+                for i, c in enumerate(columns)
+            ],
+            "Namuna qatorlar:",
+            json.dumps(rows[:SAMPLE_ROWS], ensure_ascii=False, indent=1),
+        ]
+
+    return "\n".join([
+        f'### VARAQ: "{sheet["sheet_name"]}" '
+        f'({sheet.get("row_count") or 0} qator, {len(columns)} ustun)',
+        *body,
         f'  RAQAMLI: {", ".join(chr(34) + n + chr(34) for n in numeric) or "(yo\'q)"}',
         f'  MATN/SANA: {", ".join(chr(34) + n + chr(34) for n in categorical) or "(yo\'q)"}',
-        "Namuna qatorlar:",
-        json.dumps((sheet.get("rows") or [])[:SAMPLE_ROWS], ensure_ascii=False, indent=1),
-    ]
-    return "\n".join(lines)
+    ])
 
 
 def _base_spec_block(base_spec: dict[str, Any] | None) -> str:
@@ -1196,6 +1510,9 @@ def _payload(
     return _USER_TEMPLATE.format(
         title=title or "(nomsiz)",
         sheets="\n\n".join(_sheet_block(s) for s in workbook.get("sheets") or []),
+        # O'qilmagan varaqlar ham aytiladi: aks holda model ko'rsatmada
+        # aytilgan varaqni ro'yxatdan topolmay, jimgina boshqasini tanlardi.
+        skipped=skipped_note(workbook),
         summary=(
             _base_spec_block(base_spec)
             + (
@@ -1239,7 +1556,11 @@ async def generate_spec(
     # bilmasdi.
     asked = f"{admin_prompt or ''} {user_prompt or ''}"
     wants_charts = bool(_CHART_WORDS.search(asked))
-    wants_tables = bool(_TABLE_WORDS.search(asked))
+    # Mini jadval — standart blok, so'ralishi shart emas: jadvalda reja/fakt
+    # juftligi bo'lsa u chiqishi KERAK. Model uni bermasa qayta so'raladi.
+    wants_tables = bool(_TABLE_WORDS.search(asked)) or any(
+        plan_fact_pair(s) for s in as_workbook(parsed).get("sheets") or []
+    )
     best: dict[str, Any] | None = None
 
     for attempt in (1, 2):
@@ -1342,12 +1663,19 @@ async def build(
 
     must_generate = regenerate or effective is None or is_empty(effective)
     if must_generate:
+        previous = effective
         effective, error = await generate_spec(
             title=title,
             admin_prompt=admin_prompt,
             user_prompt=user_prompt,
             summary_text=summary_text,
             parsed=parsed,
-            base_spec=effective,
+            base_spec=previous,
         )
+        # Mavjud ta'rif bo'lgan bo'lsa natija ALMASHTIRILMAYDI, birlashtiriladi:
+        # xodimning bitta qo'shimcha jumlasi admin sozlagan bloklarni o'chirib
+        # yuborishi mumkin emas (model ba'zan ta'rifning bir qismini tashlab
+        # ketardi). Bloklarni o'chirish faqat tahrirlagich orqali.
+        if previous and not is_empty(previous) and error is None:
+            effective, _ = validate_spec(merge_specs(previous, effective), parsed)
     return effective, compute(effective, parsed), error, must_generate
