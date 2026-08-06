@@ -20,6 +20,8 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+from app.domains.data_reports.excel import repair_xlsx
+
 #: Hard ceiling on the extracted text. gemini-2.5-flash has a 1M-token window,
 #: so this is a cost guard, not a context guard: ~400k chars ≈ 100k tokens.
 #: Past this the tail is dropped and the prompt says so, which is safer than a
@@ -54,6 +56,25 @@ def workbook_to_text(data: bytes, *, max_chars: int = MAX_SHEET_CHARS) -> dict[s
     heading. Fully blank rows are skipped so trailing Excel padding does not
     eat the budget.
     """
+    try:
+        return _extract(data, max_chars)
+    except WorkbookTextError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — buzuq XML: bir marta tuzatib ko'ramiz
+        repaired = repair_xlsx(data)
+        if repaired is None:
+            raise WorkbookTextError(f"Excel faylni o'qib bo'lmadi: {exc}") from exc
+        try:
+            return _extract(repaired, max_chars)
+        except WorkbookTextError:
+            raise
+        except Exception as retry_exc:  # noqa: BLE001
+            raise WorkbookTextError(
+                f"Excel faylni o'qib bo'lmadi: {retry_exc}"
+            ) from retry_exc
+
+
+def _extract(data: bytes, max_chars: int) -> dict[str, Any]:
     try:
         wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     except Exception as exc:  # openpyxl raises a zoo of exceptions

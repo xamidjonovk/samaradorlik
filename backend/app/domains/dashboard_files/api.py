@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -44,6 +45,8 @@ from app.shared.db.session import get_db
 from app.shared.notifications import publisher as notifier
 from app.shared.notifications.events import NotificationEvent
 from app.shared.storage.minio_client import delete_object, get_object_stream, put_object
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/dashboard-files", tags=["dashboard-files"])
 
@@ -141,10 +144,20 @@ def _parse_excel_bytes(data: bytes) -> tuple[dict, dict, dict]:
         parsed = parse_excel(data)
     except ExcelParseError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 — buzuq fayl 500 emas, tushunarli xato bersin
+        logger.warning("dashboard_files: excel parse failed: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=400, detail=f"Excel faylni o'qib bo'lmadi: {exc}"
+        ) from exc
     try:
         workbook = workbook_to_text(data)
     except WorkbookTextError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("dashboard_files: workbook text failed: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=400, detail=f"Excel faylni o'qib bo'lmadi: {exc}"
+        ) from exc
     return sheets, parsed, workbook
 
 

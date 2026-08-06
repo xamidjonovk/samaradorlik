@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import io
 import uuid
+import zipfile
+from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -159,6 +161,78 @@ def test_parser_infers_column_types():
 def test_parser_rejects_sheet_without_data_rows():
     with pytest.raises(ExcelParseError):
         parse_excel(_xlsx([["Oy", "Reja", "Fakt"]]))
+
+
+# ── real hokimiyat forms: the four shapes that used to break the parser ─────
+
+
+def _break_autofilter(data: bytes) -> bytes:
+    """`<autoFilter ref="125:65536">` — qator-only diapazon, aynan hokimlik
+    faylida uchraydigan shakl. `openpyxl` uni `iter_rows()` ichida rad etadi."""
+    src = zipfile.ZipFile(io.BytesIO(data))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as dst:
+        for info in src.infolist():
+            blob = src.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                blob = blob.replace(
+                    b"</sheetData>", b'</sheetData><autoFilter ref="125:65536"/>'
+                )
+            dst.writestr(info, blob)
+    return buf.getvalue()
+
+
+def test_invalid_autofilter_range_does_not_kill_the_upload():
+    """Bu fayl ilgari 500 berardi: xato `load_workbook` da emas, `iter_rows()`
+    ichida chiqardi va hech qayerda ushlanmasdi."""
+    parsed = parse_excel(_break_autofilter(_xlsx(SAMPLE_ROWS)))
+    assert parsed["row_count"] == 3
+    assert [c["name"] for c in parsed["columns"]] == ["Oy", "Reja", "Fakt"]
+
+
+def test_two_row_merged_header_becomes_one_column_name():
+    """Birlashtirilgan sarlavha: yuqorida «Sanoat», pastda «Reja»/«Fakt».
+    Ilgari ustunlar «Ustun 3» bo'lib qolardi va LLM ularni tanimasdi."""
+    parsed = parse_excel(_xlsx([
+        ["Tuman", "Sanoat", None],
+        [None, "Reja", "Fakt"],
+        ["Chirchiq", 100, 90],
+        ["Angren", 120, 130],
+    ]))
+    assert [c["name"] for c in parsed["columns"]] == [
+        "Tuman", "Sanoat · Reja", "Sanoat · Fakt",
+    ]
+    assert parsed["rows"][0] == {"Tuman": "Chirchiq", "Sanoat · Reja": 100, "Sanoat · Fakt": 90}
+
+
+def test_lone_date_banner_is_not_mistaken_for_the_header():
+    """Formalarda jadval ustida yolg'iz sana turadi. U ISO matn bo'lib
+    sarlavha deb tanlanardi — natijada jadvalda bitta qator qolardi."""
+    parsed = parse_excel(_xlsx([
+        [None, datetime(2026, 2, 20), None],
+        SAMPLE_ROWS[0],
+        *SAMPLE_ROWS[1:],
+    ]))
+    assert [c["name"] for c in parsed["columns"]] == ["Oy", "Reja", "Fakt"]
+    assert parsed["row_count"] == 3
+
+
+def test_blank_row_inside_the_table_does_not_end_it():
+    """«Jami» qatoridan keyingi bo'sh qator jadvalni tugatmaydi — undan keyin
+    tumanlar boshlanadi."""
+    parsed = parse_excel(_xlsx([
+        ["Tuman", "Reja"],
+        ["Jami", 300],
+        [],
+        ["Chirchiq", 100],
+        ["Angren", 200],
+    ]))
+    assert [r["Tuman"] for r in parsed["rows"]] == ["Jami", "Chirchiq", "Angren"]
+
+
+def test_old_xls_file_gets_a_readable_message():
+    with pytest.raises(ExcelParseError, match="xlsx"):
+        parse_excel(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
 
 
 # ── chart derivation (pure unit) ────────────────────────────────────────────

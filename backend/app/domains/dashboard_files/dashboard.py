@@ -77,6 +77,14 @@ MAX_CATEGORIES = 24
 #: LLM'ga beriladigan namuna qatorlar (har varaq uchun).
 SAMPLE_ROWS = 8
 
+#: Ko'rsatmada diagramma so'ralganini bildiradigan so'zlar (lotin va kirill).
+#: Shu so'zlar bo'lsa-yu, model `charts` ni bo'sh qaytarsa — qayta so'raladi.
+_CHART_WORDS = re.compile(
+    r"diagramm|grafik|chart|dinamik|ustunli|doiraviy|chiziqli|maydonli|"
+    r"gistogramma|диаграмм|график|динамик",
+    re.IGNORECASE,
+)
+
 
 _SYSTEM = """Sen hokimlik uchun ishlaydigan ma'lumot tahlilchisisan. Foydalanuvchi
 Excel faylining VARAQLARI, ustunlari va namuna qatorlarini beradi. Vazifang —
@@ -125,6 +133,9 @@ MAJBURIY qoidalar:
    o'sha varaq nomini yoz. Aytilmagan bo'lsa ham `sheet` ni har doim to'ldir.
 3. Varaq va ustun nomlarini FAQAT quyidagi ro'yxatdan, AYNAN xuddi shu
    yozilishda ol. Nom to'qib chiqarma, qisqartirma, tarjima qilma.
+3a. Ko'rsatmada ustun HARFI aytilsa («E, F, G, H ustunlarni ol»), ro'yxatdagi
+   o'sha harfli ustunni top va uning TO'LIQ NOMINI yoz — javobda harf emas,
+   nom bo'lishi kerak.
 4. RAQAM YOZMA. Sen faqat qaysi ustundan qanday ko'rsatkich chiqishini
    aytasan; hisoblashni tizim o'zi bajaradi.
 5. `charts` — ko'rsatmada diagramma so'ralgan bo'lsa MAJBURIY. O'zbekcha
@@ -703,11 +714,15 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         # birinchi matn ustuni olinadi — hokimlik jadvallarida u deyarli
         # doim hudud/tashkilot nomi.
         label_column = item.get("row_column") or _first_text_column(sheet)
+        # AYNAN qator so'ralgan bo'lsa yig'indi filtri o'chadi: «Жами:» qatori
+        # ko'pincha aynan kerak bo'lgan qator bo'ladi, filtr esa uni tashlab
+        # yuborib butun ko'rsatkichni 0 qilib qo'yardi.
+        explicit_row = bool(item.get("row_column") and item.get("row_value"))
         scoped = data_rows(
             rows,
             row_from=item.get("row_from"),
             row_to=item.get("row_to"),
-            skip_totals=item.get("skip_totals", True),
+            skip_totals=False if explicit_row else item.get("skip_totals", True),
             label_column=label_column,
             value_columns=[item["column"]] if item["aggregate"] != "count" else None,
         )
@@ -923,6 +938,16 @@ def _call_claude(system: str, user_msg: str) -> dict[str, Any]:
     return _extract_json("".join(b.text for b in message.content if b.type == "text"))
 
 
+def _column_letter(index: int) -> str:
+    """0 → A, 25 → Z, 26 → AA. Excel ustun harfi."""
+    letters = ""
+    index += 1
+    while index:
+        index, rem = divmod(index - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
 def _sheet_block(sheet: dict[str, Any]) -> str:
     columns = sheet.get("columns") or []
     numeric = [c["name"] for c in columns if c["type"] == "number"]
@@ -930,7 +955,9 @@ def _sheet_block(sheet: dict[str, Any]) -> str:
     lines = [
         f'### VARAQ: "{sheet["sheet_name"]}" ({sheet.get("row_count") or 0} qator)',
         "Ustunlar:",
-        *[f'  - "{c["name"]}" — {c["type"]}' for c in columns],
+        # Harf ham beriladi: ko'rsatmalarda ustun ko'pincha «E, F, G ustunlarni
+        # ol» deb harf bilan aytiladi, nom bilan emas.
+        *[f'  - {_column_letter(i)}: "{c["name"]}" — {c["type"]}' for i, c in enumerate(columns)],
         f'  RAQAMLI: {", ".join(chr(34) + n + chr(34) for n in numeric) or "(yo\'q)"}',
         f'  MATN/SANA: {", ".join(chr(34) + n + chr(34) for n in categorical) or "(yo\'q)"}',
         "Namuna qatorlar:",
@@ -1008,6 +1035,12 @@ async def generate_spec(
     provider = (settings.LLM_PROVIDER or "claude").lower()
     error: str | None = None
     feedback: str | None = None
+    # Diagramma so'ralganmi. So'ralgan bo'lsa `charts: []` javob ham nosozlik —
+    # ilgari u jimgina o'tib ketardi (kpis bo'lgani uchun spec «bo'sh emas»
+    # sanalardi), foydalanuvchi esa diagrammasiz dashboard olib, sababini
+    # bilmasdi.
+    wants_charts = bool(_CHART_WORDS.search(f"{admin_prompt or ''} {user_prompt or ''}"))
+    best: dict[str, Any] | None = None
 
     for attempt in (1, 2):
         user_msg = _payload(
@@ -1037,12 +1070,26 @@ async def generate_spec(
 
         spec, rejects = validate_spec(raw, parsed)
         if not is_empty(spec):
-            return spec, None
+            if not (wants_charts and not spec["charts"]):
+                return spec, None
+            # Bloklar bor, lekin so'ralgan diagramma yo'q: ta'rifni saqlab
+            # qo'yamiz va modeldan AYNAN diagramma so'raymiz.
+            best = spec
+            feedback = (
+                "diagramma so'ralgan edi, lekin `charts` bo'sh qaytdi — "
+                "so'ralgan har bir diagramma uchun `charts` ga blok qo'sh"
+                + (f"; rad etilgan: {'; '.join(dict.fromkeys(rejects))[:300]}" if rejects else "")
+            )
+            error = "AI diagramma bermadi — quyidan «Diagramma» qo'shib o'zingiz sozlashingiz mumkin"
+            logger.warning("dashboard_files: charts bo'sh chiqdi (%s urinish)", attempt)
+            continue
         feedback = "; ".join(dict.fromkeys(rejects))[:500] or "blok berilmadi"
         error = f"AI bergan bloklar jadvalga mos kelmadi ({feedback}) — avtomatik dashboard ishlatildi"
         logger.warning("dashboard_files: spec bo'sh chiqdi (%s urinish): %s", attempt, feedback)
 
-    return fallback_spec(parsed), error
+    # Ikkinchi urinishda ham diagramma chiqmasa — KPI'lari bor ta'rif zaxira
+    # ta'rifdan yaxshiroq, shuning uchun o'sha qaytadi.
+    return best or fallback_spec(parsed), error
 
 
 async def build(

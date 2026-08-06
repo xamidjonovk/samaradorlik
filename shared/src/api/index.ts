@@ -22,6 +22,9 @@ export interface TokenAdapter {
   onUnauthorized?(): void;
 }
 
+/** LLM ishlaydigan so'rovlar uchun kutish vaqti (nginx tomonda 300s). */
+const LLM_TIMEOUT_MS = 180_000;
+
 const AUTH_ENDPOINTS = [
   "/auth/login",
   "/auth/refresh",
@@ -547,6 +550,10 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
   dashboardPreview: (formData: FormData) =>
     api.post("/dashboard-files/dashboard-preview", formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      // Umumiy 30s LLM chaqiruvi uchun yetmaydi: ko'p varaqli faylda model
+      // javobi yarim daqiqadan oshadi va so'rov brauzer tomonida uzilib,
+      // «Dashboardni yaratib bo'lmadi» degan xato chiqardi.
+      timeout: LLM_TIMEOUT_MS,
     }),
   // Blob responses — the caller turns them into a download.
   templateUrl: (id: string) => `/dashboard-files/items/${id}/template`,
@@ -557,6 +564,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
   analyse: (itemId: string, formData: FormData) =>
     api.post(`/dashboard-files/items/${itemId}/submissions`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      timeout: LLM_TIMEOUT_MS,
     }),
   updateSummary: (submissionId: string, data: { summary_text: string }) =>
     api.patch(`/dashboard-files/submissions/${submissionId}`, data),
