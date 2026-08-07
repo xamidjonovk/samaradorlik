@@ -179,7 +179,7 @@ function Ticket({
   };
 
   return (
-    <Card className={cn(GLASS, "p-5 sm:p-6 space-y-4")}>
+    <Card id={`ticket-${ticket.id}`} className={cn(GLASS, "p-5 sm:p-6 space-y-4 scroll-mt-6")}>
       {/* Shisha ortidagi rang — blur aynan shuni sindiradi. */}
       <div
         aria-hidden="true"

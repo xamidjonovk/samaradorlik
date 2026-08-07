@@ -11,6 +11,18 @@ class TtsIn(BaseModel):
     text: str = Field(..., min_length=1)
 
 
+class VoiceNavigationOut(BaseModel):
+    url: str
+    label: str
+
+
+class VoiceMessageDraftOut(BaseModel):
+    title: str
+    body: str
+    user_ids: list[str]
+    recipients: list[str]
+
+
 class VoiceAskOut(BaseModel):
     """POST /voice/ask javobi.
 
@@ -21,6 +33,8 @@ class VoiceAskOut(BaseModel):
     question: str
     answer: str
     audio_b64: str | None = None
+    navigation: VoiceNavigationOut | None = None
+    message_draft: VoiceMessageDraftOut | None = None
 
 
 class VoiceSummaryOut(BaseModel):

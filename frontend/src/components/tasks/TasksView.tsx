@@ -14,7 +14,8 @@
  * ko'chirilmadi.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { useOverdueCount } from "@/lib/tasksBadge";
 import { MSIcon } from "@/components/ui/ms-icon";
@@ -168,6 +169,7 @@ interface TasksResponse {
 
 export function TasksView({ mode }: { mode: TasksMode }) {
   const me = useAuthStore((s) => s.user);
+  const searchParams = useSearchParams();
   const [status, setStatus] = useState<string>(ALL);
   const [priority, setPriority] = useState<string>(ALL);
   const [department, setDepartment] = useState<string>(ALL);
@@ -185,6 +187,14 @@ export function TasksView({ mode }: { mode: TasksMode }) {
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const { hasUnread, markSeen } = useCommentSeen();
+
+  useEffect(() => {
+    setDepartment(searchParams.get("department_id") ?? ALL);
+    setAssignee(searchParams.get("assignee_id") ?? ALL);
+    setDeadlineFrom(searchParams.get("deadline_from")?.slice(0, 10) ?? "");
+    setDeadlineTo(searchParams.get("deadline_to")?.slice(0, 10) ?? "");
+    setPage(1);
+  }, [searchParams]);
 
   // projects-raq5: opening a task drawer clears its unread-comment indicator —
   // mark seen at the row's currently-known last_comment_at so any newer comments
@@ -209,9 +219,15 @@ export function TasksView({ mode }: { mode: TasksMode }) {
     if (status !== ALL) p.status = status;
     if (department !== ALL) p.department_id = department;
     if (assignee !== ALL) p.assignee_id = assignee;
+    if (deadlineFrom) p.deadline_from = `${deadlineFrom}T00:00:00`;
+    if (deadlineTo) p.deadline_to = `${deadlineTo}T23:59:59`;
+    const sourceId = searchParams.get("source_id");
+    if (sourceId) p.source_id = sourceId;
+    const scope = searchParams.get("scope");
+    if (scope) p.scope = scope;
     if (search.trim()) p.search = search.trim();
     return p;
-  }, [page, status, department, assignee, search]);
+  }, [page, status, department, assignee, deadlineFrom, deadlineTo, search, searchParams]);
 
   // Kechikkan (bajarilmagan) topshiriqlar — serverdan, sidebar belgisi bilan
   // bitta so'rovdan.

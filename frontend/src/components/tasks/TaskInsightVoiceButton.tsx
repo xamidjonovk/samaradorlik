@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { voiceApi } from "@hokimiyat/shared/api";
+import { useRouter } from "next/navigation";
+import { notificationsApi, voiceApi } from "@hokimiyat/shared/api";
 import type {
   VoiceAskAnswer,
   VoiceStatus,
@@ -12,12 +13,6 @@ import { useHasPermission } from "@/hooks/use-permissions";
 import { MAX_RECORD_MS, PCMRecorder } from "@/lib/pcmRecorder";
 import { enqueueOggBase64, stopAllAudio } from "@/lib/voiceAudio";
 import { MSIcon } from "@/components/ui/ms-icon";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
 // ─── Waveform bars ───────────────────────────────────────────────────────────
@@ -87,6 +82,7 @@ const MAX_RECORD_SECONDS = Math.floor(MAX_RECORD_MS / 1000);
  */
 export function TaskInsightVoiceButton() {
   const canRead = useHasPermission("task:read");
+  const router = useRouter();
 
   // Provayder sozlanmagan bo'lsa tugma umuman ko'rsatilmaydi.
   const { data: status } = useQuery({
@@ -96,13 +92,14 @@ export function TaskInsightVoiceButton() {
     staleTime: 5 * 60_000,
   });
 
-  const [open, setOpen] = useState(false);
   const [state, setState] = useState<VoiceState>("idle");
   const [muted, setMuted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [question, setQuestion] = useState<string | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [messageDraft, setMessageDraft] = useState<VoiceAskAnswer["message_draft"]>(null);
+  const [sending, setSending] = useState(false);
 
   const recorderRef = useRef<PCMRecorder | null>(null);
   const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,6 +144,7 @@ export function TaskInsightVoiceButton() {
     setErrorMsg(null);
     setQuestion(null);
     setAnswer(null);
+    setMessageDraft(null);
     stopAllAudio();
 
     const rec = new PCMRecorder();
@@ -193,6 +191,8 @@ export function TaskInsightVoiceButton() {
       const data = res.data as VoiceAskAnswer;
       setQuestion(data.question);
       setAnswer(data.answer);
+      setMessageDraft(data.message_draft ?? null);
+      if (data.navigation) router.push(data.navigation.url);
       play(data.audio_b64);
     } catch (err: unknown) {
       const detail =
@@ -207,7 +207,7 @@ export function TaskInsightVoiceButton() {
       }
       setState("idle");
     }
-  }, [clearAutoStop, play]);
+  }, [clearAutoStop, play, router]);
 
   useEffect(() => {
     stopRef.current = () => void stopAndAsk();
@@ -239,16 +239,6 @@ export function TaskInsightVoiceButton() {
   }, [play]);
 
   // ── Yopish / tozalash ────────────────────────────────────────────────────
-  const handleClose = useCallback(() => {
-    teardownRecorder();
-    stopAllAudio();
-    setOpen(false);
-    setState("idle");
-    setErrorMsg(null);
-    setQuestion(null);
-    setAnswer(null);
-  }, [teardownRecorder]);
-
   const toggleMute = useCallback(() => {
     setMuted((m) => {
       if (!m) {
@@ -269,25 +259,43 @@ export function TaskInsightVoiceButton() {
   if (!canRead || !status?.enabled) return null;
 
   const busy = state === "thinking";
+  const sendMessage = async () => {
+    if (!messageDraft || sending) return;
+    setSending(true);
+    setErrorMsg(null);
+    try {
+      await notificationsApi.manualSend({
+        title: messageDraft.title,
+        body: messageDraft.body,
+        user_ids: messageDraft.user_ids,
+      });
+      setMessageDraft(null);
+      setAnswer("Xabar Telegram va ilova bildirishnomasi orqali yuborildi.");
+    } catch {
+      setErrorMsg("Xabar yuborilmadi. Ruxsat yoki qabul qiluvchilarni tekshiring.");
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
-    <>
+    <div className="relative inline-flex">
       {/* ── AI tahlil trigger — mikrofon yonida, ajratib turuvchi yashil palitra ── */}
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        title="AI tahlil — topshiriqlar bo'yicha savol bering"
+        onClick={toggleMic}
+        disabled={busy}
+        title={state === "recording" ? "Savolni yuborish" : "AI tahlil — savol bering"}
         className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
         style={{ background: "linear-gradient(135deg,#1E5590 0%,#0D2E51 100%)" }}
         aria-label="AI tahlil — topshiriqlar bo'yicha ovozli savol"
       >
-        <MSIcon name="insights" className="w-5 h-5" />
+        <MSIcon name={state === "recording" ? "stop" : "mic"} className="w-5 h-5" />
       </button>
 
-      <Dialog open={open} onOpenChange={(o) => { if (!o) handleClose(); }}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center justify-between gap-2 pr-6">
+      {(state !== "idle" || answer || errorMsg || messageDraft) && (
+        <div className="absolute right-0 top-12 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-2xl border bg-background p-4 shadow-xl">
+            <div className="flex items-center justify-between gap-2">
               <span>AI tahlil</span>
               <button
                 type="button"
@@ -302,8 +310,7 @@ export function TaskInsightVoiceButton() {
                 />
                 {muted ? "Ovoz o'chiq" : "Ovoz yoniq"}
               </button>
-            </DialogTitle>
-          </DialogHeader>
+            </div>
 
           <div className="flex flex-col items-center gap-4 py-2">
             {/* Mikrofon tugmasi — bosib gapiring, yana bosing */}
@@ -392,6 +399,19 @@ export function TaskInsightVoiceButton() {
               </div>
             )}
 
+            {messageDraft && (
+              <div className="w-full rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/20">
+                <p className="font-semibold">Telegram xabari tasdiqlashni kutmoqda</p>
+                <p className="mt-1 text-xs text-muted-foreground">{messageDraft.recipients.join(", ")}</p>
+                <p className="mt-2 font-medium">{messageDraft.title}</p>
+                <p className="mt-1 whitespace-pre-wrap">{messageDraft.body}</p>
+                <div className="mt-3 flex gap-2">
+                  <Button size="sm" onClick={sendMessage} disabled={sending}>{sending ? "Yuborilmoqda..." : "Jo'natish"}</Button>
+                  <Button size="sm" variant="outline" onClick={() => setMessageDraft(null)}>Bekor qilish</Button>
+                </div>
+              </div>
+            )}
+
             <Button
               variant="outline"
               size="sm"
@@ -403,8 +423,8 @@ export function TaskInsightVoiceButton() {
               Holat xulosasi
             </Button>
           </div>
-        </DialogContent>
-      </Dialog>
-    </>
+        </div>
+      )}
+    </div>
   );
 }

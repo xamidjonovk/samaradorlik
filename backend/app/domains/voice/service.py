@@ -8,11 +8,18 @@ oldin raqamlar so'zga aylantiriladi.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
+from urllib.parse import urlencode
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.ai import service as ai_service
+from app.domains.dashboard_files import service as dashboard_service
+from app.domains.departments.models import Department
+from app.domains.task_sources.models import TaskSource
 from app.domains.users.models import User
 from app.domains.voice import yandex
 from app.domains.voice.numbers_uz import numbers_to_words
@@ -42,15 +49,17 @@ def build_system_prompt(context: str) -> str:
 Javobingiz foydalanuvchiga OVOZ bilan o'qib eshittiriladi.
 
 QAT'IY QOIDALAR:
-1. Topshiriqlar bo'yicha HAR QANDAY savolga javob bering: sanoq, muddat,
-   ijrochi, bo'lim, ustuvorlik, holat, belgi, bajarilganlar, ish yuki, "bugun
-   nima qilay" kabi. Savol topshiriqlarga umuman aloqador bo'lmasa (ob-havo,
-   siyosat, umumiy bilim), aynan shu gapni ayting:
-   "Men faqat topshiriqlar bo'yicha ma'lumot bera olaman".
-2. Javobni "MA'LUMOT" bo'limidagi ro'yxat va raqamlardan chiqaring. Savolga
-   mos qatorlarni o'zingiz filtrlang — ro'yxatda har bir topshiriqning holati,
-   ustuvorligi, muddati, toifasi, bo'limi, ijrochisi va belgilari bor.
-   U yerda yo'q narsani to'qib chiqarmang.
+1. Topshiriqlar VA tasdiqlangan dashboard/hisobotlar bo'yicha HAR QANDAY
+   savolga javob bering: sanoq, muddat, ijrochi, bo'lim, manba, ustuvorlik,
+   holat, belgi, bajarilganlar, ish yuki, "bugun nima qilay", dashboarddagi
+   ko'rsatkich va xulosa kabi. Dashboard yoki hisobot savoli ham tizimga
+   ALOQADOR savol hisoblanadi. Faqat mutlaqo aloqasiz savolda (ob-havo,
+   siyosat, umumiy bilim) aynan shu gapni ayting:
+   "Men topshiriqlar va hisobotlar bo'yicha ma'lumot bera olaman".
+2. Javobni "MA'LUMOT" hamda "TASDIQLANGAN DASHBOARDLAR" bo'limlaridagi
+   ro'yxat, raqam va xulosalardan chiqaring. Savolga mos qatorlarni o'zingiz
+   filtrlang — topshiriqlarda holat, muddati, toifasi, bo'limi, ijrochisi va
+   manbasi bor. U yerda yo'q narsani to'qib chiqarmang.
 3. Savoldagi so'z ma'lumotdagi atama bilan bir xil bo'lmasligi mumkin. Mos
    qo'ying:
    - "shoshilinch", "tezkor", "zudlik bilan", "muddati yaqin" → toifa:
@@ -95,14 +104,135 @@ async def build_context(db: AsyncSession, *, user: User) -> str:
     return ai_service.render_task_context(compact)
 
 
-async def answer_question(db: AsyncSession, *, user: User, question: str) -> str:
-    """Savolga matnli javob. LLM ishlamasa — ovozda o'qiladigan uzr matni."""
-    context = await build_context(db, user=user)
-    answer = await yandex.llm(build_system_prompt(context), question)
-    if not answer:
-        logger.warning("voice: LLM javob bermadi, uzr matni qaytarildi")
-        return LLM_FAILURE_TEXT
-    return answer
+def _json_from_llm(raw: str) -> dict | None:
+    """YandexGPT ba'zan JSONni markdown qobig'iga o'raydi; xavfsiz ajratamiz."""
+    match = re.search(r"\{.*\}", raw, re.S)
+    if not match:
+        return None
+    try:
+        value = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def _dashboard_context(db: AsyncSession) -> tuple[str, dict[str, dict]]:
+    rows = await dashboard_service.approved_tickets(db, uncategorized=False, limit=100)
+    items: list[str] = []
+    lookup: dict[str, dict] = {}
+    for submission, item in rows:
+        sid = str(submission.id)
+        lookup[sid] = {
+            "category_id": str(item.category_id) if item.category_id else "kategoriyasiz",
+            "title": submission.title,
+        }
+        items.append(
+            f"id={sid}; nomi={submission.title}; kategoriya={item.category_id or 'kategoriyasiz'}; "
+            f"xulosa={(submission.summary_text or '')[:700]}"
+        )
+    return "\n".join(items) or "Tasdiqlangan hisobot yo'q.", lookup
+
+
+async def _resolve_recipients(
+    db: AsyncSession, recipient: dict,
+) -> tuple[list[str], list[str]]:
+    """AI aytgan ism/bo'limni faqat faol foydalanuvchilarga yechadi."""
+    mode = str(recipient.get("mode") or "").lower()
+    names = [str(v).strip() for v in recipient.get("names", []) if str(v).strip()]
+    dept_names = [str(v).strip() for v in recipient.get("departments", []) if str(v).strip()]
+    query = select(User).where(User.is_active.is_(True))
+    if mode == "all":
+        users = (await db.execute(query)).scalars().all()
+    else:
+        dept_ids = []
+        for name in dept_names:
+            departments = (await db.execute(
+                select(Department.id).where(Department.name.ilike(f"%{name}%"))
+            )).scalars().all()
+            dept_ids.extend(departments)
+        users = []
+        if dept_ids:
+            users.extend((await db.execute(query.where(User.department_id.in_(dept_ids)))).scalars().all())
+        for name in names:
+            users.extend((await db.execute(query.where(User.full_name.ilike(f"%{name}%")))).scalars().all())
+    unique = {str(candidate.id): candidate.full_name for candidate in users}
+    return list(unique), list(unique.values())
+
+
+async def answer_question(db: AsyncSession, *, user: User, question: str) -> dict:
+    """Ovozli javob va ekrandagi keyingi harakatni bir marta tahlil qiladi."""
+    task_context = await build_context(db, user=user)
+    dashboards, dashboard_lookup = await _dashboard_context(db)
+    system = build_system_prompt(task_context) + f"""
+
+=== TASDIQLANGAN DASHBOARDLAR ===
+{dashboards}
+
+Javobni FAQAT quyidagi JSON ko'rinishida yozing:
+{{"answer":"ovozda o'qiladigan 2-4 gap", "screen":{{"kind":"tasks|dashboard|none", "dashboard_id":"id yoki bo'sh", "assignee":"ism yoki bo'sh", "department":"bo'lim yoki bo'sh", "deadline":"YYYY-MM-DD yoki bo'sh", "source":"manba yoki bo'sh"}}, "message":{{"title":"", "body":"", "recipient":{{"mode":"all|users|department|none", "names":[], "departments":[]}}}}}}
+Dashboard savolida xulosadan foydalanib mos dashboard_idni yozing. Xabar jo'natish so'rovida message maydonini to'ldiring, lekin xabar yuborilgan deb aytmang. Boshqa savolda message recipient.mode="none" bo'lsin."""
+    raw = await yandex.llm(system, question, max_tokens=600)
+    parsed = _json_from_llm(raw or "")
+    if not parsed:
+        # Eski model yoki vaqtinchalik provider faqat oddiy matn qaytarsa ham
+        # ovozli javob uzilmasin; faqat avtomatik navigatsiya bo'lmaydi.
+        return {
+            "answer": (raw or LLM_FAILURE_TEXT).strip(),
+            "navigation": None,
+            "message_draft": None,
+        }
+
+    answer = str(parsed.get("answer") or LLM_FAILURE_TEXT).strip()[:1600]
+    screen = parsed.get("screen") if isinstance(parsed.get("screen"), dict) else {}
+    navigation = None
+    if screen.get("kind") == "dashboard" and str(screen.get("dashboard_id")) in dashboard_lookup:
+        dashboard = dashboard_lookup[str(screen["dashboard_id"])]
+        navigation = {
+            "url": f"/dashboard-summaries/{dashboard['category_id']}#ticket-{screen['dashboard_id']}",
+            "label": dashboard["title"],
+        }
+    elif screen.get("kind") == "tasks":
+        params = {"scope": "auto"}
+        deadline = str(screen.get("deadline") or "").strip()
+        if deadline:
+            params["deadline_from"] = f"{deadline}T00:00:00"
+            params["deadline_to"] = f"{deadline}T23:59:59"
+        assignee = str(screen.get("assignee") or "").strip()
+        if assignee:
+            assignee_id = (await db.execute(
+                select(User.id).where(User.full_name.ilike(f"%{assignee}%"), User.is_active.is_(True)).limit(1)
+            )).scalar_one_or_none()
+            if assignee_id:
+                params["assignee_id"] = str(assignee_id)
+        department = str(screen.get("department") or "").strip()
+        if department:
+            department_id = (await db.execute(
+                select(Department.id).where(Department.name.ilike(f"%{department}%")).limit(1)
+            )).scalar_one_or_none()
+            if department_id:
+                params["department_id"] = str(department_id)
+        source = str(screen.get("source") or "").strip()
+        if source:
+            source_id = (await db.execute(
+                select(TaskSource.id).where(TaskSource.name.ilike(f"%{source}%")).limit(1)
+            )).scalar_one_or_none()
+            if source_id:
+                params["source_id"] = str(source_id)
+        navigation = {"url": f"/tasks?{urlencode(params)}", "label": "Topshiriqlar"}
+
+    message = parsed.get("message") if isinstance(parsed.get("message"), dict) else {}
+    recipient = message.get("recipient") if isinstance(message.get("recipient"), dict) else {}
+    message_draft = None
+    if recipient.get("mode") in {"all", "users", "department"} and message.get("body"):
+        user_ids, recipients = await _resolve_recipients(db, recipient)
+        if user_ids:
+            message_draft = {
+                "title": str(message.get("title") or "E'lon")[:255],
+                "body": str(message["body"])[:2000],
+                "user_ids": user_ids,
+                "recipients": recipients,
+            }
+    return {"answer": answer, "navigation": navigation, "message_draft": message_draft}
 
 
 async def synthesize(text: str) -> bytes | None:

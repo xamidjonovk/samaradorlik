@@ -75,13 +75,16 @@ async def voice_ask(
     if not question:
         raise HTTPException(status_code=422, detail="speech not recognized")
 
-    answer = await service.answer_question(db, user=current_user, question=question)
+    result = await service.answer_question(db, user=current_user, question=question)
+    answer = result["answer"]
     audio = await service.synthesize(answer)
 
     return VoiceAskOut(
         question=question,
         answer=answer,
         audio_b64=base64.b64encode(audio).decode() if audio else None,
+        navigation=result.get("navigation"),
+        message_draft=result.get("message_draft"),
     )
 
 

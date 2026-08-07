@@ -1293,6 +1293,13 @@ export interface VoiceAskAnswer {
   question: string;
   answer: string;
   audio_b64: string | null;
+  navigation?: { url: string; label: string } | null;
+  message_draft?: {
+    title: string;
+    body: string;
+    user_ids: string[];
+    recipients: string[];
+  } | null;
 }
 
 export interface VoiceSummary {
