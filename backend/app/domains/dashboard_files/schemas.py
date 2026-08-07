@@ -19,6 +19,10 @@ class CategoryOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class TicketReorderIn(BaseModel):
+    item_ids: List[UUID] = Field(min_length=1, max_length=1000)
+
+
 #: Jamlash usuli — `dashboard.AGGREGATES` bilan bir xil ro'yxat.
 #: `first`/`last` jamlamaydi: `row_column`/`row_value` bilan birga AYNAN
 #: bitta qatorning katagini oladi.

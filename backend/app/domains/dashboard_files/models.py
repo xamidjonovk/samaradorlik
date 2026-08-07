@@ -107,6 +107,9 @@ class DashboardItem(Base):
     #: yuklamada o'sha faylning o'zidan AI tuzadi.
     dashboard_spec: Mapped[dict | None] = mapped_column(JSONB)
 
+    #: Kategoriya ichidagi dashboard kartochkalarining admin belgilagan tartibi.
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     #: Next reminder. NULL disables nagging for this item.
     next_notify_at: Mapped[datetime | None] = mapped_column(

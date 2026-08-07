@@ -81,7 +81,7 @@ export default function CategorySummariesPage({
         .then((r) => r.data as DashboardTicketCategory[]),
   });
 
-  const { data: tickets, isLoading } = useQuery({
+  const { data: tickets, isLoading, refetch } = useQuery({
     queryKey: ["dashboard-tickets", categoryId],
     queryFn: () =>
       dashboardFilesApi
@@ -93,6 +93,34 @@ export default function CategorySummariesPage({
   const title = isUncategorized
     ? "Kategoriyasiz"
     : ((categories ?? []).find((c) => c.id === categoryId)?.name ?? "Xulosalar");
+  const canManage = useHasPermission("dashboard_files:manage");
+  const [ordering, setOrdering] = useState(false);
+  const [orderedTickets, setOrderedTickets] = useState<DashboardSummaryTicket[] | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const displayedTickets = orderedTickets ?? tickets ?? [];
+
+  const moveTicket = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= displayedTickets.length) return;
+    const next = [...displayedTickets];
+    [next[index], next[target]] = [next[target], next[index]];
+    setOrderedTickets(next);
+  };
+
+  const saveOrder = async () => {
+    setSavingOrder(true);
+    try {
+      await dashboardFilesApi.reorderTickets(
+        displayedTickets.map((ticket) => ticket.item_id),
+        isUncategorized ? undefined : { category_id: categoryId },
+      );
+      await refetch();
+      setOrderedTickets(null);
+      setOrdering(false);
+    } finally {
+      setSavingOrder(false);
+    }
+  };
 
   return (
     // No max-width: the tickets span the full content area, edge to edge.
@@ -115,6 +143,17 @@ export default function CategorySummariesPage({
             {(tickets ?? []).length > 0 && ` · ${(tickets ?? []).length} ta`}
           </p>
         </div>
+        {canManage && (
+          <Button
+            size="sm"
+            variant={ordering ? "default" : "outline"}
+            onClick={() => ordering ? void saveOrder() : setOrdering(true)}
+            disabled={savingOrder}
+          >
+            <MSIcon name={ordering ? "save" : "sort"} className="mr-1 h-4 w-4" />
+            {savingOrder ? "Saqlanmoqda..." : ordering ? "Tartibni saqlash" : "Tartiblash"}
+          </Button>
+        )}
       </div>
 
       {isLoading ? (
@@ -136,8 +175,16 @@ export default function CategorySummariesPage({
       ) : (
         // One ticket per row.
         <div className="space-y-4 sm:space-y-5">
-          {(tickets ?? []).map((t) => (
-            <Ticket key={t.id} ticket={t} categoryId={categoryId} />
+          {displayedTickets.map((t, index) => (
+            <div key={t.id} className="flex items-start gap-2">
+              {ordering && canManage && (
+                <div className="flex shrink-0 flex-col gap-1 pt-5">
+                  <Button size="icon" variant="outline" className="h-8 w-8" disabled={index === 0} onClick={() => moveTicket(index, -1)} aria-label="Yuqoriga olib chiqish"><MSIcon name="keyboard_arrow_up" className="h-4 w-4" /></Button>
+                  <Button size="icon" variant="outline" className="h-8 w-8" disabled={index === displayedTickets.length - 1} onClick={() => moveTicket(index, 1)} aria-label="Pastga tushirish"><MSIcon name="keyboard_arrow_down" className="h-4 w-4" /></Button>
+                </div>
+              )}
+              <div className="min-w-0 flex-1"><Ticket ticket={t} categoryId={categoryId} /></div>
+            </div>
           ))}
         </div>
       )}

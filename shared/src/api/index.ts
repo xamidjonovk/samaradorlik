@@ -633,6 +633,8 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
     all_categories?: boolean;
     limit?: number;
   }) => api.get("/dashboard-files/tickets", { params }),
+  reorderTickets: (item_ids: string[], params?: { category_id?: string }) =>
+    api.post("/dashboard-files/tickets/reorder", { item_ids }, { params }),
   // Dashboard tiles: categories that hold at least one approved summary.
   ticketCategories: () => api.get("/dashboard-files/ticket-categories"),
   downloadSubmissionFile: (submissionId: string) =>

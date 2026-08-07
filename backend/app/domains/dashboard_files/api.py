@@ -32,6 +32,7 @@ from app.domains.dashboard_files.schemas import (
     SubmissionOut,
     SubmissionUpdate,
     SummaryTicketOut,
+    TicketReorderIn,
     TicketCategoryOut,
 )
 from app.domains.dashboard_files import dashboard as dash
@@ -1057,6 +1058,25 @@ async def list_ticket_categories(
         TicketCategoryOut(id=category_id, name=name, ticket_count=count)
         for category_id, name, count in await svc.ticket_category_counts(db)
     ]
+
+
+@router.post("/tickets/reorder", status_code=status.HTTP_204_NO_CONTENT)
+async def reorder_tickets(
+    body: TicketReorderIn,
+    category_id: Optional[uuid.UUID] = Query(None),
+    all_categories: bool = Query(False),
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await svc.reorder_tickets(
+            db,
+            item_ids=body.item_ids,
+            category_id=category_id,
+            uncategorized=not all_categories,
+        )
+    except svc.DashboardFilesError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/tickets", response_model=list[SummaryTicketOut])

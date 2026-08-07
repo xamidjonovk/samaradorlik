@@ -288,6 +288,31 @@ async def approved_tickets(
     elif uncategorized:
         query = query.where(DashboardItem.category_id.is_(None))
 
-    query = query.order_by(DashboardSubmission.approved_at.desc()).limit(limit)
+    query = query.order_by(
+        DashboardItem.sort_order.asc(),
+        DashboardSubmission.approved_at.desc(),
+    ).limit(limit)
     result = await db.execute(query)
     return [(row[0], row[1]) for row in result.all()]
+
+
+async def reorder_tickets(
+    db: AsyncSession,
+    *,
+    item_ids: list[uuid.UUID],
+    category_id: uuid.UUID | None,
+    uncategorized: bool,
+) -> None:
+    """Faqat shu kategoriya dashboardlari uchun saqlanadigan tartib."""
+    rows = (await db.execute(select(DashboardItem).where(DashboardItem.id.in_(item_ids)))).scalars().all()
+    if len(rows) != len(item_ids):
+        raise DashboardFilesError("Dashboard topilmadi")
+    for item in rows:
+        if (category_id is not None and item.category_id != category_id) or (
+            category_id is None and uncategorized and item.category_id is not None
+        ):
+            raise DashboardFilesError("Dashboard boshqa kategoriyaga tegishli")
+    by_id = {item.id: item for item in rows}
+    for order, item_id in enumerate(item_ids):
+        by_id[item_id].sort_order = order
+    await db.commit()
