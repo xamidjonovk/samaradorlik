@@ -178,7 +178,7 @@ class ReportTableSpec(BaseModel):
     aggregate: Aggregate = "sum"
     #: `best` — kattadan kichikka (yashil), `worst` — teskarisiga (qizil).
     direction: Literal["best", "worst"] = "best"
-    limit: int = Field(default=5, ge=1, le=20)
+    limit: int = Field(default=5, ge=1, le=1000)
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True

@@ -1198,11 +1198,11 @@ export default function DashboardSpecEditor({
           className="h-9 text-xs"
           type="number"
           min={1}
-          max={20}
+          max={1000}
           value={t.limit ?? 5}
           onChange={(e) =>
             patch("tables", i, {
-              limit: Math.max(1, Math.min(20, Number(e.target.value) || 5)),
+              limit: Math.max(1, Math.min(1000, Number(e.target.value) || 5)),
             })
           }
         />

@@ -3,6 +3,7 @@
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { ReportDashboardData } from "@hokimiyat/shared/types";
+import { useEffect, useState } from "react";
 
 type Props = {
   value: ReportDashboardData;
@@ -11,6 +12,47 @@ type Props = {
 
 const field =
   "h-8 border-transparent bg-transparent px-1 text-inherit hover:border-border focus:border-[#4F6BED]";
+
+const manualNumber = (raw: string) => {
+  const parsed = Number(raw.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+function DecimalInput({
+  value,
+  onValueChange,
+  className,
+  ariaLabel,
+}: {
+  value: number;
+  onValueChange: (value: number) => void;
+  className?: string;
+  ariaLabel: string;
+}) {
+  const [raw, setRaw] = useState(String(value));
+  useEffect(() => setRaw(String(value)), [value]);
+  return (
+    <Input
+      type="text"
+      inputMode="decimal"
+      value={raw}
+      aria-label={ariaLabel}
+      onChange={(e) => {
+        const next = e.target.value;
+        setRaw(next);
+        if (/^-?\d*([.,]\d*)?$/.test(next) && next !== "" && !/[.,]$/.test(next)) {
+          onValueChange(manualNumber(next));
+        }
+      }}
+      onBlur={() => {
+        const next = manualNumber(raw);
+        setRaw(String(next));
+        onValueChange(next);
+      }}
+      className={className}
+    />
+  );
+}
 
 /** Joriy dashboard uchun WYSIWYGga yaqin qo'lda tahrirlash.
  *
@@ -42,13 +84,7 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
                 onChange={(e) => update((next) => { next.kpis[index].label = e.target.value; })}
                 className={field}
               />
-              <Input
-                aria-label="KPI qiymati"
-                type="number"
-                value={kpi.value}
-                onChange={(e) => update((next) => { next.kpis[index].value = Number(e.target.value) || 0; })}
-                className="mt-1 h-10 border-transparent bg-transparent px-1 text-2xl font-extrabold text-white hover:border-white/50 focus:border-white"
-              />
+              <DecimalInput ariaLabel="KPI qiymati" value={kpi.value} onValueChange={(value) => update((next) => { next.kpis[index].value = value; })} className="mt-1 h-10 border-transparent bg-transparent px-1 text-2xl font-extrabold text-white hover:border-white/50 focus:border-white" />
               <Input
                 aria-label="KPI birligi"
                 value={kpi.unit ?? ""}
@@ -88,7 +124,7 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
           {highlight.items.map((item, row) => (
             <div key={row} className="grid grid-cols-[1fr_120px] gap-2 py-1">
               <Input value={item.name} aria-label="Qator nomi" onChange={(e) => update((next) => { next.highlights[index].items[row].name = e.target.value; })} className={field} />
-              <Input type="number" value={item.value} aria-label="Qator qiymati" onChange={(e) => update((next) => { next.highlights[index].items[row].value = Number(e.target.value) || 0; })} className={field} />
+              <DecimalInput ariaLabel="Qator qiymati" value={item.value} onValueChange={(value) => update((next) => { next.highlights[index].items[row].value = value; })} className={field} />
             </div>
           ))}
         </section>
@@ -102,10 +138,7 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
             <tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex} className="border-t">{table.columns.map((column, columnIndex) => {
               const isName = columnIndex === 0;
               const current = isName ? row.name : row.values[column.column] ?? "";
-              return <td key={columnIndex} className="p-1"><Input value={current} aria-label="Jadval katagi" onChange={(e) => update((next) => {
-                if (isName) next.tables![tableIndex].rows[rowIndex].name = e.target.value;
-                else next.tables![tableIndex].rows[rowIndex].values[column.column] = column.numeric ? (Number(e.target.value) || 0) : e.target.value;
-              })} className={field} /></td>;
+              return <td key={columnIndex} className="p-1">{column.numeric ? <DecimalInput ariaLabel="Jadval katagi" value={Number(current) || 0} onValueChange={(value) => update((next) => { next.tables![tableIndex].rows[rowIndex].values[column.column] = value; })} className={field} /> : <Input value={current} aria-label="Jadval katagi" onChange={(e) => update((next) => { if (isName) next.tables![tableIndex].rows[rowIndex].name = e.target.value; else next.tables![tableIndex].rows[rowIndex].values[column.column] = e.target.value; })} className={field} />}</td>;
             })}</tr>)}</tbody>
           </table>
         </section>

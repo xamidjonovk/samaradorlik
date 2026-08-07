@@ -73,7 +73,10 @@ MAX_NOTES = 4
 MAX_TABLES = 4
 MAX_TABLE_ROWS = 5
 MIN_TABLE_ROWS = 1
-TABLE_ROWS_CEILING = 20
+# Promptda so'ralgan qatorlar sonini amaliy ma'lumot hajmiga qadar chiqarish.
+# Bu qiymat xavfsizlik uchun juda yuqori texnik chegara, odatiy dashboardni
+# 4/5 qator bilan sun'iy ravishda kesmaydi.
+TABLE_ROWS_CEILING = 1000
 #: Bitta jadvaldagi ustunlar (nomlar ustuni bilan birga). Undan ortig'i
 #: telefonda gorizontal siljitishsiz umuman o'qilmaydi.
 MAX_TABLE_COLUMNS = 6
