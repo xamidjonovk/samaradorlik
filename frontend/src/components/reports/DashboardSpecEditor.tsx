@@ -708,14 +708,13 @@ export default function DashboardSpecEditor({
             : `Eng past 5 ta — ${firstText.name}`,
         sheet: firstSheet.sheet_name,
         columns: [
-          { column: firstText.name, label: "" },
-          ...valueCols.map((c) => ({ column: c, label: "" })),
+          { column: firstText.name, label: "", unit: "" },
+          ...valueCols.map((c) => ({ column: c, label: "", unit: "" })),
         ],
         sort_by: valueCols[0] ?? "",
         aggregate: "sum",
         direction,
         limit: 5,
-        unit: "",
       },
     ]);
   }
@@ -1188,17 +1187,8 @@ export default function DashboardSpecEditor({
           options={AGGREGATES}
         />
       </Field>
-      <Field label="O'lchov birligi">
-        <Input
-          className="h-9 text-xs"
-          value={t.unit}
-          placeholder="so'm / ta"
-          onChange={(e) => patch("tables", i, { unit: e.target.value })}
-        />
-      </Field>
-
       {/* Ustunlar — jadvalning o'zagi. Birinchisi nomlar ustuni, qolganlari
-          ko'rsatiladigan ustunlar; tartibi jadvaldagi tartib. */}
+          ko'rsatiladigan ustunlar; har birining o'z o'lchov birligi bor. */}
       <Field
         label={`Ustunlar · birinchisi — nomlar ustuni (${cols.length})`}
         className="col-span-2 sm:col-span-4"
@@ -1225,6 +1215,17 @@ export default function DashboardSpecEditor({
                 onChange={(e) =>
                   setCols(
                     cols.map((x, xi) => (xi === ci ? { ...x, label: e.target.value } : x)),
+                  )
+                }
+              />
+              <Input
+                className="h-9 min-w-[110px] flex-1 text-xs"
+                value={c.unit ?? ""}
+                placeholder="O'lchov birligi"
+                aria-label={`${ci + 1}-ustun o'lchov birligi`}
+                onChange={(e) =>
+                  setCols(
+                    cols.map((x, xi) => (xi === ci ? { ...x, unit: e.target.value } : x)),
                   )
                 }
               />
@@ -1267,7 +1268,7 @@ export default function DashboardSpecEditor({
                 .map((o) => o.value)
                 .filter((v) => !cols.some((x) => x.column === v));
               if (!free.length) return;
-              setCols([...cols, { column: free[0], label: "" }]);
+              setCols([...cols, { column: free[0], label: "", unit: "" }]);
             }}
           >
             <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />

@@ -1228,8 +1228,8 @@ def test_mini_table_is_a_plain_column_list_and_computes_nothing():
             # Mavjud bo'lmagan ustun jimgina tushadi, blok yo'qolmaydi.
             "columns": [
                 "Tuman",
-                {"column": "Reja", "label": "Prognoz"},
-                "Fakt",
+                {"column": "Reja", "label": "Prognoz", "unit": "mlrd.so'm"},
+                {"column": "Fakt", "unit": "%"},
                 "Yo'q ustun",
             ],
         }]},
@@ -1239,11 +1239,14 @@ def test_mini_table_is_a_plain_column_list_and_computes_nothing():
     assert [c["column"] for c in table["columns"]] == ["Tuman", "Reja", "Fakt"]
     # Sarlavha berilmasa ustunning O'Z nomi ishlatiladi.
     assert [c["label"] for c in table["columns"]] == ["Tuman", "Prognoz", "Fakt"]
+    # Har bir ustun o'z birlik qiymatini saqlaydi; nomlar ustunida u bo'sh.
+    assert [c["unit"] for c in table["columns"]] == ["", "mlrd.so'm", "%"]
     assert rejects  # topilmagan ustun sababi bilan aytiladi
 
     out = dash.compute(spec, book)["tables"][0]
     assert out["columns"][0]["numeric"] is False
     assert out["columns"][1]["numeric"] is True
+    assert [c["unit"] for c in out["columns"]] == ["", "mlrd.so'm", "%"]
     # Qiymatlar AYNAN fayldagi kataklar — hech narsa hisoblanmagan.
     assert out["rows"][0] == {
         "name": "Chirchiq",
@@ -1299,6 +1302,7 @@ def test_mini_table_reads_a_legacy_saved_spec():
     """Saqlangan eski ta'rif (category/plan/fact/percent) yangi `columns` ga
     o'giriladi — DB'dagi dashboardlar tahrirlanmasdan ishlayveradi."""
     from app.domains.dashboard_files import dashboard as dash
+    from app.domains.dashboard_files.schemas import ReportDashboardSpec
 
     book = _simple_book()
     spec, _ = dash.validate_spec(
@@ -1306,6 +1310,7 @@ def test_mini_table_reads_a_legacy_saved_spec():
             "title": "Eski", "sheet": "Tumanlar",
             "category_column": "Tuman", "plan_column": "Reja",
             "fact_column": "Fakt", "plan_label": "Prognoz",
+            "unit": "mln.so'm",
             # Yashirilgan ustun ko'chirilmaydi — u ko'rinmasligi kerak edi.
             "hidden_columns": ["fact"],
         }]},
@@ -1314,7 +1319,30 @@ def test_mini_table_reads_a_legacy_saved_spec():
     table = spec["tables"][0]
     assert [c["column"] for c in table["columns"]] == ["Tuman", "Reja"]
     assert table["columns"][1]["label"] == "Prognoz"
+    assert [c["unit"] for c in table["columns"]] == ["", "mln.so'm"]
+    assert "unit" not in table
     assert "plan_column" not in table
+
+    # API eski, allaqachon `columns` shaklida saqlangan JSONni to'g'ridan-to'g'ri
+    # qaytarganda ham umumiy birlik qiymat ustunlariga ko'chadi.
+    saved = ReportDashboardSpec.model_validate(
+        {"tables": [{
+            "title": "Eski columns",
+            "unit": "mln.so'm",
+            "columns": [
+                {"column": "Tuman"},
+                {"column": "Reja"},
+                {"column": "Fakt"},
+            ],
+        }]}
+    ).model_dump()
+    saved_table = saved["tables"][0]
+    assert [c["unit"] for c in saved_table["columns"]] == [
+        "",
+        "mln.so'm",
+        "mln.so'm",
+    ]
+    assert saved_table["unit"] == ""
 
 
 def test_notes_pass_through_untouched_and_drop_empty_text():

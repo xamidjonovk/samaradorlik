@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.domains.dashboard_files.models import DashboardPeriod, SubmissionStatus
 
@@ -126,6 +126,9 @@ class ReportTableColumnSpec(BaseModel):
     column: str = Field(min_length=1, max_length=255)
     #: Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
     label: str = Field(default="", max_length=60)
+    #: Har bir ustunning o'z o'lchov birligi bor: bitta mini jadvalda
+    #: «mlrd.so'm», «%» va «ta» kabi turli birliklar yonma-yon turishi mumkin.
+    unit: str = Field(default="", max_length=24)
 
 
 class ReportTableRowSpec(BaseModel):
@@ -173,7 +176,38 @@ class ReportTableSpec(BaseModel):
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
+    #: Eski dashboardlarda butun mini jadval uchun bitta birlik saqlangan.
+    #: Endi birlik `columns[].unit` da; maydon faqat eski JSONni o'qish uchun.
     unit: str = Field(default="", max_length=24)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_unit(cls, value):
+        """Eski umumiy birlikni qiymat ustunlariga bir marta ko'chiradi."""
+        if not isinstance(value, dict):
+            return value
+        legacy_unit = str(value.get("unit") or "").strip()[:24]
+        if legacy_unit.lower() in {"(bo'sh)", "(bosh)", "none", "null"}:
+            legacy_unit = ""
+        raw_columns = value.get("columns")
+        if not legacy_unit or not isinstance(raw_columns, list):
+            return value
+
+        migrated = dict(value)
+        columns = []
+        for index, raw_column in enumerate(raw_columns):
+            if not isinstance(raw_column, dict):
+                columns.append(raw_column)
+                continue
+            column = dict(raw_column)
+            if index > 0 and not str(column.get("unit") or "").strip():
+                column["unit"] = legacy_unit
+            columns.append(column)
+        migrated["columns"] = columns
+        # Yangi mijoz birlikni alohida ustunda tozalay olishi uchun eski
+        # qiymat javobga qayta chiqmasin va keyingi saqlashda qo'llanmasin.
+        migrated["unit"] = ""
+        return migrated
 
     #: ── eski ta'riflar bilan moslik ────────────────────────────────────────
     #: Saqlangan dashboardlarda ustunlar shu maydonlarda yotardi. Ular faqat

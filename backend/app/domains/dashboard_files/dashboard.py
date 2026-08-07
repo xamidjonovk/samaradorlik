@@ -149,12 +149,14 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
   "tables": [
     {"title": "jadval sarlavhasi (masalan: Eng yuqori 5 ta hudud)",
      "sheet": "varaq nomi",
-     "columns": ["1-ustun — NOMLAR ustuni", "2-ustun", "3-ustun", "..."],
+     "columns": [
+       {"column": "1-ustun — NOMLAR ustuni", "unit": "(bo'sh)"},
+       {"column": "2-ustun", "unit": "so'm|ta|%|(bo'sh)"},
+       {"column": "3-ustun", "unit": "so'm|ta|%|(bo'sh)"}],
      "sort_by": "qaysi ustun bo'yicha tartiblanadi (yoki \"\" — jadvaldagi tartib)",
      "direction": "best|worst",
      "limit": 5,
-     "row_from": null, "row_to": null, "skip_totals": true,
-     "unit": "so'm|ta|(bo'sh)"}
+     "row_from": null, "row_to": null, "skip_totals": true}
   ]
 }
 
@@ -229,10 +231,12 @@ MAJBURIY qoidalar:
    Bu ODDIY jadval: `columns` da qaysi Excel ustunlari sanalgan bo'lsa,
    jadval AYNAN o'shalardan iborat bo'ladi. «Reja», «amalda», «foiz» kabi
    ajratilgan maydonlar YO'Q — ularning hammasi oddiy ustun.
-11a. `columns` — ustun nomlari ro'yxati, jadvalda ko'rinadigan TARTIBDA.
-   BIRINCHISI — nomlar ustuni (hudud/tuman/tashkilot). Qolganlari — o'sha
-   nom bo'yicha ko'rsatiladigan ustunlar (2 tadan 5 tagacha). Nomlarni
-   yuqoridagi ro'yxatdan AYNAN ko'chir.
+11a. `columns` — ustun obyektlari ro'yxati, jadvalda ko'rinadigan TARTIBDA.
+   Har bir obyektning `column` maydoniga ustun nomini, `unit` maydoniga FAQAT
+   SHU USTUNNING o'lchov birligini yoz. BIRINCHISI — nomlar ustuni
+   (hudud/tuman/tashkilot), uning `unit` qiymati odatda `(bo'sh)`. Qolganlari
+   — o'sha nom bo'yicha ko'rsatiladigan ustunlar (2 tadan 5 tagacha). Nomlarni
+   yuqoridagi ro'yxatdan AYNAN ko'chir. Birlik noma'lum bo'lsa `(bo'sh)` yoz.
 11b. KO'RSATMADA QAYSI USTUNLAR AYTILGAN BO'LSA — O'SHALAR. «E, F, G
    ustunlarni ol» deyilsa o'sha harfli ustunlarning to'liq nomini yoz;
    «reja va amalda» deyilsa o'sha ikki ustun; hech narsa aytilmasa varaqning
@@ -665,14 +669,21 @@ def validate_spec(
         # SAQLANGAN dashboardlar uchun — ular shu yerda yangi shaklga o'tadi va
         # keyin ta'rifda yangi shaklda saqlanadi (DB'da JSON, migratsiya shu).
         raw_columns = item.get("columns")
+        # Eski ta'rifda birlik butun jadvalga tegishli edi. Yangi ta'rifda u
+        # har bir ustunda turadi; eski qiymat faqat qiymat ustunlariga meros.
+        legacy_unit = _clean_unit(item.get("unit"))
         if not raw_columns:
             legacy = [
-                (item.get("category_column"), item.get("category_label")),
-                (item.get("plan_column"), item.get("plan_label")),
-                (item.get("fact_column"), item.get("fact_label")),
-                (item.get("percent_column"), item.get("percent_label")),
+                (item.get("category_column"), item.get("category_label"), ""),
+                (item.get("plan_column"), item.get("plan_label"), legacy_unit),
+                (item.get("fact_column"), item.get("fact_label"), legacy_unit),
+                (item.get("percent_column"), item.get("percent_label"), legacy_unit),
                 *[
-                    ((c or {}).get("column"), (c or {}).get("label"))
+                    (
+                        (c or {}).get("column"),
+                        (c or {}).get("label"),
+                        _clean_unit((c or {}).get("unit")) or legacy_unit,
+                    )
                     for c in (item.get("extra_columns") or [])
                     if isinstance(c, dict)
                 ],
@@ -680,20 +691,24 @@ def validate_spec(
             hidden = set(item.get("hidden_columns") or [])
             skip = {"plan": 1, "fact": 2, "percent": 3}
             raw_columns = [
-                {"column": col, "label": lab or ""}
-                for i, (col, lab) in enumerate(legacy)
+                {"column": col, "label": lab or "", "unit": unit}
+                for i, (col, lab, unit) in enumerate(legacy)
                 if col and i not in {skip[h] for h in hidden if h in skip}
             ]
 
         columns: list[dict[str, str]] = []
         seen: set[str] = set()
-        for entry in raw_columns or []:
-            # AI ustunni oddiy satr bilan ham berishi mumkin — javobni
-            # {column,label} ga majburlash bekorga rad etishga olib kelardi.
+        for index, entry in enumerate(raw_columns or []):
+            # Eski AI javobi ustunni oddiy satr bilan ham bergan — yangi
+            # {column,label,unit} shakliga o'tishda uni bekorga rad etmaymiz.
             if isinstance(entry, str):
-                name, label = entry, ""
+                name, label, unit = entry, "", legacy_unit if index > 0 else ""
             elif isinstance(entry, dict):
-                name, label = entry.get("column"), entry.get("label") or ""
+                name = entry.get("column")
+                label = entry.get("label") or ""
+                unit = _clean_unit(entry.get("unit"))
+                if index > 0 and not unit and "unit" not in entry:
+                    unit = legacy_unit
             else:
                 continue
             resolved = resolve(name)
@@ -703,7 +718,11 @@ def validate_spec(
             if resolved in seen:
                 continue
             seen.add(resolved)
-            columns.append({"column": resolved, "label": _label(label, resolved)})
+            columns.append({
+                "column": resolved,
+                "label": _label(label, resolved),
+                "unit": unit,
+            })
             if len(columns) >= MAX_TABLE_COLUMNS:
                 break
 
@@ -773,7 +792,6 @@ def validate_spec(
             "direction": direction,
             "limit": max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit)),
             **_row_scope(item),
-            "unit": _clean_unit(item.get("unit")),
         })
         if len(tables) >= MAX_TABLES:
             break
@@ -1241,12 +1259,19 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         tables.append({
             "title": item["title"],
             "direction": item.get("direction") or "best",
-            "unit": item.get("unit") or "",
             "columns": [
                 {
                     "column": c["column"],
                     "label": c.get("label") or c["column"],
                     "numeric": c["column"] in numeric_names,
+                    # Hisoblangan dashboard ham birlikni ustun bilan birga
+                    # olib yuradi — renderer boshqa ustunning birligini
+                    # tasodifan ishlata olmaydi.
+                    "unit": (
+                        c.get("unit") or ""
+                        if "unit" in c
+                        else item.get("unit") or ""
+                    ),
                 }
                 for c in columns
             ],
@@ -1359,13 +1384,13 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
         # fayl qanday bo'lsa shunday. Hech narsa taxmin qilinmaydi.
         base = {
             "sheet": name,
-            "columns": [{"column": categorical[0], "label": ""}] + [
-                {"column": c, "label": ""} for c in numeric[: MAX_TABLE_COLUMNS - 1]
+            "columns": [{"column": categorical[0], "label": "", "unit": ""}] + [
+                {"column": c, "label": "", "unit": ""}
+                for c in numeric[: MAX_TABLE_COLUMNS - 1]
             ],
             "sort_by": numeric[0],
             "aggregate": "sum",
             "limit": MAX_TABLE_ROWS,
-            "unit": "",
         }
         tables = [
             {**base, "title": f"Eng yuqori {MAX_TABLE_ROWS} ta — {categorical[0]}",

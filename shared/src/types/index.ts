@@ -342,6 +342,8 @@ export interface ReportTableColumnSpec {
   column: string;
   // Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
   label?: string;
+  // Shu ustunning o'lchov birligi. Har bir ustun mustaqil formatlanadi.
+  unit?: string;
 }
 
 /** Qo'lda qo'shilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
@@ -378,7 +380,8 @@ export interface ReportTableSpec {
   row_from?: number | null;
   row_to?: number | null;
   skip_totals?: boolean;
-  unit: string;
+  // Eski saqlangan ta'riflar bilan moslik; yangi kod `columns[].unit` ishlatadi.
+  unit?: string;
 }
 
 export interface ReportDashboardSpec {
@@ -427,9 +430,10 @@ export interface ReportChart {
 export interface ReportTable {
   title: string;
   direction: "best" | "worst";
-  unit: string;
+  // Eski hisoblangan dashboardlar bilan moslik.
+  unit?: string;
   // Ko'rinadigan ustunlar, tartibda. Birinchisi — nomlar ustuni.
-  columns: { column: string; label: string; numeric: boolean }[];
+  columns: { column: string; label: string; numeric: boolean; unit?: string }[];
   sort_by?: string;
   sheet?: string | null;
   rows: {

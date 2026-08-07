@@ -265,7 +265,11 @@ function TableBlock({ block }: { block: ReportTable }) {
                     >
                       {v === undefined || v === ""
                         ? "—"
-                        : formatUzValue(Number(v), block.unit, 1)}
+                        : formatUzValue(
+                            Number(v),
+                            c.unit !== undefined ? c.unit : block.unit,
+                            1,
+                          )}
                     </td>
                   );
                 })}
