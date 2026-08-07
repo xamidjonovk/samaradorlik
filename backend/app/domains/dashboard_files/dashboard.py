@@ -53,9 +53,9 @@ TONES = {"primary", "success", "warning", "danger", "info"}
 #: ustunli (hudud/tuman nomlari uzun bo'lganda o'qishga qulay).
 CHART_TYPES = {"bar", "hbar", "line", "area", "pie"}
 
-#: Ko'rsatkich bloklari soni. Ko'proq bo'lsa ekranda «raqamlar devori» paydo
-#: bo'lib, eng muhimi ko'zga tashlanmay qoladi.
-MAX_KPIS = 8
+#: Dashboard tartibli qolishi uchun 16 ta ko'rsatkich yetarli; oldingi 8 ta
+#: limit KPI/ticket ko'rsatkichlarini kesib qo'yardi.
+MAX_KPIS = 16
 
 #: «Eng yaxshi / eng past» bloklari va har biridagi qatorlar soni.
 MAX_HIGHLIGHTS = 4
