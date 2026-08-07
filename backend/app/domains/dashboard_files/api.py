@@ -956,7 +956,10 @@ async def update_submission_dashboard(
     # faqat «Saqlash» bosilganda (persist=True) o'zgaradi.
     if body.persist:
         submission.dashboard_spec = effective
-        submission.dashboard = computed
+        # Qo'lda tahrir qilingan matn/qiymatlar faqat HOZIRGI yuklamaga
+        # tegishli. `dashboard_spec` o'zgarmaydi, shuning uchun yangi Excel
+        # kelganda `compute()` yana fayldagi haqiqiy qiymatlarni chiqaradi.
+        submission.dashboard = body.manual_dashboard or computed
         if body.save_to_item:
             item = await db.get(DashboardItem, submission.item_id)
             if item is not None:
@@ -978,7 +981,7 @@ async def update_submission_dashboard(
 
     return DashboardPreviewOut(
         spec=ReportDashboardSpec.model_validate(effective),
-        dashboard=computed,
+        dashboard=body.manual_dashboard if body.persist and body.manual_dashboard else computed,
         sheets=[
             SheetOut(
                 sheet_name=s["sheet_name"],

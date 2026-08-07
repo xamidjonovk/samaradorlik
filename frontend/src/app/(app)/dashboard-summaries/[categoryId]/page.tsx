@@ -21,6 +21,7 @@ import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   DashboardSummaryTicket,
   DashboardTicketCategory,
+  ReportDashboardData,
   ReportDashboardSpec,
   ReportSheet,
 } from "@hokimiyat/shared/types";
@@ -37,6 +38,7 @@ import DashboardSpecEditor, {
   EMPTY_SPEC,
   type SpecPreview,
 } from "@/components/reports/DashboardSpecEditor";
+import ManualDashboardEditor from "@/components/reports/ManualDashboardEditor";
 import { formatUzDate } from "@/lib/businessCalendar";
 import { cn } from "@/lib/utils";
 
@@ -303,6 +305,10 @@ function TicketEditor({
   const [prompt, setPrompt] = useState(savedPrompt);
   const [saving, setSaving] = useState(false);
   const [busyAi, setBusyAi] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [manualDashboard, setManualDashboard] = useState<ReportDashboardData>(
+    ticket.dashboard ?? { kpis: [], highlights: [], charts: [], tables: [], notes: [] },
+  );
   const [err, setErr] = useState<string | null>(null);
   // Qaytadan yaratilgan ko'rinish tahrirlagichga BOSHLANG'ICH holat sifatida
   // uzatiladi — `key` bilan birga u tahrirlagichni yangi ta'rif bilan qayta
@@ -444,6 +450,48 @@ function TicketEditor({
     }
   };
 
+  const saveManualDashboard = async () => {
+    setSaving(true);
+    setErr(null);
+    try {
+      await dashboardFilesApi.updateSubmissionDashboard(
+        ticket.id,
+        draftSpec ?? EMPTY_SPEC,
+        false,
+        undefined,
+        true,
+        { manual_dashboard: manualDashboard },
+      );
+      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
+      onClose();
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "Qo'lda tahrirlarni saqlab bo'lmadi.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeDashboard = async () => {
+    if (!window.confirm("Dashboard va unga bog'langan topshiriq butunlay o'chiriladi. Davom etilsinmi?")) return;
+    setSaving(true);
+    setErr(null);
+    try {
+      await dashboardFilesApi.removeItem(ticket.item_id);
+      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
+      onClose();
+    } catch (e: unknown) {
+      setErr(
+        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+          "Dashboardni o'chirib bo'lmadi.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="relative space-y-3 rounded-[20px] border border-[#4F6BED]/40 bg-[#4F6BED]/[0.05] p-4 backdrop-blur-sm">
       <div className="flex items-center gap-2 flex-wrap">
@@ -466,6 +514,16 @@ function TicketEditor({
           </Button>
           <Button
             size="sm"
+            variant="secondary"
+            className="h-8 px-3 text-xs"
+            disabled={saving || !ticket.dashboard}
+            onClick={() => setManualMode((open) => !open)}
+          >
+            <MSIcon name="edit" className="mr-1 h-4 w-4" />
+            {manualMode ? "Oddiy tahrirlash" : "Manual tahrirlash"}
+          </Button>
+          <Button
+            size="sm"
             variant="outline"
             className="h-8 px-3 text-xs"
             disabled={saving}
@@ -476,6 +534,16 @@ function TicketEditor({
           <Button size="sm" className="h-8 px-3 text-xs" disabled={saving} onClick={save}>
             <MSIcon name="save" className="mr-1 h-4 w-4" />
             {saving ? "Saqlanmoqda..." : "Saqlash"}
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            className="h-8 px-3 text-xs"
+            disabled={saving}
+            onClick={() => void removeDashboard()}
+          >
+            <MSIcon name="delete" className="mr-1 h-4 w-4" />
+            Dashboardni o&apos;chirish
           </Button>
         </div>
       </div>
@@ -511,6 +579,15 @@ function TicketEditor({
         </p>
       </div>
 
+      {manualMode ? (
+        <>
+          <ManualDashboardEditor value={manualDashboard} onChange={setManualDashboard} />
+          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving} onClick={saveManualDashboard}>
+            <MSIcon name="save" className="mr-1 h-4 w-4" />
+            {saving ? "Saqlanmoqda..." : "Manual tahrirlarni saqlash"}
+          </Button>
+        </>
+      ) : (
       <DashboardSpecEditor
         // Qaytadan yaratilganda tahrirlagich yangi ta'rif bilan qayta
         // quriladi — ichki `preview` holati eskisida qolib ketmasin.
@@ -531,6 +608,7 @@ function TicketEditor({
         // `persist=false` bilan ketadi — DB'ga hech narsa yozilmaydi.
         autoApply
       />
+      )}
     </div>
   );
 }

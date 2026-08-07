@@ -1,6 +1,6 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
-import type { ReportDashboardSpec } from "../types";
+import type { ReportDashboardData, ReportDashboardSpec } from "../types";
 
 export interface RefreshMeta {
   /** Seconds until the new access token expires (from `expires_in`). */
@@ -604,6 +604,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
       regenerate?: boolean;
       prompt_override?: string;
       block?: { kind: string; index: number; prompt: string };
+      manual_dashboard?: ReportDashboardData;
     },
   ) =>
     api.patch(
@@ -618,6 +619,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
         block_kind: opts?.block?.kind ?? null,
         block_index: opts?.block?.index ?? null,
         block_prompt: opts?.block?.prompt ?? null,
+        manual_dashboard: opts?.manual_dashboard ?? null,
       },
       ai_prompt || opts?.regenerate || opts?.block
         ? { timeout: LLM_TIMEOUT_MS }

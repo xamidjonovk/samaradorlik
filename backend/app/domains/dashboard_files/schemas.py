@@ -306,6 +306,9 @@ class SubmissionDashboardUpdate(BaseModel):
     ] = None
     block_index: Optional[int] = Field(default=None, ge=0)
     block_prompt: Optional[str] = Field(default=None, max_length=2000)
+    #: Qo'lda tahrirlangan joriy ko'rinish. U faqat shu submissionga yoziladi;
+    #: keyingi Excel yuklanganda qiymatlar `dashboard_spec` bilan qayta hisoblanadi.
+    manual_dashboard: Optional[dict] = None
 
 
 class SubmissionOut(BaseModel):

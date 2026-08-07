@@ -1,0 +1,122 @@
+"use client";
+
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import type { ReportDashboardData } from "@hokimiyat/shared/types";
+
+type Props = {
+  value: ReportDashboardData;
+  onChange: (next: ReportDashboardData) => void;
+};
+
+const field =
+  "h-8 border-transparent bg-transparent px-1 text-inherit hover:border-border focus:border-[#4F6BED]";
+
+/** Joriy dashboard uchun WYSIWYGga yaqin qo'lda tahrirlash.
+ *
+ * Bu qiymatlar faqat submission.dashboard JSONiga yoziladi. Dashboard specga
+ * tegilmaydi, demak keyingi Excel yuklanganda aynan shu joylar yangi fayldagi
+ * haqiqiy qiymatlar bilan qayta to'ladi.
+ */
+export default function ManualDashboardEditor({ value, onChange }: Props) {
+  const update = (mutate: (next: ReportDashboardData) => void) => {
+    const next = structuredClone(value);
+    mutate(next);
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-4 rounded-[20px] border border-amber-400/40 bg-amber-50/60 p-4 dark:bg-amber-400/[0.06]">
+      <p className="text-xs text-muted-foreground">
+        Istalgan yozuv yoki qiymat ustiga bosing va o&apos;zgartiring. Bu o&apos;zgarish
+        faqat hozirgi dashboard uchun saqlanadi.
+      </p>
+
+      {(value.kpis ?? []).length > 0 && (
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {value.kpis.map((kpi, index) => (
+            <div key={index} className="rounded-xl bg-[#4F6BED] p-3 text-white">
+              <Input
+                aria-label="KPI nomi"
+                value={kpi.label}
+                onChange={(e) => update((next) => { next.kpis[index].label = e.target.value; })}
+                className={field}
+              />
+              <Input
+                aria-label="KPI qiymati"
+                type="number"
+                value={kpi.value}
+                onChange={(e) => update((next) => { next.kpis[index].value = Number(e.target.value) || 0; })}
+                className="mt-1 h-10 border-transparent bg-transparent px-1 text-2xl font-extrabold text-white hover:border-white/50 focus:border-white"
+              />
+              <Input
+                aria-label="KPI birligi"
+                value={kpi.unit ?? ""}
+                onChange={(e) => update((next) => { next.kpis[index].unit = e.target.value; })}
+                className={field}
+              />
+            </div>
+          ))}
+        </section>
+      )}
+
+      {(value.notes ?? []).map((note, index) => (
+        <section key={index} className="rounded-xl border bg-card p-3">
+          <Input
+            aria-label="Izoh sarlavhasi"
+            value={note.title}
+            onChange={(e) => update((next) => { next.notes![index].title = e.target.value; })}
+            className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]"
+          />
+          <Textarea
+            aria-label="Izoh matni"
+            value={note.text}
+            onChange={(e) => update((next) => { next.notes![index].text = e.target.value; })}
+            className="min-h-[72px] border-transparent bg-transparent px-1 hover:border-border focus:border-[#4F6BED]"
+          />
+        </section>
+      ))}
+
+      {(value.highlights ?? []).map((highlight, index) => (
+        <section key={index} className="rounded-xl border bg-card p-3">
+          <Input
+            aria-label="Ro'yxat sarlavhasi"
+            value={highlight.title}
+            onChange={(e) => update((next) => { next.highlights[index].title = e.target.value; })}
+            className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]"
+          />
+          {highlight.items.map((item, row) => (
+            <div key={row} className="grid grid-cols-[1fr_120px] gap-2 py-1">
+              <Input value={item.name} aria-label="Qator nomi" onChange={(e) => update((next) => { next.highlights[index].items[row].name = e.target.value; })} className={field} />
+              <Input type="number" value={item.value} aria-label="Qator qiymati" onChange={(e) => update((next) => { next.highlights[index].items[row].value = Number(e.target.value) || 0; })} className={field} />
+            </div>
+          ))}
+        </section>
+      ))}
+
+      {(value.tables ?? []).map((table, tableIndex) => (
+        <section key={tableIndex} className="overflow-x-auto rounded-xl border bg-card p-3">
+          <Input value={table.title} aria-label="Jadval sarlavhasi" onChange={(e) => update((next) => { next.tables![tableIndex].title = e.target.value; })} className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]" />
+          <table className="w-full min-w-[520px] text-sm">
+            <thead><tr>{table.columns.map((column, columnIndex) => <th key={columnIndex} className="p-1 text-left"><Input value={column.label || column.column} aria-label="Ustun sarlavhasi" onChange={(e) => update((next) => { next.tables![tableIndex].columns[columnIndex].label = e.target.value; })} className={field} /></th>)}</tr></thead>
+            <tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex} className="border-t">{table.columns.map((column, columnIndex) => {
+              const isName = columnIndex === 0;
+              const current = isName ? row.name : row.values[column.column] ?? "";
+              return <td key={columnIndex} className="p-1"><Input value={current} aria-label="Jadval katagi" onChange={(e) => update((next) => {
+                if (isName) next.tables![tableIndex].rows[rowIndex].name = e.target.value;
+                else next.tables![tableIndex].rows[rowIndex].values[column.column] = column.numeric ? (Number(e.target.value) || 0) : e.target.value;
+              })} className={field} /></td>;
+            })}</tr>)}</tbody>
+          </table>
+        </section>
+      ))}
+
+      {(value.charts ?? []).map((chart, chartIndex) => (
+        <section key={chartIndex} className="rounded-xl border bg-card p-3">
+          <Input value={chart.title} aria-label="Diagramma sarlavhasi" onChange={(e) => update((next) => { next.charts![chartIndex].title = e.target.value; })} className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]" />
+          <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm"><thead><tr><th className="p-1 text-left"><Input value={chart.x_label ?? chart.x_key} aria-label="Diagramma X sarlavhasi" onChange={(e) => update((next) => { next.charts![chartIndex].x_label = e.target.value; })} className={field} /></th>{chart.series.map((series, seriesIndex) => <th key={series} className="p-1 text-left"><Input value={series} aria-label="Diagramma seriyasi" onChange={(e) => update((next) => { const current = next.charts![chartIndex]; current.series[seriesIndex] = e.target.value; current.data.forEach((row) => { row[e.target.value] = row[series]; delete row[series]; }); })} className={field} /></th>)}</tr></thead><tbody>{chart.data.map((row, rowIndex) => <tr key={rowIndex} className="border-t">{[chart.x_key, ...chart.series].map((key) => <td key={key} className="p-1"><Input value={row[key] ?? ""} aria-label="Diagramma qiymati" onChange={(e) => update((next) => { next.charts![chartIndex].data[rowIndex][key] = e.target.value; })} className={field} /></td>)}</tr>)}</tbody></table></div>
+        </section>
+      ))}
+    </div>
+  );
+}
