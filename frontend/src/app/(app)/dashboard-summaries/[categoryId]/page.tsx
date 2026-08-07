@@ -32,6 +32,7 @@ import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useHasPermission } from "@/hooks/use-permissions";
+import { useAuthStore } from "@/store/authStore";
 import { UNCATEGORIZED_SLUG } from "@/components/dashboard-files/SummaryTickets";
 import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
 import DashboardSpecEditor, {
@@ -157,7 +158,9 @@ function Ticket({
   const [showText, setShowText] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [editing, setEditing] = useState(false);
+  const me = useAuthStore((s) => s.user);
   const canManage = useHasPermission("dashboard_files:manage");
+  const canEdit = canManage || ticket.author_id === me?.id;
   const hasDashboard = !isDashboardEmpty(ticket.dashboard);
 
   const download = async () => {
@@ -192,7 +195,7 @@ function Ticket({
             {ticket.author_name}
           </span>
         )}
-        {canManage && !editing && (
+        {canEdit && !editing && (
           <Button
             size="sm"
             className="h-8 shrink-0 px-3 text-xs"
@@ -208,6 +211,7 @@ function Ticket({
         <TicketEditor
           ticket={ticket}
           categoryId={categoryId}
+          canManage={canManage}
           onClose={() => setEditing(false)}
         />
       ) : (
@@ -291,10 +295,12 @@ function Ticket({
 function TicketEditor({
   ticket,
   categoryId,
+  canManage,
   onClose,
 }: {
   ticket: DashboardSummaryTicket;
   categoryId: string;
+  canManage: boolean;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -426,7 +432,7 @@ function TicketEditor({
     try {
       // Promt topshiriqning o'ziga tegishli — u dashboard ta'rifidan alohida
       // saqlanadi va keyingi yuklamalarda AI'ga shu matn boradi.
-      if (promptChanged && prompt.trim()) {
+      if (canManage && promptChanged && prompt.trim()) {
         await dashboardFilesApi.updateItem(ticket.item_id, {
           prompt_text: prompt.trim(),
         });
@@ -434,7 +440,7 @@ function TicketEditor({
       await dashboardFilesApi.updateSubmissionDashboard(
         ticket.id,
         draftSpec ?? EMPTY_SPEC,
-        true, // topshiriqqa ham yoziladi — ko'rinish doimiy bo'lib qoladi
+        canManage, // xodim faqat o'z yuklamasini, admin esa shablonni ham yangilaydi
         undefined,
         true, // persist
       );
@@ -535,7 +541,7 @@ function TicketEditor({
             <MSIcon name="save" className="mr-1 h-4 w-4" />
             {saving ? "Saqlanmoqda..." : "Saqlash"}
           </Button>
-          <Button
+          {canManage && <Button
             size="sm"
             variant="destructive"
             className="h-8 px-3 text-xs"
@@ -544,7 +550,7 @@ function TicketEditor({
           >
             <MSIcon name="delete" className="mr-1 h-4 w-4" />
             Dashboardni o&apos;chirish
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -552,7 +558,7 @@ function TicketEditor({
 
       {/* Topshiriq promti — dashboard shu matndan tug'iladi, shuning uchun u
           tahrirlagichning boshida turadi. */}
-      <div className="space-y-1.5 rounded-[14px] border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/[.06] p-3">
+      {canManage && <div className="space-y-1.5 rounded-[14px] border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/[.06] p-3">
         <label
           htmlFor={`prompt-${ticket.id}`}
           className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"
@@ -577,7 +583,7 @@ function TicketEditor({
           Saqlanganda promt topshiriqqa yoziladi — keyingi yuklamalarda AI shu
           ko&apos;rsatmaga amal qiladi.
         </p>
-      </div>
+      </div>}
 
       {manualMode ? (
         <>

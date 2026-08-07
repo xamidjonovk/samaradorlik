@@ -231,6 +231,16 @@ function TaskDetailCard({ task }: { task: Task }) {
           </span>
         </div>
 
+        {(task.telegram_delivery_count ?? 0) > 0 && (
+          <div className="mt-2 flex items-center gap-1.5 text-[12.5px]">
+            <MSIcon name="send" className="h-[15px] w-[15px] text-[#229ED9]" />
+            <span className="text-muted-foreground">Telegram eslatma/ogohlantirish:</span>
+            <span className="font-semibold text-[#229ED9]">
+              {task.telegram_delivery_count} marta
+            </span>
+          </div>
+        )}
+
         <div className="mt-3.5 border-t border-border/50 pt-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
             Bajaruvchi{task.assignees.length > 1 ? "lar" : ""}

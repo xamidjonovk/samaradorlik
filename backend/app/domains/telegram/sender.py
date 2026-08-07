@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timezone
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.notifications.policy import (
@@ -143,5 +143,19 @@ async def send_to_user(
             "telegram send failed user=%s event=%s: %s", user_id, event_type, exc
         )
         return {"skipped": False, "sent": False, "error": str(exc)}
+
+    # Bu hisoblagich faqat Task bilan bog'langan va Telegram API qabul qilgan
+    # xabarlardan oshadi. Shuning uchun dashboarddagi son "jo'natishga
+    # urinish" emas, amalda yetkazilgan xabarlar sonidir.
+    task_id = getattr(task, "id", None)
+    if task_id is not None:
+        from app.domains.tasks.models import Task
+
+        await db.execute(
+            update(Task)
+            .where(Task.id == task_id)
+            .values(telegram_delivery_count=Task.telegram_delivery_count + 1)
+        )
+        await db.commit()
 
     return {"skipped": False, "sent": True}

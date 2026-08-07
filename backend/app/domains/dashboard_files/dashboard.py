@@ -72,7 +72,7 @@ MAX_NOTES = 4
 #: bir qatorda bir nechta ustunni yonma-yon beradi.
 MAX_TABLES = 4
 MAX_TABLE_ROWS = 5
-MIN_TABLE_ROWS = 2
+MIN_TABLE_ROWS = 1
 TABLE_ROWS_CEILING = 20
 #: Bitta jadvaldagi ustunlar (nomlar ustuni bilan birga). Undan ortig'i
 #: telefonda gorizontal siljitishsiz umuman o'qilmaydi.

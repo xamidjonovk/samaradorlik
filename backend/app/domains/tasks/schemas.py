@@ -471,6 +471,7 @@ class TaskOut(BaseModel):
     deadline: Optional[datetime] = None
     tags: List[str] = []
     total_paused_minutes: int
+    telegram_delivery_count: int = 0
     overdue_reason: Optional[str] = None
     completed_at: Optional[datetime] = None
     cancelled_at: Optional[datetime] = None

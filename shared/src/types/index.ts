@@ -683,6 +683,8 @@ export interface Task {
   deadline?: string;
   tags: string[];
   total_paused_minutes: number;
+  /** Task bo'yicha Telegramga muvaffaqiyatli yetgan xabarlar soni. */
+  telegram_delivery_count?: number;
   overdue_reason?: string;
   completed_at?: string;
   cancelled_at?: string | null;

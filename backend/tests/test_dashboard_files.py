@@ -1079,6 +1079,28 @@ def test_percent_is_just_another_column_from_the_file():
     assert rows[-1]["values"]["Reja"] == 0.0
 
 
+def test_mini_table_keeps_a_single_excel_row():
+    """Bitta ma'lumot qatori ham mini-jadval sifatida yo'qolib ketmaydi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _percent_book()
+    sheet = book["sheets"][0]
+    sheet["rows"] = sheet["rows"][:1]
+    sheet["row_count"] = 1
+
+    spec, rejects = dash.validate_spec(
+        {"tables": [{
+            "title": "Yagona qator", "sheet": "Tumanlar", "limit": 1,
+            "columns": ["Tuman", "Reja", "Fakt"],
+        }]},
+        book,
+    )
+
+    assert not rejects
+    table = dash.compute(spec, book)["tables"][0]
+    assert [(row["name"], row["values"]["Fakt"]) for row in table["rows"]] == [("Chirchiq", 50.0)]
+
+
 def test_ai_spec_may_not_invent_numbers_the_file_does_not_have():
     """`trusted=False` — LLM yozgan ta'rifda raqam O'ZI yoziladigan maydon
     (qo'lda KPI) tushadi. Mini jadvalda bunday maydon umuman yo'q: uning

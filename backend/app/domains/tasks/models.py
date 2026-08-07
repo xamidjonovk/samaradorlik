@@ -153,6 +153,9 @@ class Task(Base):
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     deadline_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     total_paused_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # Telegram orqali muvaffaqiyatli yetkazilgan task xabarlari soni. U faqat
+    # Telegram API `sendMessage` muvaffaqiyatidan keyin oshiriladi.
+    telegram_delivery_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     repeat_config: Mapped[dict | None] = mapped_column(JSONB)
     parent_recurring_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id"))
