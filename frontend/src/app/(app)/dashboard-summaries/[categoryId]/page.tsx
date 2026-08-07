@@ -54,6 +54,14 @@ function formatSize(bytes: number): string {
   return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`;
 }
 
+function appendDashboardInstruction(prompt: string, instruction: string): string {
+  const cleanInstruction = instruction.trim();
+  const base = prompt.trim();
+  if (!cleanInstruction) return base;
+  const entry = `QO'SHIMCHA DASHBOARD KO'RSATMASI:\n${cleanInstruction}`;
+  return base.includes(entry) ? base : `${base}\n\n${entry}`.trim();
+}
+
 export default function CategorySummariesPage({
   params,
 }: {
@@ -347,17 +355,33 @@ function TicketEditor({
     [preview],
   );
   const askAi = useCallback(
-    (next: ReportDashboardSpec, aiPrompt: string) => preview(next, aiPrompt),
+    async (next: ReportDashboardSpec, aiPrompt: string) => {
+      const data = await preview(next, aiPrompt);
+      if (!data.ai_error) {
+        setPrompt((current) => appendDashboardInstruction(current, aiPrompt));
+      }
+      return data;
+    },
     [preview],
   );
   /** Bitta elementni promt bilan qayta yozdirish — qolganlariga tegmaydi. */
   const askBlockAi = useCallback(
-    (
+    async (
       next: ReportDashboardSpec,
       kind: string,
       index: number,
       blockPrompt: string,
-    ) => preview(next, undefined, false, { kind, index, prompt: blockPrompt }),
+    ) => {
+      const data = await preview(next, undefined, false, {
+        kind,
+        index,
+        prompt: blockPrompt,
+      });
+      if (!data.ai_error) {
+        setPrompt((current) => appendDashboardInstruction(current, blockPrompt));
+      }
+      return data;
+    },
     [preview],
   );
 

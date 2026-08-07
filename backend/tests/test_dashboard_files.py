@@ -804,6 +804,17 @@ def test_dashboard_spec_resolves_column_names_that_drifted():
     assert spec["kpis"][0]["column"] == "Reja (mln so'm)"
 
 
+def test_dashboard_ai_instruction_is_retained_in_the_main_prompt():
+    """Tasdiqlangan AI tahriri keyingi fayl generatsiyasiga ham o'tadi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    prompt = dash.append_prompt_instruction("Faqat reja va faktni ko'rsat", "Tumanlar kesimida diagramma qo'sh")
+
+    assert "Faqat reja va faktni ko'rsat" in prompt
+    assert "Tumanlar kesimida diagramma qo'sh" in prompt
+    assert dash.append_prompt_instruction(prompt, "Tumanlar kesimida diagramma qo'sh") == prompt
+
+
 def test_dashboard_fallback_spec_needs_no_ai():
     from app.domains.dashboard_files import dashboard as dash
 

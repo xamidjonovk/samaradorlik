@@ -957,10 +957,20 @@ async def update_submission_dashboard(
     if body.persist:
         submission.dashboard_spec = effective
         submission.dashboard = computed
-        if body.save_to_item and not dash.is_empty(effective):
+        if body.save_to_item:
             item = await db.get(DashboardItem, submission.item_id)
             if item is not None:
-                item.dashboard_spec = effective
+                # AI bilan qo'shilgan yoki almashtirilgan blok faqat JSON
+                # ta'rifda emas, asosiy promptda ham qoladi. Aks holda yangi
+                # fayl yuklanganda eski prompt generatsiyani avvalgi holatga
+                # qaytarardi.
+                instruction = ai_prompt or block_prompt
+                if instruction and ai_error is None:
+                    item.prompt_text = dash.append_prompt_instruction(
+                        (body.prompt_override or item.prompt_text), instruction
+                    )
+                if not dash.is_empty(effective):
+                    item.dashboard_spec = effective
         await db.commit()
     else:
         # Yuklanmagan o'zgarishlar sessiyada osilib qolmasin.

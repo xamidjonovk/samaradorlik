@@ -519,8 +519,9 @@ def validate_spec(
             if not trusted:
                 # Model o'ylab topgan raqam. Jadvalda tayanchi yo'q, shuning
                 # uchun blok tushadi va sabab modelga qaytariladi.
+                label = item.get("label") or "ko'rsatkich"
                 rejects.append(
-                    f'"{item.get("label") or "ko\'rsatkich"}" uchun raqam o\'zingdan '
+                    f'"{label}" uchun raqam o\'zingdan '
                     "yozilgan — KPI faqat jadval ustunidan olinadi"
                 )
                 continue
@@ -932,6 +933,23 @@ def is_empty(spec: Any) -> bool:
     return not any(
         spec.get(key) for key in ("kpis", "highlights", "charts", "notes", "tables")
     )
+
+
+def append_prompt_instruction(prompt_text: str, instruction: str) -> str:
+    """Dashboard tahririda berilgan AI ko'rsatmasini asosiy promptga saqlaydi.
+
+    Shu bilan keyingi generatsiya yoki yangi Excel yuklanganda AI faqat eski
+    admin promptidan emas, foydalanuvchi tasdiqlagan oxirgi tahrirlardan ham
+    xabardor bo'ladi. Bir xil so'rov qayta yuborilsa, promptni ko'paytirmaydi.
+    """
+    instruction = instruction.strip()
+    base = prompt_text.strip()
+    if not instruction:
+        return base
+    entry = f"QO'SHIMCHA DASHBOARD KO'RSATMASI:\n{instruction}"
+    if entry in base:
+        return base
+    return f"{base}\n\n{entry}" if base else entry
 
 
 # ── hisoblash (LLM'siz) ─────────────────────────────────────────────────────
@@ -1567,12 +1585,14 @@ def _sheet_block(sheet: dict[str, Any]) -> str:
             json.dumps(rows[:SAMPLE_ROWS], ensure_ascii=False, indent=1),
         ]
 
+    numeric_names = ", ".join(chr(34) + n + chr(34) for n in numeric) or "(yo'q)"
+    categorical_names = ", ".join(chr(34) + n + chr(34) for n in categorical) or "(yo'q)"
     return "\n".join([
         f'### VARAQ: "{sheet["sheet_name"]}" '
         f'({sheet.get("row_count") or 0} qator, {len(columns)} ustun)',
         *body,
-        f'  RAQAMLI: {", ".join(chr(34) + n + chr(34) for n in numeric) or "(yo\'q)"}',
-        f'  MATN/SANA: {", ".join(chr(34) + n + chr(34) for n in categorical) or "(yo\'q)"}',
+        f"  RAQAMLI: {numeric_names}",
+        f"  MATN/SANA: {categorical_names}",
     ])
 
 
