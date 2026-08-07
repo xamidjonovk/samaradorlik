@@ -1283,6 +1283,23 @@ def test_merge_specs_never_drops_an_existing_block():
     assert [t["title"] for t in merged["tables"]] == ["T"]
 
 
+def test_dashboard_keeps_more_than_four_mini_tables():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    raw = {
+        "tables": [
+            {"title": f"Jadval {i}", "sheet": "Tumanlar", "columns": ["Tuman", "Reja"]}
+            for i in range(5)
+        ]
+    }
+
+    spec, rejects = dash.validate_spec(raw, book)
+
+    assert not rejects
+    assert len(spec["tables"]) == 5
+
+
 def test_mini_table_sorts_by_a_chosen_column_or_keeps_sheet_order():
     """Tartiblash — `columns` dagi RAQAMLI ustunlardan biri bo'yicha. Boshqa
     nom (yoki eski «percent» kabi qiymat) berilsa jadvaldagi tartib qoladi."""

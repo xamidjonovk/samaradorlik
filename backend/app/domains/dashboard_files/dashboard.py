@@ -70,7 +70,10 @@ MAX_NOTES = 4
 #: «Mini jadval» bloklari — tanlangan Excel ustunlaridan iborat oddiy jadval.
 #: «Eng yaxshi/eng past» ro'yxatidan farqi: u BITTA raqamni ko'rsatadi, bu esa
 #: bir qatorda bir nechta ustunni yonma-yon beradi.
-MAX_TABLES = 4
+# Bir dashboardda promptda so'ralgan bir nechta mini-jadvallarni saqlashga
+# yetarli yuqori texnik chegara; oldingi 4 ta limit foydalanuvchi so'rovini
+# kesib qo'yardi.
+MAX_TABLES = 20
 MAX_TABLE_ROWS = 5
 MIN_TABLE_ROWS = 1
 # Promptda so'ralgan qatorlar sonini amaliy ma'lumot hajmiga qadar chiqarish.
