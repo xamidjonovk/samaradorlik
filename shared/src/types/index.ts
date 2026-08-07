@@ -284,6 +284,8 @@ export interface ReportKpiSpec {
   row_to?: number | null;
   skip_totals?: boolean;
   unit: string;
+  // null/undefined — avtomatik; 0..6 — verguldan keyingi aniq xonalar.
+  decimal_places?: number | null;
   tone: ReportKpiTone;
 }
 
@@ -303,6 +305,7 @@ export interface ReportHighlightSpec {
   row_to?: number | null;
   skip_totals?: boolean;
   unit: string;
+  decimal_places?: number | null;
 }
 
 /** Erkin matnli izoh bloki — admin yozadi, jadvaldan olinmaydi. */
@@ -327,6 +330,7 @@ export interface ReportChartSpec {
   row_to?: number | null;
   skip_totals?: boolean;
   unit: string;
+  decimal_places?: number | null;
 }
 
 /**
@@ -344,6 +348,8 @@ export interface ReportTableColumnSpec {
   label?: string;
   // Shu ustunning o'lchov birligi. Har bir ustun mustaqil formatlanadi.
   unit?: string;
+  // null/undefined — avtomatik; 0..6 — shu ustunning kasr xonalari.
+  decimal_places?: number | null;
 }
 
 /** Qo'lda qo'shilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
@@ -404,6 +410,7 @@ export interface ReportHighlight {
   title: string;
   direction: "best" | "worst";
   unit: string;
+  decimal_places?: number | null;
   value_column?: string | null;
   category_column?: string | null;
   sheet?: string | null;
@@ -421,6 +428,7 @@ export interface ReportChart {
   series: string[];
   aggregate?: ReportAggregate;
   unit?: string;
+  decimal_places?: number | null;
   sheet?: string | null;
   data: Record<string, string | number>[];
   index?: number;
@@ -433,7 +441,13 @@ export interface ReportTable {
   // Eski hisoblangan dashboardlar bilan moslik.
   unit?: string;
   // Ko'rinadigan ustunlar, tartibda. Birinchisi — nomlar ustuni.
-  columns: { column: string; label: string; numeric: boolean; unit?: string }[];
+  columns: {
+    column: string;
+    label: string;
+    numeric: boolean;
+    unit?: string;
+    decimal_places?: number | null;
+  }[];
   sort_by?: string;
   sheet?: string | null;
   rows: {

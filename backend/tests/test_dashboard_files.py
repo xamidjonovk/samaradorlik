@@ -664,6 +664,71 @@ def test_dashboard_computes_kpis_from_the_sheet():
     assert out["row_count"] == 4
 
 
+def test_decimal_places_reach_every_numeric_dashboard_block():
+    """Ko'rsatish aniqligi hisoblashda yo'qolmaydi va har blokka yetib boradi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Aniqlik",
+        "row_count": 2,
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Qiymat", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "A", "Qiymat": 1.23456},
+            {"Hudud": "B", "Qiymat": 2.34567},
+        ],
+    }
+    raw = {
+        "kpis": [{
+            "label": "Jami",
+            "column": "Qiymat",
+            "aggregate": "sum",
+            "decimal_places": 3,
+        }],
+        "highlights": [{
+            "title": "Reyting",
+            "category_column": "Hudud",
+            "value_column": "Qiymat",
+            "aggregate": "sum",
+            "direction": "best",
+            "decimal_places": 4,
+        }],
+        "charts": [{
+            "title": "Diagramma",
+            "type": "bar",
+            "x_column": "Hudud",
+            "y_columns": ["Qiymat"],
+            "aggregate": "sum",
+            "decimal_places": 2,
+        }],
+        "tables": [{
+            "title": "Mini jadval",
+            "columns": [
+                {"column": "Hudud"},
+                {"column": "Qiymat", "decimal_places": 5},
+            ],
+        }],
+    }
+
+    spec, rejects = dash.validate_spec(raw, parsed)
+    assert rejects == []
+    assert spec["kpis"][0]["decimal_places"] == 3
+    assert spec["highlights"][0]["decimal_places"] == 4
+    assert spec["charts"][0]["decimal_places"] == 2
+    assert [c["decimal_places"] for c in spec["tables"][0]["columns"]] == [None, 5]
+
+    out = dash.compute(spec, parsed)
+    assert out["kpis"][0]["value"] == pytest.approx(3.58023)
+    assert out["kpis"][0]["decimal_places"] == 3
+    assert out["highlights"][0]["decimal_places"] == 4
+    assert out["charts"][0]["decimal_places"] == 2
+    assert [c["decimal_places"] for c in out["tables"][0]["columns"]] == [None, 5]
+    # Backend 2 xonaga oldindan kesmaydi; 5 xona frontendgacha saqlanadi.
+    assert out["tables"][0]["rows"][0]["values"]["Qiymat"] == 1.23456
+
+
 def test_dashboard_highlights_group_and_rank_both_directions():
     from app.domains.dashboard_files import dashboard as dash
 

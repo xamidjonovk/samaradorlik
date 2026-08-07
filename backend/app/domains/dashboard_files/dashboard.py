@@ -124,6 +124,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "row_column": "(ixtiyoriy) qator tanlanadigan ustun",
      "row_value": "(ixtiyoriy) o'sha ustundagi qiymat",
      "unit": "so'm|ta|%|(bo'sh)",
+     "decimal_places": null,
      "tone": "primary|success|warning|danger|info"}
   ],
   "highlights": [
@@ -134,7 +135,8 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "aggregate": "sum|avg|max|min|count",
      "direction": "best|worst",
      "row_from": null, "row_to": null, "skip_totals": true,
-     "unit": "so'm|ta|%|(bo'sh)"}
+     "unit": "so'm|ta|%|(bo'sh)",
+     "decimal_places": null}
   ],
   "charts": [
     {"title": "diagramma sarlavhasi",
@@ -144,15 +146,16 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "y_columns": ["o'lchanadigan ustun", "..."],
      "aggregate": "sum|avg|max|min|count",
      "row_from": null, "row_to": null, "skip_totals": true,
-     "unit": "so'm|ta|%|(bo'sh)"}
+     "unit": "so'm|ta|%|(bo'sh)",
+     "decimal_places": null}
   ],
   "tables": [
     {"title": "jadval sarlavhasi (masalan: Eng yuqori 5 ta hudud)",
      "sheet": "varaq nomi",
      "columns": [
-       {"column": "1-ustun — NOMLAR ustuni", "unit": "(bo'sh)"},
-       {"column": "2-ustun", "unit": "so'm|ta|%|(bo'sh)"},
-       {"column": "3-ustun", "unit": "so'm|ta|%|(bo'sh)"}],
+       {"column": "1-ustun — NOMLAR ustuni", "unit": "(bo'sh)", "decimal_places": null},
+       {"column": "2-ustun", "unit": "so'm|ta|%|(bo'sh)", "decimal_places": null},
+       {"column": "3-ustun", "unit": "so'm|ta|%|(bo'sh)", "decimal_places": null}],
      "sort_by": "qaysi ustun bo'yicha tartiblanadi (yoki \"\" — jadvaldagi tartib)",
      "direction": "best|worst",
      "limit": 5,
@@ -227,6 +230,9 @@ MAJBURIY qoidalar:
    boshlanadi va ikki tomoni ham kiradi. Bilmasang null qoldir.
 10. `tone` — ma'noga qarab: umumiy hajm "primary", yaxshi natija "success",
    ogohlantirish "warning", muammo "danger".
+10a. `decimal_places` — verguldan keyingi xonalar soni (0 dan 6 gacha).
+   Ko'rsatmada aniqlik aytilmagan bo'lsa `null` qoldir — tizim avtomatik
+   formatlaydi. Mini jadvalda bu qiymat har bir `columns` obyektida alohida.
 11. MINI JADVAL (`tables`) — dashboardning ASOSIY bloki, diagramma emas.
    Bu ODDIY jadval: `columns` da qaysi Excel ustunlari sanalgan bo'lsa,
    jadval AYNAN o'shalardan iborat bo'ladi. «Reja», «amalda», «foiz» kabi
@@ -446,6 +452,17 @@ def _clean_unit(raw: Any) -> str:
     return "" if unit.lower() in {"(bo'sh)", "(bosh)", "none", "null"} else unit[:24]
 
 
+def _decimal_places(raw: Any) -> int | None:
+    """Kasr xonalari: bo'sh — avtomatik, aks holda xavfsiz 0..6 oralig'i."""
+    if raw is None or raw == "":
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return max(0, min(6, value))
+
+
 # ── spec tekshiruvi ─────────────────────────────────────────────────────────
 
 
@@ -519,6 +536,7 @@ def validate_spec(
                 "source": "manual",
                 "manual_value": value,
                 "unit": _clean_unit(item.get("unit")),
+                "decimal_places": _decimal_places(item.get("decimal_places")),
                 "tone": item.get("tone") if item.get("tone") in TONES else "primary",
             })
             if len(kpis) >= MAX_KPIS:
@@ -554,6 +572,7 @@ def validate_spec(
             "row_value": row_value if (row_column and row_value) else "",
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
+            "decimal_places": _decimal_places(item.get("decimal_places")),
             "tone": item.get("tone") if item.get("tone") in TONES else "primary",
         })
         if len(kpis) >= MAX_KPIS:
@@ -596,6 +615,7 @@ def validate_spec(
             "limit": max(MIN_HIGHLIGHT_ROWS, min(HIGHLIGHT_ROWS_CEILING, limit)),
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
+            "decimal_places": _decimal_places(item.get("decimal_places")),
         })
         if len(highlights) >= MAX_HIGHLIGHTS:
             break
@@ -646,6 +666,7 @@ def validate_spec(
             "aggregate": aggregate,
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
+            "decimal_places": _decimal_places(item.get("decimal_places")),
         })
         if len(charts) >= MAX_CHARTS:
             break
@@ -674,15 +695,16 @@ def validate_spec(
         legacy_unit = _clean_unit(item.get("unit"))
         if not raw_columns:
             legacy = [
-                (item.get("category_column"), item.get("category_label"), ""),
-                (item.get("plan_column"), item.get("plan_label"), legacy_unit),
-                (item.get("fact_column"), item.get("fact_label"), legacy_unit),
-                (item.get("percent_column"), item.get("percent_label"), legacy_unit),
+                (item.get("category_column"), item.get("category_label"), "", None),
+                (item.get("plan_column"), item.get("plan_label"), legacy_unit, None),
+                (item.get("fact_column"), item.get("fact_label"), legacy_unit, None),
+                (item.get("percent_column"), item.get("percent_label"), legacy_unit, None),
                 *[
                     (
                         (c or {}).get("column"),
                         (c or {}).get("label"),
                         _clean_unit((c or {}).get("unit")) or legacy_unit,
+                        _decimal_places((c or {}).get("decimal_places")),
                     )
                     for c in (item.get("extra_columns") or [])
                     if isinstance(c, dict)
@@ -691,22 +713,31 @@ def validate_spec(
             hidden = set(item.get("hidden_columns") or [])
             skip = {"plan": 1, "fact": 2, "percent": 3}
             raw_columns = [
-                {"column": col, "label": lab or "", "unit": unit}
-                for i, (col, lab, unit) in enumerate(legacy)
+                {
+                    "column": col,
+                    "label": lab or "",
+                    "unit": unit,
+                    "decimal_places": decimal_places,
+                }
+                for i, (col, lab, unit, decimal_places) in enumerate(legacy)
                 if col and i not in {skip[h] for h in hidden if h in skip}
             ]
 
-        columns: list[dict[str, str]] = []
+        columns: list[dict[str, Any]] = []
         seen: set[str] = set()
         for index, entry in enumerate(raw_columns or []):
             # Eski AI javobi ustunni oddiy satr bilan ham bergan — yangi
-            # {column,label,unit} shakliga o'tishda uni bekorga rad etmaymiz.
+            # {column,label,unit,decimal_places} shakliga o'tishda uni rad etmaymiz.
             if isinstance(entry, str):
-                name, label, unit = entry, "", legacy_unit if index > 0 else ""
+                name = entry
+                label = ""
+                unit = legacy_unit if index > 0 else ""
+                decimal_places = None
             elif isinstance(entry, dict):
                 name = entry.get("column")
                 label = entry.get("label") or ""
                 unit = _clean_unit(entry.get("unit"))
+                decimal_places = _decimal_places(entry.get("decimal_places"))
                 if index > 0 and not unit and "unit" not in entry:
                     unit = legacy_unit
             else:
@@ -722,6 +753,7 @@ def validate_spec(
                 "column": resolved,
                 "label": _label(label, resolved),
                 "unit": unit,
+                "decimal_places": decimal_places,
             })
             if len(columns) >= MAX_TABLE_COLUMNS:
                 break
@@ -1058,8 +1090,11 @@ def _group(
             if num is not None:
                 buckets[key][col].append(num)
 
+    # Ko'rsatish aniqligi specdagi `decimal_places` bilan belgilanadi. Bu
+    # yerda 2 xonaga kesish foydalanuvchi 3..6 xona tanlaganda ma'lumotni
+    # qaytarib bo'lmaydigan tarzda yo'qotardi.
     folded = {
-        key: {col: round(_aggregate(vals, aggregate), 2) for col, vals in cols.items()}
+        key: {col: _aggregate(vals, aggregate) for col, vals in cols.items()}
         for key, cols in buckets.items()
     }
     return order, folded
@@ -1085,8 +1120,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             # Admin qo'lda kiritgan raqam — jadvaldan qidirilmaydi.
             kpis.append({
                 "label": item["label"],
-                "value": round(float(item.get("manual_value") or 0), 2),
+                "value": float(item.get("manual_value") or 0),
                 "unit": item.get("unit") or "",
+                "decimal_places": item.get("decimal_places"),
                 "tone": item.get("tone") or "primary",
                 "column": "",
                 "aggregate": "sum",
@@ -1120,8 +1156,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         values = _column_values(matched, item["column"], item["aggregate"])
         kpis.append({
             "label": item["label"],
-            "value": round(_aggregate(values, item["aggregate"]), 2),
+            "value": _aggregate(values, item["aggregate"]),
             "unit": item.get("unit") or "",
+            "decimal_places": item.get("decimal_places"),
             "tone": item.get("tone") or "primary",
             "column": item["column"],
             "aggregate": item["aggregate"],
@@ -1157,6 +1194,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "title": item["title"],
             "direction": item["direction"],
             "unit": item.get("unit") or "",
+            "decimal_places": item.get("decimal_places"),
             "value_column": item["value_column"],
             "category_column": item["category_column"],
             "sheet": sheet_name,
@@ -1272,6 +1310,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                         if "unit" in c
                         else item.get("unit") or ""
                     ),
+                    "decimal_places": c.get("decimal_places"),
                 }
                 for c in columns
             ],
@@ -1304,7 +1343,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             head, tail = points[:MAX_CATEGORIES], points[MAX_CATEGORIES:]
             rest: dict[str, Any] = {"x": "Boshqalar"}
             for y in y_cols:
-                rest[y] = round(sum(float(p.get(y) or 0) for p in tail), 2)
+                rest[y] = sum(float(p.get(y) or 0) for p in tail)
             points = head + [rest]
         charts.append({
             "type": item["type"],
@@ -1314,6 +1353,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "series": y_cols,
             "aggregate": item["aggregate"],
             "unit": item.get("unit") or "",
+            "decimal_places": item.get("decimal_places"),
             "sheet": sheet_name,
             "index": position,
             "data": points,

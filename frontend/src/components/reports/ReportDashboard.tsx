@@ -249,6 +249,15 @@ function TableBlock({ block }: { block: ReportTable }) {
                       </td>
                     );
                   }
+                  const formatted =
+                    v === undefined || v === ""
+                      ? ""
+                      : formatUzValue(
+                          Number(v),
+                          c.unit !== undefined ? c.unit : block.unit,
+                          1,
+                          c.decimal_places,
+                        );
                   return (
                     <td
                       key={c.column}
@@ -261,15 +270,9 @@ function TableBlock({ block }: { block: ReportTable }) {
                           : "text-muted-foreground",
                         last && "px-4 sm:px-5",
                       )}
-                      title={v === undefined ? "" : String(v)}
+                      title={formatted}
                     >
-                      {v === undefined || v === ""
-                        ? "—"
-                        : formatUzValue(
-                            Number(v),
-                            c.unit !== undefined ? c.unit : block.unit,
-                            1,
-                          )}
+                      {formatted || "—"}
                     </td>
                   );
                 })}
@@ -286,11 +289,13 @@ function TableBlock({ block }: { block: ReportTable }) {
  *
  *  O'q ham birlikning miqyosini hisobga oladi: aks holda tooltipda «254 mlrd»,
  *  o'qda esa «254 ming» turib, bitta diagramma ikki xil raqam ko'rsatardi. */
-function axisNumber(unit?: string | null) {
+function axisNumber(unit?: string | null, decimalPlaces?: number | null) {
   const { factor } = parseUnitScale(unit);
   return (value: unknown): string => {
     const n = Number(value);
-    return Number.isFinite(n) ? formatUzNumber(n * factor, 1) : String(value ?? "");
+    return Number.isFinite(n)
+      ? formatUzNumber(n * factor, 1, decimalPlaces)
+      : String(value ?? "");
   };
 }
 
@@ -364,7 +369,11 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
       />
       {horizontal ? (
         <>
-          <XAxis type="number" tickFormatter={axisNumber(chart.unit)} {...axis} />
+          <XAxis
+            type="number"
+            tickFormatter={axisNumber(chart.unit, chart.decimal_places)}
+            {...axis}
+          />
           <YAxis
             type="category"
             dataKey={x_key}
@@ -376,14 +385,18 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
       ) : (
         <>
           <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
-          <YAxis tickFormatter={axisNumber(chart.unit)} width={64} {...axis} />
+          <YAxis
+            tickFormatter={axisNumber(chart.unit, chart.decimal_places)}
+            width={64}
+            {...axis}
+          />
         </>
       )}
       <Tooltip
         // Ikkinchi qiymat — qator nomi: recharts uni `dataKey` dan oladi,
         // bizga esa qisqartirilgani kerak.
         formatter={(v: unknown, name: unknown) => [
-          formatUzValue(Number(v), chart.unit, 3),
+          formatUzValue(Number(v), chart.unit, 3, chart.decimal_places),
           seriesLabel(String(name ?? "")),
         ]}
         contentStyle={{
@@ -418,7 +431,11 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
             <Cell key={i} fill={SERIES_COLORS[i % SERIES_COLORS.length]} />
           ))}
         </Pie>
-        <Tooltip formatter={(v: unknown) => formatUzValue(Number(v), chart.unit, 3)} />
+        <Tooltip
+          formatter={(v: unknown) =>
+            formatUzValue(Number(v), chart.unit, 3, chart.decimal_places)
+          }
+        />
       </PieChart>
     );
   } else if (type === "line") {
@@ -609,12 +626,21 @@ export default function ReportDashboard({
                 </div>
                 <p
                   className="mt-2 text-[24px] font-extrabold leading-tight tracking-tight sm:text-[30px]"
-                  title={`${kpi.value}${kpi.unit ? ` ${kpi.unit}` : ""}`}
+                  title={formatUzValue(
+                    kpi.value,
+                    kpi.unit,
+                    3,
+                    kpi.decimal_places,
+                  )}
                 >
                   {/* Miqyos («mlrd so'm») raqamga qo'shiladi, chunki katakdagi
                       254789.2 aslida 254 mlrd 789 mln degani. Birlikning
                       qolgan qismi («so'm») pastda alohida ko'rsatiladi. */}
-                  {formatUzNumber(kpi.value * parseUnitScale(kpi.unit).factor, 3)}
+                  {formatUzNumber(
+                    kpi.value * parseUnitScale(kpi.unit).factor,
+                    3,
+                    kpi.decimal_places,
+                  )}
                 </p>
                 <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/75">
                   {parseUnitScale(kpi.unit).rest && (
@@ -767,9 +793,19 @@ export default function ReportDashboard({
                               ? "text-[#047857] dark:text-[#6EE7B7]"
                               : "text-[#BE123C] dark:text-[#FDA4AF]",
                           )}
-                          title={String(row.value)}
+                          title={formatUzValue(
+                            row.value,
+                            block.unit,
+                            1,
+                            block.decimal_places,
+                          )}
                         >
-                          {formatUzValue(row.value, block.unit, 1)}
+                          {formatUzValue(
+                            row.value,
+                            block.unit,
+                            1,
+                            block.decimal_places,
+                          )}
                         </span>
                       </div>
                       <div className="mt-1 ml-7 h-1.5 overflow-hidden rounded-full bg-muted">

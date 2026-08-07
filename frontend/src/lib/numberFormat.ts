@@ -25,16 +25,25 @@ function group(n: number): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
-/** Kichik sonlar uchun: kasr qismi bo'lsa 1-2 xona qoldiriladi. */
-function small(n: number): string {
-  if (Number.isInteger(n)) return group(n);
+/** 0..6 oralig'idagi kasr xonalari; bo'sh bo'lsa eski avtomatik format. */
+function precision(value?: number | null): number | undefined {
+  if (value === null || value === undefined || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(6, Math.trunc(value)));
+}
+
+/** Kichik sonlar: foydalanuvchi tanlasa aniq, aks holda 1-2 kasr xonasi. */
+function small(n: number, decimalPlaces?: number | null): string {
+  const exact = precision(decimalPlaces);
+  if (Number.isInteger(n) && exact === undefined) return group(n);
   const abs = Math.abs(n);
-  const digits = abs < 10 ? 2 : 1;
+  const digits = exact ?? (abs < 10 ? 2 : 1);
   const [int, frac] = n.toFixed(digits).split(".");
-  const trimmed = (frac ?? "").replace(/0+$/, "");
-  const head = group(Math.abs(Number(int))) ;
+  // Aniq qiymat tanlanganda nollar ham xona hisoblanadi: 12.5 → 12,50.
+  const shownFraction =
+    exact === undefined ? (frac ?? "").replace(/0+$/, "") : frac ?? "";
+  const head = group(Math.abs(Number(int)));
   const sign = n < 0 ? "-" : "";
-  return trimmed ? `${sign}${head},${trimmed}` : `${sign}${head}`;
+  return shownFraction ? `${sign}${head},${shownFraction}` : `${sign}${head}`;
 }
 
 /**
@@ -54,6 +63,7 @@ const UNITS: { limit: number; label: string }[] = [
 export function formatUzNumber(
   value: number | null | undefined,
   maxUnits: 1 | 2 | 3 = 2,
+  decimalPlaces?: number | null,
 ): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   if (!Number.isFinite(value)) return "—";
@@ -62,7 +72,8 @@ export function formatUzNumber(
   let abs = Math.abs(value);
 
   const start = UNITS.findIndex((u) => abs >= u.limit);
-  if (start === -1) return small(value);
+  const exact = precision(decimalPlaces);
+  if (start === -1) return small(value, exact);
 
   // `maxUnits === 1` da kasr ko'rsatiladi («1,4 mlrd»), ko'p birlikda esa
   // butun bo'laklar sanaladi («1 mlrd 400 mln»).
@@ -70,7 +81,13 @@ export function formatUzNumber(
     const step = UNITS[start];
     const scaled = abs / step.limit;
     // Butun bo'lsa kasr yozilmaydi: «254 mlrd», «254,8 mlrd» emas.
-    const shown = Number.isInteger(scaled) ? group(scaled) : small(Number(scaled.toFixed(1)));
+    const rounded = Number(scaled.toFixed(1));
+    const shown =
+      exact === undefined
+        ? Number.isInteger(rounded)
+          ? group(rounded)
+          : small(rounded)
+        : small(scaled, exact);
     return `${sign}${shown} ${step.label}`;
   }
 
@@ -81,6 +98,16 @@ export function formatUzNumber(
     // Nol bo'lak yozilmaydi («300 mlrd 0 mln» — shovqin), lekin oraliqdagi
     // nolni o'tkazib yuborib keyingisini olish mumkin: «1 trln 5 mln».
     if (head > 0) {
+      // Oxirgi ko'rsatiladigan birlik qoldiqni ham kasr sifatida oladi:
+      // 1 234 567 va 2 xona → «1 mln 234,57 ming».
+      if (
+        exact !== undefined &&
+        (parts.length === maxUnits - 1 || i === UNITS.length - 1)
+      ) {
+        parts.push(`${small(abs / limit, exact)} ${label}`);
+        abs = 0;
+        break;
+      }
       parts.push(`${group(head)} ${label}`);
       abs -= head * limit;
     }
@@ -157,13 +184,14 @@ export function formatUzValue(
   value: number | null | undefined,
   unit?: string | null,
   maxUnits: 1 | 2 | 3 = 2,
+  decimalPlaces?: number | null,
 ): string {
   const { factor, rest } = parseUnitScale(unit);
   const scaled =
     value === null || value === undefined || !Number.isFinite(value)
       ? value
       : value * factor;
-  const num = formatUzNumber(scaled, maxUnits);
+  const num = formatUzNumber(scaled, maxUnits, decimalPlaces);
   const u = rest;
   if (!u || num === "—") return num;
   return u === "%" ? `${num}%` : `${num} ${u}`;

@@ -57,6 +57,8 @@ class ReportKpiSpec(BaseModel):
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
+    #: Bo'sh — eski avtomatik format; 0..6 — verguldan keyingi aniq xonalar.
+    decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
     tone: Tone = "primary"
 
 
@@ -78,6 +80,7 @@ class ReportHighlightSpec(BaseModel):
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
+    decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
 
 
 class ReportNoteSpec(BaseModel):
@@ -113,6 +116,7 @@ class ReportChartSpec(BaseModel):
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
+    decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
 
 
 class ReportTableColumnSpec(BaseModel):
@@ -129,6 +133,8 @@ class ReportTableColumnSpec(BaseModel):
     #: Har bir ustunning o'z o'lchov birligi bor: bitta mini jadvalda
     #: «mlrd.so'm», «%» va «ta» kabi turli birliklar yonma-yon turishi mumkin.
     unit: str = Field(default="", max_length=24)
+    #: Mini jadvalda aniqlik ham ustun bo'yicha mustaqil sozlanadi.
+    decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
 
 
 class ReportTableRowSpec(BaseModel):

@@ -142,6 +142,36 @@ function Field({
   );
 }
 
+/** Raqam ko'rinishidagi aniqlik: bo'sh — eski avtomatik format, 0..6 — aniq. */
+function DecimalPlacesField({
+  value,
+  onChange,
+}: {
+  value?: number | null;
+  onChange: (value: number | null) => void;
+}) {
+  return (
+    <Field label="Kasr xonalari">
+      <Input
+        className="h-9 text-xs"
+        type="number"
+        min={0}
+        max={6}
+        step={1}
+        value={value ?? ""}
+        placeholder="Avtomatik"
+        onChange={(e) => {
+          if (e.target.value === "") {
+            onChange(null);
+            return;
+          }
+          onChange(Math.max(0, Math.min(6, Math.trunc(Number(e.target.value) || 0))));
+        }}
+      />
+    </Field>
+  );
+}
+
 /** «Qaysi qatorlardan» — uchala blok turida bir xil ko'rinadi.
  *
  *  Hokimlik jadvallarida taqqoslanadigan qatorlar orasida yig'indi qatori
@@ -627,6 +657,7 @@ export default function DashboardSpecEditor({
         source: "column",
         manual_value: null,
         unit: "",
+        decimal_places: null,
         tone: "primary",
       },
     ]);
@@ -643,6 +674,7 @@ export default function DashboardSpecEditor({
         source: "manual",
         manual_value: 0,
         unit: "",
+        decimal_places: null,
         tone: "warning",
       },
     ]);
@@ -661,6 +693,7 @@ export default function DashboardSpecEditor({
         y_columns: [firstNumeric.name],
         aggregate: "sum",
         unit: "",
+        decimal_places: null,
       },
     ]);
   }
@@ -678,6 +711,7 @@ export default function DashboardSpecEditor({
         direction: "best",
         limit: 5,
         unit: "",
+        decimal_places: null,
       },
     ]);
   }
@@ -708,8 +742,13 @@ export default function DashboardSpecEditor({
             : `Eng past 5 ta — ${firstText.name}`,
         sheet: firstSheet.sheet_name,
         columns: [
-          { column: firstText.name, label: "", unit: "" },
-          ...valueCols.map((c) => ({ column: c, label: "", unit: "" })),
+          { column: firstText.name, label: "", unit: "", decimal_places: null },
+          ...valueCols.map((c) => ({
+            column: c,
+            label: "",
+            unit: "",
+            decimal_places: null,
+          })),
         ],
         sort_by: valueCols[0] ?? "",
         aggregate: "sum",
@@ -888,6 +927,10 @@ export default function DashboardSpecEditor({
           onChange={(e) => patch("kpis", i, { unit: e.target.value })}
         />
       </Field>
+      <DecimalPlacesField
+        value={kpi.decimal_places}
+        onChange={(value) => patch("kpis", i, { decimal_places: value })}
+      />
 
       {!manual && (
         <RowScopeFields
@@ -958,6 +1001,10 @@ export default function DashboardSpecEditor({
           onChange={(e) => patch("charts", i, { unit: e.target.value })}
         />
       </Field>
+      <DecimalPlacesField
+        value={chart.decimal_places}
+        onChange={(value) => patch("charts", i, { decimal_places: value })}
+      />
 
       <Field
         label={`Y o'qi — o'lchanadigan ustun${
@@ -1089,6 +1136,10 @@ export default function DashboardSpecEditor({
           onChange={(e) => patch("highlights", i, { unit: e.target.value })}
         />
       </Field>
+      <DecimalPlacesField
+        value={h.decimal_places}
+        onChange={(value) => patch("highlights", i, { decimal_places: value })}
+      />
 
       <RowScopeFields
         value={h}
@@ -1229,6 +1280,31 @@ export default function DashboardSpecEditor({
                   )
                 }
               />
+              <Input
+                className="h-9 w-[110px] shrink-0 text-xs"
+                type="number"
+                min={0}
+                max={6}
+                step={1}
+                value={c.decimal_places ?? ""}
+                placeholder={numericNames.has(c.column) ? "Kasr xonasi" : "—"}
+                disabled={!numericNames.has(c.column)}
+                aria-label={`${ci + 1}-ustun kasr xonalari`}
+                onChange={(e) => {
+                  const value =
+                    e.target.value === ""
+                      ? null
+                      : Math.max(
+                          0,
+                          Math.min(6, Math.trunc(Number(e.target.value) || 0)),
+                        );
+                  setCols(
+                    cols.map((x, xi) =>
+                      xi === ci ? { ...x, decimal_places: value } : x,
+                    ),
+                  );
+                }}
+              />
               <Button
                 type="button"
                 size="icon"
@@ -1268,7 +1344,10 @@ export default function DashboardSpecEditor({
                 .map((o) => o.value)
                 .filter((v) => !cols.some((x) => x.column === v));
               if (!free.length) return;
-              setCols([...cols, { column: free[0], label: "", unit: "" }]);
+              setCols([
+                ...cols,
+                { column: free[0], label: "", unit: "", decimal_places: null },
+              ]);
             }}
           >
             <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
