@@ -9,7 +9,7 @@
 
 const MAX_QUEUE_DEPTH = 2;
 
-type Item = { url: string; onEnd?: () => void };
+type Item = { url: string; onEnd?: () => void; onError?: () => void };
 
 let queue: Item[] = [];
 let current: HTMLAudioElement | null = null;
@@ -33,15 +33,21 @@ async function pump(): Promise<void> {
       const audio = new Audio(item.url);
       current = audio;
       currentUrl = item.url;
-      await new Promise<void>((resolve) => {
-        audio.onended = () => resolve();
-        audio.onerror = () => resolve();
-        audio.play().catch(() => resolve());
+      const played = await new Promise<boolean>((resolve) => {
+        audio.onended = () => resolve(true);
+        audio.onerror = () => {
+          item.onError?.();
+          resolve(false);
+        };
+        audio.play().catch(() => {
+          item.onError?.();
+          resolve(false);
+        });
       });
       current = null;
       currentUrl = null;
       revoke(item.url);
-      item.onEnd?.();
+      if (played !== false) item.onEnd?.();
     }
   } finally {
     pumping = false;
@@ -65,15 +71,19 @@ export function stopAllAudio(): void {
 }
 
 /** base64 OggOpus ni navbatga qo'shadi. */
-export function enqueueOggBase64(b64: string, onEnd?: () => void): void {
+export function enqueueOggBase64(
+  b64: string,
+  onEnd?: () => void,
+  onError?: () => void,
+): void {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  enqueueOggBlob(new Blob([bytes], { type: "audio/ogg" }), onEnd);
+  enqueueOggBlob(new Blob([bytes], { type: "audio/ogg" }), onEnd, onError);
 }
 
 /** Tayyor OggOpus blobni navbatga qo'shadi. */
-export function enqueueOggBlob(blob: Blob, onEnd?: () => void): void {
+export function enqueueOggBlob(blob: Blob, onEnd?: () => void, onError?: () => void): void {
   const url = URL.createObjectURL(blob);
-  queue.push({ url, onEnd });
+  queue.push({ url, onEnd, onError });
   while (queue.length > MAX_QUEUE_DEPTH) {
     const dropped = queue.shift();
     if (dropped) revoke(dropped.url);

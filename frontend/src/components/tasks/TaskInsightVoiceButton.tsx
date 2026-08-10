@@ -134,22 +134,26 @@ export function TaskInsightVoiceButton() {
       setState("speaking");
       // O'zining ustidan gapirmasligi uchun avvalgi ijro to'xtatiladi.
       stopAllAudio();
+      const speakFallback = () => {
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = "uz-UZ";
+          utterance.rate = 0.95;
+          utterance.onend = utterance.onerror = () => setState("idle");
+          window.speechSynthesis.speak(utterance);
+          return;
+        }
+        setState("idle");
+      };
       if (b64) {
-        enqueueOggBase64(b64, () => setState("idle"));
+        // Ogg dekodlanmasa yoki autoplay bloklansa ham, matn albatta o'qiladi.
+        enqueueOggBase64(b64, () => setState("idle"), speakFallback);
         return;
       }
       // SpeechKit vaqtincha audio qaytarmasa ham foydalanuvchi jim qolmaydi.
       // Bu Yandex ovozining o'rnini emas, faqat ishonchli browser fallbackini beradi.
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = "uz-UZ";
-        utterance.rate = 0.95;
-        utterance.onend = utterance.onerror = () => setState("idle");
-        window.speechSynthesis.speak(utterance);
-      } else {
-        setState("idle");
-      }
+      speakFallback();
     },
     [muted],
   );
@@ -267,7 +271,9 @@ export function TaskInsightVoiceButton() {
   useEffect(() => {
     return () => {
       teardownRecorder();
-      stopAllAudio();
+      // Audio navbat moduli global: dashboardga o'tganda komponent unmount
+      // bo'ladi, lekin foydalanuvchi so'ragan javob sahifa almashgandan keyin
+      // ham oxirigacha eshitilishi kerak.
     };
   }, [teardownRecorder]);
 
