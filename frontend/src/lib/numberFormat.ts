@@ -185,12 +185,19 @@ export function formatUzValue(
   unit?: string | null,
   maxUnits: 1 | 2 | 3 = 2,
   decimalPlaces?: number | null,
+  valueFormat: "auto" | "raw" = "auto",
+  percentMode: "fraction" | "points" = "points",
 ): string {
+  if (valueFormat === "raw") {
+    return value === null || value === undefined || !Number.isFinite(value)
+      ? "—"
+      : String(value);
+  }
   const { factor, rest } = parseUnitScale(unit);
   const scaled =
     value === null || value === undefined || !Number.isFinite(value)
       ? value
-      : value * factor;
+      : value * factor * (rest === "%" && percentMode === "fraction" ? 100 : 1);
   const num = formatUzNumber(scaled, maxUnits, decimalPlaces);
   const u = rest;
   if (!u || num === "—") return num;

@@ -123,12 +123,10 @@ _NOTIF_APPROVAL_REJECTED = "approval_rejected"
 _NOTIF_TASK_RESPONSE_CREATED = "task_response_created"
 _NOTIF_NEW_COMMENT = "new_comment"
 # samaradorlik-hpj: review wizard + estimate watchdog.
-_NOTIF_TASK_REVIEW_REQUESTED = "task_review_requested"
 _NOTIF_TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
 
 TASK_RESPONSE_CREATED_EVENT = "task.response_created"
 TASK_COMMENT_CREATED_EVENT = "task.comment_created"
-TASK_REVIEW_REQUESTED_EVENT = "task.review_requested"
 TASK_ESTIMATE_EXCEEDS_DEADLINE_EVENT = "task.estimate_exceeds_deadline"
 
 # projects-lpsi: edit/delete affordance window. Past this point, the comment
@@ -167,50 +165,6 @@ async def _notify_task_assigned(
                 sender_id=sender.id,
             ),
         )
-    # samaradorlik-hpj: assignment is also the wizard's entry point. Sent as
-    # its own event so the re-nag pass and the UI share one notification type,
-    # and so a user who mutes task.assigned still gets asked to size the work.
-    await _notify_review_requested(db, task, assignee_ids, sender=sender)
-
-
-async def _notify_review_requested(
-    db: AsyncSession,
-    task: Task,
-    assignee_ids: list[UUID],
-    *,
-    sender: User | None = None,
-) -> None:
-    """Ask each executor to complete the review wizard — samaradorlik-hpj.
-
-    Also emitted by the estimate_watchdog re-nag pass, which is why it takes
-    an optional sender (the watchdog has no acting user).
-    """
-    if not assignee_ids:
-        return
-    title = f"Topshiriqni baholang: {task.title}"
-    body = (
-        "Bajarish muddatini baholang, muhimlik va deadline bilan tanishing."
-    )[:240]
-    data = {
-        "task_id": str(task.id),
-        "priority": task.priority.value,
-        "deadline": task.deadline.isoformat() if task.deadline else None,
-    }
-    for uid in assignee_ids:
-        await notifier.publish(
-            db,
-            NotificationEvent(
-                user_id=uid,
-                notif_type=_NOTIF_TASK_REVIEW_REQUESTED,
-                event_type=TASK_REVIEW_REQUESTED_EVENT,
-                title=title,
-                body=body,
-                data=data,
-                sender_id=sender.id if sender is not None else None,
-            ),
-        )
-
-
 async def _attach_assignment_delivery(
     db: AsyncSession, task: Task, out: TaskOut
 ) -> TaskOut:
@@ -3709,4 +3663,3 @@ async def list_task_ancestors(
         )
         for t in chain
     ]
-

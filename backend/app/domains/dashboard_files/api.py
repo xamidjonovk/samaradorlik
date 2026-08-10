@@ -1111,6 +1111,13 @@ async def list_tickets(
             category_name=item.category.name if item.category else None,
             author_id=submission.author_id,
             author_name=await _user_name(db, submission.author_id),
+            executor_name=item.assignee.full_name if item.assignee else None,
+            executor_avatar_url=(
+                f"/api/v1/users/{item.assignee_id}/avatar"
+                if item.assignee and item.assignee.avatar_key
+                else None
+            ),
+            upload_overdue=submission.created_at < svc.cycle_start(item.period),
             approved_at=submission.approved_at,
             filename=submission.filename,
             size_bytes=submission.size_bytes,

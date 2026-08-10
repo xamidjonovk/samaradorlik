@@ -264,55 +264,9 @@ async def test_paused_deadline_is_skipped(actors):
     assert await _has_flag(task_id) is False
 
 
-async def test_no_estimate_takes_renag_path_not_watchdog(actors):
-    # Unsized + un-reviewed: no flag (nothing to compute), but a re-nag.
+async def test_no_estimate_is_ignored_by_watchdog(actors):
     task_id = await _make(
         actors, deadline_in_hours=2, estimate=None, reviewed=False
     )
     await estimate_watchdog._do_check_estimate_slack()
     assert await _has_flag(task_id) is False
-    assert await _notif_count(
-        actors["exec"], NotificationType.TASK_REVIEW_REQUESTED
-    ) == 1
-
-
-async def test_renag_respects_interval_then_repeats(actors):
-    await _make(actors, deadline_in_hours=200, estimate=None, reviewed=False)
-
-    await estimate_watchdog._do_check_estimate_slack()
-    assert await _notif_count(
-        actors["exec"], NotificationType.TASK_REVIEW_REQUESTED
-    ) == 1
-
-    # Immediately again — inside the interval, so no second prompt.
-    await estimate_watchdog._do_check_estimate_slack()
-    assert await _notif_count(
-        actors["exec"], NotificationType.TASK_REVIEW_REQUESTED
-    ) == 1
-
-    # Age the prompt past the interval → the next pass nags again.
-    async with AsyncSessionLocal() as db:
-        rows = await db.execute(
-            select(Notification).where(
-                Notification.user_id == actors["exec"],
-                Notification.type == NotificationType.TASK_REVIEW_REQUESTED,
-            )
-        )
-        for n in rows.scalars().all():
-            n.created_at = datetime.now(timezone.utc) - timedelta(
-                hours=settings.WIZARD_RENAG_INTERVAL_HOURS + 1
-            )
-        await db.commit()
-
-    await estimate_watchdog._do_check_estimate_slack()
-    assert await _notif_count(
-        actors["exec"], NotificationType.TASK_REVIEW_REQUESTED
-    ) == 2
-
-
-async def test_renag_stops_once_reviewed(actors):
-    await _make(actors, deadline_in_hours=200, estimate=None, reviewed=True)
-    await estimate_watchdog._do_check_estimate_slack()
-    assert await _notif_count(
-        actors["exec"], NotificationType.TASK_REVIEW_REQUESTED
-    ) == 0

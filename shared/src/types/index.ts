@@ -286,6 +286,7 @@ export interface ReportKpiSpec {
   unit: string;
   // null/undefined — avtomatik; 0..6 — verguldan keyingi aniq xonalar.
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
   tone: ReportKpiTone;
 }
 
@@ -306,6 +307,7 @@ export interface ReportHighlightSpec {
   skip_totals?: boolean;
   unit: string;
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
 }
 
 /** Erkin matnli izoh bloki — admin yozadi, jadvaldan olinmaydi. */
@@ -331,6 +333,7 @@ export interface ReportChartSpec {
   skip_totals?: boolean;
   unit: string;
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
 }
 
 /**
@@ -350,6 +353,7 @@ export interface ReportTableColumnSpec {
   unit?: string;
   // null/undefined — avtomatik; 0..6 — shu ustunning kasr xonalari.
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
 }
 
 /** Qo'lda qo'shilgan qator — jadvalda yo'q, lekin ko'rsatilishi kerak.
@@ -407,6 +411,7 @@ export interface ReportDashboardSpec {
 
 export interface ReportKpi extends ReportKpiSpec {
   value: number;
+  percent_mode?: "fraction" | "points";
   // Ta'rifdagi o'rni — tahrirlagich blokni shu bo'yicha topib o'chiradi.
   index?: number;
 }
@@ -416,6 +421,8 @@ export interface ReportHighlight {
   direction: "best" | "worst";
   unit: string;
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
+  percent_mode?: "fraction" | "points";
   value_column?: string | null;
   category_column?: string | null;
   sheet?: string | null;
@@ -434,6 +441,8 @@ export interface ReportChart {
   aggregate?: ReportAggregate;
   unit?: string;
   decimal_places?: number | null;
+  value_format?: "auto" | "raw";
+  percent_mode?: "fraction" | "points";
   sheet?: string | null;
   data: Record<string, string | number>[];
   index?: number;
@@ -452,6 +461,8 @@ export interface ReportTable {
     numeric: boolean;
     unit?: string;
     decimal_places?: number | null;
+    value_format?: "auto" | "raw";
+    percent_mode?: "fraction" | "points";
   }[];
   sort_by?: string;
   sheet?: string | null;
@@ -538,6 +549,9 @@ export interface DashboardSummaryTicket {
   category_name?: string | null;
   author_id: string;
   author_name?: string | null;
+  executor_name?: string | null;
+  executor_avatar_url?: string | null;
+  upload_overdue?: boolean;
   approved_at?: string | null;
   // The uploaded sheet behind this summary — downloadable from the ticket.
   filename?: string | null;

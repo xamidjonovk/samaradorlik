@@ -57,6 +57,10 @@ function formatSize(bytes: number): string {
   return kb < 1024 ? `${Math.round(kb)} KB` : `${(kb / 1024).toFixed(1)} MB`;
 }
 
+function initials(name?: string | null): string {
+  return (name ?? "?").split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+}
+
 function appendDashboardInstruction(prompt: string, instruction: string): string {
   const cleanInstruction = instruction.trim();
   const base = prompt.trim();
@@ -237,9 +241,14 @@ function Ticket({
         <span className="flex-1 min-w-0 break-words text-[16px] font-extrabold text-[#343C6A] dark:text-foreground">
           {ticket.title}
         </span>
-        {ticket.author_name && (
-          <span className="shrink-0 rounded-full border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/10 px-3 py-1 text-[12px] font-medium text-muted-foreground backdrop-blur-sm">
-            {ticket.author_name}
+        {ticket.executor_name && (
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/60 dark:border-white/10 bg-white/50 py-1 pl-1 pr-3 text-[12px] font-medium text-muted-foreground backdrop-blur-sm dark:bg-white/10">
+            {ticket.executor_avatar_url ? (
+              <img src={ticket.executor_avatar_url} alt="" className="h-5 w-5 rounded-full object-cover" />
+            ) : (
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4F6BED] text-[8px] font-bold text-white">{initials(ticket.executor_name)}</span>
+            )}
+            {ticket.executor_name}
           </span>
         )}
         {canEdit && !editing && (
@@ -312,7 +321,7 @@ function Ticket({
             {/* Upload time sits with the file it describes, not with the title —
                 it is the sheet's date, not the summary's. */}
             {ticket.uploaded_at && (
-              <span className="text-xs text-muted-foreground">
+              <span className={cn("text-xs font-medium", ticket.upload_overdue ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400")}>
                 {formatUzDate(ticket.uploaded_at, { year: true, time: true })}
               </span>
             )}

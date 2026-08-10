@@ -314,7 +314,9 @@ def _header_names(header: tuple, subs: tuple | list[tuple] | None, width: int) -
     return names
 
 
-def _parse_rows(sheet_name: str, raw: list[tuple]) -> dict[str, Any]:
+def _parse_rows(
+    sheet_name: str, raw: list[tuple], number_formats: list[tuple] | None = None
+) -> dict[str, Any]:
     """Bitta varaqning xom qatorlaridan typed jadval yasaydi.
 
     `parse_excel` va `parse_workbook` ikkalasi ham shu funksiyani chaqiradi —
@@ -342,7 +344,8 @@ def _parse_rows(sheet_name: str, raw: list[tuple]) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     truncated = False
     blank_streak = 0
-    for row in raw[(sub_idx if sub_idx is not None else header_idx) + 1:]:
+    data_start = (sub_idx if sub_idx is not None else header_idx) + 1
+    for row in raw[data_start:]:
         if _is_blank(row):
             blank_streak += 1
             if rows and blank_streak >= _MAX_BLANK_GAP:
@@ -360,10 +363,20 @@ def _parse_rows(sheet_name: str, raw: list[tuple]) -> dict[str, Any]:
     if not rows:
         raise ExcelParseError("Jadvalda ma'lumot qatori topilmadi")
 
-    columns = [
-        {"name": name, "type": _infer_type([r.get(name) for r in rows])}
-        for name in names
-    ]
+    columns = []
+    for index, name in enumerate(names):
+        formats = [
+            row[index]
+            for row in (number_formats or [])[data_start:data_start + len(rows)]
+            if index < len(row) and row[index]
+        ]
+        columns.append({
+            "name": name,
+            "type": _infer_type([r.get(name) for r in rows]),
+            # Excel foiz katagida 1.08 saqlanadi, ekranda esa 108% turadi.
+            # Bu belgi keyin dashboard formatteriga uzatiladi.
+            "percent_format": any("%" in str(fmt) for fmt in formats),
+        })
 
     return {
         "sheet_name": sheet_name,
@@ -437,7 +450,7 @@ def _open_workbook(data: bytes):
         raise ExcelParseError(f"Excel faylni o'qib bo'lmadi: {exc}") from exc
 
 
-def _sheet_rows(data: bytes, limit: int | None) -> list[tuple[str, Any]]:
+def _sheet_rows(data: bytes, limit: int | None) -> list[tuple[str, Any, Any]]:
     """[(varaq nomi, xom qatorlar YOKI xato)]. Har varaq alohida o'qiladi.
 
     Bitta varaqning nosozligi qolganini yiqitmaydi — ilgari `iter_rows()`
@@ -445,21 +458,23 @@ def _sheet_rows(data: bytes, limit: int | None) -> list[tuple[str, Any]]:
     """
     wb = _open_workbook(data)
     try:
-        out: list[tuple[str, Any]] = []
+        out: list[tuple[str, Any, Any]] = []
         for ws in wb.worksheets[:limit] if limit else wb.worksheets:
             try:
-                out.append((ws.title, list(ws.iter_rows(values_only=True))))
+                values = list(ws.iter_rows(values_only=True))
+                formats = [tuple(cell.number_format for cell in row) for row in ws.iter_rows()]
+                out.append((ws.title, values, formats))
             except Exception as exc:  # noqa: BLE001 — buzuq varaq faqat o'zini yiqitadi
-                out.append((ws.title, exc))
+                out.append((ws.title, exc, None))
         return out
     finally:
         wb.close()
 
 
-def _read_raw(data: bytes, limit: int | None = None) -> list[tuple[str, Any]]:
+def _read_raw(data: bytes, limit: int | None = None) -> list[tuple[str, Any, Any]]:
     """Varaqlar, kerak bo'lsa fayl bir marta tuzatilib qayta o'qilgan holda."""
     sheets = _sheet_rows(data, limit)
-    if any(isinstance(rows, Exception) for _, rows in sheets):
+    if any(isinstance(rows, Exception) for _, rows, _ in sheets):
         repaired = repair_xlsx(data)
         if repaired is not None:
             sheets = _sheet_rows(repaired, limit)
@@ -472,18 +487,22 @@ def parse_excel(data: bytes) -> dict[str, Any]:
     `rows` are dicts keyed by column name so downstream code never depends on
     positional indexes.
     """
-    readable = [(title, rows) for title, rows in _read_raw(data) if not isinstance(rows, Exception)]
+    readable = [
+        (title, rows, formats)
+        for title, rows, formats in _read_raw(data)
+        if not isinstance(rows, Exception)
+    ]
     if not readable:
         raise ExcelParseError("Excel faylni o'qib bo'lmadi: varaqlar buzuq")
 
     # Largest sheet by cell count — title/instruction tabs are usually tiny.
-    title, raw = max(
+    title, raw, formats = max(
         readable,
         key=lambda item: len(item[1]) * max((len(r) for r in item[1]), default=0),
     )
     if not raw:
         raise ExcelParseError("Excel fayl bo'sh")
-    return _parse_rows(title, raw)
+    return _parse_rows(title, raw, formats)
 
 
 #: Ko'pi bilan shuncha varaq o'qiladi. Bittasi ham tashlanmasligi kerak, lekin
@@ -505,12 +524,12 @@ def parse_workbook(data: bytes) -> dict[str, Any]:
     """
     sheets: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
-    for title, raw in _read_raw(data, MAX_SHEETS):
+    for title, raw, formats in _read_raw(data, MAX_SHEETS):
         if isinstance(raw, Exception):
             skipped.append({"sheet_name": title, "reason": f"varaq o'qilmadi: {raw}"})
             continue
         try:
-            sheets.append(_parse_rows(title, raw))
+            sheets.append(_parse_rows(title, raw, formats))
         except ExcelParseError as exc:
             skipped.append({"sheet_name": title, "reason": str(exc)})
 

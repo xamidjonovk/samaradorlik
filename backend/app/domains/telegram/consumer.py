@@ -63,7 +63,6 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "task.at_risk_unstarted",
     "task.estimate_exceeds_deadline",
     # review & approval
-    "task.review_requested",
     "task.needs_review",
     "task.approval_rejected",
     "task.approval_level_decided",

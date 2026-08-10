@@ -203,7 +203,6 @@ EVENT_HEADLINES: dict[str, tuple[str, str]] = {
     "task.overdue_digest": ("🔴", "Muddati oʻtgan topshiriqlar"),
     "task.at_risk_unstarted": ("⚠️", "Xavf ostida"),
     "task.estimate_exceeds_deadline": ("📉", "Reja muddatga sigʻmaydi"),
-    "task.review_requested": ("📝", "Koʻrik soʻralmoqda"),
     "task.needs_review": ("🔍", "Koʻrik talab qilinadi"),
     "task.response_irrelevant": ("↩️", "Javob mos kelmadi"),
     "task.escalated": ("📢", "Eskalatsiya"),

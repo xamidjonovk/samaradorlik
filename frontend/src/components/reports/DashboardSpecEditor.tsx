@@ -172,6 +172,27 @@ function DecimalPlacesField({
   );
 }
 
+function ValueFormatField({
+  value,
+  onChange,
+}: {
+  value?: "auto" | "raw";
+  onChange: (value: "auto" | "raw") => void;
+}) {
+  return (
+    <Field label="Ko'rsatish usuli">
+      <Picker
+        value={value ?? "auto"}
+        onChange={(next) => onChange(next === "raw" ? "raw" : "auto")}
+        options={[
+          { value: "auto", label: "Aqlli formatlash" },
+          { value: "raw", label: "Aniq qiymat (formatsiz)" },
+        ]}
+      />
+    </Field>
+  );
+}
+
 /** «Qaysi qatorlardan» — uchala blok turida bir xil ko'rinadi.
  *
  *  Hokimlik jadvallarida taqqoslanadigan qatorlar orasida yig'indi qatori
@@ -931,6 +952,10 @@ export default function DashboardSpecEditor({
         value={kpi.decimal_places}
         onChange={(value) => patch("kpis", i, { decimal_places: value })}
       />
+      <ValueFormatField
+        value={kpi.value_format}
+        onChange={(value) => patch("kpis", i, { value_format: value })}
+      />
 
       {!manual && (
         <RowScopeFields
@@ -1004,6 +1029,10 @@ export default function DashboardSpecEditor({
       <DecimalPlacesField
         value={chart.decimal_places}
         onChange={(value) => patch("charts", i, { decimal_places: value })}
+      />
+      <ValueFormatField
+        value={chart.value_format}
+        onChange={(value) => patch("charts", i, { value_format: value })}
       />
 
       <Field
@@ -1139,6 +1168,10 @@ export default function DashboardSpecEditor({
       <DecimalPlacesField
         value={h.decimal_places}
         onChange={(value) => patch("highlights", i, { decimal_places: value })}
+      />
+      <ValueFormatField
+        value={h.value_format}
+        onChange={(value) => patch("highlights", i, { value_format: value })}
       />
 
       <RowScopeFields
@@ -1277,6 +1310,22 @@ export default function DashboardSpecEditor({
                   )
                 }
               />
+              {ci > 0 && numericNames.has(c.column) && (
+                <div className="min-w-[170px] flex-1">
+                  <Picker
+                    value={c.value_format ?? "auto"}
+                    onChange={(value) =>
+                      setCols(cols.map((x, xi) =>
+                        xi === ci ? { ...x, value_format: value === "raw" ? "raw" : "auto" } : x,
+                      ))
+                    }
+                    options={[
+                      { value: "auto", label: "Aqlli format" },
+                      { value: "raw", label: "Aniq qiymat" },
+                    ]}
+                  />
+                </div>
+              )}
               <Input
                 className="h-9 min-w-[110px] flex-1 text-xs"
                 value={c.unit ?? ""}

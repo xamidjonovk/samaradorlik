@@ -12,11 +12,6 @@ Two passes, one tick, beside deadline_check / escalation_check:
    (same trick escalation_check uses): once it is active the task is skipped,
    so a slow-burning task nags once, not every tick.
 
-2. Re-nag. Assignees whose `reviewed_at` is still NULL get the review-wizard
-   prompt again, at most once per WIZARD_RENAG_INTERVAL_HOURS. The interval
-   is enforced against the last TASK_REVIEW_REQUESTED notification we sent
-   that user for that task, so a beat that runs hourly does not spam.
-
 Skips, per spec:
   - task has no deadline           → nothing to compute
   - assignee already started/done  → not a "start now" candidate
@@ -26,7 +21,7 @@ Skips, per spec:
 Runs every ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN minutes via Celery Beat.
 """
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from celery import shared_task
 from sqlalchemy import and_, select
@@ -100,12 +95,9 @@ async def _do_check_estimate_slack() -> dict:
     )
     unstarted = _unstarted_assignee_states()
     at_risk = 0
-    renagged = 0
 
     async with AsyncSessionLocal() as db:
-        # One query feeds both passes: every live assignment on a non-terminal,
-        # non-paused task. The estimate/reviewed_at split happens in Python so
-        # the two passes stay readable and share the loaded rows.
+        # Every live assignment on a non-terminal, non-paused task.
         rows = await db.execute(
             select(TaskAssignee)
             .join(Task, Task.id == TaskAssignee.task_id)
@@ -161,51 +153,14 @@ async def _do_check_estimate_slack() -> dict:
                             db, task=task, assignee=a, slack_hours=slack
                         )
                         at_risk += 1
-
-            # --- pass 2: re-nag anyone who never finished the wizard
-            if a.reviewed_at is None:
-                if await _should_renag(db, task_id=task.id, user_id=a.user_id, now=now):
-                    await _notify_review_renag(db, task=task, assignee=a)
-                    renagged += 1
-
         await db.commit()
 
     logger.info(
-        "Estimate watchdog: at_risk=%s renagged=%s scanned=%s",
+        "Estimate watchdog: at_risk=%s scanned=%s",
         at_risk,
-        renagged,
         len(assignees),
     )
-    return {"at_risk": at_risk, "renagged": renagged, "scanned": len(assignees)}
-
-
-async def _should_renag(db, *, task_id, user_id, now: datetime) -> bool:
-    """True when the last wizard prompt for this (task, user) is old enough.
-
-    Keyed off the persisted in-app Notification row rather than a column on
-    the assignee, so the cadence survives a redeploy and stays consistent with
-    what the user actually saw in their feed.
-    """
-    from app.domains.notifications.models import Notification, NotificationType
-    from app.shared.core.config import settings
-
-    cutoff = now - timedelta(hours=settings.WIZARD_RENAG_INTERVAL_HOURS)
-    rows = await db.execute(
-        select(Notification.created_at)
-        .where(
-            Notification.user_id == user_id,
-            Notification.type == NotificationType.TASK_REVIEW_REQUESTED,
-            Notification.data["task_id"].astext == str(task_id),
-        )
-        .order_by(Notification.created_at.desc())
-        .limit(1)
-    )
-    last = rows.scalar_one_or_none()
-    if last is None:
-        return True
-    if last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
-    return last <= cutoff
+    return {"at_risk": at_risk, "scanned": len(assignees)}
 
 
 async def _notify_start_now(db, *, task, assignee, slack_hours: float) -> None:
@@ -235,28 +190,3 @@ async def _notify_start_now(db, *, task, assignee, slack_hours: float) -> None:
         ),
     )
 
-
-async def _notify_review_renag(db, *, task, assignee) -> None:
-    """Re-send the review-wizard prompt until reviewed_at is set."""
-    from app.shared.notifications import NotificationEvent, publisher as notifier
-
-    title = f"Topshiriqni baholang: {task.title}"
-    body = (
-        "Bajarish muddatini baholang, muhimlik va deadline bilan tanishing."
-    )[:240]
-    await notifier.publish(
-        db,
-        NotificationEvent(
-            user_id=assignee.user_id,
-            notif_type="task_review_requested",
-            event_type="task.review_requested",
-            title=title,
-            body=body,
-            data={
-                "task_id": str(task.id),
-                "priority": task.priority.value,
-                "deadline": task.deadline.isoformat() if task.deadline else None,
-                "renag": True,
-            },
-        ),
-    )

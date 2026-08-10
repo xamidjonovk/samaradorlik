@@ -472,6 +472,25 @@ def _decimal_places(raw: Any) -> int | None:
     return max(0, min(6, value))
 
 
+def _value_format(raw: Any) -> str:
+    """`raw` sonni Exceldagi saqlangan ko'rinishida qoldiradi."""
+    return "raw" if raw == "raw" else "auto"
+
+
+def _percent_mode(sheet: dict[str, Any], column: str) -> str:
+    """Foiz ustuni 0.95 ko'rinishidami yoki 95 ko'rinishidami aniqlaydi.
+
+    Excelning `%` formatini ustun qo'ymasdan ham ishonchli belgi deb olamiz.
+    Aks holda faqat barcha qiymatlar [-1, 1] oralig'ida bo'lsa ulush deb
+    hisoblaymiz; 108 kabi qiymat mavjud bo'lsa u foiz punktidir.
+    """
+    meta = next((c for c in sheet.get("columns") or [] if c.get("name") == column), {})
+    if meta.get("percent_format"):
+        return "fraction"
+    values = [abs(n) for n in (coerce_number(row.get(column)) for row in sheet.get("rows") or []) if n is not None]
+    return "fraction" if values and max(values) <= 1 else "points"
+
+
 # ── spec tekshiruvi ─────────────────────────────────────────────────────────
 
 
@@ -547,6 +566,7 @@ def validate_spec(
                 "manual_value": value,
                 "unit": _clean_unit(item.get("unit")),
                 "decimal_places": _decimal_places(item.get("decimal_places")),
+                "value_format": _value_format(item.get("value_format")),
                 "tone": item.get("tone") if item.get("tone") in TONES else "primary",
             })
             if len(kpis) >= MAX_KPIS:
@@ -583,6 +603,7 @@ def validate_spec(
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
             "decimal_places": _decimal_places(item.get("decimal_places")),
+            "value_format": _value_format(item.get("value_format")),
             "tone": item.get("tone") if item.get("tone") in TONES else "primary",
         })
         if len(kpis) >= MAX_KPIS:
@@ -626,6 +647,7 @@ def validate_spec(
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
             "decimal_places": _decimal_places(item.get("decimal_places")),
+            "value_format": _value_format(item.get("value_format")),
         })
         if len(highlights) >= MAX_HIGHLIGHTS:
             break
@@ -677,6 +699,7 @@ def validate_spec(
             **_row_scope(item),
             "unit": _clean_unit(item.get("unit")),
             "decimal_places": _decimal_places(item.get("decimal_places")),
+            "value_format": _value_format(item.get("value_format")),
         })
         if len(charts) >= MAX_CHARTS:
             break
@@ -743,11 +766,13 @@ def validate_spec(
                 label = ""
                 unit = legacy_unit if index > 0 else ""
                 decimal_places = None
+                value_format = "auto"
             elif isinstance(entry, dict):
                 name = entry.get("column")
                 label = entry.get("label") or ""
                 unit = _clean_unit(entry.get("unit"))
                 decimal_places = _decimal_places(entry.get("decimal_places"))
+                value_format = _value_format(entry.get("value_format"))
                 if index > 0 and not unit and "unit" not in entry:
                     unit = legacy_unit
             else:
@@ -764,6 +789,7 @@ def validate_spec(
                 "label": _label(label, resolved),
                 "unit": unit,
                 "decimal_places": decimal_places,
+                "value_format": value_format,
             })
             if len(columns) >= MAX_TABLE_COLUMNS:
                 break
@@ -1154,6 +1180,8 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 "value": float(item.get("manual_value") or 0),
                 "unit": item.get("unit") or "",
                 "decimal_places": item.get("decimal_places"),
+                "value_format": item.get("value_format") or "auto",
+                "percent_mode": "points",
                 "tone": item.get("tone") or "primary",
                 "column": "",
                 "aggregate": "sum",
@@ -1190,6 +1218,8 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "value": _aggregate(values, item["aggregate"]),
             "unit": item.get("unit") or "",
             "decimal_places": item.get("decimal_places"),
+            "value_format": item.get("value_format") or "auto",
+            "percent_mode": _percent_mode(sheet, item["column"]),
             "tone": item.get("tone") or "primary",
             "column": item["column"],
             "aggregate": item["aggregate"],
@@ -1226,6 +1256,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "direction": item["direction"],
             "unit": item.get("unit") or "",
             "decimal_places": item.get("decimal_places"),
+            "value_format": item.get("value_format") or "auto",
+            "percent_mode": _percent_mode(
+                pick_sheet(item.get("sheet")) or default or {}, item["value_column"]
+            ),
             "value_column": item["value_column"],
             "category_column": item["category_column"],
             "sheet": sheet_name,
@@ -1345,6 +1379,8 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                         else item.get("unit") or ""
                     ),
                     "decimal_places": c.get("decimal_places"),
+                    "value_format": c.get("value_format") or "auto",
+                    "percent_mode": _percent_mode(sheet, c["column"]),
                 }
                 for c in columns
             ],
@@ -1388,6 +1424,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "aggregate": item["aggregate"],
             "unit": item.get("unit") or "",
             "decimal_places": item.get("decimal_places"),
+            "value_format": item.get("value_format") or "auto",
+            "percent_mode": _percent_mode(
+                pick_sheet(item.get("sheet")) or default or {}, y_cols[0]
+            ),
             "sheet": sheet_name,
             "index": position,
             "data": points,

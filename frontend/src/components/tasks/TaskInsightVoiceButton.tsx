@@ -126,15 +126,30 @@ export function TaskInsightVoiceButton() {
 
   // ── Javobni ijro qilish ──────────────────────────────────────────────────
   const play = useCallback(
-    (b64: string | null) => {
-      if (!b64 || muted) {
+    (b64: string | null, text: string) => {
+      if (muted) {
         setState("idle");
         return;
       }
       setState("speaking");
       // O'zining ustidan gapirmasligi uchun avvalgi ijro to'xtatiladi.
       stopAllAudio();
-      enqueueOggBase64(b64, () => setState("idle"));
+      if (b64) {
+        enqueueOggBase64(b64, () => setState("idle"));
+        return;
+      }
+      // SpeechKit vaqtincha audio qaytarmasa ham foydalanuvchi jim qolmaydi.
+      // Bu Yandex ovozining o'rnini emas, faqat ishonchli browser fallbackini beradi.
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "uz-UZ";
+        utterance.rate = 0.95;
+        utterance.onend = utterance.onerror = () => setState("idle");
+        window.speechSynthesis.speak(utterance);
+      } else {
+        setState("idle");
+      }
     },
     [muted],
   );
@@ -192,8 +207,8 @@ export function TaskInsightVoiceButton() {
       setQuestion(data.question);
       setAnswer(data.answer);
       setMessageDraft(data.message_draft ?? null);
+      play(data.audio_b64, data.answer);
       if (data.navigation) router.push(data.navigation.url);
-      play(data.audio_b64);
     } catch (err: unknown) {
       const detail =
         (err as { response?: { status?: number; data?: { detail?: string } } })
@@ -231,7 +246,7 @@ export function TaskInsightVoiceButton() {
       const data = res.data as VoiceSummary;
       setQuestion(null);
       setAnswer(data.text);
-      play(data.audio_b64);
+      play(data.audio_b64, data.text);
     } catch {
       setErrorMsg("Xulosani olishda xatolik.");
       setState("idle");

@@ -258,6 +258,8 @@ function TableBlock({ block }: { block: ReportTable }) {
                           c.unit !== undefined ? c.unit : block.unit,
                           1,
                           c.decimal_places,
+                          c.value_format,
+                          c.percent_mode,
                         );
                   return (
                     <td
@@ -290,13 +292,23 @@ function TableBlock({ block }: { block: ReportTable }) {
  *
  *  O'q ham birlikning miqyosini hisobga oladi: aks holda tooltipda «254 mlrd»,
  *  o'qda esa «254 ming» turib, bitta diagramma ikki xil raqam ko'rsatardi. */
-function axisNumber(unit?: string | null, decimalPlaces?: number | null) {
+function axisNumber(
+  unit?: string | null,
+  decimalPlaces?: number | null,
+  valueFormat?: "auto" | "raw",
+  percentMode?: "fraction" | "points",
+) {
   const { factor } = parseUnitScale(unit);
   return (value: unknown): string => {
     const n = Number(value);
-    return Number.isFinite(n)
-      ? formatUzNumber(n * factor, 1, decimalPlaces)
-      : String(value ?? "");
+    if (!Number.isFinite(n)) return String(value ?? "");
+    return valueFormat === "raw"
+      ? formatUzValue(n, unit, 1, decimalPlaces, valueFormat, percentMode)
+      : formatUzNumber(
+          n * factor * (String(unit).trim() === "%" && percentMode === "fraction" ? 100 : 1),
+          1,
+          decimalPlaces,
+        );
   };
 }
 
@@ -372,7 +384,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         <>
           <XAxis
             type="number"
-            tickFormatter={axisNumber(chart.unit, chart.decimal_places)}
+            tickFormatter={axisNumber(chart.unit, chart.decimal_places, chart.value_format, chart.percent_mode)}
             {...axis}
           />
           <YAxis
@@ -387,7 +399,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         <>
           <XAxis dataKey={x_key} tickFormatter={shortLabel} interval="preserveStartEnd" {...axis} />
           <YAxis
-            tickFormatter={axisNumber(chart.unit, chart.decimal_places)}
+            tickFormatter={axisNumber(chart.unit, chart.decimal_places, chart.value_format, chart.percent_mode)}
             width={64}
             {...axis}
           />
@@ -397,7 +409,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         // Ikkinchi qiymat — qator nomi: recharts uni `dataKey` dan oladi,
         // bizga esa qisqartirilgani kerak.
         formatter={(v: unknown, name: unknown) => [
-          formatUzValue(Number(v), chart.unit, 3, chart.decimal_places),
+          formatUzValue(Number(v), chart.unit, 3, chart.decimal_places, chart.value_format, chart.percent_mode),
           seriesLabel(String(name ?? "")),
         ]}
         contentStyle={{
@@ -434,7 +446,7 @@ function ChartBlock({ chart }: { chart: ReportChart }) {
         </Pie>
         <Tooltip
           formatter={(v: unknown) =>
-            formatUzValue(Number(v), chart.unit, 3, chart.decimal_places)
+            formatUzValue(Number(v), chart.unit, 3, chart.decimal_places, chart.value_format, chart.percent_mode)
           }
         />
       </PieChart>
@@ -632,21 +644,13 @@ export default function ReportDashboard({
                     kpi.unit,
                     3,
                     kpi.decimal_places,
+                    kpi.value_format,
+                    kpi.percent_mode,
                   )}
                 >
-                  {/* Miqyos («mlrd so'm») raqamga qo'shiladi, chunki katakdagi
-                      254789.2 aslida 254 mlrd 789 mln degani. Birlikning
-                      qolgan qismi («so'm») pastda alohida ko'rsatiladi. */}
-                  {formatUzNumber(
-                    kpi.value * parseUnitScale(kpi.unit).factor,
-                    3,
-                    kpi.decimal_places,
-                  )}
+                  {formatUzValue(kpi.value, kpi.unit, 3, kpi.decimal_places, kpi.value_format, kpi.percent_mode)}
                 </p>
                 <div className="mt-1 flex items-center gap-1.5 text-[11px] text-white/75">
-                  {parseUnitScale(kpi.unit).rest && (
-                    <span>{parseUnitScale(kpi.unit).rest}</span>
-                  )}
                   {kpi.sheet && (
                     <span className="truncate rounded-full bg-white/15 px-1.5 py-0.5 text-[10px]">
                       {kpi.sheet}
@@ -799,6 +803,8 @@ export default function ReportDashboard({
                             block.unit,
                             1,
                             block.decimal_places,
+                            block.value_format,
+                            block.percent_mode,
                           )}
                         >
                           {formatUzValue(
@@ -806,6 +812,8 @@ export default function ReportDashboard({
                             block.unit,
                             1,
                             block.decimal_places,
+                            block.value_format,
+                            block.percent_mode,
                           )}
                         </span>
                       </div>

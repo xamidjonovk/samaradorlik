@@ -71,6 +71,7 @@ class ReportKpiSpec(BaseModel):
     unit: str = Field(default="", max_length=24)
     #: Bo'sh — eski avtomatik format; 0..6 — verguldan keyingi aniq xonalar.
     decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
+    value_format: Literal["auto", "raw"] = "auto"
     tone: Tone = "primary"
 
 
@@ -93,6 +94,7 @@ class ReportHighlightSpec(BaseModel):
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
     decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
+    value_format: Literal["auto", "raw"] = "auto"
 
 
 class ReportNoteSpec(BaseModel):
@@ -129,6 +131,7 @@ class ReportChartSpec(BaseModel):
     skip_totals: bool = True
     unit: str = Field(default="", max_length=24)
     decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
+    value_format: Literal["auto", "raw"] = "auto"
 
 
 class ReportTableColumnSpec(BaseModel):
@@ -147,6 +150,7 @@ class ReportTableColumnSpec(BaseModel):
     unit: str = Field(default="", max_length=24)
     #: Mini jadvalda aniqlik ham ustun bo'yicha mustaqil sozlanadi.
     decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
+    value_format: Literal["auto", "raw"] = "auto"
 
 
 class ReportTableRowSpec(BaseModel):
@@ -401,6 +405,10 @@ class SummaryTicketOut(BaseModel):
     category_name: Optional[str] = None
     author_id: UUID
     author_name: Optional[str] = None
+    executor_name: Optional[str] = None
+    executor_avatar_url: Optional[str] = None
+    #: Joriy davr uchun fayl hali yuklanmagan bo'lsa qizil holat ko'rsatiladi.
+    upload_overdue: bool = False
     approved_at: Optional[datetime] = None
     #: The sheet this summary was derived from — downloadable from the ticket.
     filename: Optional[str] = None
