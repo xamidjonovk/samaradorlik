@@ -1324,6 +1324,18 @@ def test_mini_table_sorts_by_a_chosen_column_or_keeps_sheet_order():
     rows = dash.compute(spec, book)["tables"][0]["rows"]
     assert [r["name"] for r in rows] == ["Angren", "Bekobod", "Chirchiq"]
 
+    for direction, expected in (
+        ("ascending_green", ["Angren", "Bekobod", "Chirchiq"]),
+        ("descending_red", ["Chirchiq", "Bekobod", "Angren"]),
+    ):
+        spec, _ = dash.validate_spec(
+            {"tables": [{**base, "sort_by": "Fakt", "direction": direction}]},
+            book,
+        )
+        assert spec["tables"][0]["direction"] == direction
+        rows = dash.compute(spec, book)["tables"][0]["rows"]
+        assert [r["name"] for r in rows] == expected
+
     # Ro'yxatda yo'q ustun (yoki eski "percent") — jadvaldagi tartib.
     for mode in ("percent", "Yo'q ustun", ""):
         spec, _ = dash.validate_spec({"tables": [{**base, "sort_by": mode}]}, book)

@@ -53,6 +53,9 @@ TONES = {"primary", "success", "warning", "danger", "info"}
 #: ustunli (hudud/tuman nomlari uzun bo'lganda o'qishga qulay).
 CHART_TYPES = {"bar", "hbar", "line", "area", "pie"}
 
+TABLE_DIRECTIONS = {"best", "worst", "ascending_green", "descending_red"}
+TABLE_DESCENDING_DIRECTIONS = {"best", "descending_red"}
+
 #: Dashboard tartibli qolishi uchun 16 ta ko'rsatkich yetarli; oldingi 8 ta
 #: limit KPI/ticket ko'rsatkichlarini kesib qo'yardi.
 MAX_KPIS = 16
@@ -782,7 +785,11 @@ def validate_spec(
             )
         names = [c["column"] for c in columns]
         aggregate = item.get("aggregate") if item.get("aggregate") in AGGREGATES else "sum"
-        direction = "worst" if item.get("direction") == "worst" else "best"
+        direction = (
+            item.get("direction")
+            if item.get("direction") in TABLE_DIRECTIONS
+            else "best"
+        )
         # Tartiblash ustuni ro'yxatdagilardan biri bo'lishi kerak; boshqasi
         # (yoki eski "percent"/"fact" kabi nom) — jadvaldagi tartib.
         sort_by = resolve(item.get("sort_by")) or ""
@@ -1315,7 +1322,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
 
             known = [r for r in ranked if _num(r) is not None]
             unknown = [r for r in ranked if _num(r) is None]
-            known.sort(key=_num, reverse=item.get("direction") == "best")
+            known.sort(
+                key=_num,
+                reverse=item.get("direction") in TABLE_DESCENDING_DIRECTIONS,
+            )
             ranked = known + unknown
         limit = int(item.get("limit") or MAX_TABLE_ROWS)
         tables.append({

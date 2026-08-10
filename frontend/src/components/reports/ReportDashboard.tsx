@@ -130,9 +130,10 @@ export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
  * har bir katak — fayldagi katak. Yashil/qizil `direction` dan keladi.
  */
 function TableBlock({ block }: { block: ReportTable }) {
-  const best = block.direction === "best";
-  const accent = best ? "#10B981" : "#F43F5E";
-  const strong = best
+  const green =
+    block.direction === "best" || block.direction === "ascending_green";
+  const accent = green ? "#10B981" : "#F43F5E";
+  const strong = green
     ? "text-[#047857] dark:text-[#6EE7B7]"
     : "text-[#BE123C] dark:text-[#FDA4AF]";
 
@@ -147,7 +148,7 @@ function TableBlock({ block }: { block: ReportTable }) {
     <div
       className={cn(
         "overflow-hidden rounded-[20px] border",
-        best
+        green
           ? "border-[#10B981]/35 bg-[#10B981]/[0.05]"
           : "border-[#F43F5E]/35 bg-[#F43F5E]/[0.05]",
       )}
@@ -157,7 +158,7 @@ function TableBlock({ block }: { block: ReportTable }) {
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
           style={{ background: accent }}
         >
-          <MSIcon name={best ? "trending_up" : "trending_down"} className="h-4 w-4" />
+          <MSIcon name={green ? "trending_up" : "trending_down"} className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">

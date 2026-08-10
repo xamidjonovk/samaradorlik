@@ -1226,7 +1226,15 @@ export default function DashboardSpecEditor({
           onChange={(v) => patch("tables", i, { direction: v })}
           options={[
             { value: "best" as const, label: "Kattadan kichikka (yashil)" },
+            {
+              value: "ascending_green" as const,
+              label: "Kichikdan kattaga (yashil)",
+            },
             { value: "worst" as const, label: "Kichikdan kattaga (qizil)" },
+            {
+              value: "descending_red" as const,
+              label: "Kattadan kichikka (qizil)",
+            },
           ]}
         />
       </Field>

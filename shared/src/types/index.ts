@@ -360,11 +360,16 @@ export interface ReportTableRowSpec {
   values: Record<string, number | string>;
 }
 
+export type ReportTableDirection =
+  | "best"
+  | "worst"
+  | "ascending_green"
+  | "descending_red";
+
 /** «Mini jadval» — tanlangan Excel ustunlaridan iborat ODDIY jadval.
  *  Ajratilgan «reja/amalda/foiz» maydonlari yo'q: birinchi ustun — qatorlar
  *  nomi, qolganlari o'sha nom bo'yicha ko'rsatiladigan ustunlar. Hech bir
- *  qiymat hisoblab chiqarilmaydi. `direction` rangni belgilaydi: best —
- *  yashil, worst — qizil. */
+ *  qiymat hisoblab chiqarilmaydi. `direction` tartib va rangni belgilaydi. */
 export interface ReportTableSpec {
   title: string;
   sheet?: string;
@@ -380,7 +385,7 @@ export interface ReportTableSpec {
   // Qo'lda qo'shilgan qatorlar — qiymatlarni odam kiritadi, AI emas.
   extra_rows?: ReportTableRowSpec[];
   aggregate: ReportAggregate;
-  direction: "best" | "worst";
+  direction: ReportTableDirection;
   // Jadvalda nechta qator ko'rinadi (2..20).
   limit?: number;
   row_from?: number | null;
@@ -437,7 +442,7 @@ export interface ReportChart {
 /** Hisoblangan mini jadval — har bir qiymat Excel katagidan olingan. */
 export interface ReportTable {
   title: string;
-  direction: "best" | "worst";
+  direction: ReportTableDirection;
   // Eski hisoblangan dashboardlar bilan moslik.
   unit?: string;
   // Ko'rinadigan ustunlar, tartibda. Birinchisi — nomlar ustuni.

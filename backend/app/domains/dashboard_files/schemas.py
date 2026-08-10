@@ -32,6 +32,14 @@ Aggregate = Literal["sum", "avg", "max", "min", "count", "first", "last"]
 Tone = Literal["primary", "success", "warning", "danger", "info"]
 
 
+TableDirection = Literal[
+    "best",
+    "worst",
+    "ascending_green",
+    "descending_red",
+]
+
+
 class ReportKpiSpec(BaseModel):
     """Bitta ko'rsatkich blokining ta'rifi.
 
@@ -180,8 +188,9 @@ class ReportTableSpec(BaseModel):
     #: `dashboard.validate_spec(trusted=False)` ularni tashlab yuboradi).
     extra_rows: List["ReportTableRowSpec"] = []
     aggregate: Aggregate = "sum"
-    #: `best` — kattadan kichikka (yashil), `worst` — teskarisiga (qizil).
-    direction: Literal["best", "worst"] = "best"
+    #: Tartiblash va rang birga saqlanadi. Eski `best`/`worst` qiymatlari
+    #: mos ravishda kattadan kichikka yashil va kichikdan kattaga qizil.
+    direction: TableDirection = "best"
     limit: int = Field(default=5, ge=1, le=1000)
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)
