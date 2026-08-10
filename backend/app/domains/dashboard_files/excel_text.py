@@ -9,8 +9,8 @@ CSV rather than JSON: the same table costs roughly half the tokens without the
 repeated key names, and the model reads it just as well when the header row is
 right above the data.
 
-Gemini's generateContent takes no .xlsx part — spreadsheets are not a supported
-document type — so text extraction is what "sending the whole file" means here.
+The analysis API receives extracted text rather than the raw workbook, so text
+extraction is what "sending the whole file" means here.
 """
 from __future__ import annotations
 
@@ -22,8 +22,7 @@ from openpyxl import load_workbook
 
 from app.domains.data_reports.excel import repair_xlsx
 
-#: Hard ceiling on the extracted text. gemini-2.5-flash has a 1M-token window,
-#: so this is a cost guard, not a context guard: ~400k chars ≈ 100k tokens.
+#: Hard ceiling on extracted text: ~400k chars is roughly 100k tokens.
 #: Past this the tail is dropped and the prompt says so, which is safer than a
 #: silently half-read sheet.
 MAX_SHEET_CHARS = 400_000

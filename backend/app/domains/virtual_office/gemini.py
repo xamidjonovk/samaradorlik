@@ -1,26 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Virtual office uchun Gemini mijoz — STT + topshiriq ajratish.
+"""Virtual office uchun OpenAI STT + topshiriq ajratish.
 
 kotibiyat_uz/backend/app/modules/voice_tasks/gemini.py dan ko'chirildi, lekin:
-  • Google Cloud Speech o'rniga Gemini STT (core GEMINI_API_KEY / GEMINI_STT_MODEL).
-    Transkripsiya core `audio` domeni bilan bir xil yo'l — Gemini Files API +
-    `audio/ogg` mime (brauzer webm/opus shu mime bilan qabul qilinadi);
+  • STT OpenAI Transcriptions API orqali bajariladi;
   • statik deputy ID lar o'rniga tizim foydalanuvchilari (str UUID) member_id;
   • topshiriqni belgilash ofis turiga (Raxbar / bo'lim boshlig'i) qarab.
 
-Sinxron `google-genai` chaqiruvlari thread-poolda bajariladi (run_in_executor).
+Sinxron OpenAI HTTP chaqiruvlari thread-poolda bajariladi (run_in_executor).
 """
 from __future__ import annotations
 
 import asyncio
 import json
-import os
-import tempfile
-import time
-from functools import lru_cache
 from typing import Any
 
-from app.shared.core.config import settings
+from app.shared.openai_client import complete, transcribe_audio
 
 # Topshiriqlar uchun JSON sxema — member_id endi tizim foydalanuvchisi UUID (string)
 _RESPONSE_SCHEMA = {
@@ -54,44 +48,6 @@ _RESPONSE_SCHEMA = {
     },
     "required": ["summary", "tasks"],
 }
-
-_TASK_MODELS = ["gemini-2.5-flash", "gemini-flash-latest"]
-
-
-@lru_cache(maxsize=1)
-def _client():
-    from google import genai  # lazy — google-genai allaqachon o'rnatilgan
-    return genai.Client(api_key=settings.GEMINI_API_KEY)
-
-
-# Gemini vaqtinchalik (transient) xatolari — qayta urinishga arziydi.
-# Aniqroq markerlar: "500"/"deadline"/"try again" kabi keng mos kelishlar olib
-# tashlandi (ular xato-bo'lmagan matnlarga ham mos kelib, keraksiz retry qilardi).
-_TRANSIENT_MARKERS = (
-    "503", "429", "unavailable", "overloaded", "resource_exhausted",
-    "rate limit", "deadline exceeded", "internal error",
-)
-
-
-def _is_transient(exc: Exception) -> bool:
-    s = str(exc).lower()
-    return any(m in s for m in _TRANSIENT_MARKERS)
-
-
-def _generate_content_retry(model: str, contents, config, *, attempts: int = 2):
-    """generate_content + eksponensial backoff (503/429/overloaded uchun)."""
-    client = _client()
-    last_err: Exception | None = None
-    for i in range(attempts):
-        try:
-            return client.models.generate_content(model=model, contents=contents, config=config)
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            if not _is_transient(exc) or i == attempts - 1:
-                raise
-            time.sleep(min(2 ** i, 4))  # 1s, 2s (cap 4s)
-    raise last_err  # type: ignore[misc]
-
 
 # ---------------------------------------------------------------------------
 # Topshiriqni belgilash — prompt qurish (ofis turiga qarab)
@@ -227,87 +183,42 @@ class GeminiOutputTooLong(RuntimeError):
     """
 
 
-def _finish_reason(resp) -> str:
-    """Nomzodning finish_reason i katta harfda ('' — agar yo'q bo'lsa).
-
-    `audio`/`task_analysis` domenlaridagi bir xil tekshiruv bilan mos.
-    """
-    candidates = getattr(resp, "candidates", None) or []
-    if not candidates:
-        return ""
-    fr = getattr(candidates[0], "finish_reason", None)
-    return str(fr).upper() if fr is not None else ""
-
-
-def _loads_checked(resp) -> dict[str, Any]:
-    """finish_reason ni tekshirib, keyin JSON ni o'qiydi.
-
-    MAX_TOKENS da json.loads "Unterminated string ..." beradi — bu sababni
-    yashiradi. Shuning uchun .text ga tegishdan OLDIN tekshiramiz.
-    """
-    if _finish_reason(resp).endswith("MAX_TOKENS"):
-        raise GeminiOutputTooLong(
-            "gemini_max_tokens: model javobi chegaradan oshdi (nutq juda uzun)"
-        )
-    return json.loads(resp.text or "{}")
-
-
 def _generate_json(prompt: str) -> dict[str, Any]:
-    from google.genai import types
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=_RESPONSE_SCHEMA,
-        temperature=0.2,
-        # Uzun nutq → ko'p topshiriq, har biri 36-belgili UUID + o'zbekcha
-        # title/description (~2-3 token/so'z). 2048 da JSON satr o'rtasida
-        # uzilib, json.loads "Unterminated string ..." berardi. 5 daqiqalik
-        # yozuv (~12 topshiriq ≈ 2-3k token) uchun 8192 zaxira qoldiradi.
+    text = complete(
+        system="Faqat so'ralgan JSON obyektini qaytar.",
+        user=prompt,
         max_output_tokens=8192,
+        json_mode=True,
     )
-    last_err: Exception | None = None
-    for model in _TASK_MODELS:  # 503 da keyingi modelga ham o'tadi (har biri retry bilan)
-        try:
-            resp = _generate_content_retry(model, prompt, config)
-            return _loads_checked(resp)
-        except GeminiOutputTooLong:
-            # Determinstik: cap `config` da — barcha _TASK_MODELS uchun bir xil.
-            # Keyingi modelga o'tish aynan shu joyda yana uziladi, shuning uchun
-            # bekorga chaqirmasdan darhol chiqamiz.
-            raise
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            continue
-    raise RuntimeError(f"Gemini topshiriq ajratish ishlamadi: {last_err}")
+    try:
+        return json.loads(text or "{}")
+    except json.JSONDecodeError as exc:
+        raise GeminiOutputTooLong(
+            "openai_invalid_json: model javobi to'liq JSON emas"
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
-# STT — core `audio` domeni bilan bir xil: Files API + Gemini-mos mime
+# STT — OpenAI Transcriptions API
 # ---------------------------------------------------------------------------
 def _normalize_audio_mime(mime: str | None) -> tuple[str, str]:
-    """(gemini_mime, file_suffix) — Gemini qabul qiladigan audio mime ga keltirish.
-
-    Gemini audio: wav/mp3/aac/ogg/flac/aiff. Brauzer webm/opus va ogg/opus —
-    `audio/ogg` deb yuboriladi (core audio domeni ham shunday qiladi).
-    """
+    """OpenAI Transcriptions API uchun MIME va fayl kengaytmasi."""
     m = (mime or "").split(";")[0].strip().lower()
-    if "webm" in m or "ogg" in m or "opus" in m:
+    if "webm" in m:
+        return "audio/webm", ".webm"
+    if "ogg" in m or "opus" in m:
         return "audio/ogg", ".ogg"
     if "wav" in m:
         return "audio/wav", ".wav"
     if "mpeg" in m or "mp3" in m:
         return "audio/mp3", ".mp3"
+    if "aac" in m or "mp4" in m or "m4a" in m:
+        return "audio/mp4", ".m4a"
     if "flac" in m:
         return "audio/flac", ".flac"
-    if "aac" in m or "mp4" in m or "m4a" in m:
-        # mobil m4a (AAC) — Gemini aac sifatida qabul qiladi
-        return "audio/aac", ".aac"
-    return "audio/ogg", ".ogg"
+    return "audio/webm", ".webm"
 
 
-# Gemini inline-request cap. Ostidagi audioni to'g'ridan-to'g'ri bayt sifatida
-# yuboramiz — Files API upload + ACTIVE-poll (asosiy sekinlik manbai) chetlab
-# o'tiladi. Kattaroq fayllar Files API. Chegara `audio`/meetings pipeline bilan
-# bir xil setting (GEMINI_INLINE_AUDIO_MAX_BYTES) dan olinadi.
 _STT_PROMPT = (
     "Bu o'zbekcha audio. Faqat aytilgan matnni so'zma-so'z qaytaring, "
     "boshqa hech narsa yozmang."
@@ -315,76 +226,20 @@ _STT_PROMPT = (
 
 
 def _transcribe_bytes(audio: bytes, mime_type: str) -> str:
-    """Audioni transkripsiya qiladi. Kichik audio → inline (tez), aks holda Files API."""
-    from google.genai import types as gtypes
-
-    model = getattr(settings, "GEMINI_STT_MODEL", None) or "gemini-2.0-flash"
-    gemini_mime, _ = _normalize_audio_mime(mime_type)
-
-    # Tez yo'l: kichik audioni inline bayt sifatida yuborish (upload/poll yo'q).
-    # SDK versiyasi Part.from_bytes ni qo'llab-quvvatlamasa — Files API ga tushamiz.
-    inline_max = getattr(settings, "GEMINI_INLINE_AUDIO_MAX_BYTES", 19 * 1024 * 1024)
-    if len(audio) <= inline_max:
-        try:
-            part = gtypes.Part.from_bytes(data=audio, mime_type=gemini_mime)
-        except Exception:  # noqa: BLE001
-            part = None
-        if part is not None:
-            resp = _generate_content_retry(
-                model,
-                [part, _STT_PROMPT],
-                gtypes.GenerateContentConfig(temperature=0.0),
-            )
-            return (resp.text or "").strip()
-
-    return _transcribe_via_files_api(audio, mime_type)
+    """Audioni OpenAI Transcriptions API orqali matnga aylantiradi."""
+    normalized_mime, suffix = _normalize_audio_mime(mime_type)
+    result = transcribe_audio(
+        audio,
+        filename=f"recording{suffix}",
+        mime_type=normalized_mime,
+        prompt=_STT_PROMPT,
+    )
+    return str(result.get("text") or "").strip()
 
 
 def _transcribe_via_files_api(audio: bytes, mime_type: str) -> str:
-    """Katta audio uchun Files API yo'li (core `audio` domeni bilan bir xil)."""
-    from google.genai import types as gtypes
-
-    client = _client()
-    model = getattr(settings, "GEMINI_STT_MODEL", None) or "gemini-2.0-flash"
-    gemini_mime, suffix = _normalize_audio_mime(mime_type)
-
-    tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
-    try:
-        tmp.write(audio)
-        tmp.flush()
-        tmp.close()
-
-        uploaded = client.files.upload(
-            file=tmp.name,
-            config=gtypes.UploadFileConfig(mime_type=gemini_mime),
-        )
-        # ACTIVE bo'lguncha kutish (max ~120s, eksponensial backoff).
-        # Kichik audio fayllar odatda <1s ichida tayyor — past pol (0.2s) bilan
-        # birinchi tekshiruvni tez qilamiz, keyin sekinlashadi.
-        wait = 0.2
-        elapsed = 0.0
-        while elapsed < 120:
-            state = str(getattr(uploaded, "state", "")).upper()
-            if state == "ACTIVE":
-                break
-            if state == "FAILED":
-                raise RuntimeError("Gemini Files API fayli FAILED holatda")
-            time.sleep(wait)
-            elapsed += wait
-            wait = min(wait * 1.5, 3)  # 0.2 → 0.3 → 0.45 → … cap at 3s
-            uploaded = client.files.get(name=uploaded.name)
-
-        resp = _generate_content_retry(
-            model,
-            [uploaded, _STT_PROMPT],
-            gtypes.GenerateContentConfig(temperature=0.0),
-        )
-        return (resp.text or "").strip()
-    finally:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
+    """Legacy compatibility wrapper for callers using the old helper name."""
+    return _transcribe_bytes(audio, mime_type)
 
 
 # ---- Async public API (thread-poolda bajariladi) ----
@@ -455,28 +310,18 @@ Faqat JSON qaytaring, boshqa hech narsa yozmang."""
 
 
 def _generate_single_task_json(prompt: str) -> dict[str, Any]:
-    from google.genai import types
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=_SINGLE_TASK_SCHEMA,
-        temperature=0.2,
-        # 512 was too tight — an unremarkable title+description alone can
-        # exceed it and truncate the JSON mid-string (json.loads then raises
-        # "Unterminated string..."). 1024 leaves real headroom for one task's
-        # fields without the multi-task/summary budget of _generate_json's 2048.
+    text = complete(
+        system="Faqat so'ralgan JSON obyektini qaytar.",
+        user=prompt,
         max_output_tokens=1024,
+        json_mode=True,
     )
-    last_err: Exception | None = None
-    for model in _TASK_MODELS:
-        try:
-            resp = _generate_content_retry(model, prompt, config)
-            return _loads_checked(resp)
-        except GeminiOutputTooLong:
-            raise  # cap `config` da — keyingi model ham xuddi shu joyda uziladi
-        except Exception as exc:  # noqa: BLE001
-            last_err = exc
-            continue
-    raise RuntimeError(f"Gemini bitta topshiriq ajratish ishlamadi: {last_err}")
+    try:
+        return json.loads(text or "{}")
+    except json.JSONDecodeError as exc:
+        raise GeminiOutputTooLong(
+            "openai_invalid_json: model javobi to'liq JSON emas"
+        ) from exc
 
 
 async def extract_single_task(transcript: str) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-"""Sheet + prompts → text summary (Gemini).
+"""Sheet + prompts → text summary (OpenAI).
 
 Unlike data_reports, which asks the model for a JSON chart spec, this endpoint
 wants prose: one readable Uzbek summary an employee can edit before approving.
@@ -19,7 +19,7 @@ import asyncio
 import logging
 from typing import Any
 
-from app.shared.core.config import settings
+from app.shared.openai_client import complete
 
 logger = logging.getLogger(__name__)
 
@@ -66,22 +66,12 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
-def _call_gemini(system: str, user_msg: str) -> str:
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
-    response = client.models.generate_content(
-        model=settings.GEMINI_BATCH_FALLBACK_MODEL,  # gemini-2.5-flash — tez va tasdiqlangan
-        contents=f"{system}\n\n{user_msg}",
-        config=types.GenerateContentConfig(
-            max_output_tokens=2000,
-            # 2.5-flash reasons before answering; with thinking left on, a long
-            # prompt burns the whole budget on thoughts and returns empty text.
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-        ),
+def _call_openai(system: str, user_msg: str) -> str:
+    return complete(
+        system=system,
+        user=user_msg,
+        max_output_tokens=2000,
     )
-    return (response.text or "").strip()
 
 
 async def summarize(
@@ -90,11 +80,8 @@ async def summarize(
     user_prompt: str | None,
     workbook: dict[str, Any],
 ) -> str:
-    """Ask Gemini for the summary. Raises RuntimeError with an Uzbek message
+    """Ask OpenAI for the summary. Raises RuntimeError with an Uzbek message
     the router turns into a 502 — the upload itself is still persisted."""
-    if not settings.GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY sozlanmagan")
-
     user_msg = build_prompt(
         admin_prompt=admin_prompt,
         user_prompt=user_prompt,
@@ -107,8 +94,8 @@ async def summarize(
         len(workbook["sheet_names"]),
         workbook["truncated"],
     )
-    # The SDK is sync — keep it off the event loop.
-    text = await asyncio.to_thread(_call_gemini, _SYSTEM, user_msg)
+    # The HTTP call is sync — keep it off the event loop.
+    text = await asyncio.to_thread(_call_openai, _SYSTEM, user_msg)
     if not text:
         raise RuntimeError("AI bo'sh javob qaytardi — qayta urinib ko'ring")
     return text

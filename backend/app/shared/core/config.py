@@ -119,11 +119,11 @@ class Settings(BaseSettings):
     # wizard. Default daily.
     WIZARD_RENAG_INTERVAL_HOURS: int = 24
 
-    # STT provider — "gemini" (default) or "whisper" (fallback)
+    # STT provider — "openai" (default) or "whisper" (fallback)
     # Flip STT_PROVIDER=whisper to revert to faster-whisper without code change.
-    STT_PROVIDER: str = "gemini"
+    STT_PROVIDER: str = "openai"
 
-    # Language code for STT (both Gemini and faster-whisper).  "uz" prevents
+    # Language code for STT (both OpenAI and faster-whisper). "uz" prevents
     # Whisper auto-detect from defaulting to Russian/Turkish for Uzbek speech.
     STT_LANGUAGE: str = "uz"
 
@@ -131,27 +131,21 @@ class Settings(BaseSettings):
     # via the STT_LANGUAGE field (they share the same semantic meaning).
     WHISPER_LANGUAGE: str = "uz"  # kept for workers that still read this directly
 
-    # Gemini STT / AI
-    GEMINI_API_KEY: str = ""
-    # gemini-2.0-flash is fast + cheap; override with gemini-2.5-pro for higher accuracy.
-    GEMINI_STT_MODEL: str = "gemini-2.0-flash"
+    # OpenAI text/file analysis and speech transcription.
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = ""
+    # Audio endpoints require specialized models; general text models do not
+    # accept audio input. Both use the same OPENAI_API_KEY.
+    OPENAI_STT_MODEL: str = "gpt-transcribe"
+    OPENAI_DIARIZATION_MODEL: str = "gpt-4o-transcribe-diarize"
 
-    # Gemini batch STT (projects-lvbo / projects-shcy)
+    # Batch meeting STT (projects-lvbo / projects-shcy)
     # When True the PATCH /sessions/{id}/end endpoint publishes to
     # audio.session.finalize (new finalize-worker path) instead of
     # ai.analysis.requests (legacy stt-worker path).
-    GEMINI_BATCH_ENABLED: bool = True
-    # Model used by gemini_client.transcribe_meeting — override with
-    # gemini-2.0-flash for lower cost in dev/staging.
-    GEMINI_BATCH_MODEL: str = "gemini-2.5-pro"
-    # Fallback model tried ONCE after GEMINI_BATCH_MODEL's retries are exhausted
-    # and still return an empty transcript (bd samaradorlik-2v5). gemini-2.5-pro
-    # deterministically re-returns empty for genuinely near-silent audio, but a
-    # different model occasionally succeeds where -pro gives up — cheap
-    # last-resort check before marking the session ERROR.
-    GEMINI_BATCH_FALLBACK_MODEL: str = "gemini-2.5-flash"
+    BATCH_STT_ENABLED: bool = True
 
-    # Task response relevance analysis (samaradorlik-6fo). Gemini scores a
+    # Task response relevance analysis (samaradorlik-6fo). OpenAI scores a
     # submitted TaskResponse against its task context; below RELEVANCE_THRESHOLD
     # the verdict is "irrelevant" → raises a flag + notifies the executor.
     RELEVANCE_THRESHOLD: int = 50
@@ -163,7 +157,7 @@ class Settings(BaseSettings):
     MEETING_GRACE_SECONDS: int = 120
 
     # Session-end STT: when True, the final transcript is produced by a single
-    # Gemini call on the full merged session audio (ffmpeg-concatenated WebM).
+    # OpenAI call on the full merged session audio (ffmpeg-concatenated WebM).
     # Per-chunk STT is then live-preview only (or fully disabled via
     # STT_PARTIALS_ENABLED=false). When False the final transcript is the
     # concatenation of partial-chunk transcripts (legacy behaviour).
@@ -171,23 +165,19 @@ class Settings(BaseSettings):
 
     # When False the per-chunk STT consumer skips transcription entirely (no
     # partial transcripts, no live preview). Use with STT_FULL_FILE_AT_END=True
-    # to cut Gemini cost roughly in half on long sessions.
+    # to cut OpenAI cost roughly in half on long sessions.
     STT_PARTIALS_ENABLED: bool = True
-
-    # Inline byte ceiling for Gemini's inline audio path. Above this we upload
-    # via the Files API. Gemini's documented cap is 20 MB; leave 1 MB headroom.
-    GEMINI_INLINE_AUDIO_MAX_BYTES: int = 19 * 1024 * 1024
 
     # Server-side ceiling for a single voice-task / VO recording upload. The
     # browser caps recording at 5 min (MAX_RECORDING_SECONDS), but that is UX
     # only — the endpoint accepts whatever a client posts. 5 min of Opus is
     # ~1 MB; 8 MB leaves room for higher-bitrate codecs (mp4/aac) while still
-    # rejecting the runaway uploads that overflow Gemini's output budget.
+    # rejecting runaway uploads before transcription.
     VOICE_UPLOAD_MAX_BYTES: int = 8 * 1024 * 1024
 
     # Pre-flight silence check (bd samaradorlik-2v5): ffmpeg silencedetect noise
     # floor and minimum silence-ratio before a session is short-circuited to
-    # ERROR/audio_silent WITHOUT ever calling Gemini. Avoids burning 5 retried
+    # ERROR/audio_silent WITHOUT ever calling OpenAI. Avoids burning retried
     # API calls on recordings that are silent by construction (e.g. muted mic).
     AUDIO_SILENCE_NOISE_DB: str = "-30dB"
     AUDIO_SILENCE_MIN_DURATION: float = 0.5
@@ -196,7 +186,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------
     # Yandex Cloud — ovozli yordamchi (SpeechKit STT/TTS + YandexGPT).
     # Faqat dashboarddagi "AI tahlil" tugmasi shu provayderdan foydalanadi;
-    # ovozdan topshiriq yaratish yo'li Gemini da qoladi. Kalit bo'lmasa
+    # ovozdan topshiriq yaratish yo'li OpenAI orqali ishlaydi. Kalit bo'lmasa
     # barcha voice funksiyalari None qaytaradi va UI tugmani yashiradi.
     # ------------------------------------------------------------------
     YANDEX_API_KEY: str = ""
@@ -217,9 +207,6 @@ class Settings(BaseSettings):
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
     AI_MODEL: str = "claude-3-5-haiku-20241022"  # cheap + fast; override in .env for opus/sonnet
-    # Dashboard Excel reports call the LLM rarely (once per upload) but need
-    # stronger reasoning than transcript triage. Empty → falls back to AI_MODEL.
-    DATA_REPORT_AI_MODEL: str = ""
 
     # LLM provider — "local" (llama-server) or "claude" (Anthropic API).
     # Mirrors the STT_PROVIDER pattern.  Flip LLM_PROVIDER=claude to revert

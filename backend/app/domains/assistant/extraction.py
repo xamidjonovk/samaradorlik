@@ -34,6 +34,7 @@ import logging
 from typing import Any
 
 from app.domains.virtual_office import gemini
+from app.shared.openai_client import complete
 
 logger = logging.getLogger(__name__)
 
@@ -174,24 +175,14 @@ Faqat JSON qaytaring, boshqa hech narsa yozmang."""
 
 
 def _generate(prompt: str) -> dict[str, Any]:
-    """Same client, same retry ladder and same model list as the office flow."""
-    from google.genai import types
-
-    config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=_SCHEMA,
-        temperature=0.2,
+    """Generate structured tasks with the configured OpenAI text model."""
+    text = complete(
+        system="Faqat so'ralgan JSON obyektini qaytar.",
+        user=prompt,
         max_output_tokens=4096,
+        json_mode=True,
     )
-    last_err: Exception | None = None
-    for model in gemini._TASK_MODELS:
-        try:
-            resp = gemini._generate_content_retry(model, prompt, config)
-            return json.loads(resp.text or "{}")
-        except Exception as exc:  # noqa: BLE001 — try the next model, then give up
-            last_err = exc
-            continue
-    raise RuntimeError(f"Topshiriq ajratish ishlamadi: {last_err}")
+    return json.loads(text or "{}")
 
 
 async def extract_tasks(

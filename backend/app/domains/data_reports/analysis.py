@@ -17,7 +17,7 @@ import re
 from typing import Any
 
 from app.domains.data_reports.excel import coerce_number, normalize_header
-from app.shared.core.config import settings
+from app.shared.openai_client import complete
 
 logger = logging.getLogger(__name__)
 
@@ -109,8 +109,6 @@ def _prompt_payload(
 
 
 # ── LLM plumbing ────────────────────────────────────────────────────────────
-# Mirrors app/celery/tasks/ai_analysis_worker.py provider switching. Both SDKs
-# are sync, so they run in a worker thread to keep the event loop free.
 
 
 def _extract_json(text: str) -> dict[str, Any]:
@@ -124,38 +122,14 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(text[start:end + 1])
 
 
-def _call_claude(system: str, user_msg: str) -> dict[str, Any]:
-    import anthropic
-
-    client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-    message = client.messages.create(
-        model=settings.DATA_REPORT_AI_MODEL or settings.AI_MODEL,
-        max_tokens=3000,  # 3-5 charts + insights do not fit in 2000
+def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
+    text = complete(
         system=system,
-        messages=[{"role": "user", "content": user_msg}],
+        user=user_msg,
+        max_output_tokens=3000,
+        json_mode=True,
     )
-    return _extract_json("".join(b.text for b in message.content if b.type == "text"))
-
-
-def _call_gemini(system: str, user_msg: str) -> dict[str, Any]:
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
-    response = client.models.generate_content(
-        model=settings.GEMINI_BATCH_FALLBACK_MODEL,  # gemini-2.5-flash — tez va tasdiqlangan
-        contents=f"{system}\n\n{user_msg}",
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            max_output_tokens=2000,
-            # 2.5-flash reasons before answering; with thinking left on, a
-            # long system prompt burns the whole token budget on thoughts and
-            # returns empty text. This endpoint needs the JSON, not the
-            # reasoning, so thinking is switched off outright.
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-        ),
-    )
-    return _extract_json(response.text or "")
+    return _extract_json(text)
 
 
 async def _ask_llm(
@@ -164,16 +138,8 @@ async def _ask_llm(
     parsed: dict[str, Any],
     feedback: str | None = None,
 ) -> dict[str, Any]:
-    provider = (settings.LLM_PROVIDER or "claude").lower()
     user_msg = _prompt_payload(title, prompt, parsed, feedback)
-
-    if provider == "claude":
-        if not settings.ANTHROPIC_API_KEY:
-            raise RuntimeError("ANTHROPIC_API_KEY sozlanmagan")
-        return await asyncio.to_thread(_call_claude, _SYSTEM, user_msg)
-    if not settings.GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY sozlanmagan")
-    return await asyncio.to_thread(_call_gemini, _SYSTEM, user_msg)
+    return await asyncio.to_thread(_call_openai, _SYSTEM, user_msg)
 
 
 # ── validation + series computation ─────────────────────────────────────────

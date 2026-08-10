@@ -3,7 +3,7 @@
 Projects: projects-2per
 
 Consumes audio.session.finalize messages produced by:
-  - PATCH /audio/sessions/{id}/end  (manual stop, GEMINI_BATCH_ENABLED=true)
+  - PATCH /audio/sessions/{id}/end  (manual stop, BATCH_STT_ENABLED=true)
   - WS heartbeat grace timer expiry  (projects-xqyx)
 
 For each message:

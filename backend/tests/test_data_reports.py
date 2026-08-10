@@ -24,6 +24,7 @@ from app.domains.data_reports.models import DataReport, DataReportVersion
 from app.domains.departments.models import Department
 from app.domains.users.models import User
 from app.main import app
+from app.shared import openai_client
 from app.shared.core.rbac import Role
 from app.shared.db.session import AsyncSessionLocal
 
@@ -54,6 +55,106 @@ SAMPLE_ROWS = [
     ["Fevral", 120, 130],
     ["Mart", 110, 105],
 ]
+
+
+def test_openai_client_uses_configured_model_and_json_mode(monkeypatch):
+    captured: dict = {}
+
+    class Response:
+        text = ""
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"choices": [{"message": {"content": '{"charts": []}'}}]}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(openai_client.settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai_client.settings, "OPENAI_MODEL", "test-model")
+    monkeypatch.setattr(openai_client.httpx, "post", fake_post)
+
+    result = openai_client.complete(
+        system="system",
+        user="workbook",
+        max_output_tokens=3000,
+        json_mode=True,
+    )
+
+    assert result == '{"charts": []}'
+    assert captured["url"].endswith("/v1/chat/completions")
+    assert captured["json"]["model"] == "test-model"
+    assert captured["json"]["max_completion_tokens"] == 3000
+    assert captured["json"]["response_format"] == {"type": "json_object"}
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+
+
+def test_openai_client_uses_specialized_transcription_model(monkeypatch):
+    captured: dict = {}
+
+    class Response:
+        text = ""
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"text": "Salom dunyo"}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(openai_client.settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai_client.settings, "OPENAI_STT_MODEL", "gpt-transcribe")
+    monkeypatch.setattr(openai_client.httpx, "post", fake_post)
+
+    result = openai_client.transcribe_audio(
+        b"webm-audio",
+        filename="audio.webm",
+        mime_type="audio/webm;codecs=opus",
+    )
+
+    assert result == {"text": "Salom dunyo"}
+    assert captured["url"].endswith("/v1/audio/transcriptions")
+    assert captured["data"]["model"] == "gpt-transcribe"
+    assert captured["files"]["file"] == (
+        "audio.webm",
+        b"webm-audio",
+        "audio/webm",
+    )
+
+
+def test_all_excel_ai_wrappers_use_openai(monkeypatch):
+    from app.domains.dashboard_files import analysis as summary_mod
+    from app.domains.dashboard_files import dashboard as dashboard_mod
+
+    calls: list[dict] = []
+
+    def fake_complete(**kwargs):
+        calls.append(kwargs)
+        return "Xulosa" if not kwargs.get("json_mode") else '{"charts": []}'
+
+    monkeypatch.setattr(analysis_mod, "complete", fake_complete)
+    monkeypatch.setattr(summary_mod, "complete", fake_complete)
+    monkeypatch.setattr(dashboard_mod, "complete", fake_complete)
+
+    assert summary_mod._call_openai("s", "u") == "Xulosa"
+    assert analysis_mod._call_openai("s", "u") == {"charts": []}
+    assert dashboard_mod._call_openai("s", "u") == {"charts": []}
+    assert [call["max_output_tokens"] for call in calls] == [2000, 3000, 6000]
+    assert [call.get("json_mode", False) for call in calls] == [False, True, True]
 
 
 @pytest.fixture

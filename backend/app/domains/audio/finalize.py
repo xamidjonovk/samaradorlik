@@ -1,4 +1,4 @@
-"""Session finalisation orchestration — Gemini batch STT path.
+"""Session finalisation orchestration — OpenAI diarization path.
 
 Projects: projects-2per, projects-n01j
 
@@ -6,14 +6,14 @@ Responsibilities
 ----------------
 1. Download all chunks for a session from MinIO.
 2. ffmpeg concat (copy) → session.webm
-3. ffmpeg re-encode → session.opus (16kbps mono 16kHz)
-4. gemini_client.transcribe_meeting(session.opus)
+3. ffmpeg re-encode → session.webm (16kbps mono 16kHz Opus)
+4. compatibility client transcribes and diarizes with OpenAI
 5. UPSERT audio_transcripts row with utterances JSONB, is_final=True
 6. Set audio_sessions.status = DONE (or ERROR on _PermanentSTTError)
 7. Publish to Topics.AUDIO_TRANSCRIPTS_FINAL
 
 Idempotency: if is_final row already exists for this session, skip
-ffmpeg + Gemini and re-publish to Kafka — handles Kafka redeliveries.
+ffmpeg + OpenAI and re-publish to Kafka — handles Kafka redeliveries.
 
 Raises:
     _TransientSTTError — caller (Kafka consumer) must NOT commit offset.
@@ -40,7 +40,7 @@ from app.domains.audio.gemini_client import (  # noqa: E402
 )
 
 # NOTE: PipelineRun is imported lazily inside finalize_session() to preserve
-# test isolation — the Gemini e2e test loads this module with a stub models
+# test isolation — the audio e2e test loads this module with a stub models
 # package that does not include PipelineRun.
 
 
@@ -112,7 +112,7 @@ def _probe_silence_ratio(path: pathlib.Path) -> float:
 
     Fails open (returns 0.0 — "not silent") if ffmpeg is missing, times out,
     or its output can't be parsed, so a probe glitch never blocks a real
-    transcription from reaching Gemini.
+    transcription from reaching OpenAI.
     """
     from app.shared.core.config import settings
 
@@ -181,13 +181,13 @@ async def publish_finalize_signal(session_id: str, trigger: str = "heartbeat_gra
 # ---------------------------------------------------------------------------
 
 def _run_finalize_sync(session_id: str, template_context: dict | None = None) -> dict:
-    """Synchronous finalize: download → concat → re-encode → Gemini → return data.
+    """Synchronous finalize: download, encode, diarize, and return data.
 
     Returns dict with keys: utterances, model_name, gemini_file_uri, text, chunk_count.
 
     template_context (optional): dict with keys name, meeting_type,
     expected_participants, agenda_structure, typical_task_types — enriches
-    the Gemini transcription prompt for recurring meetings (projects-asi3).
+    context for recurring meetings (projects-asi3).
 
     Raises _PermanentSTTError or _TransientSTTError.
     """
@@ -203,17 +203,17 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
 
         # 2. Concat + re-encode in one pass (concat audio filter handles
         #    non-seekable MediaRecorder WebM chunks correctly).
-        session_opus = wd / "session.opus"
-        _merge_and_encode_opus(parts, session_opus)
+        session_webm = wd / "session.webm"
+        _merge_and_encode_opus(parts, session_webm)
 
-        size = session_opus.stat().st_size
+        size = session_webm.stat().st_size
         logger.info(
             "Finalize merged+re-encoded session=%s chunks=%d opus_bytes=%d",
             session_id, len(parts), size,
         )
 
         # Min-size guard: < 10 000 bytes ≈ < 5 s at 16kbps.
-        # Gemini returns empty utterances for such clips — skip the API call,
+        # Skip the API call for clips too short to contain useful speech.
         # mark the session as failed immediately to save cost.
         _MIN_OPUS_BYTES = 10_000
         if size < _MIN_OPUS_BYTES:
@@ -222,36 +222,34 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
                 f"(session={session_id})"
             )
 
-        # 3. Pre-flight silence check (bd samaradorlik-2v5): gemini-2.5-pro
-        # deterministically returns an empty transcript for near-silent audio —
-        # retrying against Gemini is useless when the input itself is silent.
+        # 3. Pre-flight silence check: avoid submitting near-silent audio.
         # Detect this BEFORE spending any API calls and short-circuit straight
         # to ERROR/audio_silent, mirroring the audio_too_short guard above.
         from app.shared.core.config import settings as _settings
 
         silence_ratio_threshold = getattr(_settings, "AUDIO_SILENCE_RATIO_THRESHOLD", 0.8)
-        silence_ratio = _probe_silence_ratio(session_opus)
+        silence_ratio = _probe_silence_ratio(session_webm)
         if silence_ratio >= silence_ratio_threshold:
             raise _PermanentSTTError(
                 f"audio_silent: silence_ratio={silence_ratio:.3f} >= "
                 f"{silence_ratio_threshold} (session={session_id})"
             )
 
-        # 4. Gemini batch transcription
+        # 4. OpenAI diarized transcription
         from app.domains.audio.gemini_client import transcribe_meeting
         transcription: MeetingTranscription = transcribe_meeting(
-            session_opus,
+            session_webm,
             languages=["uz", "ru"],
-            mime_type="audio/ogg",
+            mime_type="audio/webm",
             template_context=template_context,
         )
 
-        # Empty-utterances guard: Gemini returned valid JSON but no speech.
+        # Empty-utterances guard: the provider returned no speech.
         # Do NOT persist as status=done — treat as a failed transcription.
         plain_text = " ".join(u.text.strip() for u in transcription.utterances).strip()
         if not transcription.utterances and not plain_text:
             raise _PermanentSTTError(
-                f"gemini_empty_response: Gemini returned 0 utterances and empty "
+                f"openai_empty_response: OpenAI returned 0 utterances and empty "
                 f"text for session={session_id} model={transcription.model_name}"
             )
 

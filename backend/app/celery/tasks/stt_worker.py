@@ -1,9 +1,9 @@
-"""STT Celery worker — Gemini (primary) / faster-whisper (fallback) pipeline.
+"""STT Celery worker — OpenAI (primary) / faster-whisper (fallback) pipeline.
 
 Provider selection
 ------------------
-Set ``STT_PROVIDER=gemini`` (default) to use Google Gemini multimodal API for
-Uzbek transcription.  Set ``STT_PROVIDER=whisper`` to revert to the original
+Set ``STT_PROVIDER=openai`` (default) to use OpenAI transcription for Uzbek.
+Set ``STT_PROVIDER=whisper`` to revert to the original
 faster-whisper path without any code change.
 
 Consumption model
@@ -33,9 +33,7 @@ Design notes
 - Consumer loops are intentionally blocking (Kafka poll inside an async loop
   wrapped by asyncio.run) — Celery tasks that never return are fine because
   we run them in dedicated workers with concurrency=1.
-- Gemini: audio bytes are sent inline (base64) via the File-API-less path for
-  chunks under 20 MB.  Retry with exponential backoff on 429/5xx.
-- Token/cost is logged per chunk when Gemini returns usage metadata.
+- OpenAI audio is sent to the Transcriptions API with retry on 429/5xx.
 
 Offset commit policy (manual commit — enable_auto_commit=False)
 ---------------------------------------------------------------
@@ -47,10 +45,10 @@ redelivers the message.
 Failure classification for audio.raw.chunks:
   Permanent (→ DLQ + commit):
     - MinIO key not found (NoSuchKey / 404)
-    - Gemini 4xx response that is not 429
+    - OpenAI 4xx response that is not 429
     - Empty / malformed payload (missing required fields)
   Transient (→ raise, no commit, let Kafka redeliver):
-    - Gemini 429 / 5xx / network error
+    - OpenAI 429 / 5xx / network error
     - Any unexpected exception in the handler
 
 DLQ topic: audio.raw.chunks.dlq
@@ -59,7 +57,6 @@ DLQ topic: audio.raw.chunks.dlq
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -81,14 +78,14 @@ logger = logging.getLogger(__name__)
 class _TransientSTTError(Exception):
     """Transient failure — do NOT commit Kafka offset; let Kafka redeliver.
 
-    Examples: Gemini 429, 5xx, network timeout.
+    Examples: OpenAI 429, 5xx, network timeout.
     """
 
 
 class _PermanentSTTError(Exception):
     """Permanent failure — route to DLQ and commit offset.
 
-    Examples: MinIO key not found, Gemini 4xx (non-429), malformed payload.
+    Examples: MinIO key not found, OpenAI 4xx (non-429), malformed payload.
     """
 
 
@@ -104,97 +101,45 @@ def _run(coro):
 
 
 # ---------------------------------------------------------------------------
-# Provider: Gemini
+# Provider: OpenAI
 # ---------------------------------------------------------------------------
 
-def _get_gemini_client():
-    """Return a cached google-genai client. Loaded once per worker process."""
-    if not hasattr(_get_gemini_client, "_client"):
-        from google import genai  # type: ignore[import]
-
-        api_key = os.environ.get("GEMINI_API_KEY", "")
-        if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is not set; cannot use STT_PROVIDER=gemini"
-            )
-        _get_gemini_client._client = genai.Client(api_key=api_key)
-        logger.info("Gemini client initialised")
-    return _get_gemini_client._client
-
-
-def _transcribe_bytes_gemini(
+def _transcribe_bytes_openai(
     data: bytes,
     language: str | None = "uz",
-    mime_type: str = "audio/ogg",
+    mime_type: str = "audio/webm",
 ) -> tuple[str, None, None, None]:
-    """Transcribe audio bytes via Gemini multimodal API.
+    """Transcribe audio bytes with OpenAI and preserve the legacy tuple API."""
+    from app.shared.openai_client import OpenAIAPIError, transcribe_audio
 
-    Returns (text, None, None, None) — Gemini does not return word-level
-    timestamps in the basic transcription path.
-
-    Retries on 429 / 5xx up to 4 times with exponential backoff.
-    Logs token usage after each call.
-    """
-    from google import genai  # type: ignore[import]
-    from google.genai import types as gtypes  # type: ignore[import]
-
-    model_name = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
-    client = _get_gemini_client()
-
-    lang_hint = f" The audio is in {language} language." if language else ""
     prompt = (
-        "Transcribe the following audio clip verbatim."
-        + lang_hint
-        + " Output only the transcript text, no commentary."
+        f"Audio language hint: {language}. Transcribe verbatim."
+        if language
+        else "Transcribe verbatim."
     )
-
-    audio_part = gtypes.Part.from_bytes(data=data, mime_type=mime_type)
-
-    max_retries = 4
     delay = 2.0
-    for attempt in range(max_retries + 1):
+    for attempt in range(5):
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=[audio_part, prompt],
+            response = transcribe_audio(
+                data,
+                filename="chunk.webm",
+                mime_type=mime_type,
+                prompt=prompt,
             )
-            text = (response.text or "").strip()
-
-            # Log token/cost metadata when available
-            if hasattr(response, "usage_metadata") and response.usage_metadata:
-                um = response.usage_metadata
-                logger.info(
-                    "Gemini STT usage: prompt_tokens=%s output_tokens=%s total=%s",
-                    getattr(um, "prompt_token_count", "?"),
-                    getattr(um, "candidates_token_count", "?"),
-                    getattr(um, "total_token_count", "?"),
-                )
-
-            return text, None, None, None
-
-        except (_TransientSTTError, _PermanentSTTError):
-            # Already classified by a nested call — re-raise as-is.
-            raise
-        except Exception as exc:
-            exc_str = str(exc)
-            is_rate_limit = "429" in exc_str or "RESOURCE_EXHAUSTED" in exc_str
-            is_server_err = any(c in exc_str for c in ("500", "503", "502"))
-            is_retryable = is_rate_limit or is_server_err
-            if attempt < max_retries and is_retryable:
+            return str(response.get("text") or "").strip(), None, None, None
+        except OpenAIAPIError as exc:
+            if exc.retryable and attempt < 4:
                 logger.warning(
-                    "Gemini STT attempt %d/%d failed (%s), retrying in %.1fs",
-                    attempt + 1, max_retries, exc_str[:120], delay,
+                    "OpenAI STT attempt %d/5 failed; retrying in %.1fs: %s",
+                    attempt + 1, delay, exc,
                 )
                 time.sleep(delay)
                 delay = min(delay * 2, 30.0)
                 continue
-            # Retries exhausted or non-retryable — classify for the consumer.
-            if is_retryable:
-                # Exhausted retries on 429/5xx → still transient (Kafka redeliver)
-                raise _TransientSTTError(str(exc)) from exc
-            else:
-                # 4xx (not 429), model not found, etc. → permanent → DLQ
-                raise _PermanentSTTError(str(exc)) from exc
+            error_type = _TransientSTTError if exc.retryable else _PermanentSTTError
+            raise error_type(str(exc)) from exc
+
+    raise _TransientSTTError("OpenAI STT retries exhausted")
 
 
 # ---------------------------------------------------------------------------
@@ -272,12 +217,13 @@ def _transcribe_bytes_whisper(
 def _transcribe_bytes(
     data: bytes, language: str | None = None
 ) -> tuple[str, float | None, float | None, list[dict] | None]:
-    """Dispatch to Gemini or whisper based on STT_PROVIDER env var."""
-    provider = os.environ.get("STT_PROVIDER", "gemini").lower()
+    """Dispatch to OpenAI or whisper based on STT_PROVIDER."""
+    provider = os.environ.get("STT_PROVIDER", "openai").lower()
     if provider == "whisper":
         return _transcribe_bytes_whisper(data, language=language)
-    # Default: gemini
-    return _transcribe_bytes_gemini(data, language=language)
+    if provider == "gemini":
+        logger.warning("STT_PROVIDER=gemini is deprecated; routing to OpenAI")
+    return _transcribe_bytes_openai(data, language=language)
 
 
 # ---------------------------------------------------------------------------
@@ -341,93 +287,42 @@ def _merge_chunks_with_ffmpeg(parts: list[pathlib.Path], out_path: pathlib.Path)
             raise _PermanentSTTError(f"ffmpeg merge failed: {stderr2[:400]}") from exc2
 
 
-def _transcribe_file_gemini(
+def _transcribe_file_openai(
     path: pathlib.Path,
     language: str | None = "uz",
     mime_type: str = "audio/webm",
 ) -> str:
-    """Transcribe a full audio file via Gemini.
+    """Transcribe a complete merged file with OpenAI."""
+    from app.shared.openai_client import OpenAIAPIError, transcribe_audio
 
-    Uses the inline-bytes path when under GEMINI_INLINE_AUDIO_MAX_BYTES, falls
-    back to the Files API otherwise (long meetings produce files >20 MB).
-
-    Retries on 429/5xx with exponential backoff.
-    """
-    from google.genai import types as gtypes  # type: ignore[import]
-    from app.shared.core.config import settings
-
-    model_name = os.environ.get("GEMINI_STT_MODEL", "gemini-2.0-flash")
-    client = _get_gemini_client()
-
-    lang_hint = f" The audio is in {language} language." if language else ""
     prompt = (
-        "Transcribe the following meeting audio verbatim."
-        + lang_hint
-        + " Preserve speaker turns as separate paragraphs when audible."
-        " Output only the transcript text, no commentary, no timestamps."
+        f"Audio language hint: {language}. Transcribe verbatim."
+        if language
+        else "Transcribe verbatim."
     )
-
-    size = path.stat().st_size
-    use_files_api = size > settings.GEMINI_INLINE_AUDIO_MAX_BYTES
-    logger.info(
-        "Gemini full-file STT: path=%s size=%d use_files_api=%s mime=%s",
-        path, size, use_files_api, mime_type,
-    )
-
-    if use_files_api:
-        # Upload via Files API. The SDK polls until the file is ACTIVE.
-        uploaded = client.files.upload(
-            file=str(path),
-            config=gtypes.UploadFileConfig(mime_type=mime_type),
-        )
-        # Wait for processing if needed.
-        deadline = time.time() + 120
-        while getattr(uploaded, "state", None) and str(uploaded.state).endswith("PROCESSING"):
-            if time.time() > deadline:
-                raise _TransientSTTError("Gemini Files API upload still PROCESSING after 120s")
-            time.sleep(2)
-            uploaded = client.files.get(name=uploaded.name)
-        contents: list = [uploaded, prompt]
-    else:
-        data = path.read_bytes()
-        audio_part = gtypes.Part.from_bytes(data=data, mime_type=mime_type)
-        contents = [audio_part, prompt]
-
-    max_retries = 4
     delay = 2.0
-    for attempt in range(max_retries + 1):
+    for attempt in range(5):
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=contents,
+            response = transcribe_audio(
+                path.read_bytes(),
+                filename=path.name,
+                mime_type=mime_type,
+                prompt=prompt,
             )
-            text = (response.text or "").strip()
-
-            if hasattr(response, "usage_metadata") and response.usage_metadata:
-                um = response.usage_metadata
-                logger.info(
-                    "Gemini full-file STT usage: prompt=%s output=%s total=%s",
-                    getattr(um, "prompt_token_count", "?"),
-                    getattr(um, "candidates_token_count", "?"),
-                    getattr(um, "total_token_count", "?"),
-                )
-            return text
-        except Exception as exc:
-            exc_str = str(exc)
-            is_rate_limit = "429" in exc_str or "RESOURCE_EXHAUSTED" in exc_str
-            is_server_err = any(c in exc_str for c in ("500", "503", "502"))
-            is_retryable = is_rate_limit or is_server_err
-            if attempt < max_retries and is_retryable:
+            return str(response.get("text") or "").strip()
+        except OpenAIAPIError as exc:
+            if exc.retryable and attempt < 4:
                 logger.warning(
-                    "Gemini full-file STT attempt %d/%d failed (%s), retrying in %.1fs",
-                    attempt + 1, max_retries, exc_str[:160], delay,
+                    "OpenAI full-file STT attempt %d/5 failed; retrying in %.1fs: %s",
+                    attempt + 1, delay, exc,
                 )
                 time.sleep(delay)
                 delay = min(delay * 2, 30.0)
                 continue
-            if is_retryable:
-                raise _TransientSTTError(str(exc)) from exc
-            raise _PermanentSTTError(str(exc)) from exc
+            error_type = _TransientSTTError if exc.retryable else _PermanentSTTError
+            raise error_type(str(exc)) from exc
+
+    raise _TransientSTTError("OpenAI full-file STT retries exhausted")
 
 
 # ---------------------------------------------------------------------------
@@ -448,24 +343,24 @@ def _fetch_chunk_bytes(minio_key: str) -> bytes:
 
 # ---------------------------------------------------------------------------
 # NOTE (projects-2t3l): _handle_chunk_message, _consume_chunks_loop, and
-# _publish_to_dlq have been removed as part of the Gemini batch STT migration.
+# _publish_to_dlq have been removed as part of the batch STT migration.
 # The per-chunk live-transcript path is fully replaced by the finalize-worker.
-# The session finalisation path below is kept for GEMINI_BATCH_ENABLED=false.
+# The session finalisation path below is kept for BATCH_STT_ENABLED=false.
 # ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
-# Async core — session finalisation (legacy path: GEMINI_BATCH_ENABLED=false)
+# Async core — session finalisation (legacy path: BATCH_STT_ENABLED=false)
 # ---------------------------------------------------------------------------
 
 def _finalise_via_full_file(session_id: str) -> tuple[str, int, int]:
-    """Download every chunk, merge with ffmpeg, transcribe whole file via Gemini.
+    """Download every chunk, merge with ffmpeg, and transcribe with OpenAI.
 
     Returns (text, chunk_count, merged_bytes).
 
     Raises:
-        _PermanentSTTError — no chunks in MinIO, ffmpeg failed, Gemini 4xx (non-429).
-        _TransientSTTError — Gemini 429/5xx/network.
+        _PermanentSTTError — no chunks, ffmpeg failure, or OpenAI 4xx.
+        _TransientSTTError — OpenAI 429/5xx/network.
     """
     from app.domains.audio import storage as audio_storage
     from app.shared.core.config import settings
@@ -491,7 +386,7 @@ def _finalise_via_full_file(session_id: str) -> tuple[str, int, int]:
             len(parts), merged, size, session_id,
         )
 
-        text = _transcribe_file_gemini(
+        text = _transcribe_file_openai(
             merged, language=stt_language, mime_type="audio/webm"
         )
         return text, len(parts), size
@@ -501,7 +396,7 @@ async def _handle_session_end(msg_value: dict) -> None:
     """Finalise a recording session.
 
     Default path (STT_FULL_FILE_AT_END=true): merge every chunk into one
-    audio file via ffmpeg and submit it to Gemini in a single call. The
+    audio file via ffmpeg and submit it to OpenAI in a single call. The
     returned transcript is persisted as the final AudioTranscript.
 
     Legacy path (STT_FULL_FILE_AT_END=false): concatenate the per-chunk

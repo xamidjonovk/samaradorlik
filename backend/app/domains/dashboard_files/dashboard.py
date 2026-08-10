@@ -34,7 +34,7 @@ import re
 from typing import Any
 
 from app.domains.data_reports.excel import coerce_number, normalize_header
-from app.shared.core.config import settings
+from app.shared.openai_client import complete
 
 logger = logging.getLogger(__name__)
 
@@ -1500,38 +1500,14 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(text[start:end + 1])
 
 
-def _call_gemini(system: str, user_msg: str) -> dict[str, Any]:
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=settings.GEMINI_API_KEY)
-    response = client.models.generate_content(
-        model=settings.GEMINI_BATCH_FALLBACK_MODEL,
-        contents=f"{system}\n\n{user_msg}",
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            # Ko'p varaqli fayl uchun spec uzun bo'ladi (kpis + highlights +
-            # charts): 2000 tokenda javob yarmida kesilib, JSON buzilardi.
-            max_output_tokens=6000,
-            # `analysis.py` dagi bilan bir xil sabab: thinking yoqiq bo'lsa
-            # butun token budjeti mulohazaga ketib, matn bo'sh qaytadi.
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
-        ),
-    )
-    return _extract_json(response.text or "")
-
-
-def _call_claude(system: str, user_msg: str) -> dict[str, Any]:
-    import anthropic
-
-    client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-    message = client.messages.create(
-        model=settings.DATA_REPORT_AI_MODEL or settings.AI_MODEL,
-        max_tokens=6000,
+def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
+    text = complete(
         system=system,
-        messages=[{"role": "user", "content": user_msg}],
+        user=user_msg,
+        max_output_tokens=6000,
+        json_mode=True,
     )
-    return _extract_json("".join(b.text for b in message.content if b.type == "text"))
+    return _extract_json(text)
 
 
 def _column_letter(index: int) -> str:
@@ -1671,7 +1647,6 @@ async def generate_spec(
     sabablari bilan qayta so'raladi. Birinchi urinishdagi nosozliklarning
     ko'pi — jadvaldan «siljigan» ustun nomlari, va ularni aytib berish yetarli.
     """
-    provider = (settings.LLM_PROVIDER or "claude").lower()
     error: str | None = None
     feedback: str | None = None
     # Diagramma so'ralganmi. So'ralgan bo'lsa `charts: []` javob ham nosozlik —
@@ -1701,14 +1676,7 @@ async def generate_spec(
             base_spec=base_spec,
         )
         try:
-            if provider == "claude":
-                if not settings.ANTHROPIC_API_KEY:
-                    raise RuntimeError("ANTHROPIC_API_KEY sozlanmagan")
-                raw = await asyncio.to_thread(_call_claude, _SYSTEM, user_msg)
-            else:
-                if not settings.GEMINI_API_KEY:
-                    raise RuntimeError("GEMINI_API_KEY sozlanmagan")
-                raw = await asyncio.to_thread(_call_gemini, _SYSTEM, user_msg)
+            raw = await asyncio.to_thread(_call_openai, _SYSTEM, user_msg)
         except Exception as exc:  # noqa: BLE001 — dashboard yo'qligi yuklashni buzmasin
             error = f"AI dashboard tuzolmadi: {exc}"
             logger.warning(

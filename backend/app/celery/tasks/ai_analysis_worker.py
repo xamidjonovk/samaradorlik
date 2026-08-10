@@ -17,6 +17,7 @@ LLM providers
 Controlled by the LLM_PROVIDER env var (default "claude"):
 
   LLM_PROVIDER=claude   → Anthropic API via anthropic SDK (original behaviour)
+  LLM_PROVIDER=openai  → OpenAI API using OPENAI_MODEL
   LLM_PROVIDER=local    → llama-server OpenAI-compatible /v1/chat/completions
                           via httpx.  Model stays resident — no reload per task.
 
@@ -181,47 +182,25 @@ def _call_claude_msg(user_msg: str, model: str, api_key: str) -> tuple[dict[str,
 
 
 # ---------------------------------------------------------------------------
-# Provider: Gemini (google-genai SDK)
+# Provider: OpenAI
 # ---------------------------------------------------------------------------
 
-def _call_gemini_msg(user_msg: str, model: str, api_key: str) -> tuple[dict[str, Any], str]:
-    """Call Gemini API synchronously and return (parsed_dict, raw_text).
+def _call_openai_msg(user_msg: str) -> tuple[dict[str, Any], str]:
+    """Call ``OPENAI_MODEL`` synchronously and return parsed and raw JSON."""
+    from app.shared.openai_client import complete
 
-    Uses the same google-genai client pattern as the STT worker.
-    Falls back to {"tasks": [], "reports": []} on any error.
-    """
-    from google import genai as google_genai  # type: ignore[import]
-    from google.genai import types as gtypes  # type: ignore[import]
-
-    client = google_genai.Client(api_key=api_key)
-
-    # Gemini requires the system prompt to be passed as system_instruction
-    response = client.models.generate_content(
-        model=model,
-        contents=user_msg,
-        config=gtypes.GenerateContentConfig(
-            system_instruction=_SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            max_output_tokens=4096,
-            temperature=0.2,
-        ),
+    raw_text = complete(
+        system=_SYSTEM_PROMPT,
+        user=user_msg,
+        max_output_tokens=4096,
+        json_mode=True,
     )
-    raw_text = (response.text or "").strip()
-    logger.debug("Gemini AI raw response (first 400 chars): %r", raw_text[:400])
-
-    if hasattr(response, "usage_metadata") and response.usage_metadata:
-        um = response.usage_metadata
-        logger.info(
-            "Gemini AI analysis usage: prompt_tokens=%s output_tokens=%s total=%s",
-            getattr(um, "prompt_token_count", "?"),
-            getattr(um, "candidates_token_count", "?"),
-            getattr(um, "total_token_count", "?"),
-        )
+    logger.debug("OpenAI raw response (first 400 chars): %r", raw_text[:400])
 
     try:
         result = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        logger.error("Gemini returned non-JSON response: %s — %r", exc, raw_text[:200])
+        logger.error("OpenAI returned non-JSON response: %s — %r", exc, raw_text[:200])
         result = {"tasks": [], "reports": []}
 
     return result, raw_text
@@ -389,34 +368,34 @@ async def _analyze_transcript(
                 structured = {"tasks": [], "reports": []}
                 raw_text = ""
 
-    elif provider == "gemini":
-        gemini_api_key = settings.GEMINI_API_KEY
-        if not gemini_api_key:
+    elif provider in {"openai", "gemini"}:
+        if not settings.OPENAI_API_KEY or not settings.OPENAI_MODEL:
             logger.warning(
-                "GEMINI_API_KEY not set — publishing empty analysis for session=%s",
+                "OpenAI settings are incomplete — publishing empty analysis for session=%s",
                 session_id,
             )
             structured = {"tasks": [], "reports": []}
             raw_text = ""
         else:
-            gemini_model = getattr(settings, "AI_GEMINI_MODEL", None) or "gemini-2.0-flash"
+            if provider == "gemini":
+                logger.warning("LLM_PROVIDER=gemini is deprecated; routing to OpenAI")
             logger.info(
-                "Calling Gemini API for session=%s transcript=%s text_len=%d model=%s",
-                session_id, transcript_id, len(text), gemini_model,
+                "Calling OpenAI for session=%s transcript=%s text_len=%d model=%s",
+                session_id, transcript_id, len(text), settings.OPENAI_MODEL,
             )
             try:
                 structured, raw_text = await asyncio.to_thread(
-                    _call_gemini_msg, user_msg, gemini_model, gemini_api_key
+                    _call_openai_msg, user_msg
                 )
                 logger.info(
-                    "Gemini analysis done session=%s tasks=%d reports=%d",
+                    "OpenAI analysis done session=%s tasks=%d reports=%d",
                     session_id,
                     len(structured.get("tasks", [])),
                     len(structured.get("reports", [])),
                 )
             except Exception as exc:
                 logger.error(
-                    "Gemini API call failed session=%s: %s", session_id, exc
+                    "OpenAI API call failed session=%s: %s", session_id, exc
                 )
                 structured = {"tasks": [], "reports": []}
                 raw_text = ""

@@ -34,8 +34,7 @@ python-multipart==0.0.20
 boto3==1.35.81
 minio==7.2.11
 
-# STT — Gemini (primary, STT_PROVIDER=gemini) or faster-whisper (fallback, STT_PROVIDER=whisper)
-google-genai==1.16.0
+# STT — OpenAI API (primary) or faster-whisper (fallback, STT_PROVIDER=whisper)
 faster-whisper==1.1.1
 
 # Virtual office (kotibiyat) — PDF hujjatdan matn + DOCX rasmiy xat

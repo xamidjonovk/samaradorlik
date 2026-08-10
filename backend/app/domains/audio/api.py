@@ -313,7 +313,7 @@ async def end_session(
     from app.shared.core.config import settings as _settings
     try:
         producer = await get_producer()
-        if _settings.GEMINI_BATCH_ENABLED:
+        if _settings.BATCH_STT_ENABLED:
             # New path: dedicated finalize topic → finalize-worker (projects-lvbo)
             await producer.send_and_wait(
                 Topics.AUDIO_SESSION_FINALIZE,
@@ -1094,7 +1094,7 @@ async def retry_finalize(
 
     try:
         producer = await get_producer()
-        if _settings.GEMINI_BATCH_ENABLED:
+        if _settings.BATCH_STT_ENABLED:
             await producer.send_and_wait(
                 Topics.AUDIO_SESSION_FINALIZE,
                 value={

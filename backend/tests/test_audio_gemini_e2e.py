@@ -151,13 +151,13 @@ def _inject_stubs() -> None:
         pf = types.ModuleType("pydantic.fields")
         _stubs.set("pydantic.fields", pf)
 
-    # ── google.generativeai ───────────────────────────────────────────────────
-    google_mod = _ensure_package("google")
-    genai_mod = _ensure_package("google.generativeai")
-    genai_mod.configure = MagicMock()
-    genai_mod.GenerativeModel = MagicMock
-    genai_mod.upload_file = MagicMock
-    google_mod.generativeai = genai_mod
+    # ── shared OpenAI transport ───────────────────────────────────────────────
+    openai_mod = types.ModuleType("app.shared.openai_client")
+    class OpenAIAPIError(RuntimeError):
+        retryable = False
+    openai_mod.OpenAIAPIError = OpenAIAPIError
+    openai_mod.transcribe_audio = MagicMock(return_value={"segments": []})
+    _stubs.set("app.shared.openai_client", openai_mod)
 
     # ── httpx ─────────────────────────────────────────────────────────────────
     if "httpx" not in sys.modules:
@@ -302,9 +302,11 @@ def _inject_stubs() -> None:
             LLAMA_SERVER_URL = "http://localhost:11434"
             LLAMA_NGL = 28
             LLAMA_MODEL_PATH = "/models/model.gguf"
-            GEMINI_BATCH_ENABLED = True
-            GEMINI_BATCH_MODEL = "gemini-2.5-pro"
-            GEMINI_API_KEY = "fake-key"
+            BATCH_STT_ENABLED = True
+            OPENAI_API_KEY = "fake-key"
+            OPENAI_MODEL = "test-model"
+            OPENAI_STT_MODEL = "gpt-transcribe"
+            OPENAI_DIARIZATION_MODEL = "gpt-4o-transcribe-diarize"
             MEETING_GRACE_SECONDS = 120
             MINIO_ENDPOINT = "localhost:9000"
             MINIO_ACCESS_KEY = "minio"
@@ -312,10 +314,9 @@ def _inject_stubs() -> None:
             MINIO_BUCKET = "audio"
             MINIO_SECURE = False
             # STT legacy fields (needed by stt_worker tests that run in same session)
-            STT_PROVIDER = "gemini"
+            STT_PROVIDER = "openai"
             STT_FULL_FILE_AT_END = False
             STT_PARTIALS_ENABLED = True
-            GEMINI_API_KEY_STT = "fake-key"
             # AI task agent fields
             AI_TASK_REVIEW_MODE = True
             DEFAULT_TASK_DEADLINE_DAYS = 7
