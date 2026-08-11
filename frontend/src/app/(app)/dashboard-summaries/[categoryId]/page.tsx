@@ -129,8 +129,8 @@ export default function CategorySummariesPage({
 
   return (
     // No max-width: the tickets span the full content area, edge to edge.
-    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
-      <div className="flex items-center gap-3">
+    <div className="max-w-full overflow-x-hidden p-4 sm:p-6 space-y-4 sm:space-y-5">
+      <div className="flex min-w-0 items-center gap-3">
         <Link href="/dashboard">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
             <MSIcon name="arrow_back" className="h-4 w-4" />
@@ -154,9 +154,13 @@ export default function CategorySummariesPage({
             variant={ordering ? "default" : "outline"}
             onClick={() => ordering ? void saveOrder() : setOrdering(true)}
             disabled={savingOrder}
+            aria-label={savingOrder ? "Saqlanmoqda" : ordering ? "Tartibni saqlash" : "Tartiblash"}
+            className="h-10 shrink-0 px-2 sm:h-9 sm:px-3"
           >
-            <MSIcon name={ordering ? "save" : "sort"} className="mr-1 h-4 w-4" />
-            {savingOrder ? "Saqlanmoqda..." : ordering ? "Tartibni saqlash" : "Tartiblash"}
+            <MSIcon name={ordering ? "save" : "sort"} className="h-4 w-4 sm:mr-1" />
+            <span className="hidden sm:inline">
+              {savingOrder ? "Saqlanmoqda..." : ordering ? "Tartibni saqlash" : "Tartiblash"}
+            </span>
           </Button>
         )}
       </div>
@@ -238,24 +242,24 @@ function Ticket({
         className="pointer-events-none absolute -top-24 -right-16 h-56 w-56 rounded-full bg-[#4F6BED]/20 blur-3xl"
       />
 
-      <div className="relative flex items-start gap-3 flex-wrap">
-        <span className="flex-1 min-w-0 break-words text-[16px] font-extrabold text-[#343C6A] dark:text-foreground">
+      <div className="relative flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:gap-3">
+        <span className="w-full break-words text-[15px] font-extrabold leading-snug text-[#343C6A] dark:text-foreground sm:w-auto sm:min-w-0 sm:flex-1 sm:text-[16px]">
           {ticket.title}
         </span>
         {ticket.executor_name && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/60 dark:border-white/10 bg-white/50 py-1 pl-1 pr-3 text-[12px] font-medium text-muted-foreground backdrop-blur-sm dark:bg-white/10">
+          <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-white/60 bg-white/50 py-1 pl-1 pr-3 text-[12px] font-medium text-muted-foreground backdrop-blur-sm dark:border-white/10 dark:bg-white/10 sm:shrink-0">
             {ticket.executor_avatar_url ? (
               <img src={ticket.executor_avatar_url} alt="" className="h-5 w-5 rounded-full object-cover" />
             ) : (
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#4F6BED] text-[8px] font-bold text-white">{initials(ticket.executor_name)}</span>
             )}
-            {ticket.executor_name}
+            <span className="truncate">{ticket.executor_name}</span>
           </span>
         )}
         {canEdit && !editing && (
           <Button
             size="sm"
-            className="h-8 shrink-0 px-3 text-xs"
+            className="h-10 shrink-0 px-3 text-xs sm:h-8"
             onClick={() => setEditing(true)}
           >
             <MSIcon name="tune" className="mr-1 h-4 w-4" />
