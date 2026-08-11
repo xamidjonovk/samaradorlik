@@ -1056,7 +1056,9 @@ async def list_ticket_categories(
     approved summary are returned."""
     return [
         TicketCategoryOut(id=category_id, name=name, ticket_count=count)
-        for category_id, name, count in await svc.ticket_category_counts(db)
+        for category_id, name, count in await svc.ticket_category_counts(
+            db, assignee_ids=await svc.visible_assignee_ids(db, current_user)
+        )
     ]
 
 
@@ -1100,6 +1102,7 @@ async def list_tickets(
         category_id=category_id,
         uncategorized=not all_categories,
         limit=limit,
+        assignee_ids=await svc.visible_assignee_ids(db, current_user),
     )
     return [
         SummaryTicketOut(

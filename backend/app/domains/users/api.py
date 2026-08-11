@@ -32,6 +32,7 @@ from app.domains.users.schemas import (
     PerformanceOut,
     ProfileSelfUpdate,
     ScoreHistoryItem,
+    LeaderboardEntryOut,
     UserOut,
     UserProfileOut,
     UserRoleUpdate,
@@ -650,25 +651,61 @@ async def put_my_notification_prefs(
     return UserNotificationPrefsOut.model_validate(row)
 
 
-@router.get("/leaderboard", response_model=list[UserOut])
+@router.get("/leaderboard", response_model=list[LeaderboardEntryOut])
 async def leaderboard(
     limit: int = 10,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
+    from app.domains.staff import service as staff_service
+    from app.domains.tasks.models import Task, TaskAssignee, TaskStatus
+
+    scope = await staff_service.reporting_scope(db, current_user)
+    query = (
         select(User)
         .where(
             User.is_active == True,
             User.deleted_at.is_(None),
-            # Level 1 (RAHBAR) is leadership, not a rated performer — never rank them.
-            User.level > _RATING_MIN_LEVEL,
         )
-        # Seniority first (1=highest .. 9=lowest), score ranks within a level.
-        .order_by(User.level.asc(), User.score.desc())
-        .limit(limit)
     )
-    return [UserOut.from_user(u) for u in result.scalars().all()]
+    if scope is not None:
+        query = query.where(User.id.in_(scope))
+    users = (await db.execute(query.order_by(User.score.desc(), User.full_name).limit(limit))).scalars().all()
+    ids = [u.id for u in users]
+    if not ids:
+        return []
+    now = datetime.now(timezone.utc)
+    counts = await db.execute(
+        select(
+            TaskAssignee.user_id,
+            func.count(TaskAssignee.task_id).label("total"),
+            func.count(TaskAssignee.task_id).filter(TaskAssignee.status == TaskStatus.COMPLETED).label("completed"),
+            func.count(TaskAssignee.task_id).filter(TaskAssignee.status.in_([TaskStatus.IN_PROGRESS, TaskStatus.BLOCKED])).label("in_progress"),
+            func.count(TaskAssignee.task_id).filter(TaskAssignee.status.in_([TaskStatus.CREATED, TaskStatus.ASSIGNED, TaskStatus.LOCKED])).label("new"),
+            func.count(TaskAssignee.task_id).filter(
+                Task.deadline < now,
+                TaskAssignee.status != TaskStatus.COMPLETED,
+                Task.status != TaskStatus.COMPLETED,
+            ).label("overdue"),
+        )
+        .join(Task, Task.id == TaskAssignee.task_id)
+        .where(TaskAssignee.user_id.in_(ids))
+        .group_by(TaskAssignee.user_id)
+    )
+    by_user = {row.user_id: row for row in counts.all()}
+    return [
+        LeaderboardEntryOut(
+            id=u.id, full_name=u.full_name, department_id=u.department_id, job_title=u.job_title,
+            avatar_url=f"/api/v1/users/{u.id}/avatar" if u.avatar_key else None,
+            score=u.score, last_login_at=u.last_login_at,
+            total_tasks=int((by_user.get(u.id).total if u.id in by_user else 0) or 0),
+            completed_tasks=int((by_user.get(u.id).completed if u.id in by_user else 0) or 0),
+            in_progress_tasks=int((by_user.get(u.id).in_progress if u.id in by_user else 0) or 0),
+            new_tasks=int((by_user.get(u.id).new if u.id in by_user else 0) or 0),
+            overdue_tasks=int((by_user.get(u.id).overdue if u.id in by_user else 0) or 0),
+        )
+        for u in users
+    ]
 
 
 async def _build_profile(user: User, db: AsyncSession) -> UserProfileOut:

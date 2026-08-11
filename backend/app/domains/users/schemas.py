@@ -209,6 +209,21 @@ class UserOut(BaseModel):
         return out
 
 
+class LeaderboardEntryOut(BaseModel):
+    id: UUID
+    full_name: str
+    department_id: Optional[UUID] = None
+    job_title: Optional[str] = None
+    avatar_url: Optional[str] = None
+    score: int = 0
+    total_tasks: int = 0
+    completed_tasks: int = 0
+    in_progress_tasks: int = 0
+    new_tasks: int = 0
+    overdue_tasks: int = 0
+    last_login_at: Optional[datetime] = None
+
+
 class UserProfileOut(UserOut):
     total_tasks_done: int = 0
     total_tasks_overdue: int = 0

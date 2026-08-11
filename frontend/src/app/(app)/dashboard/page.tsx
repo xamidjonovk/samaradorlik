@@ -1,5 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
+import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
@@ -49,7 +50,7 @@ const TaskSourceStatsTable = dynamic(
 import type {
   Task,
   TaskFlagType,
-  User,
+  LeaderboardEntry,
   Department,
 } from "@hokimiyat/shared/types";
 import { Card, CardContent } from "@/components/ui/card";
@@ -164,7 +165,7 @@ export default function DashboardPage() {
   const { data: leaderboard } = useQuery({
     queryKey: ["users", "leaderboard"],
     queryFn: () =>
-      usersApi.leaderboard({ limit: 5 }).then((r) => r.data as User[]),
+      usersApi.leaderboard({ limit: 5 }).then((r) => r.data as LeaderboardEntry[]),
     enabled: canLeaderboard,
   });
 
@@ -509,9 +510,9 @@ export default function DashboardPage() {
         <Card className={CARD}>
           <CardContent className="p-6">
             <div className="flex items-center justify-between mb-4">
-              <div className="text-base font-bold text-[#343C6A] dark:text-foreground">
+              <Link href="/performance-rating" className="text-base font-bold text-[#343C6A] hover:underline dark:text-foreground">
                 Samaradorlik reytingi
-              </div>
+              </Link>
             </div>
             <div className="flex flex-col gap-3.5">
               {leaderboard.map((u, i) => {
@@ -551,9 +552,9 @@ export default function DashboardPage() {
                       <div className="text-sm font-semibold text-[#343C6A] dark:text-foreground truncate">
                         {u.full_name}
                       </div>
-                      {deptName(u.department_id) && (
+                      {deptName(u.department_id ?? undefined) && (
                         <div className="text-[11px] text-muted-foreground truncate">
-                          {deptName(u.department_id)}
+                          {deptName(u.department_id ?? undefined)}
                         </div>
                       )}
                     </div>

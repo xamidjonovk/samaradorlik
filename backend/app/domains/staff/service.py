@@ -198,6 +198,16 @@ async def resolve_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None
     return subtree or {viewer.id}
 
 
+async def reporting_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None:
+    """Faqat xodimning o'zi va manager daraxtidagi bo'ysunuvchilari.
+
+    Reyting bo'limi bo'limdoshlarni emas, aynan reporting-line'ni ko'rsatadi.
+    """
+    if viewer.role == Role.SUPER_ADMIN:
+        return None
+    return await _report_subtree(db, viewer.id)
+
+
 async def activity_series(
     db: AsyncSession,
     user_ids: list[uuid.UUID],

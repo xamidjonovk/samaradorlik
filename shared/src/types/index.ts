@@ -126,6 +126,21 @@ export interface ScoreHistoryItem {
 }
 
 // Personal performance + department standing for the profile "Samaradorlik" tab.
+export interface LeaderboardEntry {
+  id: string;
+  full_name: string;
+  department_id?: string | null;
+  job_title?: string | null;
+  avatar_url?: string | null;
+  score: number;
+  total_tasks: number;
+  completed_tasks: number;
+  in_progress_tasks: number;
+  new_tasks: number;
+  overdue_tasks: number;
+  last_login_at?: string | null;
+}
+
 export interface UserPerformance {
   score: number;
   level: number;

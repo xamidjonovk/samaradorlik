@@ -27,10 +27,60 @@ from app.domains.dashboard_files.models import (
     DashboardSubmission,
     SubmissionStatus,
 )
+from app.domains.departments.models import Department
+from app.domains.users.models import User
+from app.shared.core.rbac import Role
 
 
 class DashboardFilesError(Exception):
     """Rule violation — carries the Uzbek message shown to the caller."""
+
+
+async def visible_assignee_ids(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None:
+    """Viewerning dashboard doirasi: o'zi + bo'limining barcha quyi bo'limlari.
+
+    Bir bo'limdagi hamkasblar bir-birining dashboardini ko'rmaydi: A1 A2 ni
+    ko'rmaydi. Ammo A bo'limidan pastdagi AA bo'limi xodimlari ko'rinadi.
+    """
+    if viewer.role is Role.SUPER_ADMIN:
+        return None
+    visible = {viewer.id}
+    if viewer.department_id is None:
+        dept_ids = []
+    else:
+        anchor = (
+            select(Department.id.label("id"))
+            .where(Department.parent_id == viewer.department_id)
+            .cte("dashboard_dept_tree", recursive=True)
+        )
+        child = Department.__table__.alias("child")
+        tree = anchor.union(select(child.c.id).where(child.c.parent_id == anchor.c.id))
+        dept_ids = (await db.execute(select(tree.c.id))).scalars().all()
+    if dept_ids:
+        department_users = (
+            await db.execute(
+                select(User.id).where(
+                    User.department_id.in_(dept_ids), User.is_active.is_(True), User.deleted_at.is_(None)
+                )
+            )
+        ).scalars().all()
+        visible.update(department_users)
+
+    # Bo'limi bir xil bo'lsa ham, bevosita rahbar ostiga biriktirilgan xodim
+    # uning haqiqiy bo'ysunuvchisi hisoblanadi. Oddiy A1/A2 hamkasblari esa
+    # manager_id bilan bog'lanmagan bo'lsa bu CTEga tushmaydi.
+    reports = (
+        select(User.id.label("id"))
+        .where(User.manager_id == viewer.id)
+        .cte("dashboard_user_tree", recursive=True)
+    )
+    subordinate = User.__table__.alias("subordinate")
+    reports = reports.union(select(subordinate.c.id).where(subordinate.c.manager_id == reports.c.id))
+    report_ids = (await db.execute(
+        select(User.id).where(User.id.in_(select(reports.c.id)), User.is_active.is_(True), User.deleted_at.is_(None))
+    )).scalars().all()
+    visible.update(report_ids)
+    return visible
 
 
 # ── period maths ────────────────────────────────────────────────────────────
@@ -233,7 +283,9 @@ def _latest_approved_ids():
     )
 
 
-async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | None, str, int]]:
+async def ticket_category_counts(
+    db: AsyncSession, *, assignee_ids: set[uuid.UUID] | None = None
+) -> list[tuple[uuid.UUID | None, str, int]]:
     """(category_id, name, hisobot soni), ko'pi birinchi.
 
     Sanaladigan narsa — tasdiqlangan yuklama emas, TOPSHIRIQ: bitta topshiriq
@@ -244,7 +296,7 @@ async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | Non
     null id whenever it holds anything.
     """
     count = func.count(func.distinct(DashboardItem.id))
-    rows = await db.execute(
+    query = (
         select(DashboardItem.category_id, DashboardItemCategory.name, count)
         .select_from(DashboardSubmission)
         .join(DashboardItem, DashboardSubmission.item_id == DashboardItem.id)
@@ -256,6 +308,9 @@ async def ticket_category_counts(db: AsyncSession) -> list[tuple[uuid.UUID | Non
         .group_by(DashboardItem.category_id, DashboardItemCategory.name)
         .order_by(count.desc())
     )
+    if assignee_ids is not None:
+        query = query.where(DashboardItem.assignee_id.in_(assignee_ids))
+    rows = await db.execute(query)
     return [
         (category_id, name or "Kategoriyasiz", value)
         for category_id, name, value in rows.all()
@@ -268,6 +323,7 @@ async def approved_tickets(
     category_id: uuid.UUID | None = None,
     uncategorized: bool = True,
     limit: int = 50,
+    assignee_ids: set[uuid.UUID] | None = None,
 ) -> list[tuple[DashboardSubmission, DashboardItem]]:
     """Approved summaries, newest first, joined to their item.
 
@@ -287,6 +343,8 @@ async def approved_tickets(
         query = query.where(DashboardItem.category_id == category_id)
     elif uncategorized:
         query = query.where(DashboardItem.category_id.is_(None))
+    if assignee_ids is not None:
+        query = query.where(DashboardItem.assignee_id.in_(assignee_ids))
 
     query = query.order_by(
         DashboardItem.sort_order.asc(),

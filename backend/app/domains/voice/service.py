@@ -118,8 +118,13 @@ def _json_from_llm(raw: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-async def _dashboard_context(db: AsyncSession) -> tuple[str, dict[str, dict]]:
-    rows = await dashboard_service.approved_tickets(db, uncategorized=False, limit=100)
+async def _dashboard_context(db: AsyncSession, *, user: User) -> tuple[str, dict[str, dict]]:
+    rows = await dashboard_service.approved_tickets(
+        db,
+        uncategorized=False,
+        limit=100,
+        assignee_ids=await dashboard_service.visible_assignee_ids(db, user),
+    )
     items: list[str] = []
     lookup: dict[str, dict] = {}
     for submission, item in rows:
@@ -164,7 +169,7 @@ async def _resolve_recipients(
 async def answer_question(db: AsyncSession, *, user: User, question: str) -> dict:
     """Ovozli javob va ekrandagi keyingi harakatni bir marta tahlil qiladi."""
     task_context = await build_context(db, user=user)
-    dashboards, dashboard_lookup = await _dashboard_context(db)
+    dashboards, dashboard_lookup = await _dashboard_context(db, user=user)
     system = build_system_prompt(task_context) + f"""
 
 === TASDIQLANGAN DASHBOARDLAR ===
