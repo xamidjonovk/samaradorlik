@@ -299,28 +299,28 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 sm:space-y-6">
-      <div className="flex flex-row items-center gap-4">
-        <div className="shrink-0 flex items-center gap-3">
-          <div>
+    <div className="max-w-full overflow-hidden p-4 sm:p-6 space-y-4 sm:space-y-6">
+      <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:gap-4">
+        <div className="flex min-w-0 items-start gap-2 sm:items-center sm:gap-3">
+          <div className="min-w-0 flex-1">
             <h1 className="text-xl sm:text-2xl font-bold">Boshqaruv paneli</h1>
-            <p className="text-muted-foreground text-sm mt-1">
+            <p className="mt-1 break-words text-sm text-muted-foreground">
               Diqqat markazi ko'rinishi ·{" "}
               <span className="font-medium text-foreground">
                 {user?.full_name}
               </span>
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <VoiceTaskButton />
             <TaskInsightVoiceButton />
           </div>
         </div>
-        {canPriceTicker && <PriceTickerWidget className="flex-1 min-w-0" />}
+        {canPriceTicker && <PriceTickerWidget className="min-w-0 flex-1" />}
       </div>
 
       {/* ── D2b hero band ─────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-[22px] px-6 py-7 sm:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 bg-[radial-gradient(130%_130%_at_85%_0%,#1E5590_0%,#154273_45%,#0D2E51_100%)]">
+      <div className="relative flex flex-col justify-between gap-6 overflow-hidden rounded-[22px] bg-[radial-gradient(130%_130%_at_85%_0%,#1E5590_0%,#154273_45%,#0D2E51_100%)] px-5 py-6 sm:px-8 sm:py-7 lg:flex-row lg:items-center">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/Hokimiyat.svg"

@@ -755,7 +755,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto scroll-thin">{children}</main>
+        <main className="flex-1 overflow-x-hidden overflow-y-auto scroll-thin">{children}</main>
       </div>
 
       {/* Suzuvchi ＋ tugmasi bu yerdan OLIB TASHLANDI.

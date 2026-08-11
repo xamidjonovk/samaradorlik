@@ -22,14 +22,11 @@ export const metadata: Metadata = {
 };
 
 // Separate export, per Next 15 — `metadata.viewport` is deprecated there and
-// is dropped at build time. The Mini App runs inside Telegram's webview, where
-// focusing an input zooms the whole app unless scaling is pinned, and
-// `viewport-fit: cover` is what makes the safe-area insets resolve to non-zero.
+// is dropped at build time. `viewport-fit: cover` makes safe-area insets
+// available in the Telegram webview while users retain normal pinch zoom.
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 };
 

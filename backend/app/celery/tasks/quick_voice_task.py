@@ -119,6 +119,8 @@ async def _process(
                 # not_linked/not_configured qayta urinish bilan o'zgarmaydi;
                 # muvaffaqiyat yoki shu permanent skip per-user saqlanadi.
                 markers.add(audio_marker)
+                if message_id := result.get("message_id"):
+                    markers.add(f"quick_voice_message:{uid}:{message_id}")
                 task.tags = list(markers)
                 await db.commit()
 
@@ -182,27 +184,36 @@ async def _process(
             )
             await db.commit()
 
-        followup = (
-            "📝 <b>Ovozli topshiriq matni tayyor</b>\n\n"
-            f"<b>{html.escape(task.title)}</b>\n"
-            f"{html.escape(transcript.strip()[:3000])}"
+        completed_caption = (
+            "🎙 <b>Tezkor ovozli topshiriq</b>\n"
+            f"Kimdan: <b>{html.escape(creator.full_name)}</b>\n\n"
+            f"<b>{html.escape(task.title[:180])}</b>\n"
+            f"{html.escape(transcript.strip()[:700])}"
         )
         for uid in recipients:
-            followup_marker = f"quick_voice_followup:{uid}"
-            if followup_marker in markers:
+            caption_marker = f"quick_voice_caption_updated:{uid}"
+            if caption_marker in markers:
                 continue
-            result = await sender.send_followup_to_user(
+            message_prefix = f"quick_voice_message:{uid}:"
+            message_marker = next(
+                (marker for marker in markers if marker.startswith(message_prefix)), None
+            )
+            # Telegram xabar idisiz (masalan eski topshiriq) alohida matn
+            # yubormaymiz — foydalanuvchiga bitta audio xabari qoladi.
+            if message_marker is None:
+                continue
+            result = await sender.edit_audio_caption_for_user(
                 db,
                 user_id=uid,
-                text=followup,
+                message_id=int(message_marker.rsplit(":", 1)[-1]),
+                caption=completed_caption,
                 reply_markup=keyboards.build_task_keyboard(task),
-                task=task,
             )
             if result.get("sent") is False:
                 raise RuntimeError(
-                    f"Telegram transcript delivery failed for {uid}: {result.get('error')}"
+                    f"Telegram audio caption edit failed for {uid}: {result.get('error')}"
                 )
-            markers.add(followup_marker)
+            markers.add(caption_marker)
             task.tags = list(markers)
             await db.commit()
         return {"status": "done", "task_id": str(task.id)}

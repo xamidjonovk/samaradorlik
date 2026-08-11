@@ -11,7 +11,7 @@ pytestmark = pytest.mark.asyncio
 
 async def test_audio_is_sent_with_sender_caption(monkeypatch):
     user_id = uuid.uuid4()
-    post = AsyncMock(return_value=None)
+    post = AsyncMock(return_value=12345)
     monkeypatch.setattr(sender.settings, "TELEGRAM_BOT_TOKEN", "test-token")
     monkeypatch.setattr(sender, "_chat_id_for", AsyncMock(return_value=500117))
     monkeypatch.setattr(sender, "_post_audio", post)
@@ -25,7 +25,7 @@ async def test_audio_is_sent_with_sender_caption(monkeypatch):
         caption="Kimdan: Rahbar",
     )
 
-    assert result == {"skipped": False, "sent": True}
+    assert result == {"skipped": False, "sent": True, "message_id": 12345}
     post.assert_awaited_once_with(
         500117,
         b"voice-bytes",

@@ -102,7 +102,7 @@ async def _post_audio(
     mime_type: str,
     caption: str,
     reply_markup: dict | None,
-) -> None:
+) -> int:
     """Telegram'ga brauzerdan kelgan ovozni audio sifatida yuboradi."""
     data: dict[str, str] = {
         "chat_id": str(chat_id),
@@ -128,6 +128,7 @@ async def _post_audio(
                 files={"document": (filename, audio, mime_type)},
             )
         response.raise_for_status()
+        return int(response.json()["result"]["message_id"])
 
 
 async def send_audio_to_user(
@@ -148,7 +149,7 @@ async def send_audio_to_user(
     if chat_id is None:
         return {"skipped": True, "reason": "not_linked"}
     try:
-        await _post_audio(
+        message_id = await _post_audio(
             chat_id,
             audio,
             filename=filename,
@@ -160,6 +161,41 @@ async def send_audio_to_user(
         logger.warning("telegram audio send failed user=%s: %s", user_id, exc)
         return {"skipped": False, "sent": False, "error": str(exc)}
     await _increment_task_delivery(db, task)
+    return {"skipped": False, "sent": True, "message_id": message_id}
+
+
+async def edit_audio_caption_for_user(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    message_id: int,
+    caption: str,
+    reply_markup: dict | None = None,
+) -> dict:
+    """Oldin yuborilgan audio/document captionini transkript bilan yangilaydi."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return {"skipped": True, "reason": "telegram_not_configured"}
+    chat_id = await _chat_id_for(db, user_id)
+    if chat_id is None:
+        return {"skipped": True, "reason": "not_linked"}
+    payload: dict[str, object] = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "caption": caption[:1024],
+        "parse_mode": "HTML",
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(
+                f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/editMessageCaption",
+                json=payload,
+            )
+            response.raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("telegram audio caption edit failed user=%s: %s", user_id, exc)
+        return {"skipped": False, "sent": False, "error": str(exc)}
     return {"skipped": False, "sent": True}
 
 

@@ -95,6 +95,8 @@
   }
   body {
     @apply bg-background text-foreground font-sans;
+    max-width: 100%;
+    overflow-x: clip;
   }
 }
 
