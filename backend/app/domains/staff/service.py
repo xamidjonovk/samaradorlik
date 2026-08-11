@@ -199,13 +199,26 @@ async def resolve_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None
 
 
 async def reporting_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | None:
-    """Faqat xodimning o'zi va manager daraxtidagi bo'ysunuvchilari.
+    """O'zi, manager daraxti va bir bo'limdagi past darajalar.
 
     Reyting bo'limi bo'limdoshlarni emas, aynan reporting-line'ni ko'rsatadi.
     """
     if viewer.role == Role.SUPER_ADMIN:
         return None
-    return await _report_subtree(db, viewer.id)
+    visible = await _report_subtree(db, viewer.id)
+    if viewer.department_id is not None:
+        lower_level_peers = (
+            await db.execute(
+                select(User.id).where(
+                    User.department_id == viewer.department_id,
+                    User.level > viewer.level,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        visible.update(lower_level_peers)
+    return visible
 
 
 async def activity_series(

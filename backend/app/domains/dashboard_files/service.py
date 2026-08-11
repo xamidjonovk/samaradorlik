@@ -48,6 +48,19 @@ async def visible_assignee_ids(db: AsyncSession, viewer: User) -> set[uuid.UUID]
     if viewer.department_id is None:
         dept_ids = []
     else:
+        # L2 rahbar shu bo'limdagi L3/L4... xodimlarni ham ko'radi. Teng
+        # darajadagi A1/A2 xodimlar esa bir-biriga ochilmaydi.
+        same_department_lower = (
+            await db.execute(
+                select(User.id).where(
+                    User.department_id == viewer.department_id,
+                    User.level > viewer.level,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
+                )
+            )
+        ).scalars().all()
+        visible.update(same_department_lower)
         anchor = (
             select(Department.id.label("id"))
             .where(Department.parent_id == viewer.department_id)
