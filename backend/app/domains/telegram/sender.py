@@ -19,6 +19,7 @@ fan-out must never fail the transaction that produced it.
 from __future__ import annotations
 
 import logging
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -93,6 +94,112 @@ async def _post_message(
         r.raise_for_status()
 
 
+async def _post_audio(
+    chat_id: int,
+    audio: bytes,
+    *,
+    filename: str,
+    mime_type: str,
+    caption: str,
+    reply_markup: dict | None,
+) -> None:
+    """Telegram'ga brauzerdan kelgan ovozni audio sifatida yuboradi."""
+    data: dict[str, str] = {
+        "chat_id": str(chat_id),
+        "caption": caption[:1024],
+        "parse_mode": "HTML",
+    }
+    if reply_markup is not None:
+        data["reply_markup"] = json.dumps(reply_markup)
+    url = f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/sendAudio"
+    async with httpx.AsyncClient(timeout=30) as client:
+        response = await client.post(
+            url,
+            data=data,
+            files={"audio": (filename, audio, mime_type)},
+        )
+        # Chrome odatda WebM/Opus beradi; ayrim Telegram Bot API versiyalari
+        # sendAudio'da faqat MP3/M4A qabul qiladi. Audio yo'qolmasin — o'sha
+        # fayl caption bilan document sifatida baribir yetib boradi.
+        if response.status_code == 400:
+            response = await client.post(
+                f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/sendDocument",
+                data=data,
+                files={"document": (filename, audio, mime_type)},
+            )
+        response.raise_for_status()
+
+
+async def send_audio_to_user(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    audio: bytes,
+    filename: str,
+    mime_type: str,
+    caption: str,
+    reply_markup: dict | None = None,
+    task=None,
+) -> dict:
+    """Tezkor topshiriq audiosi: quiet-hours va AI natijasini kutmaydi."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return {"skipped": True, "reason": "telegram_not_configured"}
+    chat_id = await _chat_id_for(db, user_id)
+    if chat_id is None:
+        return {"skipped": True, "reason": "not_linked"}
+    try:
+        await _post_audio(
+            chat_id,
+            audio,
+            filename=filename,
+            mime_type=mime_type,
+            caption=caption,
+            reply_markup=reply_markup,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("telegram audio send failed user=%s: %s", user_id, exc)
+        return {"skipped": False, "sent": False, "error": str(exc)}
+    await _increment_task_delivery(db, task)
+    return {"skipped": False, "sent": True}
+
+
+async def send_followup_to_user(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    text: str,
+    reply_markup: dict | None = None,
+    task=None,
+) -> dict:
+    """Background transkripsiya tayyor bo'lgandagi bevosita Telegram xabari."""
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return {"skipped": True, "reason": "telegram_not_configured"}
+    chat_id = await _chat_id_for(db, user_id)
+    if chat_id is None:
+        return {"skipped": True, "reason": "not_linked"}
+    try:
+        await _post_message(chat_id, text[:MAX_MESSAGE_CHARS], reply_markup)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("telegram follow-up failed user=%s: %s", user_id, exc)
+        return {"skipped": False, "sent": False, "error": str(exc)}
+    await _increment_task_delivery(db, task)
+    return {"skipped": False, "sent": True}
+
+
+async def _increment_task_delivery(db: AsyncSession, task) -> None:
+    task_id = getattr(task, "id", None)
+    if task_id is None:
+        return
+    from app.domains.tasks.models import Task
+
+    await db.execute(
+        update(Task)
+        .where(Task.id == task_id)
+        .values(telegram_delivery_count=Task.telegram_delivery_count + 1)
+    )
+    await db.commit()
+
+
 async def send_to_user(
     db: AsyncSession,
     *,
@@ -147,15 +254,6 @@ async def send_to_user(
     # Bu hisoblagich faqat Task bilan bog'langan va Telegram API qabul qilgan
     # xabarlardan oshadi. Shuning uchun dashboarddagi son "jo'natishga
     # urinish" emas, amalda yetkazilgan xabarlar sonidir.
-    task_id = getattr(task, "id", None)
-    if task_id is not None:
-        from app.domains.tasks.models import Task
-
-        await db.execute(
-            update(Task)
-            .where(Task.id == task_id)
-            .values(telegram_delivery_count=Task.telegram_delivery_count + 1)
-        )
-        await db.commit()
+    await _increment_task_delivery(db, task)
 
     return {"skipped": False, "sent": True}

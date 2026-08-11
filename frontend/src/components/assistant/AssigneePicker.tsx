@@ -8,9 +8,8 @@
  * ismning aniq yozilishini bilmaydi yoki avval bo'limda kim borligini ko'rmoqchi
  * bo'ladi. Endi ochilishi bilan ro'yxat chiqadi, yozish esa uni TORAYTIRADI.
  *
- * Ma'lumot manbai: mavjud `usersApi.list()` (`GET /v1/users`). Yangi endpoint
- * qo'shilmadi, umumiy `shared/` paketiga ham tegilmadi (u mobil ilova bilan
- * baham ko'riladi).
+ * Ma'lumot manbai: `taskFlowApi.assignableUsers()`. Shu sababli qidiruvda
+ * ko'ringan xodimlar backend ruxsat beradigan ijrochilar bilan bir xil.
  *
  * Katalog SESSIYA davomida BIR MARTA yuklanadi va modul darajasida keshlanadi,
  * shuning uchun:
@@ -24,10 +23,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usersApi } from "@hokimiyat/shared/api";
+import { taskFlowApi } from "@hokimiyat/shared/api";
 import type { User } from "@hokimiyat/shared/types";
 
 import { MSIcon } from "@/components/ui/ms-icon";
+import { useAuthStore } from "@/store/authStore";
 
 import { S } from "./strings";
 
@@ -44,6 +44,7 @@ export interface PickedUser {
    */
   department_id?: string | null;
   role?: string | null;
+  job_title?: string | null;
 }
 
 /** id → bo'lim nomi. Berilmasa, avvalgidek rol bo'yicha guruhlanadi. */
@@ -75,12 +76,13 @@ const ROLE_LABEL: Record<string, string> = {
  * `Promise` saqlanadi: bir vaqtda ochilgan bir necha tanlagich ham bitta
  * so'rovni kutadi, takrorlanmaydi.
  */
-let directoryPromise: Promise<PickedUser[]> | null = null;
+const directoryPromises = new Map<string, Promise<PickedUser[]>>();
 
-function loadDirectory(): Promise<PickedUser[]> {
-  if (!directoryPromise) {
-    directoryPromise = usersApi
-      .list({ is_active: true })
+function loadDirectory(userId: string): Promise<PickedUser[]> {
+  let promise = directoryPromises.get(userId);
+  if (!promise) {
+    promise = taskFlowApi
+      .assignableUsers()
       .then((r) =>
         ((r.data as User[]) ?? []).map((u) => ({
           id: u.id,
@@ -90,15 +92,17 @@ function loadDirectory(): Promise<PickedUser[]> {
           department_id: (u as unknown as { department_id?: string | null })
             .department_id,
           role: (u as unknown as { role?: string }).role,
+          job_title: (u as unknown as { job_title?: string | null }).job_title,
         })),
       )
       .catch((err) => {
         // Xato keshlanmasin — keyingi ochilishda qayta urinilsin.
-        directoryPromise = null;
+        directoryPromises.delete(userId);
         throw err;
       });
+    directoryPromises.set(userId, promise);
   }
-  return directoryPromise;
+  return promise;
 }
 
 const APOSTROPHES = /[ʻʼ‘’`´']/g;
@@ -136,7 +140,9 @@ function matches(
   if (terms.length === 0) return true;
   const hay = `${normalise(u.full_name)} ${normalise(
     deptNameOf(u, deptNames),
-  )} ${normalise(ROLE_LABEL[u.role ?? ""] ?? u.role ?? "")}`;
+  )} ${normalise(u.job_title)} ${normalise(
+    ROLE_LABEL[u.role ?? ""] ?? u.role ?? "",
+  )}`;
   return terms.every((t) => hay.includes(t) || hay.includes(stem(t)));
 }
 
@@ -177,6 +183,7 @@ export function AssigneePicker({
   emptyHint?: string;
   onChange: (ids: string[], picked: PickedUser[]) => void;
 }) {
+  const directoryOwnerId = useAuthStore((state) => state.user?.id ?? "anonymous");
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [directory, setDirectory] = useState<PickedUser[] | null>(null);
@@ -207,7 +214,7 @@ export function AssigneePicker({
     if (!open || directory) return;
     let cancelled = false;
     setLoadError(false);
-    void loadDirectory()
+    void loadDirectory(directoryOwnerId)
       .then((list) => {
         if (!cancelled) setDirectory(list);
       })
@@ -217,7 +224,14 @@ export function AssigneePicker({
     return () => {
       cancelled = true;
     };
-  }, [open, directory]);
+  }, [open, directory, directoryOwnerId]);
+
+  // Shu SPA ichida boshqa account login qilsa eski account katalogi ekranda
+  // qolmasin. Promise keshi ham user id bo'yicha ajratilgan.
+  useEffect(() => {
+    setDirectory(null);
+    setLoadError(false);
+  }, [directoryOwnerId]);
 
   // ── Filtrlash — mijozda, serverga qayta so'rov yo'q ────────────────────
   const visible = useMemo(() => {
@@ -414,9 +428,9 @@ export function AssigneePicker({
                           aria-hidden="true"
                         />
                         <span className="min-w-0 flex-1 truncate">{u.full_name}</span>
-                        {u.role && (
+                        {(u.job_title || u.role) && (
                           <span className="shrink-0 text-[11px] text-muted-foreground">
-                            {ROLE_LABEL[u.role] ?? u.role}
+                            {u.job_title || ROLE_LABEL[u.role ?? ""] || u.role}
                           </span>
                         )}
                       </button>

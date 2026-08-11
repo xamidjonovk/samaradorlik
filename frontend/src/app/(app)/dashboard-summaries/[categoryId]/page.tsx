@@ -36,6 +36,7 @@ import { useAuthStore } from "@/store/authStore";
 import { UNCATEGORIZED_SLUG } from "@/components/dashboard-files/SummaryTickets";
 import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
 import DashboardSpecEditor, {
+  apiErrorMessage,
   EMPTY_SPEC,
   type SpecPreview,
 } from "@/components/reports/DashboardSpecEditor";
@@ -411,7 +412,13 @@ function TicketEditor({
         false,
         aiPrompt,
         false, // persist=false — bu faqat ko'rish
-        { regenerate, prompt_override: prompt, block },
+        {
+          regenerate,
+          // Oddiy recompute promtdan foydalanmaydi. Saqlangan uzun promtni
+          // bekorga yuborish request validation'ni yiqitmasin.
+          prompt_override: aiPrompt || regenerate || block ? prompt : undefined,
+          block,
+        },
       );
       return res.data as SpecPreview;
     },
@@ -473,10 +480,7 @@ function TicketEditor({
       setPreviewData(data);
       setErr(data.ai_error ?? null);
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "AI qaytadan tuza olmadi.",
-      );
+      setErr(apiErrorMessage(e, "AI qaytadan tuza olmadi."));
     } finally {
       setBusyAi(false);
     }
@@ -503,10 +507,7 @@ function TicketEditor({
       await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
       onClose();
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "Saqlab bo'lmadi.",
-      );
+      setErr(apiErrorMessage(e, "Saqlab bo'lmadi."));
     } finally {
       setSaving(false);
     }
@@ -527,10 +528,7 @@ function TicketEditor({
       await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
       onClose();
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "Qo'lda tahrirlarni saqlab bo'lmadi.",
-      );
+      setErr(apiErrorMessage(e, "Qo'lda tahrirlarni saqlab bo'lmadi."));
     } finally {
       setSaving(false);
     }
@@ -545,10 +543,7 @@ function TicketEditor({
       await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
       onClose();
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "Dashboardni o'chirib bo'lmadi.",
-      );
+      setErr(apiErrorMessage(e, "Dashboardni o'chirib bo'lmadi."));
     } finally {
       setSaving(false);
     }

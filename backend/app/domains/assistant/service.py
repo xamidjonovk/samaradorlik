@@ -213,13 +213,21 @@ async def analyze_submission(
         await _fail(db, sub, draft, "Yuboruvchi topilmadi")
         return
 
-    sub.status = SubmissionStatus.ANALYZING.value
-    draft.state = DraftState.ANALYZING.value
-    record_event(
-        db, draft, to_state=DraftState.ANALYZING.value,
-        from_state=DraftState.NEW.value, actor_id=None,
-    )
-    await db.commit()
+    # Yangi submit endpoint bu holatni queue'ga qo'yishdan oldin belgilaydi,
+    # retry endpoint esa FAILED/EDITING holatdan shu yerga kiradi. Birinchi
+    # holatda ikkinchi ANALYZING event yozmaymiz.
+    if draft.state != DraftState.ANALYZING.value:
+        previous_state = draft.state
+        sub.status = SubmissionStatus.ANALYZING.value
+        draft.state = DraftState.ANALYZING.value
+        record_event(
+            db,
+            draft,
+            to_state=DraftState.ANALYZING.value,
+            from_state=previous_state,
+            actor_id=None,
+        )
+        await db.commit()
 
     try:
         source_text, is_document = await _build_source_text(db, sub)

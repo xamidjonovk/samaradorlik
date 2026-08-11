@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
 from sqlalchemy import Integer, and_, case, func, or_, select, update
@@ -42,6 +42,7 @@ from app.domains.tasks.models import (
     TaskFormFieldValue,
     TaskHistoryGrant,
     TaskResponse,
+    TaskPriority,
     TaskStatus,
     TaskType,
 )
@@ -1164,6 +1165,139 @@ async def voice_draft(
         priority=priority,
         deadline=extracted.get("due_date") or None,
     )
+
+
+@router.post("/quick-voice", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
+async def create_quick_voice_task(
+    file: UploadFile = File(...),
+    assignee_ids: List[UUID] = Form(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
+):
+    """Audio va ijrochilar bilan topshiriqni AI ni kutmasdan yaratadi.
+
+    Request faqat faylni durable storage'ga yozish va Task yaratishni kutadi.
+    Telegram audio/xabar hamda transkripsiya Celery'da bajariladi; transkript
+    tayyor bo'lgach shu topshiriqning title/description maydonlari yangilanadi.
+    """
+    # Takroriy id bir xodimga ikki marta xabar yubormasin.
+    assignee_ids = list(dict.fromkeys(assignee_ids))
+    if not assignee_ids:
+        raise HTTPException(status_code=422, detail="Kamida bitta ijrochi tanlang")
+
+    from app.domains.taskflow import service as flow_service
+
+    try:
+        await flow_service.validate_assignment(db, current_user, assignee_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await _reject_locked_assignees(db, assignee_ids)
+
+    audio = await file.read()
+    mime = file.content_type or "audio/webm"
+    if not audio:
+        raise HTTPException(status_code=400, detail="Ovoz yozilmadi")
+    if not mime.startswith("audio/"):
+        raise HTTPException(status_code=415, detail="Ovoz fayli formati noto'g'ri")
+    if len(audio) > settings.VOICE_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Ovoz yozuvi hajmi juda katta")
+
+    from app.domains.calendar.service import business_deadline_default
+
+    deadline = await business_deadline_default(
+        db,
+        datetime.now(timezone.utc),
+        settings.DEFAULT_DEADLINE_DAYS,
+        department_id=current_user.department_id,
+    )
+    task = Task(
+        title="Ovozli tezkor topshiriq",
+        description="Ovozli topshiriq tahlil qilinmoqda…",
+        type=TaskType.TEAM if len(assignee_ids) > 1 else TaskType.SIMPLE,
+        priority=TaskPriority.MEDIUM,
+        creator_id=current_user.id,
+        department_id=current_user.department_id,
+        deadline=deadline,
+        status=TaskStatus.ASSIGNED,
+        tags=["voice", "quick"],
+    )
+    db.add(task)
+    await db.flush()
+
+    for index, uid in enumerate(assignee_ids):
+        db.add(
+            TaskAssignee(
+                task_id=task.id,
+                user_id=uid,
+                is_responsible=index == 0,
+                status=TaskStatus.ASSIGNED,
+            )
+        )
+
+    file_id = uuid.uuid4()
+    extension = "ogg" if "ogg" in mime else "webm"
+    filename = f"ovozli-topshiriq.{extension}"
+    key = f"tasks/{task.id}/{file_id}/{filename}"
+    put_object(key, audio, mime)
+    db.add(
+        TaskFile(
+            id=file_id,
+            task_id=task.id,
+            user_id=current_user.id,
+            minio_key=key,
+            filename=filename,
+            size_bytes=len(audio),
+            content_type=mime,
+        )
+    )
+    db.add(
+        AuditLog(
+            entity_type="task",
+            entity_id=str(task.id),
+            action="quick_voice_created",
+            new_data={
+                "assignees": [str(i) for i in assignee_ids],
+                "audio_file_id": str(file_id),
+            },
+            user_id=current_user.id,
+            user_email=current_user.email,
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        # MinIO yozuvi DB transactionidan tashqarida; commit yiqilsa orphan
+        # audio qoldirmaymiz.
+        try:
+            delete_object(key)
+        except Exception:  # noqa: BLE001 — asl DB xatosini saqlab qolish muhim
+            logger.exception("quick-voice: orphan audio cleanup failed key=%s", key)
+        raise
+
+    # Brokerga topshirish millisekundlik; STT/AI/Telegram request ichida emas.
+    from app.celery.tasks.quick_voice_task import process_quick_voice_task
+
+    job_args = (
+        str(task.id),
+        str(file_id),
+        str(current_user.id),
+        [str(i) for i in assignee_ids],
+    )
+    analysis_status = "queued"
+    try:
+        process_quick_voice_task.delay(*job_args)
+    except Exception:
+        # Publish natijasi noaniq bo'lganda ikkinchi local worker ishga
+        # tushirilmaydi — bu Telegram audioni ikki marta yuborishi mumkin.
+        logger.exception("quick-voice: celery enqueue failed")
+        analysis_status = "queue_failed"
+        task.description = "Audio saqlandi, lekin background tahlil navbatiga yuborilmadi."
+        await db.commit()
+    return {
+        "id": str(task.id),
+        "status": "created",
+        "analysis_status": analysis_status,
+    }
 
 
 @router.get("/{task_id}", response_model=TaskOut)

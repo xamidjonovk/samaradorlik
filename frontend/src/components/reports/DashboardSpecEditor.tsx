@@ -94,6 +94,24 @@ export function isSpecEmpty(spec: ReportDashboardSpec | null | undefined): boole
   );
 }
 
+/** FastAPI 422 javobidagi `detail` massivini React render qila oladigan matnga
+ * aylantiradi. Aks holda obyektlar massivi JSX'ga tushib React #31 beradi. */
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data
+    ?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((item) => {
+      if (typeof item === "string" && item.trim()) return [item];
+      if (!item || typeof item !== "object") return [];
+      const msg = (item as { msg?: unknown }).msg;
+      return typeof msg === "string" && msg.trim() ? [msg] : [];
+    });
+    if (messages.length) return messages.join(" ");
+  }
+  return fallback;
+}
+
 /** Oddiy `select` — Radix Select dialog ichida ichma-ich ochilganda sakraydi. */
 function Picker<T extends string>({
   value,
@@ -436,10 +454,7 @@ export default function DashboardSpecEditor({
         setNote(data.ai_error ?? null);
         setDirty(false);
       } catch (e: unknown) {
-        setErr(
-          (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-            "Dashboardni saqlab bo'lmadi.",
-        );
+        setErr(apiErrorMessage(e, "Dashboardni saqlab bo'lmadi."));
       } finally {
         setBusy(null);
       }
@@ -472,10 +487,7 @@ export default function DashboardSpecEditor({
       setNote(data.ai_error ?? null);
       setDirty(false);
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "Dashboardni yaratib bo'lmadi.",
-      );
+      setErr(apiErrorMessage(e, "Dashboardni yaratib bo'lmadi."));
     } finally {
       setBusy(null);
     }
@@ -503,10 +515,7 @@ export default function DashboardSpecEditor({
       setNote(data.ai_error ?? null);
       if (!data.ai_error) setBlockPrompt((prev) => ({ ...prev, [key]: "" }));
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "AI bu elementni qayta yoza olmadi.",
-      );
+      setErr(apiErrorMessage(e, "AI bu elementni qayta yoza olmadi."));
     } finally {
       setBlockBusy(null);
     }
@@ -532,10 +541,7 @@ export default function DashboardSpecEditor({
       setDirty(false);
       if (!data.ai_error) setAiPrompt("");
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "AI so'rovni bajara olmadi.",
-      );
+      setErr(apiErrorMessage(e, "AI so'rovni bajara olmadi."));
     } finally {
       setBusy(null);
     }
@@ -649,10 +655,7 @@ export default function DashboardSpecEditor({
       onSpecChange(data.spec);
       setDirty(false);
     } catch (e: unknown) {
-      setErr(
-        (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
-          "O'zgarishni saqlab bo'lmadi.",
-      );
+      setErr(apiErrorMessage(e, "O'zgarishni saqlab bo'lmadi."));
     } finally {
       setBusy(null);
     }

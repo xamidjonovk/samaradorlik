@@ -33,6 +33,7 @@ import {
 import { DayPicker, dayLabel, dayRange, fromDayKey, toDayKey } from "./DayPicker";
 import { DraftTaskRow } from "./DraftTaskRow";
 import { useAdjustPendingCount } from "./PendingBadge";
+import { wsClient } from "@/lib/ws";
 import { OriginalBlock, StateBadge, formatWhen } from "./shared";
 import { S } from "./strings";
 
@@ -93,6 +94,34 @@ export function DraftPanel() {
       cancelled = true;
     };
   }, [day]);
+
+  // Background STT/AI tugaganda ochiq panel o'zi yangilanadi. Faqat
+  // ANALYZING kartalar almashtiriladi — boshqa kartadagi saqlanmagan qo'lda
+  // tahrirni polling ustiga yozmaydi. WS tez yo'l, 3s polling kafolat.
+  const hasAnalyzing = groups.some((group) => group.state === "analyzing");
+  useEffect(() => {
+    if (!hasAnalyzing) return;
+    let cancelled = false;
+    const refreshAnalyzing = () => {
+      const { from, to } = dayRange(day);
+      void listDraftGroups(from, to, "pending").then((res) => {
+        if (cancelled) return;
+        const fresh = new Map(res.items.map((group) => [group.draft_id, group]));
+        setGroups((current) =>
+          current.map((group) =>
+            group.state === "analyzing" ? fresh.get(group.draft_id) ?? group : group,
+          ),
+        );
+      });
+    };
+    const off = wsClient.on("assistant.draft.created", refreshAnalyzing);
+    const timer = window.setInterval(refreshAnalyzing, 3_000);
+    return () => {
+      cancelled = true;
+      off();
+      window.clearInterval(timer);
+    };
+  }, [day, hasAnalyzing]);
 
   // Saqlanmagan tahrir bilan sahifadan chiqilsa ogohlantiramiz. Guruhlar
   // o'z holatini `dirtyRef` orqali bildiradi.
@@ -293,7 +322,12 @@ function GroupCard({
       {/* Asl murojaat — guruh boshida, BIR MARTA. */}
       <OriginalBlock submission={group.submission} />
 
-      {group.tasks.length > 0 ? (
+      {group.state === "analyzing" && group.tasks.length === 0 ? (
+        <div className="flex items-center gap-3 rounded-lg border border-dashed px-4 py-5 text-sm text-muted-foreground">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          Ovoz va fayllar backgroundda tahlil qilinmoqda…
+        </div>
+      ) : group.tasks.length > 0 ? (
         <div className="space-y-3">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             {S.groupTasks}

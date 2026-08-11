@@ -313,7 +313,10 @@ class SubmissionDashboardUpdate(BaseModel):
     regenerate: bool = False
     #: Generatsiyada ishlatiladigan promt. Bo'sh bo'lsa topshiriqda saqlangani
     #: olinadi. Tahrirlash rejimida admin promtni SAQLAMASDAN sinab ko'radi.
-    prompt_override: Optional[str] = Field(default=None, max_length=4000)
+    # `DashboardItem.prompt_text` Text may already be longer than 4000 chars
+    # (AI block instructions are appended to it).  Reusing that saved prompt
+    # in edit mode must not make an otherwise valid recompute request fail.
+    prompt_override: Optional[str] = None
 
     #: ── bitta elementni promt bilan qayta yozish ───────────────────────────
     #: Uchalasi birga to'ldirilganda AI FAQAT o'sha blokni qayta yozadi;

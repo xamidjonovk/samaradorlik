@@ -31,6 +31,8 @@ celery_app = Celery(
         "app.celery.tasks.daily_digest",
         "app.celery.tasks.overdue_digest",
         "app.celery.tasks.dashboard_items",
+        "app.celery.tasks.quick_voice_task",
+        "app.celery.tasks.assistant_submission",
     ],
 )
 

@@ -141,6 +141,11 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
     """Mirror one event to Telegram. Never raises into the emitting request."""
     if event.event_type not in TELEGRAM_EVENTS:
         return
+    # Tezkor ovozli topshiriq Telegramga caption + audio bilan alohida
+    # yuboriladi. Shu event ilova/push uchun qoladi, lekin Telegramda ikkinchi
+    # matn kartochkasini takrorlamaydi.
+    if (event.data or {}).get("skip_telegram"):
+        return
 
     try:
         if not await _channel_enabled(db, event.user_id, event.notif_type):

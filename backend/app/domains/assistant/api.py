@@ -340,6 +340,16 @@ async def create_submission(
         db, draft, to_state=DraftState.NEW.value, actor_id=current_user.id,
         note="Yuborildi",
     )
+    sub.status = SubmissionStatus.ANALYZING.value
+    draft.state = DraftState.ANALYZING.value
+    assistant_svc.record_event(
+        db,
+        draft,
+        to_state=DraftState.ANALYZING.value,
+        from_state=DraftState.NEW.value,
+        actor_id=None,
+        note="Background tahlil navbatiga qo'yildi",
+    )
     db.add(
         AuditLog(
             entity_type="assistant_submission",
@@ -353,33 +363,31 @@ async def create_submission(
     # History exists on disk from here on — analysis can fail freely.
     await db.commit()
 
-    if audio_bytes and not transcript_value:
-        try:
-            text_from_audio = await assistant_svc.transcribe_audio(
-                audio_bytes, audio_mime or "audio/webm"
-            )
-            sub.transcript = (text_from_audio or "").strip() or None
-            await db.commit()
-        except Exception as exc:  # noqa: BLE001 — keep the original, fail visibly
-            sub.status = SubmissionStatus.FAILED.value
-            sub.error_message = f"Ovozni matnga aylantirib bo'lmadi: {exc}"[:1000]
-            draft.state = DraftState.FAILED.value
-            draft.error_message = sub.error_message
-            assistant_svc.record_event(
-                db, draft, to_state=DraftState.FAILED.value,
-                from_state=DraftState.NEW.value, actor_id=None,
-                note=sub.error_message,
-            )
-            await db.commit()
-            return await _draft_out(db, draft, with_submission=True)
-
-    await assistant_svc.analyze_submission(db, sub.id, current_user.id)
-    await db.refresh(draft)
-    # Nudge every reviewer's open tab so the sidebar badge is right immediately
-    # instead of on the next refetch. Swallows its own errors.
-    await assistant_events.notify_reviewers(
-        db, assistant_events.DRAFT_CREATED, {"draft_id": str(draft.id)}
+    # STT + PDF extraction + AI endi request ichida emas. Audio/fayllar va
+    # qoralama yuqorida commit bo'ldi; UI 201 ni darhol oladi, worker esa shu
+    # durable id lar orqali ishni davom ettiradi.
+    from app.celery.tasks.assistant_submission import (
+        process_assistant_submission,
     )
+
+    job_args = (str(sub.id), str(current_user.id))
+    try:
+        process_assistant_submission.delay(*job_args)
+    except Exception:
+        logger.exception("assistant: celery enqueue failed")
+        sub.status = SubmissionStatus.FAILED.value
+        sub.error_message = "Background tahlil navbatiga yuborib bo'lmadi"
+        draft.state = DraftState.FAILED.value
+        draft.error_message = sub.error_message
+        assistant_svc.record_event(
+            db,
+            draft,
+            to_state=DraftState.FAILED.value,
+            from_state=DraftState.NEW.value,
+            actor_id=None,
+            note=sub.error_message,
+        )
+        await db.commit()
     return await _draft_out(db, draft, with_submission=True)
 
 
@@ -784,7 +792,7 @@ async def _group_out(
         #
         # `rows` includes soft-deleted ones on purpose: their existence proves
         # the analysis did extract something.
-        no_tasks=not rows and draft.state != DraftState.FAILED.value,
+        no_tasks=not rows and draft.state == DraftState.EDITING.value,
         # Rows existed but the reviewer removed every one of them.
         all_deleted=bool(rows) and not live,
         pending_count=len(pending),
@@ -919,7 +927,14 @@ async def list_draft_groups(
     # except a genuinely empty analysis, which the pending tab must still show
     # so the reviewer can retry it or add a task by hand.
     if bucket == "pending":
-        items = [g for g in items if g.tasks or g.no_tasks or g.all_deleted]
+        items = [
+            g
+            for g in items
+            if g.tasks
+            or g.no_tasks
+            or g.all_deleted
+            or g.state in {DraftState.ANALYZING.value, DraftState.FAILED.value}
+        ]
     elif bucket == "routed":
         items = [g for g in items if g.tasks]
     return DraftGroupListOut(total=len(items), items=items, truncated=truncated)

@@ -101,6 +101,30 @@ export interface SubmitInput {
   files?: File[];
 }
 
+export interface QuickVoiceTaskResult {
+  id: string;
+  status: "created";
+  analysis_status: "queued" | "queue_failed";
+}
+
+/** Audio va tanlangan ijrochilar bilan AI natijasini kutmay topshiriq yaratadi. */
+export async function submitQuickVoiceTask(
+  audio: Blob,
+  assigneeIds: string[],
+): Promise<QuickVoiceTaskResult> {
+  const form = new FormData();
+  form.append("file", audio, "ovozli-topshiriq.webm");
+  for (const id of assigneeIds) form.append("assignee_ids", id);
+  const res = await apiFetch("/api/v1/tasks/quick-voice", {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await detail(res, "Tezkor topshiriqni yuborib bo'lmadi"));
+  }
+  return (await res.json()) as QuickVoiceTaskResult;
+}
+
 export async function submitAssistant(input: SubmitInput): Promise<Draft> {
   const form = new FormData();
   if (input.text) form.append("text", input.text);
