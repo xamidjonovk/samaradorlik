@@ -19,6 +19,7 @@ import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type { DashboardTicketCategory } from "@hokimiyat/shared/types";
 
 import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -78,7 +79,7 @@ function tileOf(key: string) {
 }
 
 export function SummaryTickets() {
-  const { data: categories, isLoading } = useQuery({
+  const { data: categories, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["dashboard-ticket-categories"],
     queryFn: () =>
       dashboardFilesApi
@@ -134,6 +135,15 @@ export function SummaryTickets() {
               <Skeleton key={i} className="h-32 rounded-[20px]" />
             ))}
           </div>
+        ) : isError ? (
+          <div className="rounded-[20px] border border-dashed border-red-300 bg-red-50/60 px-6 py-8 text-center dark:bg-red-950/15">
+            <p className="mb-3 text-sm text-red-700 dark:text-red-300">
+              Hisobotlarni yuklash vaqtincha amalga oshmadi.
+            </p>
+            <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+              {isFetching ? "Yuklanmoqda..." : "Qayta yuklash"}
+            </Button>
+          </div>
         ) : list.length === 0 ? (
           <div className="rounded-[20px] border border-dashed border-white/60 dark:border-white/15 bg-white/40 dark:bg-white/[.04] px-6 py-10 text-center backdrop-blur-sm">
             <MSIcon
@@ -153,6 +163,7 @@ export function SummaryTickets() {
                 <Link
                   key={c.id ?? UNCATEGORIZED_SLUG}
                   href={categoryHref(c.id)}
+                  prefetch={false}
                   className={cn(
                     "group relative overflow-hidden rounded-[20px] p-4 sm:p-5",
                     "border border-white/60 dark:border-white/10 bg-white/55 dark:bg-white/[.06]",

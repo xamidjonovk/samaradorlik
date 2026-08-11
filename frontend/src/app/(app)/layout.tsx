@@ -408,6 +408,7 @@ function NavLink({
   return (
     <Link
       href={item.href}
+      prefetch={false}
       onClick={onNavigate}
       className={cn(
         "flex items-center gap-3 min-h-11 py-2.5 text-sm transition-colors border-l-2",
@@ -711,6 +712,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-2 md:gap-3 pl-2 md:pl-3 md:border-l border-[#e6e6e6]">
                 <Link
                   href="/profile"
+                  prefetch={false}
                   className="flex items-center gap-2 md:gap-3 hover:opacity-80"
                   aria-label="Mening profilim"
                 >

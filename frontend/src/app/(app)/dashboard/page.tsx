@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
@@ -9,6 +9,7 @@ import { useAuthStore } from "@/store/authStore";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { VoiceTaskButton } from "@/components/tasks/VoiceTaskButton";
 import { TaskInsightVoiceButton } from "@/components/tasks/TaskInsightVoiceButton";
+import { LazyDashboardSection } from "@/components/dashboard/LazyDashboardSection";
 
 // ECharts-backed map → browser only, lazy so it never weighs down the dashboard
 // for users without the widget permission.
@@ -155,6 +156,22 @@ export default function DashboardPage() {
   // staff:view is default-deny (seeded with no role_permissions rows), so the
   // widget stays hidden until an admin grants it per user.
   const canStaffMonitor = useHasPermission("staff:view");
+  const [secondaryReady, setSecondaryReady] = useState(false);
+
+  // Birinchi ekran va hisobot kategoriyalariga yo'l beramiz; pastdagi reyting
+  // so'rovlari browser bo'shagach boshlanadi.
+  useEffect(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (win.requestIdleCallback) {
+      const id = win.requestIdleCallback(() => setSecondaryReady(true), { timeout: 1_500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(() => setSecondaryReady(true), 800);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const { data, isLoading } = useQuery({
     queryKey: ["tasks", "all"],
@@ -166,13 +183,13 @@ export default function DashboardPage() {
     queryKey: ["users", "leaderboard"],
     queryFn: () =>
       usersApi.leaderboard({ limit: 5 }).then((r) => r.data as LeaderboardEntry[]),
-    enabled: canLeaderboard,
+    enabled: canLeaderboard && secondaryReady,
   });
 
   const { data: departments } = useQuery({
     queryKey: ["departments", "all"],
     queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
-    enabled: canLeaderboard,
+    enabled: canLeaderboard && secondaryReady,
   });
 
   const tasks: Task[] = data ?? [];
@@ -503,14 +520,16 @@ export default function DashboardPage() {
           list. Row order comes from /admin/task-sources drag-and-drop. Sits
           above the leaderboard: it answers "where is the work coming from",
           which leaders read before the per-person ranking. */}
-      <TaskSourceStatsTable />
+      <LazyDashboardSection height={290}>
+        <TaskSourceStatsTable />
+      </LazyDashboardSection>
 
       {/* ── D2b leaderboard — Samaradorlik reytingi (report:view) ──────── */}
       {canLeaderboard && leaderboard && leaderboard.length > 0 && (
         <Card className={CARD}>
           <CardContent className="p-6">
             <div className="flex items-center justify-between mb-4">
-              <Link href="/performance-rating" className="text-base font-bold text-[#343C6A] hover:underline dark:text-foreground">
+              <Link href="/performance-rating" prefetch={false} className="text-base font-bold text-[#343C6A] hover:underline dark:text-foreground">
                 Samaradorlik reytingi
               </Link>
             </div>
@@ -542,6 +561,8 @@ export default function DashboardPage() {
                         <img
                           src={u.avatar_url}
                           alt=""
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -584,11 +605,19 @@ export default function DashboardPage() {
 
       {/* staff monitoring — default-deny widget, granted per user in the admin
           permission manager (staff:view). */}
-      {canStaffMonitor && <StaffMonitorWidget />}
+      {canStaffMonitor && (
+        <LazyDashboardSection height={420}>
+          <StaffMonitorWidget />
+        </LazyDashboardSection>
+      )}
 
       {/* permission-gated region widget — sits beneath the task blocks; its
           "Hududiy tahlil" title lives inside the card (before the selects). */}
-      {canRegionMap && <RegionMapWidget />}
+      {canRegionMap && (
+        <LazyDashboardSection height={460}>
+          <RegionMapWidget />
+        </LazyDashboardSection>
+      )}
     </div>
   );
 }

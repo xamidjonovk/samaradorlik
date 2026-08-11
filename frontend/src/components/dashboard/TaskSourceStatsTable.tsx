@@ -155,6 +155,7 @@ export function TaskSourceStatsTable() {
                   <td className="rounded-l-[16px] border-y border-l border-white/50 dark:border-white/10 bg-white/45 dark:bg-white/[.06] group-hover:bg-white/75 dark:group-hover:bg-white/[.12] backdrop-blur-md transition-colors py-3.5 pl-4 pr-3">
                     <Link
                       href={detailHref(row, "total")}
+                      prefetch={false}
                       className="flex items-center gap-2.5 min-w-0 text-[16px] font-bold text-[#343C6A] dark:text-foreground hover:text-[#396AFF] hover:underline underline-offset-4"
                     >
                       <span
@@ -182,6 +183,7 @@ export function TaskSourceStatsTable() {
                         ) : (
                           <Link
                             href={detailHref(row, c.key)}
+                            prefetch={false}
                             className={cn(
                               "inline-flex min-w-[52px] justify-center rounded-2xl px-3.5 py-1.5 text-xl font-black tabular-nums shadow-sm backdrop-blur-sm transition-transform hover:scale-110",
                               c.bg,
