@@ -105,7 +105,9 @@ function loadDirectory(userId: string): Promise<PickedUser[]> {
   return promise;
 }
 
-const APOSTROPHES = /[ʻʼ‘’`´']/g;
+// O'zbek tutuq belgisi klaviatura, Word va Telegramdan turlicha keladi.
+// Ularning barchasi qidiruvda bitta belgi hisoblanadi.
+const APOSTROPHES = /[ʻʼ‘’‛`´'′＇﹐]/g;
 
 /** Solishtirishdan oldin normallashtirish — tutuq belgisi va registr yo'qoladi. */
 function normalise(text: string | null | undefined): string {
@@ -132,6 +134,30 @@ function stem(word: string): string {
   return word;
 }
 
+/** Birgina klaviatura xatosida ham mos xodimni yashirmaslik uchun. */
+function isNear(word: string, term: string): boolean {
+  if (word === term || Math.abs(word.length - term.length) > 1) return false;
+  let changes = 0;
+  let i = 0;
+  let j = 0;
+  while (i < word.length && j < term.length) {
+    if (word[i] === term[j]) {
+      i += 1;
+      j += 1;
+    } else if (++changes > 1) {
+      return false;
+    } else if (word.length > term.length) {
+      i += 1;
+    } else if (term.length > word.length) {
+      j += 1;
+    } else {
+      i += 1;
+      j += 1;
+    }
+  }
+  return changes + (word.length - i) + (term.length - j) <= 1;
+}
+
 function matches(
   u: PickedUser,
   terms: string[],
@@ -143,7 +169,15 @@ function matches(
   )} ${normalise(u.job_title)} ${normalise(
     ROLE_LABEL[u.role ?? ""] ?? u.role ?? "",
   )}`;
-  return terms.every((t) => hay.includes(t) || hay.includes(stem(t)));
+  const words = hay.split(" ");
+  return terms.every((t) => {
+    const query = stem(t);
+    return (
+      hay.includes(t) ||
+      hay.includes(query) ||
+      (query.length >= 4 && words.some((word) => isNear(word, query)))
+    );
+  });
 }
 
 function groupLabel(u: PickedUser, deptNames?: DepartmentNameMap): string {

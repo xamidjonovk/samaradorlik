@@ -709,7 +709,7 @@ function ComposeView({
       </section>
 
       {/* AI ni kutmay audio topshiriq yaratish uchun ijrochi tanlash. */}
-      <section className={`${styles.card} px-3.5 py-3`} aria-label="Ijrochi">
+        <section className={`${styles.card} relative z-30 px-3.5 py-3`} aria-label="Ijrochi">
         <div className="mb-2 flex items-center gap-2">
           <MSIcon name="group_add" aria-hidden="true" className="h-4 w-4 text-[#154273]" />
           <span className="text-[13px] font-semibold text-[#1c1c1c]">Ijrochi</span>
