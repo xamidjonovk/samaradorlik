@@ -122,7 +122,7 @@ export function TaskSourceStatsTable() {
             <MSIcon name="source" className="h-6 w-6 text-white" />
           </span>
           <span className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#343C6A] dark:text-foreground">
-            Topshiriq manbalari
+            Topshiriqlar
           </span>
           <span className="ml-auto rounded-full border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/10 px-3 py-1.5 text-[13px] font-medium text-muted-foreground backdrop-blur-sm">
             Raqamni bosing — topshiriqlar ochiladi

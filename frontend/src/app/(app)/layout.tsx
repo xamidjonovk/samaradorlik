@@ -119,31 +119,6 @@ const NAV: NavItem[] = [
     roles: null,
     // Kechikkan va bajarilmagan topshiriqlar soni. Nolda chizilmaydi.
     badge: OverdueBadge,
-    // Ilgari bu uchtasi sahifa ichidagi ochiluvchi ro'yxatda edi va ularni
-    // topish uchun avval sahifaga kirish kerak edi. Endi menyuda ko'rinib
-    // turadi — Majlislar bo'limidagi kabi. Har biri ALOHIDA sahifa: so'rov
-    // parametri ham, sahifa ichidagi filtr ham yo'q, aks holda bitta narsa
-    // ikki joydan boshqarilardi.
-    children: [
-      {
-        href: "/tasks",
-        label: "Barcha topshiriqlar",
-        icon: "list",
-        roles: null,
-      },
-      {
-        href: "/tasks/kechikkan/bajarilmagan",
-        label: "Kechikkan — bajarilmagan",
-        icon: "schedule",
-        roles: null,
-      },
-      {
-        href: "/tasks/kechikkan/bajarilgan",
-        label: "Kechikkan — bajarilgan",
-        icon: "task_alt",
-        roles: null,
-      },
-    ],
   },
   { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
   {
@@ -201,12 +176,6 @@ const NAV: NavItem[] = [
     permission: (u) => u.role === "super_admin" || !!u.can_send_manual_fcm,
   },
   {
-    href: "/startups",
-    label: "Startaplar",
-    icon: "rocket_launch",
-    roles: null,
-  },
-  {
     href: "/initiatives",
     label: "Tashabbuslar",
     icon: "lightbulb",
@@ -215,7 +184,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/region",
-    label: "Hududiy tahlil",
+    label: "5 yillik tahlil",
     icon: "insights",
     roles: null,
     permissionKey: "region:view",
@@ -342,7 +311,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/dashboard-files",
-    label: "Hisobotlar tahlili",
+    label: "Dashboard uchun",
     icon: "upload_file",
     roles: null,
     // Admin biriktirgan davriy Excel topshiriqlari — xodim shu yerda

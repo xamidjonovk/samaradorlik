@@ -116,10 +116,10 @@ export function SummaryTickets() {
           </span>
           <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#343C6A] dark:text-foreground">
-              Hisobotlar
+              Dashboard
             </h2>
             <p className="text-[13px] text-muted-foreground">
-              Tasdiqlangan hisobot xulosalari — kategoriya bo&apos;yicha
+              Tasdiqlangan dashboardlar — kategoriya bo&apos;yicha
             </p>
           </div>
           {total > 0 && (
@@ -138,7 +138,7 @@ export function SummaryTickets() {
         ) : isError ? (
           <div className="rounded-[20px] border border-dashed border-red-300 bg-red-50/60 px-6 py-8 text-center dark:bg-red-950/15">
             <p className="mb-3 text-sm text-red-700 dark:text-red-300">
-              Hisobotlarni yuklash vaqtincha amalga oshmadi.
+              Dashboardlarni yuklash vaqtincha amalga oshmadi.
             </p>
             <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
               {isFetching ? "Yuklanmoqda..." : "Qayta yuklash"}

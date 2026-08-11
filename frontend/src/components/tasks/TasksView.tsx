@@ -529,6 +529,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <TableHead>Yaratuvchi</TableHead>
               <TableHead>Ijrochilar</TableHead>
+              <TableHead>Manba</TableHead>
               <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <TableHead>Teglar</TableHead>
               <TableHead className="text-right">Izoh</TableHead>
@@ -539,7 +540,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
             {isLoading ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: 9 }).map((__, j) => (
+                  {Array.from({ length: 10 }).map((__, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-4 w-full" />
                     </TableCell>
@@ -548,7 +549,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               ))
             ) : visibleTasks.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={10} className="text-center text-sm text-muted-foreground py-10">
                   {MODE_EMPTY[mode]}
                 </TableCell>
               </TableRow>
@@ -735,6 +736,11 @@ function TaskRow({
       <TableCell>
         <AssigneesCell task={task} />
       </TableCell>
+      <TableCell>
+        <span className="inline-block max-w-[150px] truncate text-xs text-muted-foreground" title={task.source_name ?? "Boshqa"}>
+          {task.source_name ?? "Boshqa"}
+        </span>
+      </TableCell>
       <TableCell className="font-mono text-xs">
         {task.deadline ? (
           <span className={cn(isOverdue && "text-destructive font-bold")}>
@@ -832,6 +838,10 @@ function TaskMobileCard({
         <p className="truncate">
           <span className="font-medium text-foreground">Ijrochi:</span>{" "}
           {task.assignees.map((a) => a.full_name).join(", ") || "—"}
+        </p>
+        <p className="truncate">
+          <span className="font-medium text-foreground">Manba:</span>{" "}
+          {task.source_name ?? "Boshqa"}
         </p>
       </div>
 

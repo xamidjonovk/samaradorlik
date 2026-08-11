@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { calendarApi, adminApi, tasksApi } from "@hokimiyat/shared/api";
@@ -26,6 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { listMonth } from "@/lib/majlisApi";
 
 interface TasksResponse {
   total: number;
@@ -75,6 +77,7 @@ function sameDay(a: Date, b: Date): boolean {
 
 export default function CalendarPage() {
   const qc = useQueryClient();
+  const router = useRouter();
   const { user } = useAuthStore();
   const isAdmin = user?.role === "super_admin" || user?.role === "rahbar";
 
@@ -129,6 +132,22 @@ export default function CalendarPage() {
     }
     return m;
   }, [tasksResp]);
+
+  const { data: monthMeetings } = useQuery({
+    queryKey: ["majlis", "month", anchor.getFullYear(), anchor.getMonth()],
+    queryFn: () => listMonth(anchor.getFullYear(), anchor.getMonth() + 1),
+    staleTime: 30_000,
+  });
+  const meetingsByDay = useMemo(
+    () =>
+      new Map(
+        (monthMeetings ?? []).map((meeting) => [
+          meeting.day,
+          meeting.count + (meeting.closed_count ?? 0),
+        ]),
+      ),
+    [monthMeetings],
+  );
 
   const grid = useMemo(() => buildMonthGrid(anchor), [anchor]);
 
@@ -250,30 +269,32 @@ export default function CalendarPage() {
             const isToday = sameDay(d, today);
             const holiday = holidayFor(d, holIdx);
             const isRest = !isWorkDay(d, workConfig, holIdx);
-            const dayTasks = tasksByDay.get(ymd(d)) ?? [];
+            const day = ymd(d);
+            const dayTasks = tasksByDay.get(day) ?? [];
+            const meetingCount = meetingsByDay.get(day) ?? 0;
             return (
-              <button
-                type="button"
+              <div
                 key={idx}
-                onClick={() => openDay(d)}
                 className={cn(
-                  "min-h-24 sm:min-h-28 border-r border-b last:border-r-0 p-1.5 text-left transition-colors",
+                  "min-h-24 sm:min-h-28 border-r border-b last:border-r-0 p-1.5 text-left",
                   !inMonth && "bg-muted/20 text-muted-foreground/60",
                   isRest && inMonth && (holiday ? "bg-amber-50" : "bg-rose-50"),
                   isToday && "ring-2 ring-inset ring-primary",
-                  isAdmin && "hover:bg-muted/40 cursor-pointer",
-                  !isAdmin && "cursor-default",
                 )}
               >
                 <div className="flex items-start justify-between gap-1">
-                  <span
+                  <button
+                    type="button"
+                    onClick={() => openDay(d)}
+                    disabled={!isAdmin}
                     className={cn(
-                      "text-xs font-semibold",
+                      "text-xs font-semibold disabled:cursor-default",
+                      isAdmin && "rounded px-0.5 hover:bg-muted/60",
                       isRest && inMonth && "text-rose-700",
                     )}
                   >
                     {d.getDate()}
-                  </span>
+                  </button>
                   {isRest && inMonth && (
                     <Badge
                       variant="secondary"
@@ -293,40 +314,31 @@ export default function CalendarPage() {
                     {holiday.name}
                   </p>
                 )}
-                <div className="mt-1 space-y-0.5">
-                  {dayTasks.slice(0, 3).map((t) => {
-                    // TASK_FLOW.md §2.2 + §7: "kechikkan" = DELAYED flag, not
-                    // a status. Cancelled gets its own swatch so calendar
-                    // reflects the new terminal split.
-                    const flags = t.active_flags ?? [];
-                    const swatch = flags.includes("delayed")
-                      ? "bg-amber-100 text-amber-800"
-                      : flags.includes("blocked")
-                      ? "bg-red-100 text-red-800"
-                      : t.status === "completed"
-                      ? "bg-emerald-100 text-emerald-700"
-                      : t.status === "cancelled"
-                      ? "bg-rose-100 text-rose-700 line-through"
-                      : t.status === "in_review"
-                      ? "bg-purple-100 text-purple-700"
-                      : "bg-primary/10 text-primary";
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn("text-[10px] truncate px-1 py-0.5 rounded", swatch)}
-                        title={t.title}
-                      >
-                        {t.title}
-                      </div>
-                    );
-                  })}
-                  {dayTasks.length > 3 && (
-                    <p className="text-[9px] text-muted-foreground px-1">
-                      +{dayTasks.length - 3}
-                    </p>
+                <div className="mt-1 flex flex-col items-start gap-0.5">
+                  {inMonth && meetingCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/majlis?day=${day}`)}
+                      className="max-w-full truncate rounded px-1 text-left text-[9px] font-medium text-violet-700 hover:bg-violet-100 hover:underline sm:text-[10px]"
+                    >
+                      <span className="sm:hidden">{meetingCount} majlis</span>
+                      <span className="hidden sm:inline">{meetingCount} ta majlis</span>
+                    </button>
+                  )}
+                  {inMonth && dayTasks.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        router.push(`/tasks?deadline_from=${day}&deadline_to=${day}`)
+                      }
+                      className="max-w-full truncate rounded px-1 text-left text-[9px] font-medium text-sky-700 hover:bg-sky-100 hover:underline sm:text-[10px]"
+                    >
+                      <span className="sm:hidden">{dayTasks.length} topshiriq</span>
+                      <span className="hidden sm:inline">{dayTasks.length} ta topshiriq</span>
+                    </button>
                   )}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

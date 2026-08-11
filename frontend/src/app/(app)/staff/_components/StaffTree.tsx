@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  fetchActivity,
   fetchMemberTaskStats,
   fetchRollup,
   type MemberTaskStats,
@@ -11,7 +10,6 @@ import {
   type StaffMember,
   type StaffRange,
 } from "@/lib/staffApi";
-import { ActivityHeatmap } from "./ActivityHeatmap";
 
 /**
  * Bo'limdagi JAMI xodim — ichki bo'linmalar bilan birga.
@@ -111,14 +109,6 @@ function MemberRow({
   stats: Record<string, MemberTaskStats>;
 }) {
   const [open, setOpen] = useState(false);
-  const { data } = useQuery({
-    queryKey: ["staff", "activity", member.id, range],
-    queryFn: () => fetchActivity([member.id], range),
-    staleTime: 60_000,
-  });
-  const days = data?.[0]?.days ?? [];
-  const total = data?.[0]?.total_score ?? 0;
-
   return (
     <div style={{ marginLeft: depth * 16 }} className="border-l border-slate-200 pl-3 dark:border-slate-700">
       <div className="flex items-center gap-3 py-1.5">
@@ -142,10 +132,6 @@ function MemberRow({
           ) : null}
           <TaskStatsLine stats={stats[member.id]} />
         </div>
-        <div className="hidden sm:block">
-          <ActivityHeatmap days={days} range={range} compact />
-        </div>
-        <div className="w-12 text-right text-xs tabular-nums text-slate-500">{total}</div>
       </div>
       {open
         ? member.reports.map((r) => (
@@ -197,11 +183,8 @@ function DeptBlock({
             {totalMembers(node)} xodim
           </p>
         </div>
-        <div className="shrink-0 text-right">
-          <ActivityHeatmap days={rollup?.days ?? []} range={range} compact />
-          <div className="mt-1 text-xs tabular-nums text-slate-500">
-            {rollup?.total_score ?? 0} ball
-          </div>
+        <div className="shrink-0 text-right text-xs tabular-nums text-slate-500">
+          {rollup?.total_score ?? 0} ball
         </div>
       </button>
 
