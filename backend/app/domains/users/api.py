@@ -670,7 +670,11 @@ async def leaderboard(
     )
     if scope is not None:
         query = query.where(User.id.in_(scope))
-    users = (await db.execute(query.order_by(User.score.desc(), User.full_name).limit(limit))).scalars().all()
+    # Daraja soni kichik bo'lsa lavozim yuqori (L1 → L9). Bir daraja ichida
+    # ball bo'yicha tartiblanadi.
+    users = (await db.execute(
+        query.order_by(User.level.asc(), User.score.desc(), User.full_name).limit(limit)
+    )).scalars().all()
     ids = [u.id for u in users]
     if not ids:
         return []
