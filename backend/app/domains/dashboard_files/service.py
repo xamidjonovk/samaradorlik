@@ -73,7 +73,10 @@ async def visible_assignee_ids(db: AsyncSession, viewer: User) -> set[uuid.UUID]
         department_users = (
             await db.execute(
                 select(User.id).where(
-                    User.department_id.in_(dept_ids), User.is_active.is_(True), User.deleted_at.is_(None)
+                    User.department_id.in_(dept_ids),
+                    User.level > viewer.level,
+                    User.is_active.is_(True),
+                    User.deleted_at.is_(None),
                 )
             )
         ).scalars().all()

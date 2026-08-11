@@ -207,17 +207,18 @@ async def reporting_scope(db: AsyncSession, viewer: User) -> set[uuid.UUID] | No
         return None
     visible = await _report_subtree(db, viewer.id)
     if viewer.department_id is not None:
-        lower_level_peers = (
+        dept_ids = await _department_subtree(db, viewer.department_id)
+        lower_level_members = (
             await db.execute(
                 select(User.id).where(
-                    User.department_id == viewer.department_id,
+                    User.department_id.in_(dept_ids),
                     User.level > viewer.level,
                     User.is_active.is_(True),
                     User.deleted_at.is_(None),
                 )
             )
         ).scalars().all()
-        visible.update(lower_level_peers)
+        visible.update(lower_level_members)
     return visible
 
 
