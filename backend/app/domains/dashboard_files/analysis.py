@@ -66,12 +66,51 @@ def build_prompt(
     return "\n\n".join(parts)
 
 
-def _call_openai(system: str, user_msg: str) -> str:
+def _call_openai(system: str, user_msg: str, max_output_tokens: int = 4000) -> str:
     return complete(
         system=system,
         user=user_msg,
-        max_output_tokens=2000,
+        max_output_tokens=max_output_tokens,
     )
+
+
+def _fallback_summary(workbook: dict[str, Any]) -> str:
+    """Model matn bermasa ham yuklovchi bo'sh xulosa oynasini ko'rmasin.
+
+    Bu AI xulosasini almashtirish emas: faqat provider 200 qaytarib, `content`
+    bo'sh bergan kam uchraydigan holat uchun faktik, tahrirlanadigan zaxira.
+    """
+    sheets = ", ".join(workbook["sheet_names"])
+    rows = workbook["total_rows"]
+    preview = [
+        line.strip()
+        for line in workbook["text"].splitlines()
+        if line.strip() and not line.startswith("### VARAQ:")
+    ][:3]
+    source = " ".join(preview)
+    detail = f" Jadvalning boshlang'ich ma'lumotlari: {source}." if source else ""
+    return (
+        f"Yuklangan faylda {sheets} varaq(lar)i va jami {rows} ta to'ldirilgan qator mavjud."
+        f" Ushbu ma'lumotlar fayldan bevosita o'qildi.{detail}"
+        " Batafsil xulosani shu yerda tahrirlab to'ldirishingiz mumkin."
+    )
+
+
+def _compact_workbook(workbook: dict[str, Any], limit: int = 90_000) -> dict[str, Any]:
+    """Katta jadval modelning kontekstini to'ldirib qo'ysa, yakuniy xulosa
+    uchun bosh va oxirgi qismlarni saqlagan ixcham nusxa qaytaradi."""
+    text = workbook["text"]
+    if len(text) <= limit:
+        return workbook
+    half = limit // 2
+    compact = dict(workbook)
+    compact["text"] = (
+        text[:half]
+        + "\n\n[... faylning o'rta qismi ixchamlashtirildi ...]\n\n"
+        + text[-half:]
+    )
+    compact["truncated"] = True
+    return compact
 
 
 async def summarize(
@@ -94,8 +133,27 @@ async def summarize(
         len(workbook["sheet_names"]),
         workbook["truncated"],
     )
-    # The HTTP call is sync — keep it off the event loop.
-    text = await asyncio.to_thread(_call_openai, _SYSTEM, user_msg)
-    if not text:
-        raise RuntimeError("AI bo'sh javob qaytardi — qayta urinib ko'ring")
-    return text
+    # The HTTP call is sync — keep it off the event loop. Reasoning models can
+    # consume the output budget internally, and huge spreadsheets can leave no
+    # room for a final message. Retry with a larger budget, then a compact but
+    # representative workbook context before conceding to the factual fallback.
+    attempts = ((workbook, 4000), (workbook, 8000), (_compact_workbook(workbook), 8000))
+    for attempt, (source, output_limit) in enumerate(attempts, start=1):
+        attempt_prompt = build_prompt(
+            admin_prompt=admin_prompt,
+            user_prompt=user_prompt,
+            workbook=source,
+        )
+        text = await asyncio.to_thread(
+            _call_openai,
+            _SYSTEM,
+            attempt_prompt
+            + "\n\nJavobni hozir oddiy matn sifatida albatta yakunla.",
+            output_limit,
+        )
+        if text.strip():
+            return text.strip()
+        logger.warning("dashboard_files: AI returned empty summary, attempt=%s", attempt)
+
+    logger.error("dashboard_files: AI returned empty summary three times; using factual fallback")
+    return _fallback_summary(workbook)

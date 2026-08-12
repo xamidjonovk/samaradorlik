@@ -43,6 +43,100 @@ LLM_FAILURE_TEXT = (
 )
 
 
+_DASHBOARD_SCALES: tuple[tuple[float, str], ...] = (
+    (1_000_000_000_000, "trln"),
+    (1_000_000_000, "mlrd"),
+    (1_000_000, "mln"),
+    (1_000, "ming"),
+)
+
+
+def _dashboard_card_value(card: dict) -> str:
+    """Kartadagi qiymatni frontenddagi ko'rinishda promptga beradi.
+
+    Exceldagi xom raqam emas, aynan foydalanuvchi dashboardda ko'rayotgan
+    miqyos (masalan ``1 mlrd``) ovozli javob uchun haqiqat manbai bo'ladi.
+    """
+    value = card.get("value")
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if value != value or value in (float("inf"), float("-inf")):
+        return "—"
+
+    unit = str(card.get("unit") or "").strip()
+    value_format = str(card.get("value_format") or "auto")
+    if value_format == "raw":
+        # Frontenddagi `raw` rejimi ham birlik qo'shmaydi.
+        return str(card.get("value"))
+
+    normalized_unit = unit.lower()
+    factor = 1.0
+    rest = unit
+    for token, scale, label in (
+        ("trln", 1_000_000_000_000, "trln"), ("trillion", 1_000_000_000_000, "trln"),
+        ("mlrd", 1_000_000_000, "mlrd"), ("milliard", 1_000_000_000, "mlrd"),
+        ("mln", 1_000_000, "mln"), ("million", 1_000_000, "mln"),
+        ("ming", 1_000, "ming"),
+    ):
+        if re.search(rf"(?<!\w){re.escape(token)}(?!\w)", normalized_unit):
+            factor = scale
+            rest = re.sub(rf"(?<!\w){re.escape(token)}(?!\w)", "", unit, flags=re.I)
+            rest = re.sub(r"\s+", " ", rest).strip(" ()")
+            break
+
+    value *= factor
+    if rest == "%" and card.get("percent_mode") == "fraction":
+        value *= 100
+
+    decimal_places = card.get("decimal_places")
+    try:
+        explicit_decimals = max(0, min(6, int(decimal_places))) if decimal_places is not None else None
+    except (TypeError, ValueError):
+        explicit_decimals = None
+
+    sign = "-" if value < 0 else ""
+    remaining = abs(value)
+    parts: list[str] = []
+    for limit, label in _DASHBOARD_SCALES:
+        head = int(remaining // limit)
+        if not head:
+            continue
+        if explicit_decimals is not None and len(parts) == 2:
+            amount = remaining / limit
+            parts.append(f"{amount:,.{explicit_decimals}f}".replace(",", " ").replace(".", ",") + f" {label}")
+            remaining = 0
+            break
+        parts.append(f"{head:,}".replace(",", " ") + f" {label}")
+        remaining -= head * limit
+        if len(parts) == 3:
+            break
+    if not parts:
+        decimals = explicit_decimals if explicit_decimals is not None else (
+            0 if value.is_integer() else (2 if abs(value) < 10 else 1)
+        )
+        shown = f"{abs(value):,.{decimals}f}".replace(",", " ").replace(".", ",")
+        if explicit_decimals is None:
+            shown = shown.rstrip("0").rstrip(",")
+        parts.append(shown)
+    shown = sign + " ".join(parts)
+    return f"{shown}%" if rest == "%" else f"{shown} {rest}".strip()
+
+
+def _dashboard_cards_context(dashboard: dict | None) -> str:
+    """LLM faqat ekrandagi KPI formatini ishlatishi uchun ixcham kontekst."""
+    if not isinstance(dashboard, dict):
+        return ""
+    cards = []
+    for card in (dashboard.get("kpis") or [])[:16]:
+        if not isinstance(card, dict):
+            continue
+        label = str(card.get("label") or "Ko'rsatkich").strip()
+        cards.append(f"{label}: {_dashboard_card_value(card)}")
+    return "; ".join(cards)
+
+
 def build_system_prompt(context: str) -> str:
     """Ovozga moslangan tizim prompti — qoidalar + atamalar + ilova holati."""
     return f"""Siz Toshkent viloyati hokimiyati topshiriqlar tizimining ovozli yordamchisisiz.
@@ -83,6 +177,10 @@ QAT'IY QOIDALAR:
 6. Aniq raqamlarni ayting. Avval asosiy raqam, keyin 2-3 ta muhim misol
    (topshiriq nomi bilan).
 7. Sanani "5-avgust" ko'rinishida ayting.
+8. `EKRANDAGI KARTA QIYMATLARI` bo'lsa, dashboarddagi sonni FAQAT o'sha
+   ko'rinishda ayting. Birlikni hech qachon almashtirmang: `1 mlrd` — bir
+   milliard, `1 mln` emas. Xulosa yoki Excel xom raqami boshqacha tuyulsa,
+   ekrandagi karta qiymati ustun.
 
 === MA'LUMOT ===
 {context}"""
@@ -135,6 +233,7 @@ async def _dashboard_context(db: AsyncSession, *, user: User) -> tuple[str, dict
         }
         items.append(
             f"id={sid}; nomi={submission.title}; kategoriya={item.category_id or 'kategoriyasiz'}; "
+            f"EKRANDAGI KARTA QIYMATLARI={_dashboard_cards_context(submission.dashboard) or 'yo\'q'}; "
             f"xulosa={(submission.summary_text or '')[:700]}"
         )
     return "\n".join(items) or "Tasdiqlangan hisobot yo'q.", lookup

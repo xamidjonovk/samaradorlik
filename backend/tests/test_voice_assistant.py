@@ -78,6 +78,20 @@ def test_plain_text_is_untouched():
     )
 
 
+def test_dashboard_card_context_uses_the_same_scale_as_the_screen():
+    """Ovoz Excel xom sonini emas, ko'rinayotgan KPI miqyosini aytadi."""
+    assert voice_service._dashboard_card_value({
+        "value": 1,
+        "unit": "mlrd so'm",
+        "value_format": "auto",
+    }) == "1 mlrd so'm"
+    assert voice_service._dashboard_card_value({
+        "value": 1000,
+        "unit": "mln so'm",
+        "value_format": "auto",
+    }) == "1 mlrd so'm"
+
+
 # ---------------------------------------------------------------------------
 # Provayder mijozi — kalit yo'q bo'lsa hamma narsa None
 # ---------------------------------------------------------------------------
