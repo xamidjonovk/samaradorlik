@@ -410,7 +410,7 @@ def _load_task_query():
 
 
 def _mine_filter(current_user: User):
-    """Tasks the caller is directly involved in — creator OR assignee.
+    """Tasks the caller is directly involved in — creator, assignee or supervisor.
 
     Extracted so `list_tasks` and `overdue_count` cannot drift apart: the
     sidebar badge must count exactly the tasks the page would show.
@@ -418,7 +418,10 @@ def _mine_filter(current_user: User):
     assigned_to_me = Task.id.in_(
         select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
     )
-    return or_(assigned_to_me, Task.creator_id == current_user.id)
+    supervised_by_me = Task.id.in_(
+        select(TaskSupervisor.task_id).where(TaskSupervisor.user_id == current_user.id)
+    )
+    return or_(assigned_to_me, supervised_by_me, Task.creator_id == current_user.id)
 
 
 # "Bajarilgan" on the Topshiriqlar page = completed or archived. Cancelled is
@@ -526,6 +529,7 @@ async def _dashboard_visibility_filter(db: AsyncSession, current_user: User):
     return or_(
         Task.creator_id.in_(visible_ids),
         Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(visible_ids))),
+        Task.id.in_(select(TaskSupervisor.task_id).where(TaskSupervisor.user_id.in_(visible_ids))),
     )
 
 

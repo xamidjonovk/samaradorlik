@@ -337,6 +337,12 @@ function TaskDetailCard({
             </div>
           )}
         </div>
+        {(task.supervisors?.length ?? 0) > 0 && (
+          <div className="mt-3 border-t border-border/50 pt-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">Nazoratchilar</p>
+            <div className="flex flex-wrap gap-2.5">{task.supervisors!.map((person) => <AssigneeChip key={person.user_id} assignee={person} />)}</div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

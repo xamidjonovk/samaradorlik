@@ -529,6 +529,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <TableHead>Yaratuvchi</TableHead>
               <TableHead>Ijrochilar</TableHead>
+              <TableHead>Nazoratchilar</TableHead>
               <TableHead>Manba</TableHead>
               <SortableHeader sortKey="deadline" label="Deadline" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <TableHead>Teglar</TableHead>
@@ -540,7 +541,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
             {isLoading ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: 10 }).map((__, j) => (
+                  {Array.from({ length: 11 }).map((__, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-4 w-full" />
                     </TableCell>
@@ -549,7 +550,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               ))
             ) : visibleTasks.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={10} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={11} className="text-center text-sm text-muted-foreground py-10">
                   {MODE_EMPTY[mode]}
                 </TableCell>
               </TableRow>
@@ -686,6 +687,12 @@ function AssigneesCell({ task }: { task: Task }) {
   );
 }
 
+function SupervisorsCell({ task }: { task: Task }) {
+  const people = task.supervisors ?? [];
+  if (!people.length) return <span className="text-muted-foreground text-xs">—</span>;
+  return <span className="inline-block max-w-[180px] truncate text-xs" title={people.map((person) => person.full_name).join(", ")}>{people.map((person) => person.full_name).join(", ")}</span>;
+}
+
 // ─── Bitta topshiriq satri (desktop jadval) ─────────────────────────────────
 function TaskRow({
   task,
@@ -736,6 +743,7 @@ function TaskRow({
       <TableCell>
         <AssigneesCell task={task} />
       </TableCell>
+      <TableCell><SupervisorsCell task={task} /></TableCell>
       <TableCell>
         <span className="inline-block max-w-[150px] truncate text-xs text-muted-foreground" title={task.source_name ?? "Boshqa"}>
           {task.source_name ?? "Boshqa"}
@@ -839,6 +847,7 @@ function TaskMobileCard({
           <span className="font-medium text-foreground">Ijrochi:</span>{" "}
           {task.assignees.map((a) => a.full_name).join(", ") || "—"}
         </p>
+        {(task.supervisors?.length ?? 0) > 0 && <p className="truncate"><span className="font-medium text-foreground">Nazoratchi:</span>{" "}{task.supervisors!.map((person) => person.full_name).join(", ")}</p>}
         <p className="truncate">
           <span className="font-medium text-foreground">Manba:</span>{" "}
           {task.source_name ?? "Boshqa"}
