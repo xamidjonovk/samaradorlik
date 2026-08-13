@@ -37,6 +37,7 @@ const CARD =
 const BUCKETS: { key: TaskSourceBucket; label: string; active: string }[] = [
   { key: "total", label: "Jami", active: "bg-[#396AFF] text-white" },
   { key: "completed", label: "Bajarilgan", active: "bg-[#059669] text-white" },
+  { key: "in_review", label: "Tekshiruvda", active: "bg-[#D97706] text-white" },
   { key: "in_progress", label: "Jarayonda", active: "bg-[#2563EB] text-white" },
   { key: "new", label: "Yangi", active: "bg-[#7C3AED] text-white" },
   { key: "overdue", label: "Muddati o'tgan", active: "bg-[#BE123C] text-white" },

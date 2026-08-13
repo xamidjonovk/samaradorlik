@@ -663,6 +663,7 @@ export interface TaskSourceStat {
   source_name: string;
   total: number;
   completed: number;
+  in_review: number;
   in_progress: number;
   new: number;
   overdue: number;
@@ -674,6 +675,7 @@ export type TaskSourceBucket =
   | "new"
   | "in_progress"
   | "completed"
+  | "in_review"
   | "overdue";
 
 export interface TaskAssignee {

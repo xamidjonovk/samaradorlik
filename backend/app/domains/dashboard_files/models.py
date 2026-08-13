@@ -115,6 +115,11 @@ class DashboardItem(Base):
     next_notify_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), index=True
     )
+    #: Deadline for the concrete recurring occurrence.  Unlike the old
+    #: `next_notify_at` this lets the scheduler distinguish 19:00 and 21:00.
+    cycle_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")

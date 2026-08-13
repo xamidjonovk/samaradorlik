@@ -10,6 +10,7 @@ import { useHasPermission } from "@/hooks/use-permissions";
 import { VoiceTaskButton } from "@/components/tasks/VoiceTaskButton";
 import { TaskInsightVoiceButton } from "@/components/tasks/TaskInsightVoiceButton";
 import { LazyDashboardSection } from "@/components/dashboard/LazyDashboardSection";
+import { listMine } from "@/lib/majlisApi";
 
 // ECharts-backed map → browser only, lazy so it never weighs down the dashboard
 // for users without the widget permission.
@@ -177,6 +178,11 @@ export default function DashboardPage() {
     queryKey: ["tasks", "all"],
     queryFn: () =>
       tasksApi.list({ page_size: 200 }).then((r) => r.data.items as Task[]),
+  });
+
+  const { data: myMeetings } = useQuery({
+    queryKey: ["majlis", "mine", "dashboard-count"],
+    queryFn: () => listMine(1, 1, false),
   });
 
   const { data: leaderboard } = useQuery({
@@ -365,6 +371,12 @@ export default function DashboardPage() {
               label="Eskalatsiya"
               valueClass="text-[#FF8FD6]"
             />
+            <HeroPill
+              value={myMeetings?.total ?? 0}
+              label="Mening majlislarim"
+              valueClass="text-[#A7D8FF]"
+              href="/majlis/meniki"
+            />
           </div>
         </div>
         {/* completion donut ring */}
@@ -534,13 +546,15 @@ function HeroPill({
   value,
   label,
   valueClass,
+  href,
 }: {
   value: number | string;
   label: string;
   valueClass: string;
+  href?: string;
 }) {
-  return (
-    <div className="bg-white/10 rounded-[14px] px-4 py-3">
+  const content = (
+    <div className="h-full bg-white/10 rounded-[14px] px-4 py-3 transition-colors hover:bg-white/15">
       <div
         className={cn("text-[22px] font-extrabold tracking-tight", valueClass)}
       >
@@ -549,4 +563,5 @@ function HeroPill({
       <div className="text-white/60 text-xs">{label}</div>
     </div>
   );
+  return href ? <Link href={href}>{content}</Link> : content;
 }

@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -65,6 +65,28 @@ PERIOD_BODY = {
     DashboardPeriod.MONTHLY: "Har oy",
     DashboardPeriod.QUARTERLY: "Har chorak",
 }
+
+
+async def _notify_item_created(
+    db: AsyncSession, item: DashboardItem, sender_id: uuid.UUID
+) -> None:
+    """Send assignment through the shared publisher, but Telegram only."""
+    await notifier.publish(
+        db,
+        NotificationEvent(
+            user_id=item.assignee_id,
+            notif_type=_NOTIF_TYPE,
+            event_type=_EVENT_TYPE,
+            title=f"Yangi ma'lumot topshirig'i: {item.title}",
+            body=f"{PERIOD_BODY[item.period]} Excel fayl yuklashingiz kerak.",
+            data={
+                "item_id": str(item.id),
+                "kind": "dashboard_item",
+                "telegram_only": True,
+            },
+            sender_id=sender_id,
+        ),
+    )
 
 #: Same ceiling as data-reports — the sheet is parsed fully in memory.
 MAX_EXCEL_BYTES = 15 * 1024 * 1024
@@ -348,13 +370,12 @@ async def create_item(
         prompt_text=prompt_text,
         dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
-        # First nag goes out on the next beat tick, not at the end of the cycle.
-        # The assignment notice goes out below, right now. This schedules the
-        # single follow-up: 2h before the current cycle closes.
-        next_notify_at=svc.pre_deadline_notify_at(period),
+        cycle_due_at=svc.next_due_at(period),
+        next_notify_at=None,
     )
     db.add(item)
     await db.flush()
+    item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
     if template is not None and template.filename:
         data = await template.read()
@@ -373,27 +394,7 @@ async def create_item(
 
     await db.commit()
 
-    # Assignment notice. Goes through the shared publisher — the same path the
-    # task domain uses — so the in-app row, FCM push and the Telegram copy are
-    # all produced by the registered consumers rather than wired here.
-    await notifier.publish(
-        db,
-        NotificationEvent(
-            user_id=item.assignee_id,
-            notif_type=_NOTIF_TYPE,
-            event_type=_EVENT_TYPE,
-            title=f"Yangi ma'lumot topshirig'i: {item.title}",
-            body=(
-                f"{PERIOD_BODY[item.period]} Excel fayl yuklab, xulosani tasdiqlashingiz kerak."
-            ),
-            data={"item_id": str(item.id), "kind": "dashboard_item"},
-            sender_id=current_user.id,
-        ),
-    )
-    # The consumer only db.add()s the in-app row — it is the caller that must
-    # commit it, exactly as tasks/api.py does after _notify_task_assigned.
-    # Without this the Telegram/FCM copies still go out but the bell stays empty.
-    await db.commit()
+    await _notify_item_created(db, item, current_user.id)
 
     item = await svc.get_item(db, item.id)
     return await _item_out(db, item)
@@ -458,10 +459,12 @@ async def create_own_item(
         prompt_text=prompt_text,
         dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
-        next_notify_at=svc.pre_deadline_notify_at(period),
+        cycle_due_at=svc.next_due_at(period),
+        next_notify_at=None,
     )
     db.add(item)
     await db.flush()
+    item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
     filename = _safe_name(template.filename if template else None, "shablon.xlsx")
     if data:
@@ -519,11 +522,11 @@ async def create_own_item(
             submission.minio_key, data, template.content_type if template else None
         )
         # Joriy davr yopildi — keyingi ogohlantirish keyingi davrga.
-        item.next_notify_at = svc.pre_deadline_notify_at(
-            period, svc.next_cycle_start(period)
-        )
+        item.cycle_due_at = svc.next_due_at(period)
+        item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
     await db.commit()
+    await _notify_item_created(db, item, current_user.id)
     item = await svc.get_item(db, item.id)
     return await _item_out(db, item)
 
@@ -549,6 +552,8 @@ async def update_item(
         item.assignee_id = body.assignee_id
     if body.period is not None:
         item.period = body.period
+        item.cycle_due_at = svc.next_due_at(body.period)
+        item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
     if body.is_active is not None:
         item.is_active = body.is_active
     # Aynan `category_id` kabi: aniq null — ta'rifni o'chirish, kalit umuman
@@ -669,8 +674,13 @@ async def create_submission(
     # hech qanday promt bermay fayl yuklasa ham dashboard AYNAN shu tarkibda
     # qayta hisoblanadi. Xato bo'lsa (zaxira ta'rif ishlatilgan) saqlanmaydi:
     # vaqtinchalik nosozlik doimiy ko'rinishga aylanib qolmasin.
-    if generated and dash_error is None and not dash.is_empty(effective_spec):
-        item.dashboard_spec = effective_spec
+    generated_item_spec = (
+        effective_spec
+        if generated and dash_error is None and not dash.is_empty(effective_spec)
+        else None
+    )
+    if generated_item_spec is not None:
+        item.dashboard_spec = generated_item_spec
     if dash_error and not ai_error:
         # Matnli xulosa chiqqan bo'lsa, dashboard xatosi yuklashni buzmaydi —
         # lekin xodim nega zaxira ko'rinish turganini bilishi kerak.
@@ -681,6 +691,21 @@ async def create_submission(
     skipped = dash.skipped_note(sheets).strip()
     if skipped:
         ai_error = f"{ai_error}\n{skipped}" if ai_error else skipped
+
+    # Serialize the occurrence hand-off with the 19:00/21:00 scheduler. The
+    # expensive Excel/AI work is already finished, so this lock is held only
+    # while the submission row is persisted.
+    item = await svc.get_item(db, item_id, for_update=True)
+    if not item:
+        raise HTTPException(status_code=404)
+    if item.assignee_id != current_user.id:
+        raise HTTPException(
+            status_code=403, detail="Bu topshiriq sizga biriktirilmagan"
+        )
+    # `populate_existing` on the locking read intentionally refreshed the row;
+    # reapply the newly generated mapping before committing the submission.
+    if generated_item_spec is not None:
+        item.dashboard_spec = generated_item_spec
 
     submission = DashboardSubmission(
         item_id=item.id,
@@ -702,6 +727,9 @@ async def create_submission(
 
     submission.minio_key = f"dashboard-submissions/{submission.id}/{submission.filename}"
     put_object(submission.minio_key, data, file.content_type)
+    # An upload, even while it is still being reviewed, satisfies this
+    # occurrence for reminder purposes. Keep the deadline so the scheduler can
+    # advance it at 21:00 without sending a missing-file warning.
     await db.commit()
     await db.refresh(submission)
     return await _submission_out(db, submission)
@@ -1023,9 +1051,8 @@ async def approve_submission(
         if item is not None:
             # Cycle answered — stop nagging until the next one opens.
             # Cycle answered — the next warning belongs to the following cycle.
-            item.next_notify_at = svc.pre_deadline_notify_at(
-                item.period, svc.next_cycle_start(item.period)
-            )
+            item.cycle_due_at = svc.next_due_at(item.period)
+            item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
         await db.commit()
         await db.refresh(submission)
 

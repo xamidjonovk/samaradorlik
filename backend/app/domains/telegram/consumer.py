@@ -93,7 +93,7 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
 #: kechqurun berilgan topshiriqdan ijrochi faqat ertasi kuni xabar topardi.
 #: Topshiriq berilishi — kutib turadigan ma'lumot emas, shuning uchun u shu
 #: ro'yxatda. Qolgan hamma hodisa tinch soat qoidasiga bo'ysunadi.
-ALWAYS_DELIVER: frozenset[str] = frozenset({"task.assigned"})
+ALWAYS_DELIVER: frozenset[str] = frozenset({"task.assigned", "dashboard.item_due"})
 
 
 async def _channel_enabled(

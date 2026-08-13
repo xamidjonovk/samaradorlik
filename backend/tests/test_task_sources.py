@@ -281,3 +281,52 @@ async def test_create_task_rejects_unknown_source(actors):
     finally:
         await client.aclose()
         _release()
+
+
+async def test_source_stats_separates_review_from_in_progress(actors):
+    """A submitted task moves from Jarayonda to its own Tekshiruvda bucket."""
+    source_id = uuid.uuid4()
+    statuses = [
+        TaskStatus.IN_PROGRESS,
+        TaskStatus.IN_REVIEW,
+        TaskStatus.COMPLETED,
+    ]
+    async with AsyncSessionLocal() as db:
+        db.add(TaskSource(id=source_id, name=f"Review source {source_id.hex[:6]}"))
+        await db.flush()
+        for status in statuses:
+            task_id = uuid.uuid4()
+            db.add(Task(
+                id=task_id,
+                title=f"Source bucket {status.value}",
+                creator_id=actors["admin"],
+                source_id=source_id,
+                status=status,
+            ))
+            actors["tasks"].append(task_id)
+        await db.commit()
+    actors["sources"].append(source_id)
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.get("/v1/tasks/source-stats")
+        assert response.status_code == 200, response.text
+        row = next(
+            item for item in response.json()["items"]
+            if item["source_id"] == str(source_id)
+        )
+        assert row["total"] == 3
+        assert row["completed"] == 1
+        assert row["in_review"] == 1
+        assert row["in_progress"] == 1
+
+        drilldown = await client.get(
+            "/v1/tasks",
+            params={"source_id": str(source_id), "bucket": "in_review", "scope": "auto"},
+        )
+        assert drilldown.status_code == 200, drilldown.text
+        assert drilldown.json()["total"] == 1
+        assert drilldown.json()["items"][0]["status"] == "in_review"
+    finally:
+        await client.aclose()
+        _release()

@@ -1,18 +1,6 @@
-"""Celery task: warn the assignee 2h before an unfinished cycle closes.
-
-Two notifications reach the employee per cycle, no more: one when the admin
-creates the item (sent inline by dashboard_files/api.py) and one from here,
-`PRE_DEADLINE_LEAD` before the period ends — and the second only if the cycle
-still has no *approved* submission.
-
-`next_notify_at` holds that warning instant. After it fires (or when the cycle
-turns out to be answered already) it rolls to the same point in the next cycle,
-so a finished item goes quiet without needing a flag column.
-
-Runs every 15 minutes via Celery Beat: the warning should land close to the
-2h mark, and an hourly tick would drift it by up to an hour.
-"""
+"""Telegram-only 19:00/21:00 reminders for recurring dashboard uploads."""
 import logging
+from datetime import timedelta
 
 from celery import shared_task
 
@@ -48,9 +36,8 @@ async def _do_notify() -> int:
 
     from app.domains.dashboard_files import service as svc
     from app.domains.dashboard_files.models import DashboardItem
-    from app.domains.notifications.service import enqueue_push
     from app.shared.db.session import AsyncSessionLocal
-    from app.shared.kafka.producer import publish_notification
+    from app.domains.telegram import sender as telegram_sender
 
     now = datetime.now(timezone.utc)
     sent = 0
@@ -64,46 +51,38 @@ async def _do_notify() -> int:
                 DashboardItem.next_notify_at.is_not(None),
                 DashboardItem.next_notify_at <= now,
             )
+            .with_for_update(skip_locked=True)
         )
         items = list(result.scalars().unique().all())
 
         for item in items:
-            # Roll to the warning point of the cycle after this one, whether or
-            # not we notify: one reminder per cycle is the whole contract.
-            next_at = svc.pre_deadline_notify_at(
-                item.period, svc.next_cycle_start(item.period, now)
-            )
-            if svc.is_satisfied(item):
-                item.next_notify_at = next_at
-                continue
-
-            title = f"Muddat yaqinlashmoqda: {item.title}"
-            body = (
-                "Davr tugashiga 2 soat qoldi. Excel faylni yuklab, "
-                "xulosani tasdiqlang."
-            )
-            payload = {"item_id": str(item.id), "kind": "dashboard_item"}
-            await publish_notification(
-                user_id=str(item.assignee_id),
-                notif_type="dashboard_item_due",
-                title=title,
-                body=body,
-                data=payload,
-                channels=["in_app", "push"],
-            )
-            # enqueue_push also produces the Telegram copy for scheduled events
-            # (push.py::_mirror_to_telegram) — beat never passes through the
-            # request-path publisher the create endpoint uses.
-            enqueue_push(
-                user_id=item.assignee_id,
-                event_type="dashboard.item_due",
-                title=title,
-                body=body,
-                data=payload,
-                source="scheduled",
-            )
-            item.next_notify_at = next_at
-            sent += 1
+            due_at = item.cycle_due_at or svc.next_due_at(item.period, now)
+            pre_deadline = due_at - timedelta(hours=1)
+            post_deadline = due_at + timedelta(hours=1)
+            if now >= post_deadline:
+                has_upload = svc.has_upload_for_occurrence(item, due_at)
+                if not has_upload:
+                    title = f"Hisobot muddati o'tdi: {item.title}"
+                    body = "Excel fayl hali yuklanmagan. Iltimos, darhol yuklang."
+                item.cycle_due_at = svc.next_due_at(item.period, due_at)
+                item.next_notify_at = item.cycle_due_at - timedelta(hours=1)
+            else:
+                has_upload = svc.has_upload_for_occurrence(item, due_at)
+                # A delayed worker must not turn the 19:00 heads-up into a
+                # misleading "yaqinlashmoqda" message after the deadline.
+                if not has_upload and now < due_at:
+                    title = f"Muddat yaqinlashmoqda: {item.title}"
+                    body = "Hisobot muddati 20:00 da. Excel faylni yuklang."
+                item.cycle_due_at = due_at
+                item.next_notify_at = post_deadline
+            should_send = not has_upload and (now >= post_deadline or now < due_at)
+            if should_send:
+                await telegram_sender.send_to_user(
+                    db, user_id=item.assignee_id, event_type="dashboard.item_due",
+                    title=title, body=body, reply_markup=None, task=None,
+                    skip_quiet_hours=True,
+                )
+                sent += 1
 
         await db.commit()
 

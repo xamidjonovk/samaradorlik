@@ -70,37 +70,47 @@ export default function PriceTickerWidget({ className }: { className?: string })
   const duration = Math.max(24, products.length * 3.2);
 
   return (
-    <Link
-      href="/region/narx"
-      title="Narx tahlili — to'liq ko'rish"
+    <div
       className={cn(
         "group flex items-center min-w-0 rounded-lg border bg-card overflow-hidden",
         className,
       )}
     >
-      <span className="flex items-center gap-1.5 shrink-0 px-3 py-2 bg-primary/10 text-primary border-r">
+      <a
+        href="https://narxtahlil.uz/"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="narxtahlil.uz saytini yangi oynada ochish"
+        className="flex items-center gap-1.5 shrink-0 self-stretch px-3 py-2 bg-primary/10 text-primary border-r hover:bg-primary/15"
+      >
         <MSIcon name="payments" width={15} height={15} />
         <span className="text-xs font-semibold whitespace-nowrap">Narxlar</span>
-      </span>
+      </a>
 
-      {!data ? (
-        <span className="px-4 py-2 text-xs text-muted-foreground">Yuklanmoqda…</span>
-      ) : (
-        <div
-          className="price-ticker flex-1 min-w-0 py-2"
-          style={{ ["--ticker-duration" as any]: `${duration}s` }}
-        >
-          <div className="price-ticker__track">
-            {[...products, ...products].map((p, i) => (
-              <TickerItem key={`${p.product_id}-${i}`} p={p} />
-            ))}
+      <Link
+        href="/region/narx"
+        title="Narx monitoringini ochish"
+        className="flex min-w-0 flex-1 self-stretch items-center"
+      >
+        {!data ? (
+          <span className="px-4 py-2 text-xs text-muted-foreground">Yuklanmoqda…</span>
+        ) : (
+          <div
+            className="price-ticker flex-1 min-w-0 py-2"
+            style={{ ["--ticker-duration" as any]: `${duration}s` }}
+          >
+            <div className="price-ticker__track">
+              {[...products, ...products].map((p, i) => (
+                <TickerItem key={`${p.product_id}-${i}`} p={p} />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <span className="shrink-0 px-2.5 text-muted-foreground group-hover:text-primary transition-colors">
-        <MSIcon name="arrow_forward" width={16} height={16} />
-      </span>
-    </Link>
+        <span className="shrink-0 px-2.5 text-muted-foreground group-hover:text-primary transition-colors">
+          <MSIcon name="arrow_forward" width={16} height={16} />
+        </span>
+      </Link>
+    </div>
   );
 }

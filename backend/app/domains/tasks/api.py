@@ -434,12 +434,12 @@ _BUCKET_STATUSES: dict[str, tuple[TaskStatus, ...]] = {
         TaskStatus.LOCKED,
         TaskStatus.IN_PROGRESS,
         TaskStatus.BLOCKED,
-        TaskStatus.IN_REVIEW,
     ),
+    "in_review": (TaskStatus.IN_REVIEW,),
     "completed": (TaskStatus.COMPLETED, TaskStatus.ARCHIVED),
 }
 
-SourceBucket = Literal["total", "new", "in_progress", "completed", "overdue"]
+SourceBucket = Literal["total", "new", "in_progress", "in_review", "completed", "overdue"]
 
 
 def _overdue_filter():
@@ -1011,6 +1011,7 @@ async def source_stats(
             Task.source_id,
             func.count(Task.id),
             _bucket_sum("completed"),
+            _bucket_sum("in_review"),
             _bucket_sum("in_progress"),
             _bucket_sum("new"),
             _bucket_sum("overdue"),
@@ -1022,14 +1023,15 @@ async def source_stats(
         source_id: {
             "total": int(total or 0),
             "completed": int(completed or 0),
+            "in_review": int(in_review or 0),
             "in_progress": int(in_progress or 0),
             "new": int(new or 0),
             "overdue": int(overdue or 0),
         }
-        for source_id, total, completed, in_progress, new, overdue in rows.all()
+        for source_id, total, completed, in_review, in_progress, new, overdue in rows.all()
     }
 
-    empty = {"total": 0, "completed": 0, "in_progress": 0, "new": 0, "overdue": 0}
+    empty = {"total": 0, "completed": 0, "in_review": 0, "in_progress": 0, "new": 0, "overdue": 0}
     sources = (
         await db.execute(
             select(TaskSource).order_by(TaskSource.sort_order, TaskSource.name)

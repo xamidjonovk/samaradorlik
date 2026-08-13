@@ -63,9 +63,9 @@ celery_app.conf.beat_schedule = {
         "task": "app.celery.tasks.estimate_watchdog.check_estimate_slack",
         "schedule": 60 * settings.ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN,
     },
-    # Dashboardga fayllar — warn assignees 2h before an unanswered period
-    # closes. Every 15 min so the reminder lands near the 2h mark instead of
-    # drifting up to an hour late.
+    # Dashboardga fayllar — Telegram-only reminders at 19:00 and 21:00 for
+    # the concrete recurring 20:00 deadline. A 15-minute scan keeps delivery
+    # close to the intended hour without overlapping workers.
     "dashboard-items-due": {
         "task": "app.celery.tasks.dashboard_items.notify_pending_dashboard_items",
         "schedule": 15 * 60,

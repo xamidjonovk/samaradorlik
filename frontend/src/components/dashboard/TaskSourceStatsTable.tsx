@@ -53,6 +53,12 @@ const COLUMNS: {
     bg: "bg-gradient-to-b from-[#059669]/20 to-[#059669]/10 ring-1 ring-inset ring-[#059669]/30",
   },
   {
+    key: "in_review",
+    label: "Tekshiruvda",
+    text: "text-[#B45309] dark:text-[#FBBF24]",
+    bg: "bg-gradient-to-b from-[#F59E0B]/20 to-[#F59E0B]/10 ring-1 ring-inset ring-[#F59E0B]/30",
+  },
+  {
     key: "in_progress",
     label: "Jarayonda",
     text: "text-[#1D4ED8] dark:text-[#60A5FA]",
@@ -97,11 +103,12 @@ export function TaskSourceStatsTable() {
     (acc, r) => ({
       total: acc.total + r.total,
       completed: acc.completed + r.completed,
+      in_review: acc.in_review + r.in_review,
       in_progress: acc.in_progress + r.in_progress,
       new: acc.new + r.new,
       overdue: acc.overdue + r.overdue,
     }),
-    { total: 0, completed: 0, in_progress: 0, new: 0, overdue: 0 },
+    { total: 0, completed: 0, in_review: 0, in_progress: 0, new: 0, overdue: 0 },
   );
 
   return (

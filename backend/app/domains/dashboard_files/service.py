@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from dateutil.relativedelta import relativedelta
 from sqlalchemy import func, select
@@ -137,6 +138,57 @@ def next_cycle_start(period: DashboardPeriod, now: datetime | None = None) -> da
 #: drip: the employee is told at assignment time and again right before the
 #: deadline, which is what the spec asks for.
 PRE_DEADLINE_LEAD = timedelta(hours=2)
+TASHKENT = ZoneInfo("Asia/Tashkent")
+
+
+def next_due_at(period: DashboardPeriod, now: datetime | None = None) -> datetime:
+    """Next 20:00 Asia/Tashkent occurrence deadline, returned as UTC."""
+    local = (now or datetime.now(timezone.utc)).astimezone(TASHKENT)
+    candidate = local.replace(hour=20, minute=0, second=0, microsecond=0)
+    if period is DashboardPeriod.DAILY:
+        if candidate <= local:
+            candidate += timedelta(days=1)
+    elif period is DashboardPeriod.WEEKLY:
+        candidate += timedelta(days=(4 - candidate.weekday()) % 7)
+        if candidate <= local:
+            candidate += timedelta(days=7)
+    elif period is DashboardPeriod.MONTHLY:
+        candidate = candidate.replace(day=10)
+        if candidate <= local:
+            candidate = (candidate + relativedelta(months=1)).replace(day=10)
+    else:
+        quarter_end = ((candidate.month - 1) // 3 + 1) * 3
+        candidate = (candidate.replace(month=quarter_end, day=1) + relativedelta(months=1) - timedelta(days=1))
+        if candidate <= local:
+            candidate = (candidate + relativedelta(months=3)).replace(day=1) + relativedelta(months=1) - timedelta(days=1)
+    return candidate.astimezone(timezone.utc)
+
+
+def previous_due_at(period: DashboardPeriod, due_at: datetime) -> datetime:
+    """Deadline immediately preceding ``due_at`` for the same cadence."""
+    local = due_at.astimezone(TASHKENT)
+    if period is DashboardPeriod.DAILY:
+        previous = local - timedelta(days=1)
+    elif period is DashboardPeriod.WEEKLY:
+        previous = local - timedelta(days=7)
+    elif period is DashboardPeriod.MONTHLY:
+        previous = local - relativedelta(months=1)
+    else:
+        previous = local - relativedelta(months=3)
+    return previous.astimezone(timezone.utc)
+
+
+def occurrence_schedule(period: DashboardPeriod, now: datetime | None = None) -> tuple[datetime, datetime, datetime]:
+    """Deadline and its Telegram-only 19:00/21:00 reminder windows."""
+    due = next_due_at(period, now)
+    return due, due - timedelta(hours=1), due + timedelta(hours=1)
+
+
+def first_notify_at(due_at: datetime, now: datetime | None = None) -> datetime:
+    """Schedule 19:00 when still upcoming, otherwise the 21:00 follow-up."""
+    current = now or datetime.now(timezone.utc)
+    pre = due_at - timedelta(hours=1)
+    return pre if current < pre else due_at + timedelta(hours=1)
 
 
 def pre_deadline_notify_at(
@@ -209,11 +261,14 @@ def _item_query():
     return select(DashboardItem).options(selectinload(DashboardItem.submissions))
 
 
-async def get_item(db: AsyncSession, item_id: uuid.UUID) -> DashboardItem | None:
+async def get_item(
+    db: AsyncSession, item_id: uuid.UUID, *, for_update: bool = False
+) -> DashboardItem | None:
+    query = _item_query().where(DashboardItem.id == item_id)
+    if for_update:
+        query = query.with_for_update()
     result = await db.execute(
-        _item_query()
-        .where(DashboardItem.id == item_id)
-        .execution_options(populate_existing=True)
+        query.execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -253,6 +308,24 @@ def is_satisfied(item: DashboardItem) -> bool:
     """True when the current cycle already has an approved answer."""
     current = current_submission(item)
     return current is not None and current.status is SubmissionStatus.APPROVED
+
+
+def has_upload_for_occurrence(item: DashboardItem, due_at: datetime) -> bool:
+    """Whether a new Excel submission belongs to the concrete deadline.
+
+    Reminders stop as soon as the file is uploaded; approval is deliberately
+    not required.  The half-open window also lets migrated rows work without
+    adding a cycle id to historical submissions.
+    """
+    start = previous_due_at(item.period, due_at)
+    end = due_at + timedelta(hours=1)
+    for submission in item.submissions:
+        created = submission.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if start < created <= end:
+            return True
+    return False
 
 
 async def pending_items_for(

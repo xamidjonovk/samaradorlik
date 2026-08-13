@@ -461,8 +461,9 @@ function CreateItemDialog({
               </SelectContent>
             </Select>
             <p className="text-[11px] text-muted-foreground">
-              Xodimga hozir Telegram xabari boradi, keyin har davr tugashiga
-              2 soat qolganda — agar topshiriq bajarilmagan bo&apos;lsa
+              Faqat Telegram botda: yaratishda, muddatdan 1 soat oldin va
+              fayl yuklanmagan bo&apos;lsa 1 soat keyin. Muddat: kunlik 20:00,
+              haftalik juma 20:00, oylik 10-sana 20:00, choraklik oxirgi kun 20:00.
             </p>
           </div>
 

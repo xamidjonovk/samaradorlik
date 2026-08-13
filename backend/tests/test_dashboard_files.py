@@ -98,6 +98,49 @@ def test_pre_deadline_warning_never_lands_in_the_past():
     assert warn == datetime(2026, 8, 31, 22, 0, tzinfo=timezone.utc)
 
 
+def test_occurrence_deadlines_are_fixed_at_tashkent_20_00():
+    from app.domains.dashboard_files.models import DashboardPeriod
+    from app.domains.dashboard_files import service as svc
+
+    now = datetime(2026, 8, 13, 12, tzinfo=timezone.utc)  # 17:00 Tashkent
+    daily = svc.next_due_at(DashboardPeriod.DAILY, now)
+    weekly = svc.next_due_at(DashboardPeriod.WEEKLY, now)
+    monthly = svc.next_due_at(DashboardPeriod.MONTHLY, now)
+    quarterly = svc.next_due_at(DashboardPeriod.QUARTERLY, now)
+    assert daily == datetime(2026, 8, 13, 15, tzinfo=timezone.utc)
+    assert weekly == datetime(2026, 8, 14, 15, tzinfo=timezone.utc)
+    assert monthly == datetime(2026, 9, 10, 15, tzinfo=timezone.utc)
+    assert quarterly == datetime(2026, 9, 30, 15, tzinfo=timezone.utc)
+    due, pre, post = svc.occurrence_schedule(DashboardPeriod.DAILY, now)
+    assert pre == due - timedelta(hours=1) and post == due + timedelta(hours=1)
+
+
+def test_occurrence_upload_window_stops_both_reminders():
+    due = datetime(2026, 8, 13, 15, tzinfo=timezone.utc)
+    upload = SimpleNamespace(
+        created_at=datetime(2026, 8, 13, 14, 30, tzinfo=timezone.utc)
+    )
+    item = SimpleNamespace(
+        period=DashboardPeriod.DAILY,
+        submissions=[upload],
+    )
+    assert svc.has_upload_for_occurrence(item, due) is True
+
+    stale = SimpleNamespace(
+        created_at=datetime(2026, 8, 12, 14, 30, tzinfo=timezone.utc)
+    )
+    item.submissions = [stale]
+    assert svc.has_upload_for_occurrence(item, due) is False
+
+    quarterly_due = datetime(2026, 9, 30, 15, tzinfo=timezone.utc)
+    previous_quarter_upload = SimpleNamespace(
+        created_at=datetime(2026, 7, 1, 8, tzinfo=timezone.utc)
+    )
+    item.period = DashboardPeriod.QUARTERLY
+    item.submissions = [previous_quarter_upload]
+    assert svc.has_upload_for_occurrence(item, quarterly_due) is True
+
+
 def _fake_item(period: DashboardPeriod, submissions):
     return SimpleNamespace(period=period, submissions=submissions)
 
@@ -475,16 +518,13 @@ async def test_approve_persists_status_and_silences_the_nag(seeded):
         await db.refresh(item)
 
     assert stored.status is SubmissionStatus.APPROVED
-    # Cycle answered — the warning moves to 2h before the NEXT cycle closes.
-    assert item.next_notify_at == svc.pre_deadline_notify_at(
-        DashboardPeriod.MONTHLY, svc.next_cycle_start(DashboardPeriod.MONTHLY)
-    )
+    # Cycle answered — the next warning belongs to the next fixed occurrence.
+    assert item.next_notify_at == svc.first_notify_at(item.cycle_due_at)
     assert item.next_notify_at > datetime.now(timezone.utc)
 
 
 async def test_creating_an_item_notifies_the_assignee(seeded):
-    """Regression: the publisher's consumer only db.add()s the in-app row, so a
-    publish that is not followed by a commit leaves the bell empty."""
+    """Dashboard assignment is Telegram-only; no in-app row is created."""
     from httpx import ASGITransport, AsyncClient
 
     from app.domains.auth.deps import get_current_user
@@ -543,15 +583,15 @@ async def test_creating_an_item_notifies_the_assignee(seeded):
 
         stored = await db.get(DashboardItem, created_id)
         next_at = stored.next_notify_at
+        cycle_due_at = stored.cycle_due_at
         await db.execute(delete(Notification).where(Notification.user_id == seeded["user"]))
         await db.execute(delete(DashboardItem).where(DashboardItem.id == created_id))
         await db.execute(delete(User).where(User.id == admin_id))
         await db.commit()
 
-    assert len(rows) == 1
-    assert str(created_id) == rows[0].data["item_id"]
-    # The follow-up is the pre-deadline warning, not "right now".
-    assert next_at == svc.pre_deadline_notify_at(DashboardPeriod.MONTHLY)
+    assert rows == []
+    # The scheduled follow-up is 19:00 (or 21:00 if 19:00 already passed).
+    assert next_at == svc.first_notify_at(cycle_due_at)
 
 
 async def test_item_survives_category_deletion(seeded):
