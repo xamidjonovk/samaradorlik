@@ -1,11 +1,10 @@
 "use client";
 
 /**
- * DraftPanel — "Topshiriq tahlili" tabi, kun bo'yicha.
+ * DraftPanel — "Topshiriq tahlili" tabi.
  *
- * Ochilganda BUGUNGI murojaatlar ko'rinadi, bironta bosishsiz. Boshqa kunga
- * o'tish `DayPicker` orqali. Tanlangan kun URL da (`?day=`) turadi, shuning
- * uchun sahifa yangilansa ham yo'qolmaydi.
+ * Joriy foydalanuvchining barcha murojaatlari eng yangisidan boshlab
+ * ko'rsatiladi; bugungi sana bilan sun'iy cheklov yo'q.
  *
  * Bitta murojaat bir nechta topshiriq berishi mumkin. Shu sababli kartaning
  * tuzilishi:
@@ -30,36 +29,13 @@ import {
   type DraftTask,
 } from "@/lib/assistantApi";
 
-import { DayPicker, dayLabel, dayRange, fromDayKey, toDayKey } from "./DayPicker";
 import { DraftTaskRow } from "./DraftTaskRow";
 import { useAdjustPendingCount } from "./PendingBadge";
 import { wsClient } from "@/lib/ws";
 import { OriginalBlock, StateBadge, formatWhen } from "./shared";
 import { S } from "./strings";
 
-const DAY_PARAM = "day";
-
-/** URL dagi kun — sahifa yangilansa ham saqlanadi, havola qilib yuborsa ham. */
-function readDayFromUrl(): Date {
-  if (typeof window === "undefined") return new Date();
-  const raw = new URLSearchParams(window.location.search).get(DAY_PARAM);
-  return (raw && fromDayKey(raw)) || new Date();
-}
-
-function writeDayToUrl(day: Date): void {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  const today = toDayKey(new Date());
-  const key = toDayKey(day);
-  if (key === today) url.searchParams.delete(DAY_PARAM);
-  else url.searchParams.set(DAY_PARAM, key);
-  // `replaceState` — Next marshrutini qayta yuklamaydi, orqaga tugmasini
-  // ham keraksiz yozuvlar bilan to'ldirmaydi.
-  window.history.replaceState(null, "", url.toString());
-}
-
 export function DraftPanel() {
-  const [day, setDay] = useState<Date>(() => readDayFromUrl());
   const [groups, setGroups] = useState<DraftGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,16 +43,10 @@ export function DraftPanel() {
 
   const adjustPending = useAdjustPendingCount();
 
-  const changeDay = useCallback((next: Date) => {
-    setDay(next);
-    writeDayToUrl(next);
-  }, []);
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const { from, to } = dayRange(day);
-    void listDraftGroups(from, to, "pending")
+    void listDraftGroups(undefined, undefined, "pending")
       .then((res) => {
         if (cancelled) return;
         setGroups(res.items);
@@ -93,7 +63,7 @@ export function DraftPanel() {
     return () => {
       cancelled = true;
     };
-  }, [day]);
+  }, []);
 
   // Background STT/AI tugaganda ochiq panel o'zi yangilanadi. Faqat
   // ANALYZING kartalar almashtiriladi — boshqa kartadagi saqlanmagan qo'lda
@@ -103,8 +73,7 @@ export function DraftPanel() {
     if (!hasAnalyzing) return;
     let cancelled = false;
     const refreshAnalyzing = () => {
-      const { from, to } = dayRange(day);
-      void listDraftGroups(from, to, "pending").then((res) => {
+      void listDraftGroups(undefined, undefined, "pending").then((res) => {
         if (cancelled) return;
         const fresh = new Map(res.items.map((group) => [group.draft_id, group]));
         setGroups((current) =>
@@ -121,7 +90,7 @@ export function DraftPanel() {
       off();
       window.clearInterval(timer);
     };
-  }, [day, hasAnalyzing]);
+  }, [hasAnalyzing]);
 
   // Saqlanmagan tahrir bilan sahifadan chiqilsa ogohlantiramiz. Guruhlar
   // o'z holatini `dirtyRef` orqali bildiradi.
@@ -144,9 +113,8 @@ export function DraftPanel() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <DayPicker day={day} onChange={changeDay} />
         <span className="text-sm text-muted-foreground">
-          {loading ? S.dayLoading : `${dayLabel(day)} · ${groups.length}`}
+          {loading ? S.dayLoading : `Barcha murojaatlar · ${groups.length}`}
         </span>
       </div>
 
@@ -287,8 +255,7 @@ function GroupCard({
       const first = results.find((r) => !r.ok);
       if (first?.error) setErr(first.error);
       // Server holatini qayta o'qish: qaysi qator o'tgani aniq ko'rinsin.
-      const { from, to } = dayRange(new Date(group.created_at));
-      const fresh = await listDraftGroups(from, to, "pending");
+      const fresh = await listDraftGroups(undefined, undefined, "pending");
       const mine = fresh.items.find((g) => g.draft_id === group.draft_id);
       if (mine) onChanged(mine);
     } catch (e) {

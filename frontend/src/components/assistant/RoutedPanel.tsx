@@ -23,28 +23,10 @@ import { useEffect, useState } from "react";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { listDraftGroups, type DraftGroup } from "@/lib/assistantApi";
 
-import { DayPicker, dayLabel, dayRange, fromDayKey, toDayKey } from "./DayPicker";
 import { OriginalBlock, formatWhen } from "./shared";
 import { S } from "./strings";
 
-const DAY_PARAM = "day";
-
-function readDayFromUrl(): Date {
-  if (typeof window === "undefined") return new Date();
-  const raw = new URLSearchParams(window.location.search).get(DAY_PARAM);
-  return (raw && fromDayKey(raw)) || new Date();
-}
-
-function writeDayToUrl(day: Date): void {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (toDayKey(day) === toDayKey(new Date())) url.searchParams.delete(DAY_PARAM);
-  else url.searchParams.set(DAY_PARAM, toDayKey(day));
-  window.history.replaceState(null, "", url.toString());
-}
-
 export function RoutedPanel() {
-  const [day, setDay] = useState<Date>(() => readDayFromUrl());
   const [groups, setGroups] = useState<DraftGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,8 +34,7 @@ export function RoutedPanel() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const { from, to } = dayRange(day);
-    void listDraftGroups(from, to, "routed")
+    void listDraftGroups(undefined, undefined, "routed")
       .then((res) => {
         if (cancelled) return;
         setGroups(res.items);
@@ -68,22 +49,15 @@ export function RoutedPanel() {
     return () => {
       cancelled = true;
     };
-  }, [day]);
+  }, []);
 
   const total = groups.reduce((n, g) => n + g.tasks.length, 0);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <DayPicker
-          day={day}
-          onChange={(next) => {
-            setDay(next);
-            writeDayToUrl(next);
-          }}
-        />
         <span className="text-sm text-muted-foreground">
-          {loading ? S.dayLoading : `${dayLabel(day)} · ${total}`}
+          {loading ? S.dayLoading : `Barcha yo'naltirilganlar · ${total}`}
         </span>
         <span className="ml-auto text-[11px] text-muted-foreground">{S.routedReadOnly}</span>
       </div>

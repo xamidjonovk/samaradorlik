@@ -128,9 +128,9 @@ function TaskSourceDetailPage({
           // server-side, but leaving it out keeps the query string honest.
           ...(bucket === "total" ? {} : { bucket }),
           // The table counts with the caller's widest allowed scope; without
-          // `auto` the list would fall back to `mine` and show fewer rows
-          // than the number that was clicked.
-          scope: "auto",
+          // Dashboard ko'lami: o'zi hamda bo'ysunuvchilar yaratgan yoki
+          // bajarayotgan topshiriqlar. Jadvaldagi son bilan aynan bir xil.
+          scope: "dashboard",
           page_size: 200,
         })
         .then((r) => r.data.items as Task[]),

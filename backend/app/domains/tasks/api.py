@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user, require_permission
+from app.domains.dashboard_files import service as dashboard_files_service
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_comment_created,
@@ -509,6 +510,22 @@ def _effective_scope(current_user: User) -> str:
     return "mine"
 
 
+async def _dashboard_visibility_filter(db: AsyncSession, current_user: User):
+    """Dashboarddagi topshiriqlar: o'zi va bo'ysunuvchilarining ishlari.
+
+    Rahbar uchun faqat uning xodimi ijrochi bo'lgan emas, balki o'sha xodim
+    yaratgan topshiriq ham ko'rinadi. Teng darajadagi hamkasblar bu ko'lamga
+    kirmaydi; super-admin bundan mustasno.
+    """
+    visible_ids = await dashboard_files_service.visible_assignee_ids(db, current_user)
+    if visible_ids is None:
+        return None
+    return or_(
+        Task.creator_id.in_(visible_ids),
+        Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(visible_ids))),
+    )
+
+
 _ACTIVE_WORKLOAD_STATUSES = (
     TaskStatus.ASSIGNED,
     TaskStatus.IN_PROGRESS,
@@ -902,7 +919,7 @@ async def list_tasks(
         None,
         description="Dashboard source-table bucket — same definition as /tasks/source-stats.",
     ),
-    scope: Literal["mine", "department", "all", "auto"] = Query(
+    scope: Literal["mine", "department", "all", "auto", "dashboard"] = Query(
         "mine",
         description=(
             "`auto` = the caller's widest allowed scope — same rule as "
@@ -929,8 +946,11 @@ async def list_tasks(
     # `auto` resolves to the caller's widest allowed scope — the same rule
     # /tasks/source-stats counts with, so a dashboard cell and the drill-down
     # behind it can never disagree.
-    effective = _effective_scope(current_user) if scope == "auto" else scope
-    scope_filter = _visibility_filter(current_user, effective)
+    if scope == "dashboard":
+        scope_filter = await _dashboard_visibility_filter(db, current_user)
+    else:
+        effective = _effective_scope(current_user) if scope == "auto" else scope
+        scope_filter = _visibility_filter(current_user, effective)
     if scope_filter is not None:
         filters.append(scope_filter)
 
@@ -997,7 +1017,7 @@ async def source_stats(
     """
     from app.domains.task_sources.models import TaskSource
 
-    scope_filter = _visibility_filter(current_user, _effective_scope(current_user))
+    scope_filter = await _dashboard_visibility_filter(db, current_user)
     base = [scope_filter] if scope_filter is not None else []
 
     def _bucket_sum(bucket: str):

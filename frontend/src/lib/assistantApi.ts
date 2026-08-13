@@ -364,14 +364,13 @@ export interface DayCount {
  * ko'rinadigan kun bilan server filtri hech qachon bir-biriga zid kelmaydi.
  */
 export async function listDraftGroups(
-  from: Date,
-  to: Date,
+  from?: Date,
+  to?: Date,
   bucket: DraftBucket = "all",
 ): Promise<DraftGroupList> {
-  const qs =
-    `?from=${encodeURIComponent(from.toISOString())}` +
-    `&to=${encodeURIComponent(to.toISOString())}` +
-    `&bucket=${bucket}`;
+  const qs = from && to
+    ? `?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&bucket=${bucket}`
+    : `?bucket=${bucket}`;
   const res = await apiFetch(`${BASE}/draft-groups${qs}`);
   if (!res.ok) throw new Error(await detail(res, "Kunlik ro'yxatni yuklab bo'lmadi"));
   return res.json();

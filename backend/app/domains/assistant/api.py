@@ -645,11 +645,16 @@ async def list_submissions(
     rows = (
         await db.execute(
             select(AssistantSubmission)
+            .where(AssistantSubmission.creator_id == current_user.id)
             .order_by(AssistantSubmission.created_at.desc())
             .limit(200)
         )
     ).scalars().all()
-    total = (await db.execute(select(func.count(AssistantSubmission.id)))).scalar_one()
+    total = (await db.execute(
+        select(func.count(AssistantSubmission.id)).where(
+            AssistantSubmission.creator_id == current_user.id
+        )
+    )).scalar_one()
 
     draft_rows = (
         await db.execute(
@@ -675,7 +680,10 @@ async def get_submission(
 ):
     sub = (
         await db.execute(
-            select(AssistantSubmission).where(AssistantSubmission.id == submission_id)
+            select(AssistantSubmission).where(
+                AssistantSubmission.id == submission_id,
+                AssistantSubmission.creator_id == current_user.id,
+            )
         )
     ).scalar_one_or_none()
     if sub is None:
@@ -890,30 +898,34 @@ async def _mint_task(
 # ---------------------------------------------------------------------------
 @router.get("/draft-groups", response_model=DraftGroupListOut)
 async def list_draft_groups(
-    date_from: datetime = Query(..., alias="from"),
-    date_to: datetime = Query(..., alias="to"),
+    date_from: datetime | None = Query(None, alias="from"),
+    date_to: datetime | None = Query(None, alias="to"),
     # `all` stays the default so any existing caller keeps the old response.
     bucket: str = Query("all", pattern="^(all|pending|routed)$"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(_REVIEW),
 ):
-    """Every submission of one day, with all its extracted tasks.
+    """Joriy foydalanuvchining murojaatlari, eng yangisi avval.
 
-    The window is passed as two explicit instants rather than a bare date:
-    the reviewer's calendar day is Asia/Tashkent, and inventing a server-side
-    timezone policy here would silently disagree with what the browser shows.
-    The caller owns the day boundary; this endpoint only filters on it.
+    Sana oralig'i faqat ixtiyoriy tarixiy filtr; standart holatda barcha
+    murojaatlar qaytadi. Boshqa foydalanuvchining ovozi yoki topshirig'i hech
+    qachon review navbatiga tushmaydi.
     """
-    if date_to <= date_from:
+    if (date_from is None) != (date_to is None):
+        raise HTTPException(status_code=400, detail="Sana oralig'i to'liq berilishi kerak")
+    if date_from is not None and date_to is not None and date_to <= date_from:
         raise HTTPException(status_code=400, detail="Sana oralig'i noto'g'ri")
 
+    conditions = [AssistantSubmission.creator_id == current_user.id]
+    if date_from is not None and date_to is not None:
+        conditions.extend([
+            AssistantSubmission.created_at >= date_from,
+            AssistantSubmission.created_at < date_to,
+        ])
     q = (
         select(AssistantDraft)
         .join(AssistantSubmission, AssistantSubmission.id == AssistantDraft.submission_id)
-        .where(
-            AssistantSubmission.created_at >= date_from,
-            AssistantSubmission.created_at < date_to,
-        )
+        .where(*conditions)
         .order_by(AssistantSubmission.created_at.desc())
     )
     rows = (await db.execute(q.limit(MAX_GROUPS_PER_PAGE + 1))).scalars().all()
@@ -1011,6 +1023,11 @@ async def draft_pending_count(
             select(func.count(AssistantDraftTask.id)).where(
                 AssistantDraftTask.state == DraftTaskState.EDITING.value,
                 AssistantDraftTask.deleted_at.is_(None),
+                AssistantDraftTask.draft_id.in_(
+                    select(AssistantDraft.id)
+                    .join(AssistantSubmission, AssistantSubmission.id == AssistantDraft.submission_id)
+                    .where(AssistantSubmission.creator_id == current_user.id)
+                ),
             )
         )
     ).scalar_one()
