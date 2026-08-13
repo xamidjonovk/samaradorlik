@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
-from sqlalchemy import Integer, and_, case, func, or_, select, update
+from sqlalchemy import Integer, and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -1360,6 +1360,41 @@ async def update_task(
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Topshiriqni faqat yaratuvchi yoki super-admin o'chira oladi."""
+    task = await db.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404)
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can delete this task")
+
+    # Bog'lanishning ikki tomoni ham bo'lishi mumkin: boshqa task bu taskga
+    # tayangan yoki bu task boshqa taskning takroriy nusxasi bo'lgan. FK
+    # cheklovlari o'chirishni to'xtatmasligi uchun ular oldindan uziladi.
+    await db.execute(
+        delete(TaskDependency).where(
+            or_(TaskDependency.task_id == task.id, TaskDependency.depends_on_id == task.id)
+        )
+    )
+    await db.execute(
+        update(Task)
+        .where(Task.parent_recurring_id == task.id)
+        .values(parent_recurring_id=None)
+    )
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id), action="deleted",
+        old_data={"title": task.title, "status": task.status.value},
+        new_data=None, user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.delete(task)
+    await db.commit()
 
 
 @router.patch("/{task_id}/assignees", response_model=TaskOut)

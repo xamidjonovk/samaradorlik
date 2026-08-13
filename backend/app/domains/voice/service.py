@@ -227,13 +227,14 @@ async def _dashboard_context(db: AsyncSession, *, user: User) -> tuple[str, dict
     lookup: dict[str, dict] = {}
     for submission, item in rows:
         sid = str(submission.id)
+        cards_context = _dashboard_cards_context(submission.dashboard) or "yo'q"
         lookup[sid] = {
             "category_id": str(item.category_id) if item.category_id else "kategoriyasiz",
             "title": submission.title,
         }
         items.append(
             f"id={sid}; nomi={submission.title}; kategoriya={item.category_id or 'kategoriyasiz'}; "
-            f"EKRANDAGI KARTA QIYMATLARI={_dashboard_cards_context(submission.dashboard) or 'yo\'q'}; "
+            f"EKRANDAGI KARTA QIYMATLARI={cards_context}; "
             f"xulosa={(submission.summary_text or '')[:700]}"
         )
     return "\n".join(items) or "Tasdiqlangan hisobot yo'q.", lookup

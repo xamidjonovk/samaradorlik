@@ -170,6 +170,7 @@ export const createTasksApi = (api: AxiosInstance) => ({
   get: (id: string) => api.get(`/tasks/${id}`),
   create: (data: unknown) => api.post("/tasks", data),
   update: (id: string, data: unknown) => api.patch(`/tasks/${id}`, data),
+  remove: (id: string) => api.delete(`/tasks/${id}`),
   // TASK_FLOW.md §7: a task carrying the DELAYED flag may only move forward
   // when the caller supplies overdue_reason + proposed_deadline in THIS body
   // (or a deadline-change request already exists). Storing the reason on the
