@@ -135,21 +135,34 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     { key: "fact" as const, label: "Amalda" },
     { key: "difference" as const, label: "Farq" },
   ];
-  const percent = (value: number | null) =>
-    value === null ? "—" : formatUzValue(value, "%", 1, 1, "auto", block.percent_mode);
+  const percent = (value: number | null, percentMode = block.percent_mode) =>
+    value === null ? "—" : formatUzValue(value, "%", 1, 1, "auto", percentMode);
   const amount = (value: number | null, signed = false) => {
     if (value === null) return "—";
     const formatted = formatUzValue(value, block.unit ?? "ta", 1, 0);
     return signed && value > 0 ? `+${formatted}` : formatted;
   };
   const formatMetric = (metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) =>
-    key === "percent" ? percent(metrics[key]) : amount(metrics[key], key === "difference");
+    key === "percent" ? percent(metrics[key], metrics.percent_mode) : amount(metrics[key], key === "difference");
+  const valueWeight = {
+    medium: 500,
+    semibold: 600,
+    bold: 700,
+    extrabold: 800,
+    black: 900,
+  }[block.value_font_weight ?? "black"];
   const metric = (label: string, metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) => (
-    <div className="min-w-0 text-center">
-      <p className="truncate text-[20px] font-black tracking-tight text-[#343C6A] dark:text-foreground sm:text-[26px]">
+    <div className={cn("flex min-w-0 flex-col text-center", block.label_position === "top" && "flex-col-reverse")}>
+      <p
+        className="truncate tracking-tight text-[#343C6A] dark:text-foreground"
+        style={{ fontSize: block.value_font_size ?? 26, fontWeight: valueWeight }}
+      >
         {formatMetric(metrics, key)}
       </p>
-      <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+      <p
+        className={cn("font-semibold uppercase tracking-[0.12em] text-muted-foreground", block.label_position === "top" ? "mb-0.5" : "mt-0.5")}
+        style={{ fontSize: block.label_font_size ?? 10 }}
+      >
         {label}
       </p>
     </div>
@@ -223,7 +236,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
         )}
       </div>
 
-      {block.regions.length > 0 && (
+      {!block.mini_table && block.regions.length > 0 && (
         <div className="overflow-hidden rounded-[20px] border border-[#F43F5E]/30 bg-[#F43F5E]/[0.045]">
           <div className="flex items-center gap-2 px-4 py-3 sm:px-5">
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F43F5E] text-white"><MSIcon name="trending_down" className="h-4 w-4" /></span>
@@ -262,6 +275,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
           </div>
         </div>
       )}
+      {block.mini_table && <TableBlock block={block.mini_table} />}
     </section>
   );
 }
@@ -270,8 +284,8 @@ function BannerBlock({ block }: { block: ReportBanner }) {
  * Mini jadval — tanlangan Excel ustunlaridan iborat ODDIY jadval.
  *
  * Ustunlar ro'yxati ta'rifdan keladi (`block.columns`), birinchisi — qatorlar
- * nomi. Hech qanday ustun ajratib qo'yilmagan va hech narsa hisoblanmaydi:
- * har bir katak — fayldagi katak. Yashil/qizil `direction` dan keladi.
+ * nomi. Oddiy kataklar fayldan keladi; `difference` ustuni backendda
+ * `amalda - reja` qilib hisoblanadi. Yashil/qizil `direction` dan keladi.
  */
 function TableBlock({ block }: { block: ReportTable }) {
   const green =
@@ -312,6 +326,7 @@ function TableBlock({ block }: { block: ReportTable }) {
             <span className="block truncate text-[10px] text-muted-foreground">
               {block.sheet}
               {block.sort_by ? ` · ${block.sort_by} bo'yicha` : ""}
+              {(block.filters?.length ?? 0) > 0 ? ` · ${block.filters!.length} filtr` : ""}
             </span>
           )}
         </span>
@@ -350,6 +365,13 @@ function TableBlock({ block }: { block: ReportTable }) {
             </tr>
           </thead>
           <tbody>
+            {block.rows.length === 0 && (
+              <tr>
+                <td colSpan={columns.length} className="px-4 py-6 text-center text-xs text-muted-foreground">
+                  Filtr shartlariga mos qator topilmadi
+                </td>
+              </tr>
+            )}
             {block.rows.map((row, i) => (
               <tr
                 key={`${row.name}-${i}`}
@@ -405,6 +427,10 @@ function TableBlock({ block }: { block: ReportTable }) {
                           c.value_format,
                           c.percent_mode,
                         );
+                  const displayed =
+                    c.calculation === "difference" && Number(v) > 0 && formatted
+                      ? `+${formatted}`
+                      : formatted;
                   return (
                     <td
                       key={c.column}
@@ -417,9 +443,9 @@ function TableBlock({ block }: { block: ReportTable }) {
                           : "text-muted-foreground",
                         last && "px-4 sm:px-5",
                       )}
-                      title={formatted}
+                      title={displayed}
                     >
-                      {formatted || "—"}
+                      {displayed || "—"}
                     </td>
                   );
                 })}

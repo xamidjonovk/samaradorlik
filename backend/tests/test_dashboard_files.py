@@ -837,7 +837,7 @@ def test_dashboard_banner_computes_totals_sectors_and_low_regions():
             {"№": "Toshkent viloyati", "Hudud": None, "Jami reja": 100, "Jami amalda": 115,
              "Jami foiz": 1.15, "Invest reja": 40, "Invest amalda": 50, "Invest foiz": 1.25},
             {"№": 1, "Hudud": "A", "Jami reja": 20, "Jami amalda": 10, "Jami foiz": .5},
-            {"№": 2, "Hudud": "B", "Jami reja": 30, "Jami amalda": 27, "Jami foiz": .9},
+            {"№": 2, "Hudud": "B", "Jami reja": 5, "Jami amalda": 27, "Jami foiz": .9},
             {"№": 3, "Hudud": "C", "Jami reja": 50, "Jami amalda": 78, "Jami foiz": 1.56},
         ],
     }
@@ -865,6 +865,14 @@ def test_dashboard_banner_computes_totals_sectors_and_low_regions():
     assert banner["sectors"][0]["difference"] == 10.0
     assert banner["rank_by"] == "percent"
     assert [row["name"] for row in banner["regions"]] == ["A", "B"]
+
+    # Eski bannerda admin tanlagan rank_by avtomatik prioritetdan ustun.
+    raw["banners"][0]["rank_by"] = "plan"
+    plan_spec, plan_rejects = dash.validate_spec(raw, parsed, trusted=True)
+    assert plan_rejects == []
+    plan_banner = dash.compute(plan_spec, parsed)["banners"][0]
+    assert plan_banner["rank_by"] == "plan"
+    assert [row["name"] for row in plan_banner["regions"]] == ["B", "A"]
 
 
 def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
@@ -904,6 +912,231 @@ def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
     banner = dash.compute(spec, parsed)["banners"][0]
     assert banner["columns"] == requested_columns
     assert banner["rank_by"] == "fact"
+
+
+def test_banner_uses_multiple_sheets_optional_filtered_table_and_display_settings():
+    from app.domains.dashboard_files import dashboard as dash
+    from app.domains.dashboard_files.schemas import ReportDashboardSpec
+
+    parsed = {"sheets": [
+        {
+            "sheet_name": "Asosiy",
+            "columns": [
+                {"name": "Nomi", "type": "text"},
+                {"name": "Reja", "type": "number"},
+                {"name": "Amalda", "type": "number"},
+            ],
+            "rows": [{"Nomi": "Toshkent viloyati", "Reja": 100, "Amalda": 110}],
+        },
+        {
+            "sheet_name": "Sohalar",
+            "columns": [
+                {"name": "Nomi", "type": "text"},
+                {"name": "Reja", "type": "number"},
+                {"name": "Amalda", "type": "number"},
+            ],
+            "rows": [{"Nomi": "JAMI", "Reja": 40, "Amalda": 50}],
+        },
+        {
+            "sheet_name": "Hududlar",
+            "columns": [
+                {"name": "Hudud", "type": "text"},
+                {"name": "Reja", "type": "number"},
+                {"name": "Amalda", "type": "number"},
+                {"name": "Foiz", "type": "number", "percent_format": True},
+            ],
+            "rows": [
+                {"Hudud": "Past", "Reja": 100, "Amalda": 90, "Foiz": .9},
+                {"Hudud": "Yuqori 2", "Reja": 100, "Amalda": 130, "Foiz": 1.2},
+                {"Hudud": "Yuqori 1", "Reja": 100, "Amalda": 120, "Foiz": 1.1},
+            ],
+        },
+    ]}
+    raw = {"banners": [{
+        "title": "Ko'p varaq", "sheet": "Asosiy",
+        "total_row_column": "Nomi", "total_row_value": "Toshkent viloyati",
+        "plan_column": "Reja", "fact_column": "Amalda",
+        "columns": [{"key": "fact", "label": "Natija"}],
+        "value_font_size": 34, "value_font_weight": "bold",
+        "label_position": "top", "label_font_size": 12,
+        "sectors": [{
+            "label": "Bandlik", "sheet": "Sohalar",
+            "row_column": "Nomi", "row_value": "JAMI",
+            "plan_column": "Reja", "fact_column": "Amalda",
+        }],
+        "mini_table": {
+            "title": "100 foizdan yuqori", "sheet": "Hududlar",
+            "columns": [
+                {"column": "Hudud", "label": "Hudud"},
+                {"column": "Reja", "label": "Reja"},
+                {"column": "Amalda", "label": "Amalda"},
+                {"column": "Foiz", "label": "Foiz", "unit": "%"},
+                {"column": "__difference__", "calculation": "difference",
+                 "plan_column": "Reja", "fact_column": "Amalda", "label": "Farq"},
+            ],
+            "sort_by": "Foiz", "direction": "worst", "aggregate": "sum",
+            "limit": 10,
+            "filters": [{"column": "Foiz", "operator": "gt", "value": 100}],
+        },
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    ReportDashboardSpec.model_validate(spec)
+    saved = spec["banners"][0]
+    assert saved["mini_table"]["filters"][0]["value"] == 100.0
+    assert saved["sectors"][0]["sheet"] == "Sohalar"
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["sectors"][0]["fact"] == 50.0
+    assert banner["sectors"][0]["sheet"] == "Sohalar"
+    assert banner["value_font_size"] == 34
+    assert banner["value_font_weight"] == "bold"
+    assert banner["label_position"] == "top"
+    assert [row["name"] for row in banner["mini_table"]["rows"]] == ["Yuqori 1", "Yuqori 2"]
+    assert [row["values"]["__difference__"] for row in banner["mini_table"]["rows"]] == [20.0, 30.0]
+
+    raw["banners"][0]["mini_table"]["title"] = "100 foizdan past"
+    raw["banners"][0]["mini_table"]["filters"] = [
+        {"column": "Foiz", "operator": "lt", "value": 100}
+    ]
+    below_spec, below_rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert below_rejects == []
+    below = dash.compute(below_spec, parsed)["banners"][0]["mini_table"]
+    assert [row["name"] for row in below["rows"]] == ["Past"]
+
+    raw["banners"][0]["mini_table"]["filters"][0]["value"] = 0
+    empty_spec, _ = dash.validate_spec(raw, parsed, trusted=False)
+    empty_table = dash.compute(empty_spec, parsed)["banners"][0]["mini_table"]
+    assert empty_table is not None
+    assert empty_table["rows"] == []
+
+
+def test_banner_mini_table_is_optional():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "columns": [
+            {"name": "Nomi", "type": "text"},
+            {"name": "Fakt", "type": "number"},
+        ],
+        "rows": [{"Nomi": "JAMI", "Fakt": 7}],
+    }
+    raw = {"banners": [{
+        "title": "Jadvalsiz", "sheet": "S", "total_row_column": "Nomi",
+        "total_row_value": "JAMI", "fact_column": "Fakt",
+        "columns": [{"key": "fact", "label": "Amalda"}],
+        "sectors": [{"label": "Jami", "sheet": "S", "row_column": "Nomi",
+                     "row_value": "JAMI", "fact_column": "Fakt"}],
+        "mini_table": None,
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    assert spec["banners"][0]["mini_table"] is None
+    assert dash.compute(spec, parsed)["banners"][0]["mini_table"] is None
+
+
+def test_banner_rejects_an_explicit_invalid_mini_table():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "columns": [{"name": "Nomi", "type": "text"}, {"name": "Fakt", "type": "number"}],
+        "rows": [{"Nomi": "JAMI", "Fakt": 7}],
+    }
+    raw = {"banners": [{
+        "title": "Noto'g'ri jadval", "sheet": "S", "total_row_column": "Nomi",
+        "total_row_value": "JAMI", "fact_column": "Fakt",
+        "columns": [{"key": "fact", "label": "Amalda"}],
+        "sectors": [{"label": "Jami", "fact_column": "Fakt"}],
+        "mini_table": {"title": "X", "sheet": "S", "columns": [{"column": "Nomi"}]},
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert spec["banners"] == []
+    assert any("mini jadvali yaroqsiz" in reason for reason in rejects)
+
+
+def test_table_filters_support_text_equality_inequality_contains_and_and_logic():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Toifa", "type": "text"},
+            {"name": "Foiz", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "Chirchiq shahri", "Toifa": "A", "Foiz": 120},
+            {"Hudud": "Bekobod shahri", "Toifa": "A", "Foiz": 110},
+            {"Hudud": "Chirchiq tumani", "Toifa": "B", "Foiz": 130},
+        ],
+    }
+    base = {
+        "title": "Filtr", "sheet": "S",
+        "columns": [{"column": "Hudud"}, {"column": "Toifa"}, {"column": "Foiz"}],
+        "sort_by": "Foiz", "direction": "best", "aggregate": "sum", "limit": 10,
+    }
+
+    raw = {"tables": [{**base, "filters": [
+        {"column": "Hudud", "operator": "contains", "value": "chirchiq"},
+        {"column": "Toifa", "operator": "eq", "value": "A"},
+        {"column": "Hudud", "operator": "ne", "value": "Chirchiq tumani"},
+        {"column": "Foiz", "operator": "gte", "value": 115},
+    ]}]}
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    table = dash.compute(spec, parsed)["tables"][0]
+    assert [row["name"] for row in table["rows"]] == ["Chirchiq shahri"]
+
+
+def test_mini_table_calculates_filters_and_sorts_by_difference():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hududlar",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Amalda", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "A", "Reja": 60, "Amalda": 70},
+            {"Hudud": "A", "Reja": 40, "Amalda": 60},
+            {"Hudud": "B", "Reja": 100, "Amalda": 110},
+            {"Hudud": "C", "Reja": 100, "Amalda": 160},
+        ],
+    }
+    raw = {"tables": [{
+        "title": "Farq bo'yicha", "sheet": "Hududlar",
+        "columns": [
+            {"column": "Hudud"}, {"column": "Reja"}, {"column": "Amalda"},
+            {"column": "__difference__", "calculation": "difference",
+             "plan_column": "Reja", "fact_column": "Amalda", "label": "Farq"},
+        ],
+        "sort_by": "__difference__", "direction": "worst", "aggregate": "sum",
+        "limit": 10,
+        "filters": [{"column": "__difference__", "operator": "gt", "value": 20}],
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    table = dash.compute(spec, parsed)["tables"][0]
+    assert table["sort_by"] == "__difference__"
+    assert table["columns"][-1]["calculation"] == "difference"
+    assert [row["name"] for row in table["rows"]] == ["A", "C"]
+    assert [row["values"]["__difference__"] for row in table["rows"]] == [30.0, 60.0]
+
+    # Count plan va faktni bir xil qatorlar soniga aylantirib Farqni 0
+    # qilmasin; difference bor jadval xavfsiz sumga normallashadi.
+    raw["tables"][0]["aggregate"] = "count"
+    count_spec, count_rejects = dash.validate_spec(raw, parsed, trusted=True)
+    assert count_rejects == []
+    assert count_spec["tables"][0]["aggregate"] == "sum"
+    count_table = dash.compute(count_spec, parsed)["tables"][0]
+    assert [row["values"]["__difference__"] for row in count_table["rows"]] == [30.0, 60.0]
 
 
 def test_dashboard_daily_banner_keeps_missing_metrics_empty():

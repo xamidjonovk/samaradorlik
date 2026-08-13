@@ -359,9 +359,13 @@ export interface ReportChartSpec {
  * foiz bo'yicha tartiblaydi. `direction` rangni ham belgilaydi: best — yashil,
  * worst — qizil.
  */
-/** Mini jadvalning bitta ustuni — Excelning oddiy ustuni. */
+/** Mini jadvalning bitta Excel yoki `amalda - reja` farq ustuni. */
 export interface ReportTableColumnSpec {
   column: string;
+  calculation?: "source" | "difference";
+  // `difference` uchun: fact_column - plan_column.
+  plan_column?: string;
+  fact_column?: string;
   // Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
   label?: string;
   // Shu ustunning o'lchov birligi. Har bir ustun mustaqil formatlanadi.
@@ -385,10 +389,8 @@ export type ReportTableDirection =
   | "ascending_green"
   | "descending_red";
 
-/** «Mini jadval» — tanlangan Excel ustunlaridan iborat ODDIY jadval.
- *  Ajratilgan «reja/amalda/foiz» maydonlari yo'q: birinchi ustun — qatorlar
- *  nomi, qolganlari o'sha nom bo'yicha ko'rsatiladigan ustunlar. Hech bir
- *  qiymat hisoblab chiqarilmaydi. `direction` tartib va rangni belgilaydi. */
+/** «Mini jadval»: birinchi ustun — qator nomi, qolganlari Excel ustunlari
+ *  yoki ixtiyoriy hisoblangan `amalda - reja` farqi. */
 export interface ReportTableSpec {
   title: string;
   sheet?: string;
@@ -396,6 +398,8 @@ export interface ReportTableSpec {
   columns: ReportTableColumnSpec[];
   // Qaysi ustun bo'yicha tartiblanadi. Bo'sh — jadvaldagi tartib saqlanadi.
   sort_by?: string;
+  // Barcha shartlar AND bilan birlashadi. Masalan: Foiz > 100.
+  filters?: ReportTableFilterSpec[];
   // Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha).
   exclude_rows?: string[];
   // Qatorning KO'RINADIGAN nomi: {Exceldagi nom: yangi nom}. Qiymatlar
@@ -414,8 +418,19 @@ export interface ReportTableSpec {
   unit?: string;
 }
 
+export type ReportTableFilterOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "ne" | "contains";
+
+export interface ReportTableFilterSpec {
+  column: string;
+  operator: ReportTableFilterOperator;
+  value: number | string;
+}
+
 export interface ReportBannerSectorSpec {
   label: string;
+  sheet?: string;
+  row_column?: string;
+  row_value?: string;
   plan_column: string;
   fact_column: string;
   percent_column: string;
@@ -438,7 +453,13 @@ export interface ReportBannerSpec {
   fact_column: string;
   percent_column: string;
   columns: ReportBannerColumnSpec[];
+  value_font_size?: number;
+  value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
+  label_position?: "top" | "bottom";
+  label_font_size?: number;
   sectors: ReportBannerSectorSpec[];
+  mini_table?: ReportTableSpec | null;
+  rank_by?: "percent" | "plan" | "fact" | "difference" | null;
   region_column: string;
   region_plan_column: string;
   region_fact_column: string;
@@ -508,12 +529,14 @@ export interface ReportTable {
     column: string;
     label: string;
     numeric: boolean;
+    calculation?: "source" | "difference";
     unit?: string;
     decimal_places?: number | null;
     value_format?: "auto" | "raw";
     percent_mode?: "fraction" | "points";
   }[];
   sort_by?: string;
+  filters?: ReportTableFilterSpec[];
   sheet?: string | null;
   rows: {
     name: string;
@@ -530,6 +553,7 @@ export interface ReportBannerMetricSet {
   fact: number | null;
   percent: number | null;
   difference: number | null;
+  percent_mode?: "fraction" | "points";
 }
 
 export interface ReportBanner {
@@ -539,9 +563,14 @@ export interface ReportBanner {
   percent_mode?: "fraction" | "points";
   rank_by?: "percent" | "fact" | "plan" | "difference";
   columns: ReportBannerColumnSpec[];
+  value_font_size?: number;
+  value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
+  label_position?: "top" | "bottom";
+  label_font_size?: number;
   totals: ReportBannerMetricSet;
   sectors: (ReportBannerMetricSet & { label: string })[];
   regions: (ReportBannerMetricSet & { name: string })[];
+  mini_table?: ReportTable | null;
   index?: number;
 }
 

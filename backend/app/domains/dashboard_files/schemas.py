@@ -135,14 +135,13 @@ class ReportChartSpec(BaseModel):
 
 
 class ReportTableColumnSpec(BaseModel):
-    """Mini jadvalning bitta ustuni — Excelning oddiy ustuni.
-
-    Ajratib qo'yilgan «reja/amalda/foiz» ustunlari YO'Q: jadval qanday
-    ustunlardan iborat bo'lsa, blok ham aynan shulardan iborat bo'ladi va
-    hech bir qiymat hisoblab chiqarilmaydi.
-    """
+    """Mini jadvalning bitta Excel yoki hisoblangan farq ustuni."""
 
     column: str = Field(min_length=1, max_length=255)
+    calculation: Literal["source", "difference"] = "source"
+    #: `calculation="difference"` bo'lsa: fact_column - plan_column.
+    plan_column: str = Field(default="", max_length=255)
+    fact_column: str = Field(default="", max_length=255)
     #: Ko'rinadigan sarlavha. Bo'sh — ustunning Exceldagi o'z nomi.
     label: str = Field(default="", max_length=60)
     #: Har bir ustunning o'z o'lchov birligi bor: bitta mini jadvalda
@@ -166,6 +165,14 @@ class ReportTableRowSpec(BaseModel):
     values: dict[str, float | str] = {}
 
 
+class ReportTableFilterSpec(BaseModel):
+    """Mini jadval qatorlariga qiymat bo'yicha qo'llanadigan bitta filtr."""
+
+    column: str = Field(min_length=1, max_length=255)
+    operator: Literal["gt", "gte", "lt", "lte", "eq", "ne", "contains"] = "gte"
+    value: float | str
+
+
 class ReportTableSpec(BaseModel):
     """«Mini jadval» — tanlangan Excel ustunlaridan iborat oddiy jadval.
 
@@ -182,6 +189,8 @@ class ReportTableSpec(BaseModel):
     columns: List[ReportTableColumnSpec] = Field(default_factory=list)
     #: Qaysi ustun bo'yicha tartiblanadi. Bo'sh — jadvaldagi tartib saqlanadi.
     sort_by: str = Field(default="", max_length=255)
+    #: Masalan: foiz ustuni > 100. Barcha filtrlar AND bilan birlashadi.
+    filters: List[ReportTableFilterSpec] = Field(default_factory=list, max_length=8)
     #: Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha, katta-kichik
     #: harfga bardoshli).
     exclude_rows: List[str] = []
@@ -252,6 +261,9 @@ class ReportBannerSectorSpec(BaseModel):
     """Banner ichidagi bitta soha — viloyat jami qatoridagi uchta katak."""
 
     label: str = Field(min_length=1, max_length=160)
+    sheet: str = Field(default="", max_length=255)
+    row_column: str = Field(default="", max_length=255)
+    row_value: str = Field(default="", max_length=255)
     plan_column: str = Field(default="", max_length=255)
     fact_column: str = Field(default="", max_length=255)
     percent_column: str = Field(default="", max_length=255)
@@ -288,8 +300,17 @@ class ReportBannerSpec(BaseModel):
     columns: List[ReportBannerColumnSpec] = Field(
         default_factory=_default_banner_columns, min_length=1, max_length=4
     )
+    value_font_size: int = Field(default=26, ge=14, le=64)
+    value_font_weight: Literal["medium", "semibold", "bold", "extrabold", "black"] = "black"
+    label_position: Literal["top", "bottom"] = "bottom"
+    label_font_size: int = Field(default=10, ge=8, le=24)
     sectors: List[ReportBannerSectorSpec] = []
-    region_column: str = Field(min_length=1, max_length=255)
+    #: Yangi bannerlar to'liq ReportTableSpec mini-jadvalidan foydalanadi.
+    #: None bo'lsa banner ostida mini-jadval umuman ko'rinmaydi.
+    mini_table: Optional[ReportTableSpec] = None
+    #: Eski saqlangan bannerlarning hudud jadvali bilan moslik.
+    rank_by: Optional[Literal["percent", "plan", "fact", "difference"]] = None
+    region_column: str = Field(default="", max_length=255)
     region_plan_column: str = Field(default="", max_length=255)
     region_fact_column: str = Field(default="", max_length=255)
     region_percent_column: str = Field(default="", max_length=255)

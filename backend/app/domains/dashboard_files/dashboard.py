@@ -55,6 +55,7 @@ CHART_TYPES = {"bar", "hbar", "line", "area", "pie"}
 
 TABLE_DIRECTIONS = {"best", "worst", "ascending_green", "descending_red"}
 TABLE_DESCENDING_DIRECTIONS = {"best", "descending_red"}
+TABLE_DIFFERENCE_COLUMN = "__difference__"
 
 #: Dashboard tartibli qolishi uchun 16 ta ko'rsatkich yetarli; oldingi 8 ta
 #: limit KPI/ticket ko'rsatkichlarini kesib qo'yardi.
@@ -181,14 +182,28 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
        {"key": "plan", "label": "Reja"},
        {"key": "fact", "label": "Amalda"},
        {"key": "difference", "label": "Farq"}],
+     "value_font_size": 26,
+     "value_font_weight": "black",
+     "label_position": "bottom",
+     "label_font_size": 10,
      "sectors": [
-       {"label": "soha nomi", "plan_column": "soha reja ustuni",
+       {"label": "soha nomi", "sheet": "manba varaq nomi",
+        "row_column": "jami qatori ustuni", "row_value": "jami qatori qiymati",
+        "plan_column": "soha reja ustuni",
         "fact_column": "soha amalda ustuni", "percent_column": "soha foiz ustuni"}],
-     "region_column": "hududlar nomi ustuni",
-     "region_plan_column": "hudud jami reja ustuni",
-     "region_fact_column": "hudud jami amalda ustuni",
-     "region_percent_column": "hudud jami foiz ustuni",
-     "region_limit": 10,
+     "mini_table": {
+       "title": "Foizi eng past hududlar", "sheet": "varaq nomi",
+       "columns": [
+         {"column": "hudud nomi", "label": "Hududlar nomi", "unit": ""},
+         {"column": "jami foiz", "label": "Foizda", "unit": "%"},
+         {"column": "jami reja", "label": "Reja", "unit": "ta"},
+         {"column": "jami amalda", "label": "Amalda", "unit": "ta"},
+         {"column": "__difference__", "calculation": "difference",
+          "plan_column": "jami reja", "fact_column": "jami amalda",
+          "label": "Farq", "unit": "ta"}],
+       "sort_by": "__difference__", "direction": "worst", "aggregate": "sum",
+       "limit": 10, "filters": [], "row_from": null, "row_to": null,
+       "skip_totals": true},
      "unit": "ta"}
   ],
   "kpis": [
@@ -230,8 +245,12 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "columns": [
        {"column": "1-ustun — NOMLAR ustuni", "unit": "(bo'sh)", "decimal_places": null},
        {"column": "2-ustun", "unit": "so'm|ta|%|(bo'sh)", "decimal_places": null},
-       {"column": "3-ustun", "unit": "so'm|ta|%|(bo'sh)", "decimal_places": null}],
+       {"column": "3-ustun", "unit": "so'm|ta|%|(bo'sh)", "decimal_places": null},
+       {"column": "__difference__", "calculation": "difference",
+        "plan_column": "reja ustuni", "fact_column": "amalda ustuni",
+        "label": "Farq", "unit": "ta", "decimal_places": null}],
      "sort_by": "qaysi ustun bo'yicha tartiblanadi (yoki \"\" — jadvaldagi tartib)",
+     "filters": [{"column": "filtr ustuni", "operator": "gt|gte|lt|lte|eq|ne|contains", "value": 100}],
      "direction": "best|worst",
      "limit": 5,
      "row_from": null, "row_to": null, "skip_totals": true}
@@ -268,9 +287,9 @@ MAJBURIY qoidalar:
    foiz, ochiladigan sohalar kesimi va eng past hududlarni BIRGA so'rasa,
    aynan shu blokni ishlat. Har bir aytilgan varaq/davr uchun alohida banner
    ber. `total_row_column` + `total_row_value` viloyat/JAMI qatorini aniq
-   topadi. `sectors` da har bir sohaning uchta haqiqiy ustunini ber.
-   `region_column` hudud nomi, qolgan region_* maydonlari o'sha hududning
-   JAMI ustunlari. `region_limit` so'ralgan son (aytilmasa 10). Farq uchun
+   topadi. `sectors` da har bir sohaning haqiqiy ustunlarini ber. Soha boshqa
+   varaqdan olinsa `sheet`, `row_column`, `row_value` ni o'sha varaq bo'yicha
+   to'ldir; shu varaqdan olinsa ham aniq yoz. Farq uchun
    Excel manba ustuni yozilmaydi: `columns` da `difference` ko'rsatiladi,
    tizim qiymatni `amalda - reja` qilib hisoblaydi. Banner so'ralgan
    ma'lumotni `kpis` yoki `tables` da takrorlama.
@@ -280,6 +299,14 @@ MAJBURIY qoidalar:
    `difference` dan biri; bitta keyni takrorlama. Masalan `[foizda, reja,
    amalda, farqi]` deyilsa yuqoridagi 4 obyekt shu tartibda bo'ladi; reja
    so'ralmagan bo'lsa `plan` obyektini umuman qo'shma.
+   `value_font_size` 14..64, `label_font_size` 8..24; `value_font_weight`
+   `medium|semibold|bold|extrabold|black`, `label_position` `top|bottom`.
+   Banner ostidagi mini jadval so'ralgan bo'lsa `mini_table` ga oddiy
+   `tables` blokining BARCHA maydonlarini aynan yoz; so'ralmagan bo'lsa null.
+   `mini_table.filters` qiymat bo'yicha filtrlash: masalan foizi 100 dan
+   balandlar uchun `[{"column":"foiz ustuni","operator":"gt","value":100}]`.
+   Operatorlar: `gt|gte|lt|lte|eq|ne|contains`; bir nechta filtr AND bo'ladi.
+   Banner, sohalar va mini jadval turli visible varaqlardan olinishi mumkin.
    Agar aytilgan ko'rsatkich ustuni varaqda HAQIQATAN bo'lmasa, o'sha `*_column`
    maydonini bo'sh satr qoldir; boshqa ustunni uning o'rniga yozma. Foiz ustuni
    bo'lmagan kunlik varaqda hududlar `region_fact_column` bo'yicha saralanadi.
@@ -349,6 +376,14 @@ MAJBURIY qoidalar:
    Tartib kerak bo'lmasa `sort_by` ni "" qoldir — jadvaldagi tartib qoladi.
    «Eng yaxshi va eng yomon N ta» so'ralsa IKKITA blok ber (best + worst),
    `limit` esa so'ralgan son (aytilmasa 5).
+11e. `filters` — FAQAT ko'rsatmada filtr so'ralganda. Masalan «foizi 100% dan
+   baland» → foiz ustuni, `operator="gt"`, `value=100`; «100% dan past yoki
+   teng» → `lte`. Bir nechta shart bir vaqtda (AND) ishlaydi.
+11f. Farq so'ralsa hisoblangan ustun qo'sh: `column="__difference__"`,
+   `calculation="difference"`, `plan_column` va `fact_column` ga Exceldagi
+   haqiqiy reja/amalda ustunlarini yoz. Qiymat `fact - plan` bo'ladi. Farq
+   bo'yicha filter yoki tartiblash so'ralsa `filters[].column`/`sort_by` ga
+   aynan `__difference__` yoz.
 """
 
 _USER_TEMPLATE = """Fayl: {title}
@@ -626,7 +661,8 @@ def validate_spec(
         numeric = _numeric_names(sheet)
 
         total_row_column = resolve(item.get("total_row_column"))
-        region_column = resolve(item.get("region_column"))
+        raw_region_column = str(item.get("region_column") or "").strip()
+        region_column = resolve(raw_region_column) if raw_region_column else ""
         def optional_column(name: str) -> str | None:
             raw_name = str(item.get(name) or "").strip()
             return resolve(raw_name) if raw_name else ""
@@ -678,9 +714,14 @@ def validate_spec(
         total_row_value = str(item.get("total_row_value") or "").strip()
         total_metrics = [numeric_columns[name] for name in ("plan_column", "fact_column", "percent_column")]
         region_metrics = [numeric_columns[name] for name in ("region_plan_column", "region_fact_column", "region_percent_column")]
+        has_legacy_regions = bool(raw_region_column or any(region_metrics))
+        requested_rank_by = str(item.get("rank_by") or "").strip().lower()
+        if requested_rank_by not in {"percent", "plan", "fact", "difference"}:
+            requested_rank_by = ""
         if (
-            total_row_column is None or region_column is None or not total_row_value
-            or missing or not any(total_metrics) or not any(region_metrics)
+            total_row_column is None or not total_row_value or missing
+            or not any(total_metrics)
+            or (has_legacy_regions and (not region_column or not any(region_metrics)))
         ):
             rejects.append(
                 f'"{item.get("title") or "banner"}" uchun qator/ustunlar to\'liq topilmadi'
@@ -701,16 +742,28 @@ def validate_spec(
         for sector in raw_sectors:
             if not isinstance(sector, dict):
                 continue
+            sector_sheet = pick_sheet(sector.get("sheet") or sheet["sheet_name"])
+            if sector_sheet is None:
+                _sheet_reject(sector)
+                sector_failed = True
+                continue
+            sector_resolve = _column_resolver(sector_sheet)
+            sector_numeric = _numeric_names(sector_sheet)
+            raw_row_column = str(sector.get("row_column") or total_row_column).strip()
+            row_column = sector_resolve(raw_row_column)
+            row_value = str(sector.get("row_value") or total_row_value).strip()
             raw_sector_columns = [
                 str(sector.get("plan_column") or "").strip(),
                 str(sector.get("fact_column") or "").strip(),
                 str(sector.get("percent_column") or "").strip(),
             ]
-            plan, fact, percent = [resolve(name) if name else "" for name in raw_sector_columns]
+            plan, fact, percent = [sector_resolve(name) if name else "" for name in raw_sector_columns]
             if (
                 not any((plan, fact, percent))
+                or row_column is None or not row_value
                 or any(column is None for column in (plan, fact, percent))
-                or any(column and column not in numeric for column in (plan, fact, percent))
+                or any(column and column not in sector_numeric for column in (plan, fact, percent))
+                or not _match_rows(sector_sheet.get("rows") or [], row_column, row_value)
             ):
                 rejects.append(
                     f'"{sector.get("label") or "soha"}" banner ustunlari topilmadi'
@@ -719,6 +772,9 @@ def validate_spec(
                 continue
             sectors.append({
                 "label": str(sector.get("label") or plan)[:160],
+                "sheet": sector_sheet["sheet_name"],
+                "row_column": row_column,
+                "row_value": row_value,
                 "plan_column": plan,
                 "fact_column": fact,
                 "percent_column": percent,
@@ -737,6 +793,25 @@ def validate_spec(
             region_limit = int(item.get("region_limit") or 10)
         except (TypeError, ValueError):
             region_limit = 10
+        mini_table = None
+        if isinstance(item.get("mini_table"), dict):
+            nested, nested_rejects = validate_spec(
+                {"tables": [item["mini_table"]]}, parsed, trusted=trusted
+            )
+            rejects.extend(nested_rejects)
+            mini_table = next(iter(nested.get("tables") or []), None)
+            if mini_table is None:
+                rejects.append(
+                    f'"{item.get("title") or "banner"}" mini jadvali yaroqsiz'
+                )
+                continue
+
+        def bounded_int(name: str, default: int, low: int, high: int) -> int:
+            try:
+                return max(low, min(high, int(item.get(name) or default)))
+            except (TypeError, ValueError):
+                return default
+
         banners.append({
             "title": str(item.get("title") or sheet["sheet_name"])[:160],
             "sheet": sheet["sheet_name"],
@@ -744,7 +819,17 @@ def validate_spec(
             "total_row_value": total_row_value,
             **numeric_columns,
             "columns": banner_columns,
+            "value_font_size": bounded_int("value_font_size", 26, 14, 64),
+            "value_font_weight": (
+                item.get("value_font_weight")
+                if item.get("value_font_weight") in {"medium", "semibold", "bold", "extrabold", "black"}
+                else "black"
+            ),
+            "label_position": item.get("label_position") if item.get("label_position") in {"top", "bottom"} else "bottom",
+            "label_font_size": bounded_int("label_font_size", 10, 8, 24),
             "sectors": sectors,
+            "mini_table": mini_table,
+            "rank_by": requested_rank_by or None,
             "region_column": region_column,
             "region_limit": max(1, min(MAX_BANNER_REGIONS, region_limit)),
             "unit": _clean_unit(item.get("unit")) or "ta",
@@ -940,6 +1025,7 @@ def validate_spec(
             _sheet_reject(item)
             continue
         resolve = _column_resolver(sheet)
+        table_numeric = _numeric_names(sheet)
 
         # Ustunlar ikki shaklda kelishi mumkin: yangi `columns` ro'yxati yoki
         # eski ta'rifdagi category/plan/fact/percent + extra_columns. Ikkinchisi
@@ -990,17 +1076,35 @@ def validate_spec(
                 unit = legacy_unit if index > 0 else ""
                 decimal_places = None
                 value_format = "auto"
+                calculation = "source"
+                plan_column = ""
+                fact_column = ""
             elif isinstance(entry, dict):
+                calculation = (
+                    "difference" if entry.get("calculation") == "difference" else "source"
+                )
                 name = entry.get("column")
                 label = entry.get("label") or ""
                 unit = _clean_unit(entry.get("unit"))
                 decimal_places = _decimal_places(entry.get("decimal_places"))
                 value_format = _value_format(entry.get("value_format"))
+                plan_column = resolve(entry.get("plan_column")) if calculation == "difference" else ""
+                fact_column = resolve(entry.get("fact_column")) if calculation == "difference" else ""
                 if index > 0 and not unit and "unit" not in entry:
                     unit = legacy_unit
             else:
                 continue
-            resolved = resolve(name)
+            if calculation == "difference":
+                resolved = TABLE_DIFFERENCE_COLUMN
+                if index == 0 or not plan_column or not fact_column:
+                    rejects.append("farq ustuni uchun reja va amalda ustunlari topilmadi")
+                    continue
+                if plan_column not in table_numeric or fact_column not in table_numeric:
+                    rejects.append("farq ustunining reja/amalda manbasi raqamli emas")
+                    continue
+                label = label or "Farq"
+            else:
+                resolved = resolve(name)
             if resolved is None:
                 rejects.append(f'mini jadval ustuni "{name}" topilmadi')
                 continue
@@ -1009,6 +1113,9 @@ def validate_spec(
             seen.add(resolved)
             columns.append({
                 "column": resolved,
+                "calculation": calculation,
+                "plan_column": plan_column,
+                "fact_column": fact_column,
                 "label": _label(label, resolved),
                 "unit": unit,
                 "decimal_places": decimal_places,
@@ -1034,6 +1141,11 @@ def validate_spec(
             )
         names = [c["column"] for c in columns]
         aggregate = item.get("aggregate") if item.get("aggregate") in AGGREGATES else "sum"
+        # `count` ikkala manbani ham bir xil qatorlar soniga aylantiradi va
+        # `fact - plan`ni doim 0 qilardi. Farq hajmlar ayirmasi bo'lib qolishi
+        # uchun bunday specni xavfsiz `sum`ga normallashtiramiz.
+        if TABLE_DIFFERENCE_COLUMN in names and aggregate == "count":
+            aggregate = "sum"
         direction = (
             item.get("direction")
             if item.get("direction") in TABLE_DIRECTIONS
@@ -1041,9 +1153,47 @@ def validate_spec(
         )
         # Tartiblash ustuni ro'yxatdagilardan biri bo'lishi kerak; boshqasi
         # (yoki eski "percent"/"fact" kabi nom) — jadvaldagi tartib.
-        sort_by = resolve(item.get("sort_by")) or ""
+        raw_sort_by = str(item.get("sort_by") or "").strip()
+        sort_by = (
+            TABLE_DIFFERENCE_COLUMN
+            if raw_sort_by == TABLE_DIFFERENCE_COLUMN and TABLE_DIFFERENCE_COLUMN in names
+            else resolve(raw_sort_by) or ""
+        )
         if sort_by not in names[1:]:
             sort_by = ""
+        filters: list[dict[str, Any]] = []
+        numeric_names = _numeric_names(sheet)
+        if TABLE_DIFFERENCE_COLUMN in names:
+            numeric_names.add(TABLE_DIFFERENCE_COLUMN)
+        allowed_filter_operators = {"gt", "gte", "lt", "lte", "eq", "ne", "contains"}
+        for raw_filter in item.get("filters") or []:
+            if not isinstance(raw_filter, dict):
+                continue
+            raw_filter_column = str(raw_filter.get("column") or "").strip()
+            filter_column = (
+                TABLE_DIFFERENCE_COLUMN
+                if raw_filter_column == TABLE_DIFFERENCE_COLUMN and TABLE_DIFFERENCE_COLUMN in names
+                else resolve(raw_filter_column)
+            )
+            operator = str(raw_filter.get("operator") or "gte").lower()
+            if filter_column not in names or operator not in allowed_filter_operators:
+                rejects.append("mini jadval filtri ustuni yoki operatori topilmadi")
+                continue
+            raw_value = raw_filter.get("value")
+            if operator in {"gt", "gte", "lt", "lte"} or filter_column in numeric_names:
+                filter_value = coerce_number(raw_value)
+                if filter_value is None:
+                    rejects.append(f'mini jadval filtri "{filter_column}" uchun raqam emas')
+                    continue
+            else:
+                filter_value = str(raw_value or "").strip()[:160]
+            filters.append({
+                "column": filter_column,
+                "operator": operator,
+                "value": filter_value,
+            })
+            if len(filters) >= 8:
+                break
         try:
             limit = int(item.get("limit") or MAX_TABLE_ROWS)
         except (TypeError, ValueError):
@@ -1053,6 +1203,7 @@ def validate_spec(
             "sheet": sheet["sheet_name"],
             "columns": columns,
             "sort_by": sort_by,
+            "filters": filters,
             "exclude_rows": [
                 str(name).strip()
                 for name in (item.get("exclude_rows") or [])
@@ -1432,32 +1583,56 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             item["fact_column"],
             item["percent_column"],
         )
-        sectors = [
-            {
+        sectors: list[dict[str, Any]] = []
+        for sector in item.get("sectors") or []:
+            sector_rows, sector_sheet_name = rows_of(sector)
+            sector_sheet = pick_sheet(sector.get("sheet")) or default or {}
+            matched_sector_rows = _match_rows(
+                sector_rows,
+                sector.get("row_column") or item.get("total_row_column"),
+                sector.get("row_value") or item.get("total_row_value"),
+            )
+            if not matched_sector_rows:
+                continue
+            sectors.append({
                 "label": sector["label"],
+                "sheet": sector_sheet_name,
+                "percent_mode": (
+                    _percent_mode(sector_sheet, sector["percent_column"])
+                    if sector.get("percent_column") else "points"
+                ),
                 **metric_set(
-                    total_row,
+                    matched_sector_rows[0],
                     sector["plan_column"],
                     sector["fact_column"],
                     sector["percent_column"],
                 ),
-            }
-            for sector in item.get("sectors") or []
-        ]
+            })
 
         visible_keys = {
             column.get("key") for column in (item.get("columns") or [])
             if isinstance(column, dict)
         }
+        available_rank_by = {
+            "percent": bool(item.get("region_percent_column")),
+            "plan": bool(item.get("region_plan_column")),
+            "fact": bool(item.get("region_fact_column")),
+            "difference": bool(
+                item.get("region_plan_column") and item.get("region_fact_column")
+            ),
+        }
+        requested_rank_by = item.get("rank_by")
         rank_by = (
-            "percent" if "percent" in visible_keys and item.get("region_percent_column")
-            else "fact" if "fact" in visible_keys and item.get("region_fact_column")
-            else "plan" if "plan" in visible_keys and item.get("region_plan_column")
-            else "difference" if "difference" in visible_keys
-                and item.get("region_plan_column") and item.get("region_fact_column")
-            else "percent" if item.get("region_percent_column")
-            else "fact" if item.get("region_fact_column")
-            else "plan"
+            requested_rank_by
+            if requested_rank_by in available_rank_by and available_rank_by[requested_rank_by]
+            else "percent" if "percent" in visible_keys and available_rank_by["percent"]
+            else "fact" if "fact" in visible_keys and available_rank_by["fact"]
+            else "plan" if "plan" in visible_keys and available_rank_by["plan"]
+            else "difference" if "difference" in visible_keys and available_rank_by["difference"]
+            else "percent" if available_rank_by["percent"]
+            else "fact" if available_rank_by["fact"]
+            else "plan" if available_rank_by["plan"]
+            else "difference"
         )
         rank_column = {
             "percent": item.get("region_percent_column"),
@@ -1501,6 +1676,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         regions.sort(key=lambda row: row["_rank"])
         for region in regions:
             region.pop("_rank", None)
+        computed_mini_table = None
+        if isinstance(item.get("mini_table"), dict):
+            nested_tables = compute({"tables": [item["mini_table"]]}, parsed).get("tables") or []
+            computed_mini_table = nested_tables[0] if nested_tables else None
         banners.append({
             "title": item["title"],
             "sheet": sheet_name,
@@ -1511,6 +1690,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 else "points"
             ),
             "rank_by": rank_by,
+            "value_font_size": item.get("value_font_size") or 26,
+            "value_font_weight": item.get("value_font_weight") or "black",
+            "label_position": item.get("label_position") or "bottom",
+            "label_font_size": item.get("label_font_size") or 10,
             "columns": item.get("columns") or [
                 {"key": "percent", "label": "Foizda"},
                 {"key": "plan", "label": "Reja"},
@@ -1520,6 +1703,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "totals": totals,
             "sectors": sectors,
             "regions": regions[: int(item.get("region_limit") or 10)],
+            "mini_table": computed_mini_table,
             "index": position,
         })
 
@@ -1633,8 +1817,23 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         label_col, value_cols = names[0], names[1:]
         sheet = pick_sheet(item.get("sheet")) or default or {}
         numeric_names = _numeric_names(sheet)
-        num_cols = [c for c in value_cols if c in numeric_names]
+        difference_columns = [
+            c for c in columns if c.get("calculation") == "difference"
+        ]
+        difference_names = {c["column"] for c in difference_columns}
+        numeric_names.update(difference_names)
+        num_cols = [c for c in value_cols if c in numeric_names and c not in difference_names]
+        sortable_numeric_cols = [
+            c for c in value_cols if c in numeric_names
+        ]
         text_cols = [c for c in value_cols if c not in numeric_names]
+        dependency_cols = list(dict.fromkeys(
+            source
+            for column in difference_columns
+            for source in (column.get("plan_column"), column.get("fact_column"))
+            if source
+        ))
+        aggregate_cols = list(dict.fromkeys([*num_cols, *dependency_cols]))
 
         scoped = data_rows(
             rows,
@@ -1644,10 +1843,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             label_column=label_col,
             # Filtr faqat raqamli ustunlar bo'yicha: matnli ustuni bo'sh qator
             # ham jadvalda qolishi kerak.
-            value_columns=num_cols or None,
+            value_columns=aggregate_cols or None,
         )
         order, folded = _group(
-            scoped, label_col, num_cols, item.get("aggregate") or "sum"
+            scoped, label_col, aggregate_cols, item.get("aggregate") or "sum"
         )
         # Matnli ustunlar jamlanmaydi — guruhning birinchi bo'sh bo'lmagan
         # qiymati olinadi («Izoh», «Mas'ul» kabi ustunlar aynan shunday).
@@ -1674,6 +1873,13 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 "name": renamed.get(key.strip().casefold(), key),
                 "values": {
                     **{c: folded[key][c] for c in num_cols},
+                    **{
+                        column["column"]: (
+                            folded[key][column["fact_column"]]
+                            - folded[key][column["plan_column"]]
+                        )
+                        for column in difference_columns
+                    },
                     **{c: first_text.get(key, {}).get(c, "") for c in text_cols},
                 },
             }
@@ -1693,13 +1899,50 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             if str(row.get("name") or "").strip()
             and str(row.get("name") or "").strip().casefold() not in excluded
         ]
-        if len(ranked) < MIN_TABLE_ROWS:
+        def matches_filters(row: dict[str, Any]) -> bool:
+            for table_filter in item.get("filters") or []:
+                column = table_filter.get("column")
+                operator = table_filter.get("operator") or "gte"
+                expected = table_filter.get("value")
+                actual = row.get("name") if column == label_col else row["values"].get(column)
+                if operator == "contains":
+                    if str(expected).casefold() not in str(actual or "").casefold():
+                        return False
+                    continue
+                actual_number = coerce_number(actual)
+                expected_number = coerce_number(expected)
+                if actual_number is not None and expected_number is not None:
+                    # Specda odam kiritgan 100 saqlanadi; faqat taqqoslashda
+                    # percent-format Excel katagining 1.0 ichki qiymatiga o'tadi.
+                    if (
+                        _percent_mode(sheet, column) == "fraction"
+                    ):
+                        expected_number /= 100
+                    left, right = actual_number, expected_number
+                else:
+                    left, right = str(actual or "").casefold(), str(expected or "").casefold()
+                passed = {
+                    "gt": left > right,
+                    "gte": left >= right,
+                    "lt": left < right,
+                    "lte": left <= right,
+                    "eq": left == right,
+                    "ne": left != right,
+                }.get(operator, True)
+                if not passed:
+                    return False
+            return True
+
+        ranked = [row for row in ranked if matches_filters(row)]
+        # Filtr tabiiy ravishda bitta yoki umuman mos qator qoldirmasligi
+        # mumkin; aniq shart natijasini yashirib, jadvalni butunlay yo'qotma.
+        if not item.get("filters") and len(ranked) < MIN_TABLE_ROWS:
             continue
 
         # Tartiblash: ko'rsatilgan ustun bo'yicha (raqamli bo'lsa), aks holda
         # jadvaldagi tartib saqlanadi — reytingsiz oddiy jadval ham kerak.
         sort_by = item.get("sort_by") or ""
-        if sort_by in num_cols:
+        if sort_by in sortable_numeric_cols:
             # Qiymati yo'q qator (masalan qo'lda kiritilgani, o'sha ustuni
             # to'ldirilmagan) HAR IKKI yo'nalishda ham oxirida qoladi.
             def _num(row: dict[str, Any]) -> float | None:
@@ -1722,6 +1965,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                     "column": c["column"],
                     "label": c.get("label") or c["column"],
                     "numeric": c["column"] in numeric_names,
+                    "calculation": c.get("calculation") or "source",
                     # Hisoblangan dashboard ham birlikni ustun bilan birga
                     # olib yuradi — renderer boshqa ustunning birligini
                     # tasodifan ishlata olmaydi.
@@ -1737,6 +1981,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 for c in columns
             ],
             "sort_by": sort_by,
+            "filters": item.get("filters") or [],
             "sheet": sheet_name,
             "index": position,
             "rows": ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))],

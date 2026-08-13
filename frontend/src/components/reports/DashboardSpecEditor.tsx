@@ -67,6 +67,7 @@ const BANNER_COLUMN_OPTIONS: { value: ReportBannerColumnKey; label: string }[] =
 const DEFAULT_BANNER_COLUMNS: ReportBannerColumnSpec[] = BANNER_COLUMN_OPTIONS.map(
   ({ value, label }) => ({ key: value, label }),
 );
+const TABLE_DIFFERENCE_COLUMN = "__difference__";
 
 const TONES: { value: ReportKpiTone; label: string }[] = [
   { value: "primary", label: "Binafsha" },
@@ -713,7 +714,6 @@ export default function DashboardSpecEditor({
     const fact = find(["жами", "амалда"]) ?? numeric[1] ?? plan;
     const percent = find(["жами", "фоиз"]) ?? numeric[2] ?? fact;
     const totalRowColumn = columns[0].name;
-    const regionColumn = firstText?.name ?? columns[1]?.name ?? totalRowColumn;
     const banner: ReportBannerSpec = {
       title: `Davr ko'rsatkichi: ${firstSheet.sheet_name}`,
       sheet: firstSheet.sheet_name,
@@ -723,11 +723,16 @@ export default function DashboardSpecEditor({
       fact_column: fact,
       percent_column: percent,
       columns: DEFAULT_BANNER_COLUMNS.map((column) => ({ ...column })),
+      value_font_size: 26,
+      value_font_weight: "black",
+      label_position: "bottom",
+      label_font_size: 10,
       sectors: [],
-      region_column: regionColumn,
-      region_plan_column: plan,
-      region_fact_column: fact,
-      region_percent_column: percent,
+      mini_table: null,
+      region_column: "",
+      region_plan_column: "",
+      region_fact_column: "",
+      region_percent_column: "",
       region_limit: 10,
       unit: "ta",
     };
@@ -946,12 +951,117 @@ export default function DashboardSpecEditor({
           ...banner.sectors,
           {
             label: "Yangi soha",
+            sheet: banner.sheet,
+            row_column: banner.total_row_column,
+            row_value: banner.total_row_value,
             plan_column: values[0] ?? "",
             fact_column: values[1] ?? values[0] ?? "",
             percent_column: values[2] ?? values[1] ?? values[0] ?? "",
           },
         ],
       });
+    };
+    const defaultMiniTable = (): ReportTableSpec => {
+      const sourceSheet = sheetOf(banner.sheet) ?? firstSheet;
+      const textColumn = sourceSheet?.columns.find((column) => column.type !== "number")?.name ?? "";
+      const numericColumns = sourceSheet?.columns.filter((column) => column.type === "number").map((column) => column.name) ?? [];
+      const findNumeric = (pattern: RegExp) => numericColumns.find((column) => pattern.test(column));
+      const plan = findNumeric(/reja|режа|plan|prognoz/i) ?? numericColumns[0] ?? "";
+      const fact = findNumeric(/amalda|амалда|fakt|fact|факт/i) ?? numericColumns.find((column) => column !== plan) ?? plan;
+      const percent = findNumeric(/foiz|фоиз|percent|%/i);
+      const valueColumns: ReportTableSpec["columns"] = [
+        ...new Set([plan, fact, percent].filter((column): column is string => Boolean(column))),
+      ].map((column) => ({ column, label: "", unit: "", decimal_places: null }));
+      if (plan && fact && plan !== fact) {
+        valueColumns.push({
+          column: TABLE_DIFFERENCE_COLUMN, calculation: "difference",
+          plan_column: plan, fact_column: fact, label: "Farq", unit: "",
+          decimal_places: null,
+        });
+      }
+      return {
+        title: "Mini jadval", sheet: sourceSheet?.sheet_name ?? banner.sheet,
+        columns: [
+          { column: textColumn, label: "", unit: "", decimal_places: null },
+          ...valueColumns,
+        ], sort_by: valueColumns.at(-1)?.column ?? fact, filters: [], aggregate: "sum", direction: "worst",
+        limit: 10, exclude_rows: [], row_labels: {}, extra_rows: [], skip_totals: true,
+      };
+    };
+    const availableLegacyRank = {
+      percent: Boolean(banner.region_percent_column),
+      plan: Boolean(banner.region_plan_column),
+      fact: Boolean(banner.region_fact_column),
+      difference: Boolean(banner.region_plan_column && banner.region_fact_column),
+    };
+    const inferredLegacyRank = (
+      banner.rank_by && availableLegacyRank[banner.rank_by] ? banner.rank_by
+      : visibleKeys.has("percent") && availableLegacyRank.percent ? "percent"
+      : visibleKeys.has("fact") && availableLegacyRank.fact ? "fact"
+      : visibleKeys.has("plan") && availableLegacyRank.plan ? "plan"
+      : visibleKeys.has("difference") && availableLegacyRank.difference ? "difference"
+      : availableLegacyRank.percent ? "percent"
+      : availableLegacyRank.fact ? "fact"
+      : availableLegacyRank.plan ? "plan"
+      : "difference"
+    );
+    const legacyMiniTable = (): ReportTableSpec => {
+      const sources: Record<ReportBannerColumnKey, string> = {
+        percent: banner.region_percent_column,
+        plan: banner.region_plan_column,
+        fact: banner.region_fact_column,
+        difference: TABLE_DIFFERENCE_COLUMN,
+      };
+      const labels: Record<ReportBannerColumnKey, string> = {
+        percent: "Foizda", plan: "Reja", fact: "Amalda", difference: "Farq",
+      };
+      const valueColumns: ReportTableSpec["columns"] = [];
+      for (const bannerColumn of bannerColumns) {
+        if (bannerColumn.key === "difference") {
+          if (!availableLegacyRank.difference) continue;
+          valueColumns.push({
+            column: TABLE_DIFFERENCE_COLUMN, calculation: "difference",
+            plan_column: banner.region_plan_column, fact_column: banner.region_fact_column,
+            label: bannerColumn.label || labels.difference, unit: banner.unit ?? "",
+            decimal_places: null,
+          });
+          continue;
+        }
+        const source = sources[bannerColumn.key];
+        if (!source) continue;
+        valueColumns.push({
+          column: source, label: bannerColumn.label || labels[bannerColumn.key],
+          unit: bannerColumn.key === "percent" ? "%" : banner.unit ?? "",
+          decimal_places: null,
+        });
+      }
+      // Saralash mezoni ko'rinadigan ustunlar ichida bo'lmasa ham eski
+      // natijani saqlash uchun uning manba ustunini jadvalga qo'shamiz.
+      const rankColumn = sources[inferredLegacyRank];
+      if (inferredLegacyRank === "difference" && !valueColumns.some((column) => column.calculation === "difference")) {
+        valueColumns.push({
+          column: TABLE_DIFFERENCE_COLUMN, calculation: "difference",
+          plan_column: banner.region_plan_column, fact_column: banner.region_fact_column,
+          label: labels.difference, unit: banner.unit ?? "", decimal_places: null,
+        });
+      } else if (rankColumn && !valueColumns.some((column) => column.column === rankColumn)) {
+        valueColumns.push({
+          column: rankColumn, label: labels[inferredLegacyRank],
+          unit: inferredLegacyRank === "percent" ? "%" : banner.unit ?? "",
+          decimal_places: null,
+        });
+      }
+      const rankLabel = labels[inferredLegacyRank];
+      return {
+        title: `${rankLabel} eng past hududlar`, sheet: banner.sheet,
+        columns: [
+          { column: banner.region_column, label: "Hududlar nomi", unit: "", decimal_places: null },
+          ...valueColumns,
+        ],
+        sort_by: rankColumn, filters: [], aggregate: "sum", direction: "worst",
+        limit: banner.region_limit ?? 10, exclude_rows: [], row_labels: {},
+        extra_rows: [], skip_totals: true,
+      };
     };
 
     return (
@@ -1017,15 +1127,39 @@ export default function DashboardSpecEditor({
         <Field label="Birlik">
           <Input className="h-9 text-xs" value={banner.unit ?? ""} onChange={(e) => patch("banners", i, { unit: e.target.value })} />
         </Field>
+        <Field label="Raqam o‘lchami">
+          <Input className="h-9 text-xs" type="number" min={14} max={64} value={banner.value_font_size ?? 26} onChange={(event) => patch("banners", i, { value_font_size: Math.max(14, Math.min(64, Number(event.target.value) || 26)) })} />
+        </Field>
+        <Field label="Raqam qalinligi">
+          <Picker value={banner.value_font_weight ?? "black"} onChange={(value) => patch("banners", i, { value_font_weight: value })} options={[
+            { value: "medium" as const, label: "Medium" },
+            { value: "semibold" as const, label: "Semibold" },
+            { value: "bold" as const, label: "Bold" },
+            { value: "extrabold" as const, label: "Extrabold" },
+            { value: "black" as const, label: "Black" },
+          ]} />
+        </Field>
+        <Field label="Label joylashuvi">
+          <Picker value={banner.label_position ?? "bottom"} onChange={(value) => patch("banners", i, { label_position: value })} options={[
+            { value: "top" as const, label: "Raqam ustida" },
+            { value: "bottom" as const, label: "Raqam ostida" },
+          ]} />
+        </Field>
+        <Field label="Label o‘lchami">
+          <Input className="h-9 text-xs" type="number" min={8} max={24} value={banner.label_font_size ?? 10} onChange={(event) => patch("banners", i, { label_font_size: Math.max(8, Math.min(24, Number(event.target.value) || 10)) })} />
+        </Field>
 
         <Field label="Sohalar kesimi" className="col-span-2 sm:col-span-4">
           <div className="space-y-2 rounded-[12px] border border-dashed p-2">
             {banner.sectors.map((sector, sectorIndex) => (
               <div key={sectorIndex} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-2">
                 <Input className="h-9 min-w-[150px] flex-1 text-xs" value={sector.label} placeholder="Soha nomi" onChange={(e) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, label: e.target.value } : item) })} />
-                {needsPlan && <div className="min-w-[130px] flex-1"><Picker value={sector.plan_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, plan_column: value } : item) })} options={numeric} /></div>}
-                {needsFact && <div className="min-w-[130px] flex-1"><Picker value={sector.fact_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, fact_column: value } : item) })} options={numeric} /></div>}
-                {needsPercent && <div className="min-w-[130px] flex-1"><Picker value={sector.percent_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, percent_column: value } : item) })} options={numeric} /></div>}
+                <div className="min-w-[130px] flex-1"><Picker value={sector.sheet || banner.sheet || ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, sheet: value, row_column: "", plan_column: "", fact_column: "", percent_column: "" } : item) })} options={sheetOptions} /></div>
+                <div className="min-w-[130px] flex-1"><Picker value={sector.row_column ?? ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet)} /></div>
+                <Input className="h-9 min-w-[130px] flex-1 text-xs" value={sector.row_value ?? ""} placeholder="JAMI qatori qiymati" onChange={(event) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_value: event.target.value } : item) })} />
+                {needsPlan && <div className="min-w-[130px] flex-1"><Picker value={sector.plan_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, plan_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
+                {needsFact && <div className="min-w-[130px] flex-1"><Picker value={sector.fact_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, fact_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
+                {needsPercent && <div className="min-w-[130px] flex-1"><Picker value={sector.percent_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, percent_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
                 <Button type="button" size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label="Sohani olib tashlash" onClick={() => patch("banners", i, { sectors: banner.sectors.filter((_, index) => index !== sectorIndex) })}><MSIcon name="close" className="h-4 w-4" /></Button>
               </div>
             ))}
@@ -1034,12 +1168,36 @@ export default function DashboardSpecEditor({
           </div>
         </Field>
 
-        {columnField("Hududlar nomi", banner.region_column, (value) => patch("banners", i, { region_column: value }), false)}
-        {needsPlan && columnField("Hudud reja", banner.region_plan_column, (value) => patch("banners", i, { region_plan_column: value }))}
-        {needsFact && columnField("Hudud amalda", banner.region_fact_column, (value) => patch("banners", i, { region_fact_column: value }))}
-        {needsPercent && columnField("Hudud foiz", banner.region_percent_column, (value) => patch("banners", i, { region_percent_column: value }))}
-        <Field label="Eng past hududlar soni">
-          <Input className="h-9 text-xs" type="number" min={1} max={100} value={banner.region_limit ?? 10} onChange={(e) => patch("banners", i, { region_limit: Math.max(1, Math.min(100, Number(e.target.value) || 10)) })} />
+        <Field label="Banner ostidagi mini jadval" className="col-span-2 sm:col-span-4">
+          <div className="space-y-2 rounded-[12px] border border-dashed p-2">
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={Boolean(banner.mini_table || banner.region_column)} onChange={(event) => {
+                if (!event.target.checked) {
+                  patch("banners", i, {
+                    mini_table: null, region_column: "", region_plan_column: "",
+                    region_fact_column: "", region_percent_column: "",
+                  });
+                  return;
+                }
+                patch("banners", i, { mini_table: defaultMiniTable() });
+              }} />
+              Mini jadvalni ko‘rsatish
+            </label>
+            {!banner.mini_table && banner.region_column && (
+              <div className="space-y-2 rounded-[10px] bg-amber-500/10 p-2 text-[11px] text-muted-foreground">
+                <span className="block">Bu eski hudud jadvali. Ustunlar, limit va saralash mezoni saqlangan holda yangi formatga o‘tkaziladi.</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-[180px] flex-1">
+                    <Picker value={inferredLegacyRank} onChange={(rank_by) => patch("banners", i, { rank_by })} options={([
+                      ["percent", "Foiz"], ["plan", "Reja"], ["fact", "Amalda"], ["difference", "Farq"],
+                    ] as const).filter(([value]) => availableLegacyRank[value]).map(([value, label]) => ({ value, label }))} />
+                  </div>
+                  <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={() => patch("banners", i, { mini_table: legacyMiniTable(), rank_by: inferredLegacyRank, region_column: "", region_plan_column: "", region_fact_column: "", region_percent_column: "" })}>Yangi formatga o‘tkazish</Button>
+                </div>
+              </div>
+            )}
+            {banner.mini_table && tableFields(banner.mini_table, (value) => patch("banners", i, { mini_table: { ...banner.mini_table!, ...value } }))}
+          </div>
         </Field>
       </div>
     );
@@ -1398,25 +1556,34 @@ export default function DashboardSpecEditor({
    *  Mini jadval — oddiy jadval: ustunlar ro'yxati va tartiblash. Ajratib
    *  qo'yilgan «reja/amalda/foiz» maydonlari yo'q, shuning uchun forma ham
    *  bitta ustunlar ro'yxatidan iborat. */
-  function tableForm(i: number) {
-    const t = current.tables[i];
-    if (!t) return null;
+  function tableFields(
+    t: ReportTableSpec,
+    updateTable: (value: Partial<ReportTableSpec>) => void,
+  ) {
     const cols = t.columns ?? [];
     const numericNames = new Set(
       (sheetOf(t.sheet)?.columns ?? [])
         .filter((c) => c.type === "number")
         .map((c) => c.name),
     );
+    cols.forEach((column) => {
+      if (column.calculation === "difference") numericNames.add(column.column);
+    });
     // Nomlar ustunidagi qiymatlar — «qaysi qator» tanlovlari uchun. Bir
     // ro'yxat uch joyda ishlatiladi: chiqarib tashlash, nomini o'zgartirish
     // va (bilvosita) qo'lda qator qo'shish.
     const rowOptions = valueOptions(t.sheet, cols[0]?.column ?? "");
     const setCols = (next: ReportTableSpec["columns"]) =>
-      patch("tables", i, {
+      updateTable({
         columns: next,
         // Tartiblash ustuni ro'yxatdan chiqib ketgan bo'lsa tartib bekor
         // qilinadi — aks holda backend uni jimgina tashlab yuborardi.
         sort_by: next.some((c) => c.column === t.sort_by) ? t.sort_by : "",
+        filters: (t.filters ?? []).filter((filter) =>
+          next.some((column) => column.column === filter.column),
+        ),
+        aggregate: next.some((column) => column.calculation === "difference")
+          && t.aggregate === "count" ? "sum" : t.aggregate,
       });
     return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1424,14 +1591,14 @@ export default function DashboardSpecEditor({
         <Input
           className="h-9 text-xs"
           value={t.title}
-          onChange={(e) => patch("tables", i, { title: e.target.value })}
+          onChange={(e) => updateTable({ title: e.target.value })}
         />
       </Field>
       {sheets.length > 1 && (
         <Field label="Varaq">
           <Picker
             value={t.sheet ?? ""}
-            onChange={(v) => patch("tables", i, { sheet: v, columns: [], sort_by: "" })}
+            onChange={(v) => updateTable({ sheet: v, columns: [], sort_by: "", filters: [] })}
             options={sheetOptions}
           />
         </Field>
@@ -1444,7 +1611,7 @@ export default function DashboardSpecEditor({
           max={1000}
           value={t.limit ?? 5}
           onChange={(e) =>
-            patch("tables", i, {
+            updateTable({
               limit: Math.max(1, Math.min(1000, Number(e.target.value) || 5)),
             })
           }
@@ -1453,7 +1620,7 @@ export default function DashboardSpecEditor({
       <Field label="Tartiblash ustuni">
         <Picker
           value={t.sort_by ?? ""}
-          onChange={(v) => patch("tables", i, { sort_by: v })}
+          onChange={(v) => updateTable({ sort_by: v })}
           options={[
             { value: "", label: "— jadvaldagi tartib —" },
             ...cols
@@ -1466,7 +1633,7 @@ export default function DashboardSpecEditor({
       <Field label="Yo'nalish (rang)">
         <Picker
           value={t.direction}
-          onChange={(v) => patch("tables", i, { direction: v })}
+          onChange={(v) => updateTable({ direction: v })}
           options={[
             { value: "best" as const, label: "Kattadan kichikka (yashil)" },
             {
@@ -1484,10 +1651,48 @@ export default function DashboardSpecEditor({
       <Field label="Jamlash">
         {/* Bir nom bir necha qatorda uchrasa raqamlar shu usulda birlashadi. */}
         <Picker
-          value={t.aggregate}
-          onChange={(v) => patch("tables", i, { aggregate: v })}
-          options={AGGREGATES}
+          value={cols.some((column) => column.calculation === "difference") && t.aggregate === "count" ? "sum" : t.aggregate}
+          onChange={(v) => updateTable({ aggregate: v })}
+          options={cols.some((column) => column.calculation === "difference")
+            ? AGGREGATES.filter((option) => option.value !== "count")
+            : AGGREGATES}
         />
+      </Field>
+      <Field label={`Filtrlar (${t.filters?.length ?? 0})`} className="col-span-2 sm:col-span-4">
+        <div className="space-y-1.5 rounded-[10px] border border-dashed p-2">
+          {(t.filters ?? []).map((filter, filterIndex) => {
+            const numeric = numericNames.has(filter.column);
+            return (
+              <div key={filterIndex} className="flex flex-wrap gap-1.5">
+                <div className="min-w-[140px] flex-1">
+                  <Picker value={filter.column} onChange={(column) => updateTable({ filters: (t.filters ?? []).map((item, index) => index === filterIndex ? { ...item, column, operator: numericNames.has(column) ? "gte" : "contains", value: numericNames.has(column) ? 0 : "" } : item) })} options={cols.map((column) => ({ value: column.column, label: column.label || column.column }))} />
+                </div>
+                <div className="min-w-[160px] flex-1">
+                  <Picker value={filter.operator} onChange={(operator) => updateTable({ filters: (t.filters ?? []).map((item, index) => index === filterIndex ? { ...item, operator } : item) })} options={numeric ? [
+                    { value: "gt" as const, label: "Katta (>)" },
+                    { value: "gte" as const, label: "Katta yoki teng (≥)" },
+                    { value: "lt" as const, label: "Kichik (<)" },
+                    { value: "lte" as const, label: "Kichik yoki teng (≤)" },
+                    { value: "eq" as const, label: "Teng (=)" },
+                    { value: "ne" as const, label: "Teng emas (≠)" },
+                  ] : [
+                    { value: "contains" as const, label: "Matnni o‘z ichiga oladi" },
+                    { value: "eq" as const, label: "Teng" },
+                    { value: "ne" as const, label: "Teng emas" },
+                  ]} />
+                </div>
+                <Input className="h-9 min-w-[120px] flex-1 text-xs" type={numeric ? "number" : "text"} value={String(filter.value)} placeholder={numeric ? "Masalan: 100" : "Qiymat"} onChange={(event) => updateTable({ filters: (t.filters ?? []).map((item, index) => index === filterIndex ? { ...item, value: numeric ? Number(event.target.value) : event.target.value } : item) })} />
+                <Button type="button" size="icon" variant="ghost" className="h-9 w-9 shrink-0 text-destructive" aria-label="Filtrni olib tashlash" onClick={() => updateTable({ filters: (t.filters ?? []).filter((_, index) => index !== filterIndex) })}><MSIcon name="close" className="h-3.5 w-3.5" /></Button>
+              </div>
+            );
+          })}
+          <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={!cols.length || (t.filters?.length ?? 0) >= 8} onClick={() => {
+            const column = cols.find((item) => numericNames.has(item.column))?.column ?? cols[0]?.column;
+            if (!column) return;
+            updateTable({ filters: [...(t.filters ?? []), { column, operator: numericNames.has(column) ? "gte" : "contains", value: numericNames.has(column) ? 0 : "" }] });
+          }}><MSIcon name="filter_alt" className="mr-1 h-3.5 w-3.5" />Filtr qo&apos;shish</Button>
+          <p className="text-[10px] text-muted-foreground">Barcha filtrlar bir vaqtda ishlaydi. Foiz uchun 100% ni oddiy 100 ko‘rinishida kiriting.</p>
+        </div>
       </Field>
       {/* Ustunlar — jadvalning o'zagi. Birinchisi nomlar ustuni, qolganlari
           ko'rsatiladigan ustunlar; har birining o'z o'lchov birligi bor. */}
@@ -1502,14 +1707,28 @@ export default function DashboardSpecEditor({
                 {ci === 0 ? "Nomlar" : `${ci + 1}-ustun`}
               </span>
               <div className="min-w-[140px] flex-1">
-                <Picker
-                  value={c.column}
-                  onChange={(v) =>
-                    setCols(cols.map((x, xi) => (xi === ci ? { ...x, column: v } : x)))
-                  }
-                  options={columnOptions(t.sheet, ci > 0)}
-                />
+                {c.calculation === "difference" ? (
+                  <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-2 text-xs font-semibold">Hisoblangan: Farq</div>
+                ) : (
+                  <Picker
+                    value={c.column}
+                    onChange={(v) =>
+                      setCols(cols.map((x, xi) => (xi === ci ? { ...x, column: v } : x)))
+                    }
+                    options={columnOptions(t.sheet, ci > 0)}
+                  />
+                )}
               </div>
+              {c.calculation === "difference" && (
+                <>
+                  <div className="min-w-[140px] flex-1">
+                    <Picker value={c.plan_column ?? ""} onChange={(plan_column) => setCols(cols.map((x, xi) => xi === ci ? { ...x, plan_column } : x))} options={columnOptions(t.sheet, true)} />
+                  </div>
+                  <div className="min-w-[140px] flex-1">
+                    <Picker value={c.fact_column ?? ""} onChange={(fact_column) => setCols(cols.map((x, xi) => xi === ci ? { ...x, fact_column } : x))} options={columnOptions(t.sheet, true)} />
+                  </div>
+                </>
+              )}
               <Input
                 className="h-9 min-w-[120px] flex-1 text-xs"
                 value={c.label ?? ""}
@@ -1578,7 +1797,7 @@ export default function DashboardSpecEditor({
                 variant="ghost"
                 className="h-8 w-8 shrink-0"
                 aria-label="Yuqoriga"
-                disabled={ci === 0}
+                disabled={ci <= 1}
                 onClick={() => {
                   const next = [...cols];
                   [next[ci - 1], next[ci]] = [next[ci], next[ci - 1]];
@@ -1620,10 +1839,35 @@ export default function DashboardSpecEditor({
             <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
             Ustun qo&apos;shish
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="ml-1 h-7 px-2 text-xs"
+            disabled={cols.length >= 6 || cols.some((column) => column.calculation === "difference")}
+            onClick={() => {
+              const numeric = columnOptions(t.sheet, true).map((option) => option.value);
+              const plan = cols.find((column) => /reja|режа|plan|prognoz/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric[0] ?? "";
+              const fact = cols.find((column) => /amalda|амалда|fakt|fact|факт/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric.find((column) => column !== plan) ?? plan;
+              if (!plan || !fact) return;
+              setCols([...cols, {
+                column: TABLE_DIFFERENCE_COLUMN,
+                calculation: "difference",
+                plan_column: plan,
+                fact_column: fact,
+                label: "Farq",
+                unit: "",
+                decimal_places: null,
+              }]);
+            }}
+          >
+            <MSIcon name="difference" className="mr-1 h-3.5 w-3.5" />
+            Farq ustuni
+          </Button>
           <p className="text-[10px] text-muted-foreground">
-            Jadvaldagi hamma katak Excelning o&apos;zidan olinadi — hech bir
-            ustun hisoblab chiqarilmaydi. Foiz kerak bo&apos;lsa, faylda foiz
-            ustuni bo&apos;lishi va shu yerda tanlanishi kerak.
+            Oddiy ustunlar Excel kataklaridan olinadi. «Farq» ustuni tanlangan
+            amalda qiymatidan reja qiymatini ayirib hisoblanadi va uni ham
+            filtrlash yoki tartiblash mumkin.
           </p>
         </div>
       </Field>
@@ -1643,7 +1887,7 @@ export default function DashboardSpecEditor({
                   type="button"
                   title="Qaytarish"
                   onClick={() =>
-                    patch("tables", i, {
+                    updateTable({
                       exclude_rows: (t.exclude_rows ?? []).filter((_, xi) => xi !== ri),
                     })
                   }
@@ -1658,7 +1902,7 @@ export default function DashboardSpecEditor({
             value=""
             onChange={(v) => {
               if (!v) return;
-              patch("tables", i, {
+              updateTable({
                 exclude_rows: [...(t.exclude_rows ?? []), v],
               });
             }}
@@ -1685,7 +1929,7 @@ export default function DashboardSpecEditor({
                 value={to}
                 placeholder="ko'rinadigan nom"
                 onChange={(e) =>
-                  patch("tables", i, {
+                  updateTable({
                     row_labels: { ...(t.row_labels ?? {}), [from]: e.target.value },
                   })
                 }
@@ -1699,7 +1943,7 @@ export default function DashboardSpecEditor({
                 onClick={() => {
                   const next = { ...(t.row_labels ?? {}) };
                   delete next[from];
-                  patch("tables", i, { row_labels: next });
+                  updateTable({ row_labels: next });
                 }}
               >
                 <MSIcon name="close" className="h-3.5 w-3.5" />
@@ -1710,7 +1954,7 @@ export default function DashboardSpecEditor({
             value=""
             onChange={(v) => {
               if (!v) return;
-              patch("tables", i, {
+              updateTable({
                 row_labels: { ...(t.row_labels ?? {}), [v]: v },
               });
             }}
@@ -1732,7 +1976,7 @@ export default function DashboardSpecEditor({
                 value={r.name}
                 placeholder="Qator nomi"
                 onChange={(e) =>
-                  patch("tables", i, {
+                  updateTable({
                     extra_rows: (t.extra_rows ?? []).map((x, xi) =>
                       xi === ri ? { ...x, name: e.target.value } : x,
                     ),
@@ -1747,7 +1991,7 @@ export default function DashboardSpecEditor({
                   value={String(r.values?.[c.column] ?? "")}
                   placeholder={c.label || c.column}
                   onChange={(e) =>
-                    patch("tables", i, {
+                    updateTable({
                       extra_rows: (t.extra_rows ?? []).map((x, xi) =>
                         xi === ri
                           ? {
@@ -1772,7 +2016,7 @@ export default function DashboardSpecEditor({
                 className="h-8 w-8 shrink-0 text-destructive"
                 aria-label="Qatorni o'chirish"
                 onClick={() =>
-                  patch("tables", i, {
+                  updateTable({
                     extra_rows: (t.extra_rows ?? []).filter((_, xi) => xi !== ri),
                   })
                 }
@@ -1787,7 +2031,7 @@ export default function DashboardSpecEditor({
             variant="secondary"
             className="h-7 px-2 text-xs"
             onClick={() =>
-              patch("tables", i, {
+              updateTable({
                 extra_rows: [...(t.extra_rows ?? []), { name: "", values: {} }],
               })
             }
@@ -1806,10 +2050,16 @@ export default function DashboardSpecEditor({
       <RowScopeFields
         value={t}
         rowCount={sheetOf(t.sheet)?.row_count}
-        onChange={(v) => patch("tables", i, v)}
+        onChange={(v) => updateTable(v)}
       />
     </div>
     );
+  }
+
+  function tableForm(i: number) {
+    const table = current.tables[i];
+    if (!table) return null;
+    return tableFields(table, (value) => patch("tables", i, value));
   }
 
 
