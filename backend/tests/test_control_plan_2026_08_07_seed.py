@@ -11,6 +11,7 @@ from scripts.control_plan_2026_08_07_data import (
     TASK_SOURCE_DEFAULT_NAME,
     TASK_SOURCE_NORMALIZED_NAME,
     TASK_TITLE_MAX_LENGTH,
+    SUPERVISOR_USERNAMES,
     DeadlineKind,
     normalize_task_source_name,
     resolve_deadline,
@@ -55,6 +56,8 @@ def test_control_plan_seed_has_all_docx_rows_and_required_credentials():
         DeadlineKind.UNSPECIFIED: 4,
         DeadlineKind.PERMANENT: 1,
     }
+    assert SUPERVISOR_USERNAMES == ("jorayev", "bexruzi")
+    assert len(TASKS) * len(SUPERVISOR_USERNAMES) == 62
 
 
 def test_deadlines_are_resolved_from_assignment_time():

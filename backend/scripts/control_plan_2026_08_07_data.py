@@ -27,6 +27,7 @@ TASK_TITLE_MAX_LENGTH = 120
 TASK_SOURCE_DEFAULT_NAME = "O. Tursunov"
 TASK_SOURCE_NORMALIZED_NAME = "o.tursunov"
 TASHKENT_TIMEZONE = ZoneInfo("Asia/Tashkent")
+SUPERVISOR_USERNAMES = ("jorayev", "bexruzi")
 
 
 @dataclass(frozen=True)
