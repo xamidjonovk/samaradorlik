@@ -218,6 +218,7 @@ class Task(Base):
     # analytics) has the name available without touching _load_task_query.
     source: Mapped["TaskSource | None"] = relationship("TaskSource", lazy="selectin")
     assignees: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="task", cascade="all, delete-orphan")
+    supervisors: Mapped[list["TaskSupervisor"]] = relationship("TaskSupervisor", back_populates="task", cascade="all, delete-orphan")
     dependencies: Mapped[list["TaskDependency"]] = relationship("TaskDependency", foreign_keys="TaskDependency.task_id", cascade="all, delete-orphan")
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
     files: Mapped[list["TaskFile"]] = relationship("TaskFile", back_populates="task", cascade="all, delete-orphan")
@@ -300,6 +301,20 @@ class TaskDependency(Base):
 
     task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     depends_on_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id"), primary_key=True)
+
+
+class TaskSupervisor(Base):
+    """Ixtiyoriy nazoratchi. Jadval bo'sh bo'lsa eski tizim xulqi o'zgarmaydi."""
+    __tablename__ = "task_supervisors"
+    __table_args__ = (UniqueConstraint("task_id", "user_id", name="uq_task_supervisor"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="supervisors")
+    user: Mapped["User"] = relationship("User")
 
 
 class TaskComment(Base):

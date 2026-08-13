@@ -58,6 +58,7 @@ class TaskCreate(BaseModel):
     type: TaskType = TaskType.SIMPLE
     priority: TaskPriority = TaskPriority.MEDIUM
     assignee_ids: List[UUID]
+    supervisor_ids: List[UUID] = []
     responsible_assignee_id: Optional[UUID] = None
     department_id: Optional[UUID] = None
     # Optional origin picked from the admin-maintained task_sources catalogue.
@@ -370,6 +371,34 @@ class AssigneesUpdate(BaseModel):
         return v
 
 
+class SupervisorsUpdate(BaseModel):
+    supervisor_ids: List[UUID] = []
+
+
+class SupervisorOut(BaseModel):
+    user_id: UUID
+    full_name: str
+    job_title: Optional[str] = None
+    department_name: Optional[str] = None
+    avatar_url: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _flatten_user(cls, data: Any) -> Any:
+        user = getattr(data, "user", None)
+        if user is None:
+            return data
+        return {
+            "user_id": data.user_id,
+            "full_name": user.full_name,
+            "job_title": getattr(user, "job_title", None),
+            "department_name": _dept_name(user),
+            "avatar_url": f"/api/v1/users/{user.id}/avatar" if getattr(user, "avatar_key", None) else None,
+        }
+
+
 class TaskReviewSubmit(BaseModel):
     """Review-wizard payload — samaradorlik-hpj (EW-2).
 
@@ -480,6 +509,7 @@ class TaskOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     assignees: List[AssigneeOut] = []
+    supervisors: List[SupervisorOut] = []
     active_blocker_count: int = 0
     workload_warnings: Optional[List[WorkloadWarning]] = None
     # TASK_FLOW.md §2.2 sub-state flags surfaced from task_flags (resolved_at IS NULL).

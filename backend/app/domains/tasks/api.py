@@ -45,6 +45,7 @@ from app.domains.tasks.models import (
     TaskResponse,
     TaskPriority,
     TaskStatus,
+    TaskSupervisor,
     TaskType,
 )
 from app.domains.tasks import aggregation as aggregation_svc
@@ -90,6 +91,7 @@ from app.domains.tasks.schemas import (
     TaskReviewOut,
     TaskReviewSubmit,
     TaskStatusUpdate,
+    SupervisorsUpdate,
     TaskUpdate,
     VoiceTaskDraftOut,
     WorkloadCheckOut,
@@ -401,6 +403,7 @@ def _load_task_query():
         .selectinload(User.department),
         # Yaratuvchi + uning bo'limi: «kim berdi» har bir ekranda kerak.
         selectinload(Task.creator).selectinload(User.department),
+        selectinload(Task.supervisors).selectinload(TaskSupervisor.user).selectinload(User.department),
         selectinload(Task.blockers),
         selectinload(Task.form_fields),
     )
@@ -821,6 +824,9 @@ async def create_task(
     for uid in body.assignee_ids:
         is_responsible = (uid == body.responsible_assignee_id) or (len(body.assignee_ids) == 1)
         db.add(TaskAssignee(task_id=task.id, user_id=uid, is_responsible=is_responsible, status=TaskStatus.ASSIGNED))
+    for uid in set(body.supervisor_ids):
+        if uid != current_user.id:
+            db.add(TaskSupervisor(task_id=task.id, user_id=uid))
 
     for dep_id in body.depends_on_ids:
         db.add(TaskDependency(task_id=task.id, depends_on_id=dep_id))
@@ -833,7 +839,7 @@ async def create_task(
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
         action="created",
-        new_data={"title": task.title, "assignees": [str(i) for i in body.assignee_ids]},
+        new_data={"title": task.title, "assignees": [str(i) for i in body.assignee_ids], "supervisors": [str(i) for i in body.supervisor_ids]},
         user_id=current_user.id, user_email=current_user.email,
     ))
 
@@ -1348,6 +1354,7 @@ async def update_task(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
+    is_supervisor = any(row.user_id == current_user.id for row in task.supervisors)
 
     updates = body.model_dump(exclude_none=True)
 
@@ -1497,6 +1504,32 @@ async def update_assignees(
     if warnings:
         out = out.model_copy(update={"workload_warnings": warnings})
     return await _attach_assignment_delivery(db, task, out)
+
+
+@router.patch("/{task_id}/supervisors", response_model=TaskOut)
+async def update_supervisors(
+    task_id: UUID,
+    body: SupervisorsUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.TASK_UPDATE)),
+):
+    """Nazoratchilarni almashtiradi; bo'sh ro'yxat eski default holatdir."""
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404)
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can change supervisors")
+    existing = {row.user_id: row for row in task.supervisors}
+    new_ids = set(body.supervisor_ids) - {task.creator_id}
+    for uid in set(existing) - new_ids:
+        await db.delete(existing[uid])
+    for uid in new_ids - set(existing):
+        db.add(TaskSupervisor(task_id=task.id, user_id=uid))
+    await db.commit()
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 CANCEL_ALLOWED_ROLES = (Role.RAHBAR, Role.BOLIM_BOSHLIGHI, Role.SUPER_ADMIN)
@@ -1928,6 +1961,15 @@ async def update_status(
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
+    # Nazoratchi faqat tekshiruv bosqichida qaror qiladi: qaytaradi yoki
+    # yakunlaydi. Nazoratchi biriktirilmagan eski topshiriqlarga bu ta'sir
+    # qilmaydi.
+    if is_supervisor and not (
+        task.status == TaskStatus.IN_REVIEW
+        and body.status in (TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED)
+    ):
+        raise HTTPException(status_code=403, detail="Supervisor may act only during review")
+
     # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = COMPLETED.
     # UX (multi-executor): pushing → IN_REVIEW implicitly self-completes the
     # caller's per-executor row first. If peers are still working, that is NOT
@@ -1986,7 +2028,7 @@ async def update_status(
     # (b) the full approval chain is APPROVED (or no chain exists at all —
     # pre-spec legacy tasks without approval rows).
     if task.status == TaskStatus.IN_REVIEW and body.status == TaskStatus.COMPLETED:
-        if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
+        if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN and not is_supervisor:
             raise HTTPException(
                 status_code=403,
                 detail="Only the task creator can mark a task as completed",

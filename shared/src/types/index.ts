@@ -813,6 +813,7 @@ export interface Task {
   created_at: string;
   updated_at: string;
   assignees: TaskAssignee[];
+  supervisors?: TaskAssignee[];
   active_blocker_count: number;
   workload_warnings?: WorkloadWarning[];
   // TASK_FLOW.md §2.2: active sub-state flags surfaced from /tasks endpoint.
