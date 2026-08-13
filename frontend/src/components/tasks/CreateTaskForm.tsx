@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createTaskSchema, URGENT_MAX_HOURS, type CreateTaskInput } from "@hokimiyat/shared/validators/task";
@@ -186,6 +186,7 @@ export function CreateTaskForm({
       type: "simple",
       priority: "medium",
       assignee_ids: [],
+      supervisor_ids: [],
       department_id: "",
       source_id: "",
       ...initialValues,
@@ -193,6 +194,15 @@ export function CreateTaskForm({
   });
 
   const selectedAssignees = watch("assignee_ids") ?? [];
+  const selectedSupervisors = watch("supervisor_ids") ?? [];
+  const [peopleSearch, setPeopleSearch] = useState("");
+  const people = useMemo(() => {
+    const needle = peopleSearch.trim().toLocaleLowerCase();
+    if (!needle) return users ?? [];
+    return (users ?? []).filter((user) =>
+      `${user.full_name} ${user.job_title ?? ""} ${user.role}`.toLocaleLowerCase().includes(needle),
+    );
+  }, [peopleSearch, users]);
   const currentType = watch("type");
   const currentPriority = watch("priority");
   const currentDepartment = watch("department_id") ?? "";
@@ -206,6 +216,7 @@ export function CreateTaskForm({
         type: body.type,
         priority: body.priority,
         assignee_ids: body.assignee_ids,
+        supervisor_ids: body.supervisor_ids,
         department_id: body.department_id || undefined,
         source_id: body.source_id || undefined,
         deadline: body.deadline ? new Date(body.deadline).toISOString() : undefined,
@@ -421,6 +432,12 @@ export function CreateTaskForm({
       : [...selectedAssignees, id];
     setValue("assignee_ids", next, { shouldValidate: true });
   };
+  const toggleSupervisor = (id: string) => {
+    const next = selectedSupervisors.includes(id)
+      ? selectedSupervisors.filter((x) => x !== id)
+      : [...selectedSupervisors, id];
+    setValue("supervisor_ids", next, { shouldValidate: true });
+  };
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
@@ -536,8 +553,9 @@ export function CreateTaskForm({
                 </span>
               )}
             </Label>
+            <Input value={peopleSearch} onChange={(event) => setPeopleSearch(event.target.value)} placeholder="Ism yoki lavozim bo'yicha qidiring" />
             <div className="max-h-48 overflow-y-auto rounded-md border p-1 space-y-0.5">
-              {(users ?? []).map((u) => {
+              {people.map((u) => {
                 const checked = selectedAssignees.includes(u.id);
                 return (
                   <label
@@ -559,6 +577,14 @@ export function CreateTaskForm({
             {errors.assignee_ids && (
               <p className="text-xs text-destructive">{errors.assignee_ids.message}</p>
             )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label>Nazoratchilar <span className="font-normal text-muted-foreground">(ixtiyoriy)</span></Label>
+            {selectedSupervisors.length > 0 && <div className="flex flex-wrap gap-1">{selectedSupervisors.map((id) => { const user = (users ?? []).find((item) => item.id === id); return <button key={id} type="button" onClick={() => toggleSupervisor(id)} className="rounded-full bg-violet-100 px-2 py-1 text-xs text-violet-800">{user?.full_name ?? id} ×</button>; })}</div>}
+            <div className="max-h-40 overflow-y-auto rounded-md border p-1 space-y-0.5">
+              {people.map((u) => <label key={u.id} className="flex items-center gap-2 px-2 min-h-10 hover:bg-muted/50 rounded cursor-pointer text-sm"><input type="checkbox" checked={selectedSupervisors.includes(u.id)} onChange={() => toggleSupervisor(u.id)} className="h-4 w-4" /><span className="truncate">{u.full_name}</span><span className="ml-auto text-xs text-muted-foreground">{u.job_title ?? u.role}</span></label>)}
+            </div>
           </div>
 
           <div className="space-y-1.5">

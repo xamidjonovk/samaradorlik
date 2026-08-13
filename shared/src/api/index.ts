@@ -269,6 +269,8 @@ export const createTasksApi = (api: AxiosInstance) => ({
     id: string,
     data: { assignee_ids: string[]; responsible_assignee_id?: string },
   ) => api.patch(`/tasks/${id}/assignees`, data),
+  updateSupervisors: (id: string, supervisor_ids: string[]) =>
+    api.patch(`/tasks/${id}/supervisors`, { supervisor_ids }),
   workloadCheck: (userIds: string[], excludeTaskId?: string) =>
     api.get("/tasks/workload-check", {
       params: { user_ids: userIds, exclude_task_id: excludeTaskId },

@@ -1,8 +1,8 @@
 "use client";
-import { useRef, useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
-import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
+import { tasksApi, calendarApi, taskFlowApi } from "@hokimiyat/shared/api";
 import type {
   DescendantTaskResponse,
   Holiday,
@@ -16,6 +16,7 @@ import type {
   TaskResponse,
   TaskStatus,
   TaskType,
+  User,
   WorkConfig,
 } from "@hokimiyat/shared/types";
 import { useAuthStore } from "@/store/authStore";
@@ -40,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -144,6 +146,26 @@ type Prompt =
   | { kind: "removal" }
   | null;
 
+function RosterEditor({ task, users, search, onSearch, pending, onSave }: {
+  task: Task;
+  users: User[];
+  search: string;
+  onSearch: (value: string) => void;
+  pending: boolean;
+  onSave: (assigneeIds: string[], supervisorIds: string[]) => void;
+}) {
+  const [assigneeIds, setAssigneeIds] = useState(task.assignees.map((item) => item.user_id));
+  const [supervisorIds, setSupervisorIds] = useState((task.supervisors ?? []).map((item) => item.user_id));
+  const needle = search.trim().toLocaleLowerCase();
+  const matches = users.filter((user) => !needle || `${user.full_name} ${user.job_title ?? ""}`.toLocaleLowerCase().includes(needle));
+  const toggle = (id: string, target: "assignee" | "supervisor") => {
+    const setter = target === "assignee" ? setAssigneeIds : setSupervisorIds;
+    const current = target === "assignee" ? assigneeIds : supervisorIds;
+    setter(current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  };
+  return <div className="space-y-2"><Input value={search} onChange={(event: ChangeEvent<HTMLInputElement>) => onSearch(event.target.value)} placeholder="Ism yoki lavozim bo'yicha qidiring" /><div className="max-h-52 overflow-y-auto rounded border">{matches.map((user) => <div key={user.id} className="flex items-center gap-2 border-b px-2 py-2 text-xs last:border-0"><span className="min-w-0 flex-1 truncate">{user.full_name} · {user.job_title ?? user.role}</span><label className="flex items-center gap-1"><input type="checkbox" checked={assigneeIds.includes(user.id)} onChange={() => toggle(user.id, "assignee")} />Ijrochi</label><label className="flex items-center gap-1"><input type="checkbox" checked={supervisorIds.includes(user.id)} onChange={() => toggle(user.id, "supervisor")} />Nazoratchi</label></div>)}</div><Button type="button" size="sm" disabled={!assigneeIds.length || pending} onClick={() => onSave(assigneeIds, supervisorIds)}>{pending ? "Saqlanmoqda…" : "Tarkibni saqlash"}</Button></div>;
+}
+
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -169,6 +191,8 @@ export function TaskDrawer({
   const [subTaskOpen, setSubTaskOpen] = useState(false);
   // samaradorlik-hpj: effort-estimate review wizard modal state.
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [rosterEditing, setRosterEditing] = useState(false);
+  const [rosterSearch, setRosterSearch] = useState("");
   // projects-q7t9.2: in_progress executor response composer state. Files are
   // uploaded eagerly so server-side checks fail fast; submit groups them into
   // a TaskResponse via POST /tasks/{id}/responses.
@@ -195,6 +219,11 @@ export function TaskDrawer({
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
+  });
+  const { data: assignableUsers } = useQuery({
+    queryKey: ["assignable-users"],
+    queryFn: () => taskFlowApi.assignableUsers().then((response) => response.data as User[]),
+    enabled: rosterEditing,
   });
 
   const { data: canViewData } = useQuery({
@@ -388,6 +417,14 @@ export function TaskDrawer({
     mutationFn: (reason: string) =>
       tasksApi.createRemovalRequest(taskId, reason),
     onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+  const rosterMutation = useMutation({
+    mutationFn: async (data: { assigneeIds: string[]; supervisorIds: string[] }) => {
+      await tasksApi.updateAssignees(taskId, { assignee_ids: data.assigneeIds });
+      await tasksApi.updateSupervisors(taskId, data.supervisorIds);
+    },
+    onSuccess: () => { setRosterEditing(false); invalidateAll(); },
     onError: (err) => setMutationError(asDetail(err)),
   });
 
@@ -597,6 +634,7 @@ export function TaskDrawer({
   );
 
   const isCreator = !!me && !!task && me.id === task.creator_id;
+  const canEditRoster = isCreator || me?.role === "super_admin";
   const isAssignee =
     !!me && !!task && task.assignees.some((a) => a.user_id === me.id);
   // TASK_FLOW.md §5: the caller's own executor row + whether every executor is
@@ -862,6 +900,17 @@ export function TaskDrawer({
                       </p>
                     )}
                   </div>
+                </section>
+
+                <section className="space-y-3 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Ijrochilar va nazoratchilar</h3>
+                    {canEditRoster && <Button type="button" size="sm" variant="outline" onClick={() => setRosterEditing((value) => !value)}><MSIcon name="edit" className="mr-1 h-3.5 w-3.5" />Tahrirlash</Button>}
+                  </div>
+                  {!rosterEditing ? <>
+                    <p className="text-sm"><span className="text-muted-foreground">Ijrochi: </span>{task.assignees.map((person) => person.full_name).join(", ") || "—"}</p>
+                    {(task.supervisors?.length ?? 0) > 0 && <p className="text-sm"><span className="text-muted-foreground">Nazoratchi: </span>{task.supervisors!.map((person) => person.full_name).join(", ")}</p>}
+                  </> : <RosterEditor task={task} users={assignableUsers ?? []} search={rosterSearch} onSearch={setRosterSearch} pending={rosterMutation.isPending} onSave={(assigneeIds, supervisorIds) => rosterMutation.mutate({ assigneeIds, supervisorIds })} />}
                 </section>
 
                 {task.overdue_reason && (
