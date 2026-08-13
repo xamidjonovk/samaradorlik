@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.dialects import postgresql
 
 # User.department relationship is resolved by name at first-query time, so the
 # whole ORM registry must be populated before any DB test runs.
@@ -38,6 +39,21 @@ from app.shared.db.session import AsyncSessionLocal
 
 
 # ── cycle maths (pure) ──────────────────────────────────────────────────────
+
+
+def test_item_lock_targets_only_dashboard_item_table():
+    """Nullable category OUTER JOIN PostgreSQLda umumiy FOR UPDATE bilan
+    yiqiladi; lock faqat occurrence egasi bo'lgan item qatoriga tegishi kerak.
+    """
+    query = (
+        svc._item_query()
+        .where(DashboardItem.id == uuid.uuid4())
+        .with_for_update(of=DashboardItem)
+    )
+    sql = str(query.compile(dialect=postgresql.dialect()))
+
+    assert "FOR UPDATE OF dashboard_items" in sql
+    assert "FOR UPDATE OF dashboard_item_categories" not in sql
 
 
 def test_cycle_start_is_calendar_aligned():

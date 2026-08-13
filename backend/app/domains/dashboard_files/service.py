@@ -266,7 +266,12 @@ async def get_item(
 ) -> DashboardItem | None:
     query = _item_query().where(DashboardItem.id == item_id)
     if for_update:
-        query = query.with_for_update()
+        # DashboardItem.category nullable va `lazy="joined"`: PostgreSQL
+        # oddiy `FOR UPDATE`ni LEFT OUTER JOINning nullable tomoniga ham
+        # qo'llab, "cannot be applied to the nullable side" bilan yiqiladi.
+        # Occurrence/submission race uchun faqat item qatorini lock qilish
+        # yetarli; category/assignee joinlarini lock qilish shart emas.
+        query = query.with_for_update(of=DashboardItem)
     result = await db.execute(
         query.execution_options(populate_existing=True)
     )
