@@ -60,6 +60,11 @@ TABLE_DESCENDING_DIRECTIONS = {"best", "descending_red"}
 #: limit KPI/ticket ko'rsatkichlarini kesib qo'yardi.
 MAX_KPIS = 16
 
+#: Davr bo'yicha yig'ma bannerlar. Odatda yil boshidan, oylik va kunlik — 3 ta.
+MAX_BANNERS = 12
+MAX_BANNER_SECTORS = 20
+MAX_BANNER_REGIONS = 100
+
 #: «Eng yaxshi / eng past» bloklari va har biridagi qatorlar soni.
 MAX_HIGHLIGHTS = 4
 MAX_HIGHLIGHT_ROWS = 5
@@ -118,6 +123,44 @@ _TABLE_WORDS = re.compile(
     re.IGNORECASE,
 )
 
+_BANNER_WORDS = re.compile(
+    r"banner|expandable|ochiladigan|ёйиладиган|соҳалар кесими|sohalar kesimi|"
+    r"davr ko.?rsatkich|давр кўрсаткич",
+    re.IGNORECASE,
+)
+
+
+def _mentioned_sheet_names(text: str, sheets: list[dict[str, Any]]) -> list[str]:
+    """Promptda ALOHIDA tilga olingan visible varaq nomlari.
+
+    `июль` boshqa nomlarning ichida ham bor (`январь-июль`, `бир кунда июль`).
+    Oddiy substring uchalasini birdan belgilardi. Uzun nomlar avval topilib,
+    ularning oralig'i maskalanadi; keyin qisqa nom faqat promptdagi o'zining
+    alohida uchrashuvidan olinadi. Excel nomidagi bir/necha bo'sh joy teng.
+    """
+    remaining = text.casefold()
+    found: set[str] = set()
+    ordered = sorted(
+        (str(sheet.get("sheet_name") or "") for sheet in sheets),
+        key=lambda name: len(name.strip()),
+        reverse=True,
+    )
+    for original in ordered:
+        clean = original.strip()
+        if not clean:
+            continue
+        parts = [re.escape(part) for part in re.split(r"\s+", clean.casefold()) if part]
+        pattern = re.compile(r"(?<!\w)" + r"\s+".join(parts) + r"(?!\w)")
+        matches = list(pattern.finditer(remaining))
+        if not matches:
+            continue
+        found.add(original)
+        chars = list(remaining)
+        for match in matches:
+            chars[match.start():match.end()] = " " * (match.end() - match.start())
+        remaining = "".join(chars)
+    return [sheet["sheet_name"] for sheet in sheets if sheet.get("sheet_name") in found]
+
 
 _SYSTEM = """Sen hokimlik uchun ishlaydigan ma'lumot tahlilchisisan. Foydalanuvchi
 Excel faylining VARAQLARI, ustunlari va namuna qatorlarini beradi. Vazifang —
@@ -125,6 +168,29 @@ FOYDALANUVCHI KO'RSATMASIDA aytilgan dashboardni tuzish.
 
 FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
 {
+  "banners": [
+    {"title": "Davr ko'rsatkichi: Yanvar–iyul",
+     "sheet": "varaq nomi",
+     "total_row_column": "jami qatorini topadigan ustun",
+     "total_row_value": "jami qatoridagi aniq qiymat",
+     "plan_column": "umumiy reja ustuni",
+     "fact_column": "umumiy amalda ustuni",
+     "percent_column": "umumiy foiz ustuni",
+     "columns": [
+       {"key": "percent", "label": "Foizda"},
+       {"key": "plan", "label": "Reja"},
+       {"key": "fact", "label": "Amalda"},
+       {"key": "difference", "label": "Farq"}],
+     "sectors": [
+       {"label": "soha nomi", "plan_column": "soha reja ustuni",
+        "fact_column": "soha amalda ustuni", "percent_column": "soha foiz ustuni"}],
+     "region_column": "hududlar nomi ustuni",
+     "region_plan_column": "hudud jami reja ustuni",
+     "region_fact_column": "hudud jami amalda ustuni",
+     "region_percent_column": "hudud jami foiz ustuni",
+     "region_limit": 10,
+     "unit": "ta"}
+  ],
   "kpis": [
     {"label": "blok nomi (o'zbekcha, qisqa)",
      "sheet": "varaq nomi",
@@ -198,6 +264,25 @@ MAJBURIY qoidalar:
    hudud/tashkilotni qo'shma, yetishmayotgan raqamni taxmin qilma. Jadvalda
    3 ta qator bo'lsa jadval 3 qatorli bo'ladi — `limit` shunchaki yuqori
    chegara.
+4b. BANNER (`banners`) — foydalanuvchi bitta davr uchun umumiy reja/amalda/
+   foiz, ochiladigan sohalar kesimi va eng past hududlarni BIRGA so'rasa,
+   aynan shu blokni ishlat. Har bir aytilgan varaq/davr uchun alohida banner
+   ber. `total_row_column` + `total_row_value` viloyat/JAMI qatorini aniq
+   topadi. `sectors` da har bir sohaning uchta haqiqiy ustunini ber.
+   `region_column` hudud nomi, qolgan region_* maydonlari o'sha hududning
+   JAMI ustunlari. `region_limit` so'ralgan son (aytilmasa 10). Farq uchun
+   Excel manba ustuni yozilmaydi: `columns` da `difference` ko'rsatiladi,
+   tizim qiymatni `amalda - reja` qilib hisoblaydi. Banner so'ralgan
+   ma'lumotni `kpis` yoki `tables` da takrorlama.
+   `columns` bannerda ko'rinadigan ustunlarning AYNAN tartibi va nomidir.
+   Ko'rsatmada qaysi ko'rsatkichlar qaysi tartibda so'ralgan bo'lsa, faqat
+   o'shalarni va o'sha tartibda yoz. `key` faqat `percent`, `plan`, `fact`,
+   `difference` dan biri; bitta keyni takrorlama. Masalan `[foizda, reja,
+   amalda, farqi]` deyilsa yuqoridagi 4 obyekt shu tartibda bo'ladi; reja
+   so'ralmagan bo'lsa `plan` obyektini umuman qo'shma.
+   Agar aytilgan ko'rsatkich ustuni varaqda HAQIQATAN bo'lmasa, o'sha `*_column`
+   maydonini bo'sh satr qoldir; boshqa ustunni uning o'rniga yozma. Foiz ustuni
+   bo'lmagan kunlik varaqda hududlar `region_fact_column` bo'yicha saralanadi.
 5. `charts` — ko'rsatmada diagramma so'ralgan bo'lsa MAJBURIY. O'zbekcha
    atamalar: "chiziqli"/"dinamika"/"o'sish" → line; "ustunli"/"vertikal
    ustunli"/"gistogramma"/"taqqoslash" → bar; "gorizontal ustunli"/"yotiq
@@ -512,7 +597,7 @@ def validate_spec(
     workbook = as_workbook(parsed)
     rejects: list[str] = []
     if not isinstance(raw, dict) or not (workbook.get("sheets") or []):
-        return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}, rejects
+        return {"banners": [], "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}, rejects
 
     # strict: nomi aytilgan varaq topilmasa blok TUSHADI va sabab modelga
     # qaytariladi. Ilgari u jimgina asosiy varaqqa tushib ketardi — «3-varaqdan
@@ -528,6 +613,144 @@ def validate_spec(
             if label
             else "varaq topilmadi"
         )
+
+    banners: list[dict[str, Any]] = []
+    for item in raw.get("banners") or []:
+        if not isinstance(item, dict):
+            continue
+        sheet = pick_sheet(item.get("sheet"))
+        if sheet is None:
+            _sheet_reject(item)
+            continue
+        resolve = _column_resolver(sheet)
+        numeric = _numeric_names(sheet)
+
+        total_row_column = resolve(item.get("total_row_column"))
+        region_column = resolve(item.get("region_column"))
+        def optional_column(name: str) -> str | None:
+            raw_name = str(item.get(name) or "").strip()
+            return resolve(raw_name) if raw_name else ""
+
+        numeric_columns = {
+            "plan_column": optional_column("plan_column"),
+            "fact_column": optional_column("fact_column"),
+            "percent_column": optional_column("percent_column"),
+            "region_plan_column": optional_column("region_plan_column"),
+            "region_fact_column": optional_column("region_fact_column"),
+            "region_percent_column": optional_column("region_percent_column"),
+        }
+        default_banner_columns = [
+            {"key": "percent", "label": "Foizda"},
+            {"key": "plan", "label": "Reja"},
+            {"key": "fact", "label": "Amalda"},
+            {"key": "difference", "label": "Farq"},
+        ]
+        raw_banner_columns = item.get("columns")
+        # Maydon eski saqlangan ta'riflarda yo'q. Faqat shunda avvalgi to'rtta
+        # ustunni tiklaymiz; yuborilgan bo'sh/noto'g'ri ro'yxatni yashirmaymiz.
+        if raw_banner_columns is None:
+            raw_banner_columns = default_banner_columns
+        banner_columns: list[dict[str, str]] = []
+        seen_banner_keys: set[str] = set()
+        banner_labels = {column["key"]: column["label"] for column in default_banner_columns}
+        if isinstance(raw_banner_columns, list):
+            for raw_column in raw_banner_columns:
+                if not isinstance(raw_column, dict):
+                    continue
+                key = str(raw_column.get("key") or "").strip().lower()
+                if key not in banner_labels or key in seen_banner_keys:
+                    continue
+                label = str(raw_column.get("label") or banner_labels[key]).strip()
+                if not label:
+                    label = banner_labels[key]
+                banner_columns.append({"key": key, "label": label[:60]})
+                seen_banner_keys.add(key)
+        if not banner_columns:
+            rejects.append(
+                f'"{item.get("title") or "banner"}" uchun ko\'rinadigan ustunlar bo\'sh'
+            )
+            continue
+        missing = [name for name, value in numeric_columns.items() if value is None]
+        not_numeric = [
+            value for value in numeric_columns.values()
+            if value and value not in numeric
+        ]
+        total_row_value = str(item.get("total_row_value") or "").strip()
+        total_metrics = [numeric_columns[name] for name in ("plan_column", "fact_column", "percent_column")]
+        region_metrics = [numeric_columns[name] for name in ("region_plan_column", "region_fact_column", "region_percent_column")]
+        if (
+            total_row_column is None or region_column is None or not total_row_value
+            or missing or not any(total_metrics) or not any(region_metrics)
+        ):
+            rejects.append(
+                f'"{item.get("title") or "banner"}" uchun qator/ustunlar to\'liq topilmadi'
+            )
+            continue
+        if not _match_rows(sheet.get("rows") or [], total_row_column, total_row_value):
+            rejects.append(
+                f'banner jami qatori "{total_row_value}" topilmadi'
+            )
+            continue
+        if not_numeric:
+            rejects.append(f"bannerda raqamli emas: {', '.join(not_numeric)}")
+            continue
+
+        sectors: list[dict[str, str]] = []
+        sector_failed = False
+        raw_sectors = item.get("sectors") or []
+        for sector in raw_sectors:
+            if not isinstance(sector, dict):
+                continue
+            raw_sector_columns = [
+                str(sector.get("plan_column") or "").strip(),
+                str(sector.get("fact_column") or "").strip(),
+                str(sector.get("percent_column") or "").strip(),
+            ]
+            plan, fact, percent = [resolve(name) if name else "" for name in raw_sector_columns]
+            if (
+                not any((plan, fact, percent))
+                or any(column is None for column in (plan, fact, percent))
+                or any(column and column not in numeric for column in (plan, fact, percent))
+            ):
+                rejects.append(
+                    f'"{sector.get("label") or "soha"}" banner ustunlari topilmadi'
+                )
+                sector_failed = True
+                continue
+            sectors.append({
+                "label": str(sector.get("label") or plan)[:160],
+                "plan_column": plan,
+                "fact_column": fact,
+                "percent_column": percent,
+            })
+            if len(sectors) >= MAX_BANNER_SECTORS:
+                break
+        # Soha kesimi so'ralgan banner yarim ko'rinishda chiqmasin. Bitta
+        # noto'g'ri soha butun blokni qayta so'rash uchun aniq signal beradi.
+        if sector_failed or not sectors:
+            if not sectors:
+                rejects.append(
+                    f'"{item.get("title") or "banner"}" uchun sohalar kesimi bo\'sh'
+                )
+            continue
+        try:
+            region_limit = int(item.get("region_limit") or 10)
+        except (TypeError, ValueError):
+            region_limit = 10
+        banners.append({
+            "title": str(item.get("title") or sheet["sheet_name"])[:160],
+            "sheet": sheet["sheet_name"],
+            "total_row_column": total_row_column,
+            "total_row_value": total_row_value,
+            **numeric_columns,
+            "columns": banner_columns,
+            "sectors": sectors,
+            "region_column": region_column,
+            "region_limit": max(1, min(MAX_BANNER_REGIONS, region_limit)),
+            "unit": _clean_unit(item.get("unit")) or "ta",
+        })
+        if len(banners) >= MAX_BANNERS:
+            break
 
     kpis: list[dict[str, Any]] = []
     for item in raw.get("kpis") or []:
@@ -886,6 +1109,7 @@ def validate_spec(
             break
 
     return {
+        "banners": banners,
         "kpis": kpis,
         "highlights": highlights,
         "charts": charts,
@@ -897,6 +1121,13 @@ def validate_spec(
 #: Blokning «o'zligi» — birlashtirishda takrorni shu bo'yicha topamiz.
 #: Nomi va tayanch ustunlari bir xil blok — o'sha blokning o'zi.
 def _block_key(kind: str, block: dict[str, Any]) -> tuple:
+    if kind == "banners":
+        return (
+            str(block.get("title") or "").casefold(),
+            block.get("sheet"),
+            block.get("total_row_column"),
+            block.get("total_row_value"),
+        )
     if kind == "kpis":
         return (
             str(block.get("label") or "").casefold(),
@@ -928,6 +1159,7 @@ def _block_key(kind: str, block: dict[str, Any]) -> tuple:
 
 
 _LIMITS = {
+    "banners": MAX_BANNERS,
     "kpis": MAX_KPIS,
     "highlights": MAX_HIGHLIGHTS,
     "charts": MAX_CHARTS,
@@ -970,7 +1202,7 @@ def is_empty(spec: Any) -> bool:
     if not isinstance(spec, dict):
         return True
     return not any(
-        spec.get(key) for key in ("kpis", "highlights", "charts", "notes", "tables")
+        spec.get(key) for key in ("banners", "kpis", "highlights", "charts", "notes", "tables")
     )
 
 
@@ -1170,6 +1402,126 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
     def rows_of(block: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
         sheet = pick_sheet(block.get("sheet")) or default or {}
         return sheet.get("rows") or [], sheet.get("sheet_name") or ""
+
+    def metric_set(
+        row: dict[str, Any], plan_column: str, fact_column: str, percent_column: str
+    ) -> dict[str, float | None]:
+        plan = coerce_number(row.get(plan_column)) if plan_column else None
+        fact = coerce_number(row.get(fact_column)) if fact_column else None
+        percent = coerce_number(row.get(percent_column)) if percent_column else None
+        return {
+            "plan": plan,
+            "fact": fact,
+            "percent": percent,
+            "difference": fact - plan if fact is not None and plan is not None else None,
+        }
+
+    banners: list[dict[str, Any]] = []
+    for position, item in enumerate(spec.get("banners") or []):
+        rows, sheet_name = rows_of(item)
+        sheet = pick_sheet(item.get("sheet")) or default or {}
+        total_rows = _match_rows(
+            rows, item.get("total_row_column"), item.get("total_row_value")
+        )
+        if not total_rows:
+            continue
+        total_row = total_rows[0]
+        totals = metric_set(
+            total_row,
+            item["plan_column"],
+            item["fact_column"],
+            item["percent_column"],
+        )
+        sectors = [
+            {
+                "label": sector["label"],
+                **metric_set(
+                    total_row,
+                    sector["plan_column"],
+                    sector["fact_column"],
+                    sector["percent_column"],
+                ),
+            }
+            for sector in item.get("sectors") or []
+        ]
+
+        visible_keys = {
+            column.get("key") for column in (item.get("columns") or [])
+            if isinstance(column, dict)
+        }
+        rank_by = (
+            "percent" if "percent" in visible_keys and item.get("region_percent_column")
+            else "fact" if "fact" in visible_keys and item.get("region_fact_column")
+            else "plan" if "plan" in visible_keys and item.get("region_plan_column")
+            else "difference" if "difference" in visible_keys
+                and item.get("region_plan_column") and item.get("region_fact_column")
+            else "percent" if item.get("region_percent_column")
+            else "fact" if item.get("region_fact_column")
+            else "plan"
+        )
+        rank_column = {
+            "percent": item.get("region_percent_column"),
+            "fact": item.get("region_fact_column"),
+            "plan": item.get("region_plan_column"),
+        }.get(rank_by)
+        region_value_columns = [
+            column for column in [
+                item.get("region_plan_column"),
+                item.get("region_fact_column"),
+                item.get("region_percent_column"),
+            ] if column
+        ]
+        region_rows = data_rows(
+            rows,
+            skip_totals=True,
+            label_column=item["region_column"],
+            value_columns=region_value_columns,
+        )
+        regions: list[dict[str, Any]] = []
+        for row in region_rows:
+            name = str(row.get(item["region_column"]) or "").strip()
+            metrics = metric_set(
+                row,
+                item["region_plan_column"],
+                item["region_fact_column"],
+                item["region_percent_column"],
+            )
+            rank_value = (
+                metrics["difference"]
+                if rank_by == "difference"
+                else coerce_number(row.get(rank_column)) if rank_column else None
+            )
+            if not name or rank_value is None:
+                continue
+            regions.append({
+                "name": name,
+                "_rank": rank_value,
+                **metrics,
+            })
+        regions.sort(key=lambda row: row["_rank"])
+        for region in regions:
+            region.pop("_rank", None)
+        banners.append({
+            "title": item["title"],
+            "sheet": sheet_name,
+            "unit": item.get("unit") or "ta",
+            "percent_mode": (
+                _percent_mode(sheet, item["percent_column"])
+                if item.get("percent_column")
+                else "points"
+            ),
+            "rank_by": rank_by,
+            "columns": item.get("columns") or [
+                {"key": "percent", "label": "Foizda"},
+                {"key": "plan", "label": "Reja"},
+                {"key": "fact", "label": "Amalda"},
+                {"key": "difference", "label": "Farq"},
+            ],
+            "totals": totals,
+            "sectors": sectors,
+            "regions": regions[: int(item.get("region_limit") or 10)],
+            "index": position,
+        })
 
     kpis: list[dict[str, Any]] = []
     for position, item in enumerate(spec.get("kpis") or []):
@@ -1434,6 +1786,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         })
 
     return {
+        "banners": banners,
         "kpis": kpis,
         "highlights": highlights,
         "charts": charts,
@@ -1461,7 +1814,7 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     workbook = as_workbook(parsed)
     sheet = _default_sheet(workbook)
     if sheet is None:
-        return {"kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}
+        return {"banners": [], "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": []}
 
     name = sheet["sheet_name"]
     columns = sheet.get("columns") or []
@@ -1531,6 +1884,7 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     # to'ldirib tashlaydi. Kerak bo'lsa promtda so'raladi yoki tahrirlagichdan
     # qo'lda qo'shiladi.
     return {
+        "banners": [],
         "kpis": kpis,
         "highlights": highlights,
         "charts": [],
@@ -1704,14 +2058,20 @@ async def generate_spec(
     # sanalardi), foydalanuvchi esa diagrammasiz dashboard olib, sababini
     # bilmasdi.
     asked = f"{admin_prompt or ''} {user_prompt or ''}"
+    wants_banners = bool(_BANNER_WORDS.search(asked))
+    expected_banner_sheets = _mentioned_sheet_names(
+        asked, as_workbook(parsed).get("sheets") or []
+    )
     wants_charts = bool(_CHART_WORDS.search(asked))
     # Mini jadval — standart blok, so'ralishi shart emas: jadvalda reja/fakt
     # juftligi bo'lsa u chiqishi KERAK. Model uni bermasa qayta so'raladi.
     # Mini jadval — standart blok: varaqda nomlar ustuni va kamida bitta
     # raqamli ustun bo'lsa u chiqishi KERAK. Model uni bermasa qayta so'raladi.
-    wants_tables = bool(_TABLE_WORDS.search(asked)) or any(
-        _first_text_column(s) and _numeric_names(s)
-        for s in as_workbook(parsed).get("sheets") or []
+    wants_tables = not wants_banners and (
+        bool(_TABLE_WORDS.search(asked)) or any(
+            _first_text_column(s) and _numeric_names(s)
+            for s in as_workbook(parsed).get("sheets") or []
+        )
     )
     best: dict[str, Any] | None = None
 
@@ -1741,6 +2101,25 @@ async def generate_spec(
         if not is_empty(spec):
             # So'ralgan-u berilmagan blok turlari. Bo'sh bo'lsa — hammasi joyida.
             missing: list[tuple[str, str, str]] = []
+            if wants_banners and not spec["banners"]:
+                missing.append((
+                    "banners",
+                    "davr banneri so'ralgan edi, lekin `banners` bo'sh qaytdi — "
+                    "har bir so'ralgan varaq uchun umumiy qiymatlar, `sectors` "
+                    "va eng past hududlar sozlamasi bilan banner qo'sh",
+                    "AI davr bannerini bermadi — quyidan «Davr banneri» qo'shib sozlash mumkin",
+                ))
+            elif wants_banners and expected_banner_sheets:
+                generated_sheets = {banner.get("sheet") for banner in spec["banners"]}
+                absent_sheets = [name for name in expected_banner_sheets if name not in generated_sheets]
+                if absent_sheets:
+                    missing.append((
+                        "banners",
+                        "quyidagi aytilgan visible varaqlar uchun banner yetishmayapti: "
+                        f"{', '.join(absent_sheets)} — har biri uchun `sectors` bilan alohida banner qo'sh",
+                        "AI barcha so'ralgan davr bannerlarini bermadi: "
+                        f"{', '.join(absent_sheets)}",
+                    ))
             if wants_charts and not spec["charts"]:
                 missing.append((
                     "charts",
@@ -1784,6 +2163,7 @@ async def generate_spec(
 #: Blok turlarining o'zbekcha nomi — bitta blokni qayta yozdirishda modelga
 #: AYNAN qaysi blok ustida ishlayotgani shu nom bilan aytiladi.
 BLOCK_LABELS = {
+    "banners": "davr ko'rsatkichlari banneri",
     "kpis": "ko'rsatkich kartochkasi",
     "highlights": "eng yaxshi/eng past ro'yxati",
     "charts": "diagramma",
@@ -1813,7 +2193,7 @@ async def edit_block(
         return None, "noma'lum blok turi"
 
     empty: dict[str, Any] = {
-        "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": [],
+        "banners": [], "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": [],
     }
     base = {**empty, kind: [block]} if block else None
     label = BLOCK_LABELS[kind]

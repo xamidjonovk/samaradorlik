@@ -133,12 +133,12 @@ def _parse_excel_bytes(data: bytes) -> tuple[dict, dict, dict]:
     """Returns (parse_workbook, parse_excel metadata, workbook text).
 
     Uch xil o'qish, uchtasi ham kerak:
-      • `parse_workbook` — HAMMA varaqning typed jadvali. Dashboard shundan
+      • `parse_workbook` — HAMMA visible varaqning typed jadvali. Dashboard shundan
         quriladi, chunki promtda «falon varaqdan ol» deyilishi mumkin.
       • `parse_excel`    — eng katta varaq. Qatorda saqlanadigan eski maydon
         (`submission.parsed`) shu shaklda qoladi, uni o'zgartirish boshqa
         joylarni buzardi.
-      • `workbook_to_text` — matnli xulosa uchun butun fayl CSV ko'rinishida.
+      • `workbook_to_text` — matnli xulosa uchun visible varaqlar CSV ko'rinishida.
     """
     try:
         sheets = parse_workbook(data)

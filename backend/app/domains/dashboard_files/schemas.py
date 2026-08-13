@@ -248,7 +248,57 @@ class ReportTableSpec(BaseModel):
     hidden_columns: List[Literal["plan", "fact", "percent"]] = []
 
 
+class ReportBannerSectorSpec(BaseModel):
+    """Banner ichidagi bitta soha — viloyat jami qatoridagi uchta katak."""
+
+    label: str = Field(min_length=1, max_length=160)
+    plan_column: str = Field(default="", max_length=255)
+    fact_column: str = Field(default="", max_length=255)
+    percent_column: str = Field(default="", max_length=255)
+
+
+class ReportBannerColumnSpec(BaseModel):
+    """Bannerda ko'rinadigan dinamik ustun."""
+
+    key: Literal["percent", "plan", "fact", "difference"]
+    label: str = Field(min_length=1, max_length=60)
+
+
+def _default_banner_columns() -> list[ReportBannerColumnSpec]:
+    return [
+        ReportBannerColumnSpec(key="percent", label="Foizda"),
+        ReportBannerColumnSpec(key="plan", label="Reja"),
+        ReportBannerColumnSpec(key="fact", label="Amalda"),
+        ReportBannerColumnSpec(key="difference", label="Farq"),
+    ]
+
+
+class ReportBannerSpec(BaseModel):
+    """Davr banneri: umumiy KPI + ochiladigan sohalar + past hududlar."""
+
+    title: str = Field(min_length=1, max_length=160)
+    sheet: str = Field(default="", max_length=255)
+    total_row_column: str = Field(min_length=1, max_length=255)
+    total_row_value: str = Field(min_length=1, max_length=255)
+    plan_column: str = Field(default="", max_length=255)
+    fact_column: str = Field(default="", max_length=255)
+    percent_column: str = Field(default="", max_length=255)
+    #: Promtda so'ralgan tartibda ko'rinadigan ustunlar. Eski saqlangan
+    #: bannerlarda maydon yo'q — ular oldingi to'rtta ustun bilan ochiladi.
+    columns: List[ReportBannerColumnSpec] = Field(
+        default_factory=_default_banner_columns, min_length=1, max_length=4
+    )
+    sectors: List[ReportBannerSectorSpec] = []
+    region_column: str = Field(min_length=1, max_length=255)
+    region_plan_column: str = Field(default="", max_length=255)
+    region_fact_column: str = Field(default="", max_length=255)
+    region_percent_column: str = Field(default="", max_length=255)
+    region_limit: int = Field(default=10, ge=1, le=100)
+    unit: str = Field(default="ta", max_length=24)
+
+
 class ReportDashboardSpec(BaseModel):
+    banners: List[ReportBannerSpec] = []
     kpis: List[ReportKpiSpec] = []
     highlights: List[ReportHighlightSpec] = []
     charts: List[ReportChartSpec] = []
@@ -322,7 +372,7 @@ class SubmissionDashboardUpdate(BaseModel):
     #: Uchalasi birga to'ldirilganda AI FAQAT o'sha blokni qayta yozadi;
     #: dashboardning qolgan bloklari umuman tegilmaydi.
     block_kind: Optional[
-        Literal["kpis", "highlights", "charts", "notes", "tables"]
+        Literal["banners", "kpis", "highlights", "charts", "notes", "tables"]
     ] = None
     block_index: Optional[int] = Field(default=None, ge=0)
     block_prompt: Optional[str] = Field(default=None, max_length=2000)

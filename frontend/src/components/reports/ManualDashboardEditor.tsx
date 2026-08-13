@@ -2,7 +2,7 @@
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import type { ReportDashboardData } from "@hokimiyat/shared/types";
+import type { ReportBannerColumnSpec, ReportDashboardData } from "@hokimiyat/shared/types";
 import { useEffect, useState } from "react";
 
 type Props = {
@@ -12,6 +12,13 @@ type Props = {
 
 const field =
   "h-8 border-transparent bg-transparent px-1 text-inherit hover:border-border focus:border-[#4F6BED]";
+
+const DEFAULT_BANNER_COLUMNS: ReportBannerColumnSpec[] = [
+  { key: "percent", label: "Foizda" },
+  { key: "plan", label: "Reja" },
+  { key: "fact", label: "Amalda" },
+  { key: "difference", label: "Farq" },
+];
 
 const manualNumber = (raw: string) => {
   const parsed = Number(raw.replace(",", "."));
@@ -73,6 +80,22 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
         Istalgan yozuv yoki qiymat ustiga bosing va o&apos;zgartiring. Bu o&apos;zgarish
         faqat hozirgi dashboard uchun saqlanadi.
       </p>
+
+      {(value.banners ?? []).map((banner, bannerIndex) => (
+        <section key={bannerIndex} className="overflow-x-auto rounded-xl border bg-card p-3">
+          <Input value={banner.title} aria-label="Banner sarlavhasi" onChange={(e) => update((next) => { next.banners![bannerIndex].title = e.target.value; })} className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]" />
+          <div className="grid min-w-[360px] gap-2 rounded-lg bg-[#4F6BED]/[0.06] p-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}>
+            {(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => (
+              <div key={column.key}>
+                <span className="px-1 text-[10px] uppercase text-muted-foreground">{column.label}</span>
+                <DecimalInput ariaLabel={`Banner ${column.key}`} value={banner.totals[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].totals[column.key] = value; })} className={field} />
+              </div>
+            ))}
+          </div>
+          {banner.sectors.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.sectors.map((sector, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Soha nomi" value={sector.label} onChange={(e) => update((next) => { next.banners![bannerIndex].sectors[rowIndex].label = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Soha ${column.key}`} value={sector[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].sectors[rowIndex][column.key] = value; })} className={field} /></td>)}</tr>)}</tbody></table>}
+          {banner.regions.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.regions.map((region, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Hudud nomi" value={region.name} onChange={(e) => update((next) => { next.banners![bannerIndex].regions[rowIndex].name = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Hudud ${column.key}`} value={region[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].regions[rowIndex][column.key] = value; })} className={field} /></td>)}</tr>)}</tbody></table>}
+        </section>
+      ))}
 
       {(value.kpis ?? []).length > 0 && (
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">

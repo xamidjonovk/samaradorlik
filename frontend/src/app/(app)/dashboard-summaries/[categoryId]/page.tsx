@@ -374,7 +374,7 @@ function TicketEditor({
   const [busyAi, setBusyAi] = useState(false);
   const [manualMode, setManualMode] = useState(false);
   const [manualDashboard, setManualDashboard] = useState<ReportDashboardData>(
-    ticket.dashboard ?? { kpis: [], highlights: [], charts: [], tables: [], notes: [] },
+    ticket.dashboard ?? { banners: [], kpis: [], highlights: [], charts: [], tables: [], notes: [] },
   );
   const [err, setErr] = useState<string | null>(null);
   // Qaytadan yaratilgan ko'rinish tahrirlagichga BOSHLANG'ICH holat sifatida

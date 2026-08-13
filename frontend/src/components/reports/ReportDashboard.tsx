@@ -14,6 +14,7 @@
  *   • eng yaxshi / eng past — nomlar ro'yxati, ulush chizig'i bilan.
  */
 
+import { useState } from "react";
 import {
   Area,
   AreaChart,
@@ -36,6 +37,9 @@ import { cn } from "@/lib/utils";
 import { formatUzNumber, formatUzValue, parseUnitScale } from "@/lib/numberFormat";
 import type {
   ReportChart,
+  ReportBanner,
+  ReportBannerColumnKey,
+  ReportBannerMetricSet,
   ReportDashboardData,
   ReportKpiTone,
   ReportTable,
@@ -77,7 +81,7 @@ const NOTE_TONE: Record<ReportKpiTone, string> = {
 };
 
 /** Ta'rifdagi blok turlari — tahrirlagich shu nom bilan murojaat qiladi. */
-export type ReportBlockKind = "kpis" | "notes" | "tables" | "charts" | "highlights";
+export type ReportBlockKind = "banners" | "kpis" | "notes" | "tables" | "charts" | "highlights";
 
 /**
  * Blok + AYNAN o'sha blokning tahrirlagichi.
@@ -114,11 +118,151 @@ function BlockShell({
 export function isDashboardEmpty(data?: ReportDashboardData | null): boolean {
   if (!data) return true;
   return (
+    (data.banners?.length ?? 0) === 0 &&
     (data.kpis?.length ?? 0) === 0 &&
     (data.highlights?.length ?? 0) === 0 &&
     (data.charts?.length ?? 0) === 0 &&
     (data.tables?.length ?? 0) === 0 &&
     (data.notes?.length ?? 0) === 0
+  );
+}
+
+function BannerBlock({ block }: { block: ReportBanner }) {
+  const [expanded, setExpanded] = useState(false);
+  const columns = block.columns?.length ? block.columns : [
+    { key: "percent" as const, label: "Foizda" },
+    { key: "plan" as const, label: "Reja" },
+    { key: "fact" as const, label: "Amalda" },
+    { key: "difference" as const, label: "Farq" },
+  ];
+  const percent = (value: number | null) =>
+    value === null ? "—" : formatUzValue(value, "%", 1, 1, "auto", block.percent_mode);
+  const amount = (value: number | null, signed = false) => {
+    if (value === null) return "—";
+    const formatted = formatUzValue(value, block.unit ?? "ta", 1, 0);
+    return signed && value > 0 ? `+${formatted}` : formatted;
+  };
+  const formatMetric = (metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) =>
+    key === "percent" ? percent(metrics[key]) : amount(metrics[key], key === "difference");
+  const metric = (label: string, metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) => (
+    <div className="min-w-0 text-center">
+      <p className="truncate text-[20px] font-black tracking-tight text-[#343C6A] dark:text-foreground sm:text-[26px]">
+        {formatMetric(metrics, key)}
+      </p>
+      <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+        {label}
+      </p>
+    </div>
+  );
+
+  const tableHead = "px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wide text-muted-foreground";
+
+  return (
+    <section className="space-y-3" data-testid="report-period-banner">
+      <div className="overflow-hidden rounded-[24px] border border-[#4F6BED]/25 bg-gradient-to-br from-white via-[#F7F8FF] to-[#EEF2FF] shadow-[0_18px_45px_-28px_rgba(79,107,237,.65)] dark:from-card dark:via-card dark:to-[#4F6BED]/10">
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#4F6BED]/15 px-4 py-4 sm:px-6">
+          <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4F6BED] to-[#7C3AED] text-white shadow-[0_8px_20px_-10px_rgba(79,107,237,.9)]">
+            <MSIcon name="calendar_view_month" className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="break-words text-[15px] font-extrabold text-[#343C6A] dark:text-foreground sm:text-[17px]">
+              {block.title}
+            </h3>
+            {block.sheet && <p className="text-[11px] text-muted-foreground">{block.sheet} varag‘i</p>}
+          </div>
+        </div>
+
+        <div
+          className="grid gap-x-3 gap-y-5 px-4 py-5 sm:px-6"
+          style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}
+        >
+          {columns.map((column) => (
+            <div key={column.key}>{metric(column.label, block.totals, column.key)}</div>
+          ))}
+        </div>
+
+        {block.sectors.length > 0 && (
+          <div className="border-t border-dashed border-[#4F6BED]/25">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((value) => !value)}
+              className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13px] font-bold text-[#343C6A] transition-colors hover:bg-white/55 dark:text-foreground dark:hover:bg-white/[.04] sm:px-6"
+            >
+              <MSIcon name="account_tree" className="h-4 w-4 text-[#4F6BED]" />
+              <span className="flex-1">Sohalar kesimida</span>
+              <span className="text-[11px] font-medium text-muted-foreground">{block.sectors.length} ta</span>
+              <MSIcon name={expanded ? "expand_less" : "expand_more"} className="h-5 w-5" />
+            </button>
+            {expanded && (
+              <div className="overflow-x-auto border-t border-[#4F6BED]/10">
+                <table className="w-full border-collapse text-[12px]" style={{ minWidth: Math.max(360, 180 + columns.length * 100) }}>
+                  <thead><tr className="bg-white/45 dark:bg-white/[.03]">
+                    <th className="px-4 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground sm:px-6">Soha</th>
+                    {columns.map((column, columnIndex) => (
+                      <th key={column.key} className={cn(tableHead, columnIndex === columns.length - 1 && "pr-4 sm:pr-6")}>{column.label}</th>
+                    ))}
+                  </tr></thead>
+                  <tbody>{block.sectors.map((sector, index) => (
+                    <tr key={`${sector.label}-${index}`} className="border-t border-[#4F6BED]/10 hover:bg-white/55 dark:hover:bg-white/[.04]">
+                      <td className="px-4 py-2.5 font-medium sm:px-6">{sector.label}</td>
+                      {columns.map((column, columnIndex) => (
+                        <td key={column.key} className={cn(
+                          "px-3 py-2.5 text-right tabular-nums",
+                          column.key === "percent" ? "font-bold text-[#4F6BED]" : "text-muted-foreground",
+                          column.key === "difference" && "font-semibold text-foreground",
+                          columnIndex === columns.length - 1 && "pr-4 sm:pr-6",
+                        )}>{formatMetric(sector, column.key)}</td>
+                      ))}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {block.regions.length > 0 && (
+        <div className="overflow-hidden rounded-[20px] border border-[#F43F5E]/30 bg-[#F43F5E]/[0.045]">
+          <div className="flex items-center gap-2 px-4 py-3 sm:px-5">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#F43F5E] text-white"><MSIcon name="trending_down" className="h-4 w-4" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-bold text-[#343C6A] dark:text-foreground">
+                {block.rank_by === "percent" ? "Foizi eng past hududlar" : "Ko‘rsatkichi eng past hududlar"}
+              </p>
+              <p className="text-[10px] text-muted-foreground">
+                JAMI {block.rank_by === "percent" ? "foizi" : block.rank_by === "plan" ? "rejasi" : block.rank_by === "difference" ? "farqi" : "amaldagi qiymati"} bo‘yicha
+              </p>
+            </div>
+            <span className="rounded-full bg-[#F43F5E] px-2 py-0.5 text-[10px] font-semibold text-white">{block.regions.length} ta</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[12px]" style={{ minWidth: Math.max(360, 180 + columns.length * 100) }}>
+              <thead><tr className="border-y border-[#F43F5E]/15 bg-background/45">
+                <th className="px-4 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground sm:px-5">Hududlar nomi</th>
+                {columns.map((column, columnIndex) => (
+                  <th key={column.key} className={cn(tableHead, columnIndex === columns.length - 1 && "pr-4 sm:pr-5")}>{column.label}</th>
+                ))}
+              </tr></thead>
+              <tbody>{block.regions.map((region, index) => (
+                <tr key={`${region.name}-${index}`} className="border-b border-[#F43F5E]/10 last:border-0 hover:bg-background/60">
+                  <td className="px-4 py-2.5 sm:px-5"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#F43F5E] text-[10px] font-bold text-white">{index + 1}</span><span className="font-medium">{region.name}</span></td>
+                  {columns.map((column, columnIndex) => (
+                    <td key={column.key} className={cn(
+                      "px-3 py-2.5 text-right tabular-nums",
+                      column.key === "percent" ? "font-extrabold text-[#BE123C] dark:text-[#FDA4AF]" : "text-muted-foreground",
+                      column.key === "difference" && "font-semibold text-foreground",
+                      columnIndex === columns.length - 1 && "pr-4 sm:pr-5",
+                    )}>{formatMetric(region, column.key)}</td>
+                  ))}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -598,6 +742,7 @@ export default function ReportDashboard({
   isBlockOpen?: (kind: ReportBlockKind, index: number) => boolean;
 }) {
   if (isDashboardEmpty(data)) return null;
+  const banners = data?.banners ?? [];
   const kpis = data?.kpis ?? [];
   const highlights = data?.highlights ?? [];
   const charts = data?.charts ?? [];
@@ -606,6 +751,21 @@ export default function ReportDashboard({
 
   return (
     <div className={cn("space-y-3 sm:space-y-4", className)} data-testid="report-dashboard">
+      {banners.map((banner, i) => {
+        const at = banner.index ?? i;
+        return (
+          <BlockShell
+            key={`${banner.title}-${i}`}
+            kind="banners"
+            index={at}
+            render={renderBlockEditor}
+            open={isBlockOpen?.("banners", at)}
+          >
+            <BannerBlock block={banner} />
+          </BlockShell>
+        );
+      })}
+
       {kpis.length > 0 && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4">
           {kpis.map((kpi, i) => {

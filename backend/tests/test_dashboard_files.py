@@ -171,6 +171,29 @@ def test_workbook_to_text_covers_every_sheet_and_row():
     assert "Fevral,120,135" in out["text"]
 
 
+def test_workbook_to_text_ignores_hidden_sheets():
+    import io
+    from openpyxl import Workbook
+    from app.domains.dashboard_files.excel_text import workbook_to_text
+
+    workbook = Workbook()
+    visible = workbook.active
+    visible.title = "Visible"
+    visible.append(["Hudud", "Qiymat"])
+    visible.append(["A", 10])
+    hidden = workbook.create_sheet("Hidden")
+    hidden.sheet_state = "hidden"
+    hidden.append(["Maxfiy", "Qiymat"])
+    hidden.append(["X", 999])
+    payload = io.BytesIO()
+    workbook.save(payload)
+
+    out = workbook_to_text(payload.getvalue())
+    assert out["sheet_names"] == ["Visible"]
+    assert "Hidden" not in out["text"]
+    assert "999" not in out["text"]
+
+
 def test_workbook_to_text_flags_truncation_instead_of_silently_cutting():
     from app.domains.dashboard_files.excel_text import workbook_to_text
 
@@ -758,6 +781,176 @@ def test_dashboard_highlights_group_and_rank_both_directions():
     )
 
 
+def test_dashboard_banner_computes_totals_sectors_and_low_regions():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "yanvar-iyul",
+        "columns": [
+            {"name": "№", "type": "number"}, {"name": "Hudud", "type": "text"},
+            {"name": "Jami reja", "type": "number"}, {"name": "Jami amalda", "type": "number"},
+            {"name": "Jami foiz", "type": "number", "percent_format": True},
+            {"name": "Invest reja", "type": "number"}, {"name": "Invest amalda", "type": "number"},
+            {"name": "Invest foiz", "type": "number", "percent_format": True},
+        ],
+        "rows": [
+            {"№": "Toshkent viloyati", "Hudud": None, "Jami reja": 100, "Jami amalda": 115,
+             "Jami foiz": 1.15, "Invest reja": 40, "Invest amalda": 50, "Invest foiz": 1.25},
+            {"№": 1, "Hudud": "A", "Jami reja": 20, "Jami amalda": 10, "Jami foiz": .5},
+            {"№": 2, "Hudud": "B", "Jami reja": 30, "Jami amalda": 27, "Jami foiz": .9},
+            {"№": 3, "Hudud": "C", "Jami reja": 50, "Jami amalda": 78, "Jami foiz": 1.56},
+        ],
+    }
+    raw = {"banners": [{
+        "title": "Yil boshidan", "sheet": "yanvar-iyul", "total_row_column": "№",
+        "total_row_value": "Toshkent viloyati", "plan_column": "Jami reja",
+        "fact_column": "Jami amalda", "percent_column": "Jami foiz",
+        "sectors": [{"label": "Investitsiya", "plan_column": "Invest reja",
+                     "fact_column": "Invest amalda", "percent_column": "Invest foiz"}],
+        "region_column": "Hudud", "region_plan_column": "Jami reja",
+        "region_fact_column": "Jami amalda", "region_percent_column": "Jami foiz",
+        "region_limit": 2, "unit": "ta",
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["totals"] == {"plan": 100.0, "fact": 115.0, "percent": 1.15, "difference": 15.0}
+    assert banner["columns"] == [
+        {"key": "percent", "label": "Foizda"},
+        {"key": "plan", "label": "Reja"},
+        {"key": "fact", "label": "Amalda"},
+        {"key": "difference", "label": "Farq"},
+    ]
+    assert banner["sectors"][0]["difference"] == 10.0
+    assert banner["rank_by"] == "percent"
+    assert [row["name"] for row in banner["regions"]] == ["A", "B"]
+
+
+def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "iyul",
+        "columns": [
+            {"name": "Nomi", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Amalda", "type": "number"},
+            {"name": "Foiz", "type": "number"},
+        ],
+        "rows": [
+            {"Nomi": "Toshkent viloyati", "Reja": 10, "Amalda": 8, "Foiz": 80},
+            {"Nomi": "A", "Reja": 5, "Amalda": 3, "Foiz": 60},
+        ],
+    }
+    requested_columns = [
+        {"key": "fact", "label": "Bajarildi"},
+        {"key": "difference", "label": "Rejadan farqi"},
+    ]
+    raw = {"banners": [{
+        "title": "Iyul", "sheet": "iyul", "total_row_column": "Nomi",
+        "total_row_value": "Toshkent viloyati", "plan_column": "Reja",
+        "fact_column": "Amalda", "percent_column": "Foiz",
+        "columns": requested_columns,
+        "sectors": [{"label": "Jami", "plan_column": "Reja",
+                     "fact_column": "Amalda", "percent_column": "Foiz"}],
+        "region_column": "Nomi", "region_plan_column": "Reja",
+        "region_fact_column": "Amalda", "region_percent_column": "Foiz",
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    assert spec["banners"][0]["columns"] == requested_columns
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["columns"] == requested_columns
+    assert banner["rank_by"] == "fact"
+
+
+def test_dashboard_daily_banner_keeps_missing_metrics_empty():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "kunlik",
+        "columns": [{"name": "№", "type": "number"}, {"name": "Hudud", "type": "text"},
+                    {"name": "Jami", "type": "number"}, {"name": "Invest", "type": "number"}],
+        "rows": [
+            {"№": "Toshkent viloyati", "Hudud": None, "Jami": 12, "Invest": 7},
+            {"№": 1, "Hudud": "A", "Jami": 9, "Invest": 5},
+            {"№": 2, "Hudud": "B", "Jami": 3, "Invest": 2},
+        ],
+    }
+    raw = {"banners": [{
+        "title": "Kunlik", "sheet": "kunlik", "total_row_column": "№",
+        "total_row_value": "Toshkent viloyati", "fact_column": "Jami",
+        "sectors": [{"label": "Investitsiya", "fact_column": "Invest"}],
+        "region_column": "Hudud", "region_fact_column": "Jami", "region_limit": 10,
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["totals"] == {"plan": None, "fact": 12.0, "percent": None, "difference": None}
+    assert banner["rank_by"] == "fact"
+    assert [row["name"] for row in banner["regions"]] == ["B", "A"]
+
+
+def test_dashboard_banner_requires_an_expandable_sector_table():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "columns": [
+            {"name": "№", "type": "number"},
+            {"name": "Hudud", "type": "text"},
+            {"name": "Jami", "type": "number"},
+        ],
+        "rows": [
+            {"№": "Toshkent viloyati", "Hudud": None, "Jami": 10},
+            {"№": 1, "Hudud": "A", "Jami": 10},
+        ],
+    }
+    spec, rejects = dash.validate_spec({"banners": [{
+        "title": "Davr", "sheet": "S", "total_row_column": "№",
+        "total_row_value": "Toshkent viloyati", "fact_column": "Jami",
+        "sectors": [], "region_column": "Hudud", "region_fact_column": "Jami",
+    }]}, parsed, trusted=False)
+
+    assert spec["banners"] == []
+    assert any("sohalar kesimi bo'sh" in reason for reason in rejects)
+
+
+def test_banner_sheet_mentions_do_not_confuse_july_with_longer_names():
+    from app.domains.dashboard_files import dashboard as dash
+
+    sheets = [
+        {"sheet_name": "июль"},
+        {"sheet_name": "январь-июль"},
+        {"sheet_name": "бир кунда  июль"},
+    ]
+    assert dash._mentioned_sheet_names("Davr: июль sheet bo'yicha", sheets) == ["июль"]
+    assert dash._mentioned_sheet_names(
+        "январь-июль, июль va бир кунда июль sheetlari", sheets
+    ) == ["июль", "январь-июль", "бир кунда  июль"]
+
+
+def test_parse_workbook_reads_sheets_after_the_twelfth_position():
+    from io import BytesIO
+    from openpyxl import Workbook
+    from app.domains.data_reports.excel import parse_workbook
+
+    workbook = Workbook()
+    for index in range(13):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        sheet.title = f"Varaq {index + 1}"
+        sheet.append(["Hudud", "Qiymat"])
+        sheet.append(["A", index])
+    payload = BytesIO()
+    workbook.save(payload)
+
+    parsed = parse_workbook(payload.getvalue())
+    assert parsed["sheet_names"][-1] == "Varaq 13"
+
+
 def test_dashboard_drops_blocks_whose_columns_are_not_in_the_sheet():
     """AI o'ylab topgan ustun dashboardga tushmaydi."""
     from app.domains.dashboard_files import dashboard as dash
@@ -896,6 +1089,54 @@ def test_parse_workbook_reads_every_sheet_and_skips_the_unreadable_one():
     assert [s["sheet_name"] for s in book["skipped"]] == ["Ko'rsatma"]
     # Eski yo'l hamon bitta varaqni qaytaradi — o'zgarmagani tekshiriladi.
     assert parse_excel(_multi_sheet_bytes())["sheet_name"] == "Tumanlar"
+
+
+def test_parse_excel_skips_a_larger_helper_sheet_without_a_table_header():
+    """Bandlik.xlsx kabi: eng katta hisob-kitob varag'i yaroqsiz bo'lsa ham
+    keyingi haqiqiy jadval tanlanadi."""
+    import io
+    from openpyxl import Workbook
+    from app.domains.data_reports.excel import parse_excel
+
+    workbook = Workbook()
+    helper = workbook.active
+    helper.title = "ishlash (report)"
+    for row in range(30):
+        helper.append([row * 20 + column for column in range(20)])
+
+    report = workbook.create_sheet("yanvar-iyul")
+    report.append(["Hudud", "Reja", "Amalda"])
+    report.append(["Toshkent", 100, 115])
+    payload = io.BytesIO()
+    workbook.save(payload)
+
+    parsed = parse_excel(payload.getvalue())
+    assert parsed["sheet_name"] == "yanvar-iyul"
+    assert parsed["rows"][0]["Hudud"] == "Toshkent"
+
+
+def test_excel_parsers_ignore_hidden_and_very_hidden_sheets():
+    import io
+    from openpyxl import Workbook
+    from app.domains.data_reports.excel import parse_excel, parse_workbook
+
+    workbook = Workbook()
+    visible = workbook.active
+    visible.title = "Visible"
+    visible.append(["Hudud", "Qiymat"])
+    visible.append(["A", 10])
+    for title, state in (("Hidden", "hidden"), ("Very hidden", "veryHidden")):
+        sheet = workbook.create_sheet(title)
+        sheet.sheet_state = state
+        sheet.append(["Maxfiy", "Qiymat"])
+        sheet.append(["X", 999])
+    payload = io.BytesIO()
+    workbook.save(payload)
+
+    assert parse_excel(payload.getvalue())["sheet_name"] == "Visible"
+    parsed = parse_workbook(payload.getvalue())
+    assert parsed["sheet_names"] == ["Visible"]
+    assert parsed["skipped"] == []
 
 
 def test_dashboard_blocks_read_the_sheet_they_name():

@@ -414,7 +414,41 @@ export interface ReportTableSpec {
   unit?: string;
 }
 
+export interface ReportBannerSectorSpec {
+  label: string;
+  plan_column: string;
+  fact_column: string;
+  percent_column: string;
+}
+
+export type ReportBannerColumnKey = "percent" | "plan" | "fact" | "difference";
+
+export interface ReportBannerColumnSpec {
+  key: ReportBannerColumnKey;
+  label: string;
+}
+
+/** Davr banneri: umumiy ko'rsatkichlar, ochiladigan sohalar va past hududlar. */
+export interface ReportBannerSpec {
+  title: string;
+  sheet?: string;
+  total_row_column: string;
+  total_row_value: string;
+  plan_column: string;
+  fact_column: string;
+  percent_column: string;
+  columns: ReportBannerColumnSpec[];
+  sectors: ReportBannerSectorSpec[];
+  region_column: string;
+  region_plan_column: string;
+  region_fact_column: string;
+  region_percent_column: string;
+  region_limit?: number;
+  unit?: string;
+}
+
 export interface ReportDashboardSpec {
+  banners: ReportBannerSpec[];
   kpis: ReportKpiSpec[];
   highlights: ReportHighlightSpec[];
   charts: ReportChartSpec[];
@@ -491,7 +525,28 @@ export interface ReportTable {
   index?: number;
 }
 
+export interface ReportBannerMetricSet {
+  plan: number | null;
+  fact: number | null;
+  percent: number | null;
+  difference: number | null;
+}
+
+export interface ReportBanner {
+  title: string;
+  sheet?: string | null;
+  unit?: string;
+  percent_mode?: "fraction" | "points";
+  rank_by?: "percent" | "fact" | "plan" | "difference";
+  columns: ReportBannerColumnSpec[];
+  totals: ReportBannerMetricSet;
+  sectors: (ReportBannerMetricSet & { label: string })[];
+  regions: (ReportBannerMetricSet & { name: string })[];
+  index?: number;
+}
+
 export interface ReportDashboardData {
+  banners?: ReportBanner[];
   kpis: ReportKpi[];
   highlights: ReportHighlight[];
   charts?: ReportChart[];

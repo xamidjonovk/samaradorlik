@@ -25,6 +25,9 @@ import { useState } from "react";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   ReportAggregate,
+  ReportBannerColumnKey,
+  ReportBannerColumnSpec,
+  ReportBannerSpec,
   ReportTableSpec,
   ReportChartType,
   ReportDashboardData,
@@ -54,6 +57,17 @@ const AGGREGATES: { value: ReportAggregate; label: string }[] = [
   { value: "last", label: "Aniq qiymat (oxirgi mos qator)" },
 ];
 
+const BANNER_COLUMN_OPTIONS: { value: ReportBannerColumnKey; label: string }[] = [
+  { value: "percent", label: "Foizda" },
+  { value: "plan", label: "Reja" },
+  { value: "fact", label: "Amalda" },
+  { value: "difference", label: "Farq" },
+];
+
+const DEFAULT_BANNER_COLUMNS: ReportBannerColumnSpec[] = BANNER_COLUMN_OPTIONS.map(
+  ({ value, label }) => ({ key: value, label }),
+);
+
 const TONES: { value: ReportKpiTone; label: string }[] = [
   { value: "primary", label: "Binafsha" },
   { value: "success", label: "Yashil" },
@@ -76,6 +90,7 @@ const SOURCES = [
 ];
 
 export const EMPTY_SPEC: ReportDashboardSpec = {
+  banners: [],
   kpis: [],
   highlights: [],
   charts: [],
@@ -86,6 +101,7 @@ export const EMPTY_SPEC: ReportDashboardSpec = {
 export function isSpecEmpty(spec: ReportDashboardSpec | null | undefined): boolean {
   if (!spec) return true;
   return (
+    (spec.banners?.length ?? 0) === 0 &&
     (spec.kpis?.length ?? 0) === 0 &&
     (spec.highlights?.length ?? 0) === 0 &&
     (spec.charts?.length ?? 0) === 0 &&
@@ -364,6 +380,7 @@ export default function DashboardSpecEditor({
   const [blockBusy, setBlockBusy] = useState<string | null>(null);
 
   const current: ReportDashboardSpec = {
+    banners: spec?.banners ?? [],
     kpis: spec?.kpis ?? [],
     highlights: spec?.highlights ?? [],
     charts: spec?.charts ?? [],
@@ -402,6 +419,21 @@ export default function DashboardSpecEditor({
       // Fayl hali berilmagan (tahrirlash oynasi) — tanlovlar ta'rifning
       // o'zidagi nomlardan quriladi, aks holda select bo'sh ko'rinardi.
       const names = new Set<string>();
+      current.banners.forEach((banner) => {
+        names.add(banner.total_row_column);
+        names.add(banner.plan_column);
+        names.add(banner.fact_column);
+        names.add(banner.percent_column);
+        names.add(banner.region_column);
+        names.add(banner.region_plan_column);
+        names.add(banner.region_fact_column);
+        names.add(banner.region_percent_column);
+        banner.sectors.forEach((sector) => {
+          names.add(sector.plan_column);
+          names.add(sector.fact_column);
+          names.add(sector.percent_column);
+        });
+      });
       current.kpis.forEach((k) => k.column && names.add(k.column));
       current.highlights.forEach((h) => {
         names.add(h.category_column);
@@ -564,7 +596,7 @@ export default function DashboardSpecEditor({
    *  lekin diagramma joyida» degan chalkashlik shundan edi. Hisoblangan har
    *  bir blok o'z `index` ini (ta'rifdagi o'rnini) olib yuradi, shuning uchun
    *  mosini aniq topib bo'ladi. */
-  function prunePreview(key: "kpis" | "highlights" | "charts" | "notes", index: number) {
+  function prunePreview(key: ReportBlockKind, index: number) {
     setPreview((prev) => {
       if (!prev) return prev;
       const list = (prev[key] ?? []) as { index?: number }[];
@@ -579,7 +611,7 @@ export default function DashboardSpecEditor({
 
   /** Ko'chirishda ko'rinishning tartibi ham darhol o'zgarsin. */
   function reorderPreview(
-    key: "kpis" | "highlights" | "charts" | "notes",
+    key: ReportBlockKind,
     from: number,
     to: number,
   ) {
@@ -630,14 +662,14 @@ export default function DashboardSpecEditor({
     if (target < 0 || target >= list.length) return;
     [list[index], list[target]] = [list[target], list[index]];
     replace(key, list);
-    reorderPreview(key as "kpis", index, target);
+    reorderPreview(key as ReportBlockKind, index, target);
     void afterStructuralChange({ ...current, [key]: list });
   }
 
   function removeAt<K extends keyof ReportDashboardSpec>(key: K, index: number) {
     const list = current[key].filter((_, i) => i !== index) as ReportDashboardSpec[K];
     replace(key, list);
-    prunePreview(key as "kpis", index);
+    prunePreview(key as ReportBlockKind, index);
     void afterStructuralChange({ ...current, [key]: list });
   }
 
@@ -667,6 +699,40 @@ export default function DashboardSpecEditor({
   const firstNumeric = firstSheet?.columns.find((c) => c.type === "number");
   const firstText = firstSheet?.columns.find((c) => c.type !== "number");
   const hasSheets = sheets.length > 0;
+
+  function addBanner() {
+    if (!firstSheet || firstSheet.columns.length < 4) return;
+    const columns = firstSheet.columns;
+    const find = (needles: string[]) =>
+      columns.find((column) => {
+        const name = column.name.toLocaleLowerCase();
+        return needles.every((needle) => name.includes(needle));
+      })?.name;
+    const numeric = columns.filter((column) => column.type === "number").map((column) => column.name);
+    const plan = find(["жами", "режа"]) ?? numeric[0] ?? columns[0].name;
+    const fact = find(["жами", "амалда"]) ?? numeric[1] ?? plan;
+    const percent = find(["жами", "фоиз"]) ?? numeric[2] ?? fact;
+    const totalRowColumn = columns[0].name;
+    const regionColumn = firstText?.name ?? columns[1]?.name ?? totalRowColumn;
+    const banner: ReportBannerSpec = {
+      title: `Davr ko'rsatkichi: ${firstSheet.sheet_name}`,
+      sheet: firstSheet.sheet_name,
+      total_row_column: totalRowColumn,
+      total_row_value: "JAMI",
+      plan_column: plan,
+      fact_column: fact,
+      percent_column: percent,
+      columns: DEFAULT_BANNER_COLUMNS.map((column) => ({ ...column })),
+      sectors: [],
+      region_column: regionColumn,
+      region_plan_column: plan,
+      region_fact_column: fact,
+      region_percent_column: percent,
+      region_limit: 10,
+      unit: "ta",
+    };
+    replace("banners", [...current.banners, banner]);
+  }
 
   function addKpi() {
     if (!firstSheet) return;
@@ -797,6 +863,11 @@ export default function DashboardSpecEditor({
                 Element qo&apos;shish:
               </span>
               <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                disabled={!hasSheets} onClick={addBanner}>
+                <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
+                Davr banneri
+              </Button>
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
                 disabled={!hasSheets} onClick={addKpi}>
                 <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />
                 Ko&apos;rsatkich
@@ -837,6 +908,142 @@ export default function DashboardSpecEditor({
               </Button>
             </div>
   );
+
+  /** Davr banneri: jami qatori, soha ustunlari va hududlar reytingi. */
+  function bannerForm(i: number) {
+    const banner = current.banners[i];
+    if (!banner) return null;
+    const numeric = columnOptions(banner.sheet, true);
+    const all = columnOptions(banner.sheet);
+    const bannerColumns = banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS;
+    const visibleKeys = new Set(bannerColumns.map((column) => column.key));
+    const needsPlan = visibleKeys.has("plan") || visibleKeys.has("difference");
+    const needsFact = visibleKeys.has("fact") || visibleKeys.has("difference");
+    const needsPercent = visibleKeys.has("percent");
+    const setBannerColumns = (columns: ReportBannerColumnSpec[]) =>
+      patch("banners", i, { columns });
+    const addBannerColumn = () => {
+      const option = BANNER_COLUMN_OPTIONS.find(
+        ({ value }) => !visibleKeys.has(value),
+      );
+      if (!option) return;
+      setBannerColumns([...bannerColumns, { key: option.value, label: option.label }]);
+    };
+    const columnField = (
+      label: string,
+      value: string,
+      onChange: (value: string) => void,
+      numericOnly = true,
+    ) => (
+      <Field label={label}>
+        <Picker value={value} onChange={onChange} options={numericOnly ? numeric : all} />
+      </Field>
+    );
+    const addSector = () => {
+      const values = numeric.map((option) => option.value);
+      patch("banners", i, {
+        sectors: [
+          ...banner.sectors,
+          {
+            label: "Yangi soha",
+            plan_column: values[0] ?? "",
+            fact_column: values[1] ?? values[0] ?? "",
+            percent_column: values[2] ?? values[1] ?? values[0] ?? "",
+          },
+        ],
+      });
+    };
+
+    return (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Field label="Banner sarlavhasi" className="col-span-2 sm:col-span-3">
+          <Input className="h-9 text-xs" value={banner.title} onChange={(e) => patch("banners", i, { title: e.target.value })} />
+        </Field>
+        <Field label="Varaq">
+          <Picker value={banner.sheet ?? ""} onChange={(value) => patch("banners", i, { sheet: value })} options={sheetOptions} />
+        </Field>
+
+        {columnField("JAMI qatori ustuni", banner.total_row_column, (value) => patch("banners", i, { total_row_column: value }), false)}
+        <Field label="JAMI qatori qiymati">
+          <Input className="h-9 text-xs" value={banner.total_row_value} placeholder="Тошкент вилояти" onChange={(e) => patch("banners", i, { total_row_value: e.target.value })} />
+        </Field>
+        <Field label="Ko‘rinadigan ustunlar" className="col-span-2 sm:col-span-4">
+          <div className="space-y-2 rounded-[12px] border border-dashed p-2">
+            {bannerColumns.map((column, columnIndex) => {
+              const options = BANNER_COLUMN_OPTIONS.filter(
+                ({ value }) => value === column.key || !visibleKeys.has(value),
+              );
+              return (
+                <div key={column.key} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-1.5">
+                  <div className="min-w-[110px] flex-[1_1_130px]">
+                    <Picker
+                      value={column.key}
+                      options={options}
+                      onChange={(key) => {
+                        const defaultLabel = BANNER_COLUMN_OPTIONS.find((option) => option.value === key)?.label ?? column.label;
+                        setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { key, label: defaultLabel } : item));
+                      }}
+                    />
+                  </div>
+                  <Input
+                    className="h-9 min-w-[130px] flex-[1_1_180px] text-xs"
+                    value={column.label}
+                    aria-label="Banner ustuni nomi"
+                    onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, label: event.target.value } : item))}
+                  />
+                  <div className="ml-auto flex shrink-0">
+                    <Button type="button" size="icon" variant="ghost" className="h-9 w-9" aria-label="Ustunni yuqoriga" disabled={columnIndex === 0} onClick={() => {
+                      const next = [...bannerColumns];
+                      [next[columnIndex - 1], next[columnIndex]] = [next[columnIndex], next[columnIndex - 1]];
+                      setBannerColumns(next);
+                    }}><MSIcon name="arrow_upward" className="h-3.5 w-3.5" /></Button>
+                    <Button type="button" size="icon" variant="ghost" className="h-9 w-9" aria-label="Ustunni pastga" disabled={columnIndex === bannerColumns.length - 1} onClick={() => {
+                      const next = [...bannerColumns];
+                      [next[columnIndex], next[columnIndex + 1]] = [next[columnIndex + 1], next[columnIndex]];
+                      setBannerColumns(next);
+                    }}><MSIcon name="arrow_downward" className="h-3.5 w-3.5" /></Button>
+                    <Button type="button" size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label="Banner ustunini olib tashlash" disabled={bannerColumns.length <= 1} onClick={() => setBannerColumns(bannerColumns.filter((_, index) => index !== columnIndex))}><MSIcon name="close" className="h-3.5 w-3.5" /></Button>
+                  </div>
+                </div>
+              );
+            })}
+            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={bannerColumns.length >= BANNER_COLUMN_OPTIONS.length} onClick={addBannerColumn}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Ustun qo&apos;shish</Button>
+            <p className="text-[10px] text-muted-foreground">Yuqoridagi tartib umumiy ko‘rsatkich, sohalar va hududlar jadvallarida aynan saqlanadi.</p>
+          </div>
+        </Field>
+        {needsPlan && columnField("Umumiy reja", banner.plan_column, (value) => patch("banners", i, { plan_column: value }))}
+        {needsFact && columnField("Umumiy amalda", banner.fact_column, (value) => patch("banners", i, { fact_column: value }))}
+        {needsPercent && columnField("Umumiy foiz", banner.percent_column, (value) => patch("banners", i, { percent_column: value }))}
+        <Field label="Birlik">
+          <Input className="h-9 text-xs" value={banner.unit ?? ""} onChange={(e) => patch("banners", i, { unit: e.target.value })} />
+        </Field>
+
+        <Field label="Sohalar kesimi" className="col-span-2 sm:col-span-4">
+          <div className="space-y-2 rounded-[12px] border border-dashed p-2">
+            {banner.sectors.map((sector, sectorIndex) => (
+              <div key={sectorIndex} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-2">
+                <Input className="h-9 min-w-[150px] flex-1 text-xs" value={sector.label} placeholder="Soha nomi" onChange={(e) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, label: e.target.value } : item) })} />
+                {needsPlan && <div className="min-w-[130px] flex-1"><Picker value={sector.plan_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, plan_column: value } : item) })} options={numeric} /></div>}
+                {needsFact && <div className="min-w-[130px] flex-1"><Picker value={sector.fact_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, fact_column: value } : item) })} options={numeric} /></div>}
+                {needsPercent && <div className="min-w-[130px] flex-1"><Picker value={sector.percent_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, percent_column: value } : item) })} options={numeric} /></div>}
+                <Button type="button" size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label="Sohani olib tashlash" onClick={() => patch("banners", i, { sectors: banner.sectors.filter((_, index) => index !== sectorIndex) })}><MSIcon name="close" className="h-4 w-4" /></Button>
+              </div>
+            ))}
+            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={addSector}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Soha qo&apos;shish</Button>
+            <p className="text-[10px] text-muted-foreground">Har bir qatorda faqat ko‘rinadigan ko‘rsatkichlar uchun manba ustunlari tanlanadi.</p>
+          </div>
+        </Field>
+
+        {columnField("Hududlar nomi", banner.region_column, (value) => patch("banners", i, { region_column: value }), false)}
+        {needsPlan && columnField("Hudud reja", banner.region_plan_column, (value) => patch("banners", i, { region_plan_column: value }))}
+        {needsFact && columnField("Hudud amalda", banner.region_fact_column, (value) => patch("banners", i, { region_fact_column: value }))}
+        {needsPercent && columnField("Hudud foiz", banner.region_percent_column, (value) => patch("banners", i, { region_percent_column: value }))}
+        <Field label="Eng past hududlar soni">
+          <Input className="h-9 text-xs" type="number" min={1} max={100} value={banner.region_limit ?? 10} onChange={(e) => patch("banners", i, { region_limit: Math.max(1, Math.min(100, Number(e.target.value) || 10)) })} />
+        </Field>
+      </div>
+    );
+  }
 
   /** «kpis» blokining formasi — blokning AYNAN ostida chiziladi. */
   function kpiForm(i: number) {
@@ -1644,6 +1851,7 @@ export default function DashboardSpecEditor({
     ReportBlockKind,
     { icon: string; label: string; form: (i: number) => React.ReactNode }
   > = {
+    banners: { icon: "view_agenda", label: "Davr banneri", form: bannerForm },
     kpis: { icon: "donut_small", label: "Ko'rsatkich", form: kpiForm },
     charts: { icon: "bar_chart", label: "Diagramma", form: chartForm },
     highlights: { icon: "leaderboard", label: "Reyting", form: highlightForm },
@@ -1832,7 +2040,7 @@ export default function DashboardSpecEditor({
    *  shuning uchun alohida ro'yxatda beriladi — aks holda tahrirlab ham,
    *  o'chirib ham bo'lmasdi. */
   const orphanBlocks = (
-    ["kpis", "notes", "tables", "charts", "highlights"] as ReportBlockKind[]
+    ["banners", "kpis", "notes", "tables", "charts", "highlights"] as ReportBlockKind[]
   ).flatMap((kind) => {
     const shown = new Set(
       ((preview?.[kind] ?? []) as { index?: number }[]).map((b, i) => b.index ?? i),

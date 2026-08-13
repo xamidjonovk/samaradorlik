@@ -451,15 +451,18 @@ def _open_workbook(data: bytes):
 
 
 def _sheet_rows(data: bytes, limit: int | None) -> list[tuple[str, Any, Any]]:
-    """[(varaq nomi, xom qatorlar YOKI xato)]. Har varaq alohida o'qiladi.
+    """Visible varaqlar: [(nom, xom qatorlar YOKI xato)].
 
     Bitta varaqning nosozligi qolganini yiqitmaydi — ilgari `iter_rows()`
     ichidagi istalgan xato butun faylni (va so'rovni) yiqitardi.
+    Hidden/veryHidden varaqlar yordamchi hisob-kitob uchun; foydalanuvchi
+    ko'rmaydigan ma'lumot dashboardga ham, AI promtiga ham kirmaydi.
     """
     wb = _open_workbook(data)
     try:
         out: list[tuple[str, Any, Any]] = []
-        for ws in wb.worksheets[:limit] if limit else wb.worksheets:
+        visible = [ws for ws in wb.worksheets if ws.sheet_state == "visible"]
+        for ws in visible[:limit] if limit else visible:
             try:
                 values = list(ws.iter_rows(values_only=True))
                 formats = [tuple(cell.number_format for cell in row) for row in ws.iter_rows()]
@@ -495,28 +498,45 @@ def parse_excel(data: bytes) -> dict[str, Any]:
     if not readable:
         raise ExcelParseError("Excel faylni o'qib bo'lmadi: varaqlar buzuq")
 
-    # Largest sheet by cell count — title/instruction tabs are usually tiny.
-    title, raw, formats = max(
+    # Eng katta O'QILADIGAN jadval. Ba'zi real fayllarda eng katta varaq
+    # hisob-kitob uchun yordamchi matritsa bo'ladi (masalan «ishlash
+    # (report)»): unda yuzlab ustun bor, lekin normal jadval sarlavhasi yo'q.
+    # Oldingi `max(...)` aynan o'shani tanlab, qolgan 20 ta to'g'ri varaq
+    # turgan bo'lsa ham butun faylni yiqitardi. Endi kattadan kichikka sinab,
+    # `_parse_rows` qabul qilgan birinchi varaqni olamiz.
+    ordered = sorted(
         readable,
         key=lambda item: len(item[1]) * max((len(r) for r in item[1]), default=0),
+        reverse=True,
     )
-    if not raw:
-        raise ExcelParseError("Excel fayl bo'sh")
-    return _parse_rows(title, raw, formats)
+    errors: list[str] = []
+    for title, raw, formats in ordered:
+        if not raw:
+            errors.append(f'"{title}": varaq bo\'sh')
+            continue
+        try:
+            return _parse_rows(title, raw, formats)
+        except ExcelParseError as exc:
+            errors.append(f'"{title}": {exc}')
+
+    detail = "; ".join(errors[:3])
+    raise ExcelParseError(
+        f"Excel faylda o'qiladigan jadval topilmadi{f': {detail}' if detail else ''}"
+    )
 
 
-#: Ko'pi bilan shuncha varaq o'qiladi. Bittasi ham tashlanmasligi kerak, lekin
-#: 50 varaqli faylni to'liq LLM'ga berish ham mumkin emas.
-MAX_SHEETS = 12
+#: Ko'pi bilan shuncha VISIBLE varaq o'qiladi. Hidden yordamchi varaqlar bu
+#: limitga ham kirmaydi va dashboard/AI'ga uzatilmaydi.
+MAX_SHEETS = 50
 
 
 def parse_workbook(data: bytes) -> dict[str, Any]:
-    """HAMMA varaqni o'qiydi: {sheets: [...], sheet_names: [...], skipped: [...]}.
+    """HAMMA visible varaq: {sheets: [...], sheet_names: [...], skipped: [...]}.
 
     NEGA KERAK: `parse_excel` faqat eng katta varaqni oladi. To'rt varaqli
     faylda «3-varaqdagi ma'lumotdan foydalan» degan ko'rsatma shuning uchun
     bajarilmasdi — o'sha varaq umuman o'qilmagan bo'lardi. Dashboard endi
-    varaqni nomi bo'yicha tanlaydi, ya'ni hamma varaq qo'lda bo'lishi shart.
+    varaqni nomi bo'yicha tanlaydi, ya'ni visible varaqlar qo'lda bo'lishi shart.
 
     Sarlavhasi yoki ma'lumoti yo'q varaqlar (muqova, ko'rsatma varag'i) —
     va endi XML'i buzuq varaqlar ham — `skipped` ro'yxatiga tushadi va butun

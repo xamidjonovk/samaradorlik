@@ -2,8 +2,9 @@
 
 `data_reports.parse_excel` deliberately reads ONE sheet (the largest) and caps
 at MAX_ROWS, because it only needs enough structure to derive chart specs. This
-feature wants the opposite: the model should see everything the employee
-uploaded, so a claim can be grounded in any row of any sheet.
+feature wants the opposite: the model should see every user-visible sheet the
+employee uploaded, so a claim can be grounded in any visible row. Hidden
+helper/calculation sheets are deliberately excluded.
 
 CSV rather than JSON: the same table costs roughly half the tokens without the
 repeated key names, and the model reads it just as well when the header row is
@@ -51,9 +52,10 @@ def _cell(value: Any) -> str:
 def workbook_to_text(data: bytes, *, max_chars: int = MAX_SHEET_CHARS) -> dict[str, Any]:
     """Return {text, sheet_names, total_rows, truncated}.
 
-    Every non-empty sheet is emitted in workbook order under a `### VARAQ:`
-    heading. Fully blank rows are skipped so trailing Excel padding does not
-    eat the budget.
+    Every visible, non-empty sheet is emitted in workbook order under a
+    `### VARAQ:` heading. Hidden/veryHidden helper sheets are not user-facing
+    data and never reach the AI prompt. Fully blank rows are skipped so
+    trailing Excel padding does not eat the budget.
     """
     try:
         return _extract(data, max_chars)
@@ -87,6 +89,8 @@ def _extract(data: bytes, max_chars: int) -> dict[str, Any]:
 
     try:
         for sheet in wb.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
             if truncated:
                 break
             header = f"### VARAQ: {sheet.title}"
