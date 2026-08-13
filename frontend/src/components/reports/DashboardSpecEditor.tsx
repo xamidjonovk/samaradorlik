@@ -28,6 +28,7 @@ import type {
   ReportBannerColumnKey,
   ReportBannerColumnSpec,
   ReportBannerSpec,
+  ReportTableDrilldownSpec,
   ReportTableSpec,
   ReportChartType,
   ReportDashboardData,
@@ -702,7 +703,7 @@ export default function DashboardSpecEditor({
   const hasSheets = sheets.length > 0;
 
   function addBanner() {
-    if (!firstSheet || firstSheet.columns.length < 4) return;
+    if (!firstSheet || firstSheet.columns.length < 2) return;
     const columns = firstSheet.columns;
     const find = (needles: string[]) =>
       columns.find((column) => {
@@ -722,7 +723,11 @@ export default function DashboardSpecEditor({
       plan_column: plan,
       fact_column: fact,
       percent_column: percent,
-      columns: DEFAULT_BANNER_COLUMNS.map((column) => ({ ...column })),
+      columns: [
+        { key: "plan", label: "Reja", column: plan, calculation: "source", unit: "ta", decimal_places: null, value_format: "auto" },
+        ...(fact !== plan ? [{ key: "fact", label: "Amalda", column: fact, calculation: "source" as const, unit: "ta", decimal_places: null, value_format: "auto" as const }] : []),
+        ...(percent !== fact && percent !== plan ? [{ key: "percent", label: "Foizda", column: percent, calculation: "source" as const, unit: "%", decimal_places: 1, value_format: "auto" as const }] : []),
+      ],
       value_font_size: 26,
       value_font_weight: "black",
       label_position: "bottom",
@@ -919,20 +924,43 @@ export default function DashboardSpecEditor({
     const banner = current.banners[i];
     if (!banner) return null;
     const numeric = columnOptions(banner.sheet, true);
+    const bannerValueOptions = [
+      ...numeric,
+      { value: TABLE_DIFFERENCE_COLUMN, label: "Hisoblangan: Farq (amalda − reja)" },
+    ];
     const all = columnOptions(banner.sheet);
     const bannerColumns = banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS;
     const visibleKeys = new Set(bannerColumns.map((column) => column.key));
-    const needsPlan = visibleKeys.has("plan") || visibleKeys.has("difference");
-    const needsFact = visibleKeys.has("fact") || visibleKeys.has("difference");
+    const legacySource = (column: ReportBannerColumnSpec) => ({
+      percent: banner.percent_column,
+      plan: banner.plan_column,
+      fact: banner.fact_column,
+    }[column.key] ?? "");
+    const sourceOf = (column: ReportBannerColumnSpec) =>
+      column.calculation === "difference" || column.key === "difference"
+        ? TABLE_DIFFERENCE_COLUMN
+        : column.column || legacySource(column);
+    const hasDifference = bannerColumns.some(
+      (column) => column.calculation === "difference" || column.key === "difference",
+    );
+    const needsPlan = visibleKeys.has("plan") || hasDifference;
+    const needsFact = visibleKeys.has("fact") || hasDifference;
     const needsPercent = visibleKeys.has("percent");
     const setBannerColumns = (columns: ReportBannerColumnSpec[]) =>
       patch("banners", i, { columns });
     const addBannerColumn = () => {
-      const option = BANNER_COLUMN_OPTIONS.find(
-        ({ value }) => !visibleKeys.has(value),
-      );
-      if (!option) return;
-      setBannerColumns([...bannerColumns, { key: option.value, label: option.label }]);
+      if (bannerColumns.length >= 10) return;
+      const usedSources = new Set(bannerColumns.map(sourceOf));
+      const source = numeric.find((option) => !usedSources.has(option.value))?.value ?? numeric[0]?.value ?? "";
+      setBannerColumns([...bannerColumns, {
+        key: `value_${Date.now()}_${bannerColumns.length + 1}`,
+        label: numeric.find((option) => option.value === source)?.label ?? `Ustun ${bannerColumns.length + 1}`,
+        column: source,
+        calculation: "source",
+        unit: "",
+        decimal_places: null,
+        value_format: "auto",
+      }]);
     };
     const columnField = (
       label: string,
@@ -1027,10 +1055,10 @@ export default function DashboardSpecEditor({
           });
           continue;
         }
-        const source = sources[bannerColumn.key];
+        const source = sources[bannerColumn.key as ReportBannerColumnKey];
         if (!source) continue;
         valueColumns.push({
-          column: source, label: bannerColumn.label || labels[bannerColumn.key],
+          column: source, label: bannerColumn.label || labels[bannerColumn.key as ReportBannerColumnKey],
           unit: bannerColumn.key === "percent" ? "%" : banner.unit ?? "",
           decimal_places: null,
         });
@@ -1080,18 +1108,22 @@ export default function DashboardSpecEditor({
         <Field label="Ko‘rinadigan ustunlar" className="col-span-2 sm:col-span-4">
           <div className="space-y-2 rounded-[12px] border border-dashed p-2">
             {bannerColumns.map((column, columnIndex) => {
-              const options = BANNER_COLUMN_OPTIONS.filter(
-                ({ value }) => value === column.key || !visibleKeys.has(value),
-              );
               return (
                 <div key={column.key} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-1.5">
-                  <div className="min-w-[110px] flex-[1_1_130px]">
+                  <div className="min-w-[150px] flex-[1_1_210px]">
                     <Picker
-                      value={column.key}
-                      options={options}
-                      onChange={(key) => {
-                        const defaultLabel = BANNER_COLUMN_OPTIONS.find((option) => option.value === key)?.label ?? column.label;
-                        setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { key, label: defaultLabel } : item));
+                      value={sourceOf(column)}
+                      options={bannerValueOptions}
+                      onChange={(source) => {
+                        const sourceLabel = numeric.find((option) => option.value === source)?.label ?? source;
+                        setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? {
+                          ...item,
+                          column: source === TABLE_DIFFERENCE_COLUMN ? "" : source,
+                          calculation: source === TABLE_DIFFERENCE_COLUMN ? "difference" : "source",
+                          plan_column: source === TABLE_DIFFERENCE_COLUMN ? (item.plan_column || banner.plan_column) : "",
+                          fact_column: source === TABLE_DIFFERENCE_COLUMN ? (item.fact_column || banner.fact_column) : "",
+                          label: item.label || (source === TABLE_DIFFERENCE_COLUMN ? "Farq" : sourceLabel),
+                        } : item));
                       }}
                     />
                   </div>
@@ -1101,6 +1133,36 @@ export default function DashboardSpecEditor({
                     aria-label="Banner ustuni nomi"
                     onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, label: event.target.value } : item))}
                   />
+                  <Input
+                    className="h-9 min-w-[90px] flex-[0_1_120px] text-xs"
+                    value={column.unit ?? (column.key === "percent" ? "%" : banner.unit ?? "")}
+                    placeholder="O‘lchov birligi"
+                    aria-label="Banner ustuni o‘lchov birligi"
+                    onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, unit: event.target.value } : item))}
+                  />
+                  <Input
+                    className="h-9 w-[90px] text-xs"
+                    type="number"
+                    min={0}
+                    max={6}
+                    value={column.decimal_places ?? ""}
+                    placeholder="Kasr"
+                    aria-label="Banner ustuni kasr xonalari"
+                    onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? {
+                      ...item,
+                      decimal_places: event.target.value === "" ? null : Math.max(0, Math.min(6, Number(event.target.value))),
+                    } : item))}
+                  />
+                  <div className="min-w-[105px] flex-[0_1_130px]">
+                    <Picker
+                      value={column.value_format ?? "auto"}
+                      options={[
+                        { value: "auto" as const, label: "Aqlli format" },
+                        { value: "raw" as const, label: "Asl qiymat" },
+                      ]}
+                      onChange={(value_format) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, value_format } : item))}
+                    />
+                  </div>
                   <div className="ml-auto flex shrink-0">
                     <Button type="button" size="icon" variant="ghost" className="h-9 w-9" aria-label="Ustunni yuqoriga" disabled={columnIndex === 0} onClick={() => {
                       const next = [...bannerColumns];
@@ -1117,8 +1179,8 @@ export default function DashboardSpecEditor({
                 </div>
               );
             })}
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={bannerColumns.length >= BANNER_COLUMN_OPTIONS.length} onClick={addBannerColumn}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Ustun qo&apos;shish</Button>
-            <p className="text-[10px] text-muted-foreground">Yuqoridagi tartib umumiy ko‘rsatkich, sohalar va hududlar jadvallarida aynan saqlanadi.</p>
+            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={bannerColumns.length >= 10} onClick={addBannerColumn}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Ustun qo&apos;shish ({bannerColumns.length}/10)</Button>
+            <p className="text-[10px] text-muted-foreground">Bitta qatorda 1–10 ta ustun. Har birining Excel manbasi, nomi, birligi, kasr xonalari va tartibi mustaqil.</p>
           </div>
         </Field>
         {needsPlan && columnField("Umumiy reja", banner.plan_column, (value) => patch("banners", i, { plan_column: value }))}
@@ -1149,21 +1211,26 @@ export default function DashboardSpecEditor({
           <Input className="h-9 text-xs" type="number" min={8} max={24} value={banner.label_font_size ?? 10} onChange={(event) => patch("banners", i, { label_font_size: Math.max(8, Math.min(24, Number(event.target.value) || 10)) })} />
         </Field>
 
-        <Field label="Sohalar kesimi" className="col-span-2 sm:col-span-4">
+        <Field label="Sohalar kesimi (ixtiyoriy)" className="col-span-2 sm:col-span-4">
           <div className="space-y-2 rounded-[12px] border border-dashed p-2">
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" checked={banner.sectors.length > 0} onChange={(event) => {
+                if (!event.target.checked) patch("banners", i, { sectors: [] });
+                else addSector();
+              }} />
+              Banner ichida ochiladigan “Sohalar kesimida” bo‘limini ko‘rsatish
+            </label>
             {banner.sectors.map((sector, sectorIndex) => (
               <div key={sectorIndex} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-2">
                 <Input className="h-9 min-w-[150px] flex-1 text-xs" value={sector.label} placeholder="Soha nomi" onChange={(e) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, label: e.target.value } : item) })} />
                 <div className="min-w-[130px] flex-1"><Picker value={sector.sheet || banner.sheet || ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, sheet: value, row_column: "", plan_column: "", fact_column: "", percent_column: "" } : item) })} options={sheetOptions} /></div>
                 <div className="min-w-[130px] flex-1"><Picker value={sector.row_column ?? ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet)} /></div>
                 <Input className="h-9 min-w-[130px] flex-1 text-xs" value={sector.row_value ?? ""} placeholder="JAMI qatori qiymati" onChange={(event) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_value: event.target.value } : item) })} />
-                {needsPlan && <div className="min-w-[130px] flex-1"><Picker value={sector.plan_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, plan_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
-                {needsFact && <div className="min-w-[130px] flex-1"><Picker value={sector.fact_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, fact_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
-                {needsPercent && <div className="min-w-[130px] flex-1"><Picker value={sector.percent_column} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, percent_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>}
+                {bannerColumns.filter((column) => column.calculation !== "difference").map((column) => <div key={column.key} className="min-w-[150px] flex-1"><Picker value={sector.values?.[column.key] ?? ({ plan: sector.plan_column, fact: sector.fact_column, percent: sector.percent_column }[column.key] ?? "")} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, values: { ...(item.values ?? {}), [column.key]: value } } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>)}
                 <Button type="button" size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label="Sohani olib tashlash" onClick={() => patch("banners", i, { sectors: banner.sectors.filter((_, index) => index !== sectorIndex) })}><MSIcon name="close" className="h-4 w-4" /></Button>
               </div>
             ))}
-            <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={addSector}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Soha qo&apos;shish</Button>
+            {banner.sectors.length > 0 && <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={addSector}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Soha qo&apos;shish</Button>}
             <p className="text-[10px] text-muted-foreground">Har bir qatorda faqat ko‘rinadigan ko‘rsatkichlar uchun manba ustunlari tanlanadi.</p>
           </div>
         </Field>
@@ -1573,6 +1640,36 @@ export default function DashboardSpecEditor({
     // ro'yxat uch joyda ishlatiladi: chiqarib tashlash, nomini o'zgartirish
     // va (bilvosita) qo'lda qator qo'shish.
     const rowOptions = valueOptions(t.sheet, cols[0]?.column ?? "");
+    const drill = t.drilldown;
+    const drillSheet = sheetOf(drill?.sheet ?? t.sheet);
+    const drillColumns = drill?.columns ?? [];
+    const drillNumeric = new Set(
+      (drillSheet?.columns ?? []).filter((column) => column.type === "number").map((column) => column.name),
+    );
+    const patchDrill = (value: Partial<NonNullable<ReportTableSpec["drilldown"]>>) => {
+      if (!drill) return;
+      updateTable({ drilldown: { ...drill, ...value } });
+    };
+    const inferredColumnGroups = (() => {
+      const grouped = new Map<string, NonNullable<ReportTableDrilldownSpec["groups"]>[number]>();
+      for (const column of drillSheet?.columns ?? []) {
+        if (column.type !== "number") continue;
+        const parts = column.name.split(" · ").map((part) => part.trim()).filter(Boolean);
+        if (parts.length < 2) continue;
+        const label = parts.slice(0, -1).join(" · ");
+        const leaf = parts.at(-1) ?? column.name;
+        if (/^(jami|жами|умумий|total)$/i.test(label)) continue;
+        const group = grouped.get(label) ?? { label, columns: [] };
+        group.columns.push({
+          column: column.name,
+          label: leaf,
+          unit: "",
+          decimal_places: null,
+        });
+        grouped.set(label, group);
+      }
+      return [...grouped.values()].filter((group) => group.columns.length > 0);
+    })();
     const setCols = (next: ReportTableSpec["columns"]) =>
       updateTable({
         columns: next,
@@ -2052,6 +2149,222 @@ export default function DashboardSpecEditor({
         rowCount={sheetOf(t.sheet)?.row_count}
         onChange={(v) => updateTable(v)}
       />
+
+      <Field label="Qator tafsilotlari" className="col-span-2 sm:col-span-4">
+        <div className="space-y-3 rounded-[12px] border border-dashed p-3">
+          <label className="flex items-center gap-2 text-xs font-medium">
+            <input
+              type="checkbox"
+              checked={Boolean(drill)}
+              onChange={(event) => {
+                if (!event.target.checked) {
+                  updateTable({ drilldown: null });
+                  return;
+                }
+                const sourceSheet = sheetOf(t.sheet) ?? firstSheet;
+                const textColumns = (sourceSheet?.columns ?? []).filter((column) => column.type !== "number");
+                const numberColumns = (sourceSheet?.columns ?? []).filter((column) => column.type === "number");
+                const parentColumn = textColumns[0]?.name ?? sourceSheet?.columns[0]?.name ?? "";
+                const childColumn = textColumns.find((column) => column.name !== parentColumn)?.name ?? parentColumn;
+                updateTable({
+                  drilldown: {
+                    title: "Tafsilotlar",
+                    mode: "rows",
+                    sheet: sourceSheet?.sheet_name ?? t.sheet ?? "",
+                    parent_column: parentColumn,
+                    columns: [
+                      { column: childColumn, label: "", unit: "", decimal_places: null },
+                      ...numberColumns.slice(0, 3).map((column) => ({ column: column.name, label: "", unit: "", decimal_places: null })),
+                    ],
+                    groups: [],
+                    sort_by: "",
+                    aggregate: "sum",
+                    direction: "best",
+                    limit: 20,
+                    skip_totals: true,
+                  },
+                });
+              }}
+            />
+            Qator bosilganda unga bog&apos;liq ichki qatorlarni ochish
+          </label>
+          <p className="text-[10px] text-muted-foreground">
+            Bog&apos;lovchi ustundagi qiymat asosiy qator nomiga teng bo&apos;lsa,
+            o&apos;sha Excel qatorlari ichki ro&apos;yxatda ko&apos;rsatiladi.
+          </p>
+          {drill && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Field label="Ichki bo'lim nomi" className="col-span-2">
+                <Input className="h-9 text-xs" value={drill.title} onChange={(event) => patchDrill({ title: event.target.value })} />
+              </Field>
+              <Field label="Ma'lumot joylashuvi">
+                <Picker
+                  value={drill.mode ?? "rows"}
+                  onChange={(mode) => patchDrill({
+                    mode,
+                    columns: mode === "rows" ? drill.columns : [],
+                    groups: mode === "column_groups"
+                      ? ((drill.groups?.length ?? 0) > 0 ? drill.groups : inferredColumnGroups)
+                      : [],
+                    aggregate: mode === "column_groups" ? "first" : drill.aggregate,
+                    sort_by: "",
+                  })}
+                  options={[
+                    { value: "rows" as const, label: "Alohida qatorlarda" },
+                    { value: "column_groups" as const, label: "Bitta qatordagi ustun guruhlari" },
+                  ]}
+                />
+              </Field>
+              {sheets.length > 1 && (
+                <Field label="Ichki qatorlar varag'i">
+                  <Picker
+                    value={drill.sheet ?? t.sheet ?? ""}
+                    onChange={(sheet) => {
+                      const nextSheet = sheetOf(sheet);
+                      const nextGroups = new Map<string, NonNullable<ReportTableDrilldownSpec["groups"]>[number]>();
+                      for (const column of nextSheet?.columns ?? []) {
+                        if (column.type !== "number") continue;
+                        const parts = column.name.split(" · ").map((part) => part.trim()).filter(Boolean);
+                        if (parts.length < 2) continue;
+                        const label = parts.slice(0, -1).join(" · ");
+                        if (/^(jami|жами|умумий|total)$/i.test(label)) continue;
+                        const group = nextGroups.get(label) ?? { label, columns: [] };
+                        group.columns.push({ column: column.name, label: parts.at(-1) ?? column.name, unit: "", decimal_places: null });
+                        nextGroups.set(label, group);
+                      }
+                      patchDrill({
+                        sheet,
+                        parent_column: "",
+                        columns: [],
+                        groups: drill.mode === "column_groups" ? [...nextGroups.values()] : [],
+                        sort_by: "",
+                      });
+                    }}
+                    options={sheetOptions}
+                  />
+                </Field>
+              )}
+              <Field label="Ota bilan bog'lovchi ustun">
+                <Picker value={drill.parent_column} onChange={(parent_column) => patchDrill({ parent_column })} options={columnOptions(drill.sheet ?? t.sheet)} />
+              </Field>
+              <Field label="Nechta ichki qator">
+                <Input className="h-9 text-xs" type="number" min={1} max={1000} value={drill.limit ?? 20} onChange={(event) => patchDrill({ limit: Math.max(1, Math.min(1000, Number(event.target.value) || 20)) })} />
+              </Field>
+              <Field label="Jamlash">
+                <Picker value={drill.aggregate} onChange={(aggregate) => patchDrill({ aggregate })} options={AGGREGATES} />
+              </Field>
+              {(drill.mode ?? "rows") === "rows" && <Field label="Tartiblash ustuni">
+                <Picker
+                  value={drill.sort_by ?? ""}
+                  onChange={(sort_by) => patchDrill({ sort_by })}
+                  options={[{ value: "", label: "— Excel tartibi —" }, ...drillColumns.slice(1).filter((column) => drillNumeric.has(column.column) || column.calculation === "difference").map((column) => ({ value: column.column, label: column.label || column.column }))]}
+                />
+              </Field>}
+              {(drill.mode ?? "rows") === "rows" && <Field label="Tartib yo'nalishi">
+                <Picker value={drill.direction} onChange={(direction) => patchDrill({ direction })} options={[{ value: "best" as const, label: "Kattadan kichikka" }, { value: "worst" as const, label: "Kichikdan kattaga" }]} />
+              </Field>}
+              {(drill.mode ?? "rows") === "rows" && <Field label={`Ichki ustunlar (${drillColumns.length})`} className="col-span-2 sm:col-span-4">
+                <div className="space-y-1.5">
+                  {drillColumns.map((column, columnIndex) => (
+                    <div key={columnIndex} className="flex flex-wrap items-center gap-1.5">
+                      <span className="w-16 shrink-0 text-[10px] font-semibold uppercase text-muted-foreground">{columnIndex === 0 ? "Nomlar" : `${columnIndex + 1}-ustun`}</span>
+                      <div className="min-w-[150px] flex-1">
+                        {column.calculation === "difference" ? (
+                          <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-2 text-xs font-semibold">Hisoblangan: Farq</div>
+                        ) : (
+                          <Picker
+                            value={column.column}
+                            onChange={(name) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, column: name } : entry) })}
+                            options={columnOptions(drill.sheet ?? t.sheet, columnIndex > 0)}
+                          />
+                        )}
+                      </div>
+                      {column.calculation === "difference" && (
+                        <>
+                          <div className="min-w-[140px] flex-1"><Picker value={column.plan_column ?? ""} onChange={(plan_column) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, plan_column } : entry) })} options={columnOptions(drill.sheet ?? t.sheet, true)} /></div>
+                          <div className="min-w-[140px] flex-1"><Picker value={column.fact_column ?? ""} onChange={(fact_column) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, fact_column } : entry) })} options={columnOptions(drill.sheet ?? t.sheet, true)} /></div>
+                        </>
+                      )}
+                      <Input className="h-9 min-w-[120px] flex-1 text-xs" value={column.label ?? ""} placeholder={column.column || "Sarlavha"} onChange={(event) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, label: event.target.value } : entry) })} />
+                      {columnIndex > 0 && <Input className="h-9 w-28 text-xs" value={column.unit ?? ""} placeholder="Birlik" onChange={(event) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, unit: event.target.value } : entry) })} />}
+                      {columnIndex > 0 && <Input className="h-9 w-24 text-xs" type="number" min={0} max={6} value={column.decimal_places ?? ""} placeholder="Kasr" onChange={(event) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, decimal_places: event.target.value === "" ? null : Math.max(0, Math.min(6, Number(event.target.value) || 0)) } : entry) })} />}
+                      {columnIndex > 0 && (
+                        <div className="min-w-[140px] flex-1"><Picker value={column.value_format ?? "auto"} onChange={(value_format) => patchDrill({ columns: drillColumns.map((entry, index) => index === columnIndex ? { ...entry, value_format } : entry) })} options={[{ value: "auto" as const, label: "Aqlli format" }, { value: "raw" as const, label: "Aniq qiymat" }]} /></div>
+                      )}
+                      <Button type="button" size="icon" variant="ghost" className="h-8 w-8" disabled={columnIndex <= 1} aria-label="Ichki ustunni yuqoriga ko'chirish" onClick={() => {
+                        const next = [...drillColumns];
+                        [next[columnIndex - 1], next[columnIndex]] = [next[columnIndex], next[columnIndex - 1]];
+                        patchDrill({ columns: next });
+                      }}><MSIcon name="arrow_upward" className="h-3.5 w-3.5" /></Button>
+                      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-destructive" disabled={drillColumns.length <= 2} aria-label="Ichki ustunni olib tashlash" onClick={() => patchDrill({ columns: drillColumns.filter((_, index) => index !== columnIndex), sort_by: drill.sort_by === column.column ? "" : drill.sort_by })}><MSIcon name="close" className="h-3.5 w-3.5" /></Button>
+                    </div>
+                  ))}
+                  <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={drillColumns.length >= 6} onClick={() => {
+                    const used = new Set(drillColumns.map((column) => column.column));
+                    const available = columnOptions(drill.sheet ?? t.sheet, true).find((option) => !used.has(option.value));
+                    if (available) patchDrill({ columns: [...drillColumns, { column: available.value, label: "", unit: "", decimal_places: null }] });
+                  }}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Ichki ustun qo&apos;shish</Button>
+                  <Button type="button" size="sm" variant="secondary" className="ml-1 h-7 px-2 text-xs" disabled={drillColumns.length >= 6 || drillColumns.some((column) => column.calculation === "difference")} onClick={() => {
+                    const numeric = columnOptions(drill.sheet ?? t.sheet, true).map((option) => option.value);
+                    const plan = drillColumns.find((column) => /reja|режа|plan|prognoz/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric[0] ?? "";
+                    const fact = drillColumns.find((column) => /amalda|амалда|fakt|fact|факт/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric.find((column) => column !== plan) ?? plan;
+                    if (plan && fact) patchDrill({ columns: [...drillColumns, { column: TABLE_DIFFERENCE_COLUMN, calculation: "difference", plan_column: plan, fact_column: fact, label: "Farq", unit: "", decimal_places: null }] });
+                  }}><MSIcon name="difference" className="mr-1 h-3.5 w-3.5" />Farq ustuni</Button>
+                </div>
+              </Field>}
+              {drill.mode === "column_groups" && (
+                <Field label={`Ustun guruhlari (${drill.groups?.length ?? 0})`} className="col-span-2 sm:col-span-4">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={!inferredColumnGroups.length} onClick={() => patchDrill({ groups: inferredColumnGroups })}>
+                        <MSIcon name="auto_fix_high" className="mr-1 h-3.5 w-3.5" />Guruhlangan sarlavhalardan avtomatik olish
+                      </Button>
+                      <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={() => patchDrill({ groups: [...(drill.groups ?? []), { label: "", columns: [] }] })}>
+                        <MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Soha qo&apos;shish
+                      </Button>
+                    </div>
+                    {(drill.groups ?? []).map((group, groupIndex) => (
+                      <div key={groupIndex} className="space-y-1.5 rounded-[10px] border border-dashed p-2">
+                        <div className="flex items-center gap-1.5">
+                          <Input className="h-9 flex-1 text-xs" value={group.label} placeholder="Masalan: Investitsiya loyihalari" onChange={(event) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, label: event.target.value } : entry) })} />
+                          <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-destructive" aria-label="Sohani olib tashlash" onClick={() => patchDrill({ groups: (drill.groups ?? []).filter((_, index) => index !== groupIndex) })}><MSIcon name="close" className="h-3.5 w-3.5" /></Button>
+                        </div>
+                        {group.columns.map((column, columnIndex) => (
+                          <div key={columnIndex} className="flex flex-wrap items-center gap-1.5 pl-2">
+                            <div className="min-w-[180px] flex-1">
+                              {column.calculation === "difference" ? <div className="flex h-9 items-center rounded-md border border-input bg-muted/40 px-2 text-xs font-semibold">Hisoblangan: Farq</div> : <Picker value={column.column} onChange={(name) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.map((value, valueIndex) => valueIndex === columnIndex ? { ...value, column: name } : value) } : entry) })} options={columnOptions(drill.sheet ?? t.sheet, true)} />}
+                            </div>
+                            {column.calculation === "difference" && <>
+                              <div className="min-w-[140px] flex-1"><Picker value={column.plan_column ?? ""} onChange={(plan_column) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.map((value, valueIndex) => valueIndex === columnIndex ? { ...value, plan_column } : value) } : entry) })} options={columnOptions(drill.sheet ?? t.sheet, true)} /></div>
+                              <div className="min-w-[140px] flex-1"><Picker value={column.fact_column ?? ""} onChange={(fact_column) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.map((value, valueIndex) => valueIndex === columnIndex ? { ...value, fact_column } : value) } : entry) })} options={columnOptions(drill.sheet ?? t.sheet, true)} /></div>
+                            </>}
+                            <Input className="h-9 min-w-[110px] flex-1 text-xs" value={column.label ?? ""} placeholder="Reja / Amalda / Foizda" onChange={(event) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.map((value, valueIndex) => valueIndex === columnIndex ? { ...value, label: event.target.value } : value) } : entry) })} />
+                            <Input className="h-9 w-24 text-xs" value={column.unit ?? ""} placeholder="Birlik" onChange={(event) => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.map((value, valueIndex) => valueIndex === columnIndex ? { ...value, unit: event.target.value } : value) } : entry) })} />
+                            <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-destructive" aria-label="Guruh ustunini olib tashlash" onClick={() => patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: entry.columns.filter((_, valueIndex) => valueIndex !== columnIndex) } : entry) })}><MSIcon name="close" className="h-3.5 w-3.5" /></Button>
+                          </div>
+                        ))}
+                        <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={group.columns.length >= 5} onClick={() => {
+                          const used = new Set(group.columns.map((column) => column.column));
+                          const option = columnOptions(drill.sheet ?? t.sheet, true).find((item) => !used.has(item.value));
+                          if (option) patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: [...entry.columns, { column: option.value, label: "", unit: "", decimal_places: null }] } : entry) });
+                        }}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Qiymat ustuni</Button>
+                        <Button type="button" size="sm" variant="ghost" className="ml-1 h-7 px-2 text-xs" disabled={group.columns.length >= 5 || group.columns.some((column) => column.calculation === "difference")} onClick={() => {
+                          const numeric = columnOptions(drill.sheet ?? t.sheet, true).map((option) => option.value);
+                          const plan = group.columns.find((column) => /reja|режа|plan|prognoz/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric[0] ?? "";
+                          const fact = group.columns.find((column) => /amalda|амалда|fakt|fact|факт/i.test(`${column.label ?? ""} ${column.column}`))?.column ?? numeric.find((column) => column !== plan) ?? plan;
+                          if (plan && fact) patchDrill({ groups: (drill.groups ?? []).map((entry, index) => index === groupIndex ? { ...entry, columns: [...entry.columns, { column: TABLE_DIFFERENCE_COLUMN, calculation: "difference", plan_column: plan, fact_column: fact, label: "Farq", unit: "", decimal_places: null }] } : entry) });
+                        }}><MSIcon name="difference" className="mr-1 h-3.5 w-3.5" />Farq ustuni</Button>
+                      </div>
+                    ))}
+                    <p className="text-[10px] text-muted-foreground">Har bir soha bitta ochiladigan ichki qator bo‘ladi. Uning Reja, Amalda va Foizda ustunlarini shu yerdan tanlang.</p>
+                  </div>
+                </Field>
+              )}
+              <RowScopeFields value={drill} rowCount={drillSheet?.row_count} onChange={(value) => patchDrill(value)} />
+            </div>
+          )}
+        </div>
+      </Field>
     </div>
     );
   }

@@ -178,10 +178,15 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "fact_column": "umumiy amalda ustuni",
      "percent_column": "umumiy foiz ustuni",
      "columns": [
-       {"key": "percent", "label": "Foizda"},
-       {"key": "plan", "label": "Reja"},
-       {"key": "fact", "label": "Amalda"},
-       {"key": "difference", "label": "Farq"}],
+       {"key": "foiz", "label": "Foizda", "column": "foiz ustuni",
+        "calculation": "source", "unit": "%", "decimal_places": 1,
+        "value_format": "auto"},
+       {"key": "reja", "label": "Reja", "column": "reja ustuni",
+        "calculation": "source", "unit": "ta", "decimal_places": 0,
+        "value_format": "auto"},
+       {"key": "farq", "label": "Farq", "calculation": "difference",
+        "plan_column": "reja ustuni", "fact_column": "amalda ustuni",
+        "unit": "ta", "decimal_places": 0, "value_format": "auto"}],
      "value_font_size": 26,
      "value_font_weight": "black",
      "label_position": "bottom",
@@ -253,6 +258,21 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "filters": [{"column": "filtr ustuni", "operator": "gt|gte|lt|lte|eq|ne|contains", "value": 100}],
      "direction": "best|worst",
      "limit": 5,
+     "drilldown": null yoki {
+       "title": "ochiladigan bo'lim nomi",
+       "mode": "rows|column_groups",
+       "sheet": "ichki qatorlar varag'i",
+       "parent_column": "asosiy qator nomi bilan bog'lovchi ustun",
+       "columns": [
+         {"column": "ichki qator NOMI ustuni", "unit": "(bo'sh)", "decimal_places": null},
+         {"column": "ichki qiymat ustuni", "unit": "ta|%|so'm|(bo'sh)", "decimal_places": null}],
+       "groups": [{"label": "soha/guruh nomi", "columns": [
+         {"column": "shu guruhning reja ustuni", "label": "Reja"},
+         {"column": "shu guruhning amalda ustuni", "label": "Amalda"},
+         {"column": "shu guruhning foiz ustuni", "label": "Foizda"}]}],
+       "sort_by": "yoki bo'sh satr", "aggregate": "sum|avg|max|min|count|first|last",
+       "direction": "best|worst", "limit": 20,
+       "row_from": null, "row_to": null, "skip_totals": true},
      "row_from": null, "row_to": null, "skip_totals": true}
   ]
 }
@@ -293,15 +313,17 @@ MAJBURIY qoidalar:
    Excel manba ustuni yozilmaydi: `columns` da `difference` ko'rsatiladi,
    tizim qiymatni `amalda - reja` qilib hisoblaydi. Banner so'ralgan
    ma'lumotni `kpis` yoki `tables` da takrorlama.
-   `columns` bannerda ko'rinadigan ustunlarning AYNAN tartibi va nomidir.
-   Ko'rsatmada qaysi ko'rsatkichlar qaysi tartibda so'ralgan bo'lsa, faqat
-   o'shalarni va o'sha tartibda yoz. `key` faqat `percent`, `plan`, `fact`,
-   `difference` dan biri; bitta keyni takrorlama. Masalan `[foizda, reja,
-   amalda, farqi]` deyilsa yuqoridagi 4 obyekt shu tartibda bo'ladi; reja
-   so'ralmagan bo'lsa `plan` obyektini umuman qo'shma.
+   `columns` bannerning BITTA qatorida ko'rinadigan 1..10 ta qiymatning AYNAN
+   tartibidir. Har bir obyekt mustaqil: noyob `key`, foydalanuvchiga ko'rinadigan
+   `label`, haqiqiy Excel `column`, `unit`, `decimal_places` va `value_format`.
+   Oddiy qiymatda `calculation="source"`; farqda `calculation="difference"`,
+   `plan_column` va `fact_column`ni ber. Nom yoki qiymatni o'ylab topma.
    `value_font_size` 14..64, `label_font_size` 8..24; `value_font_weight`
    `medium|semibold|bold|extrabold|black`, `label_position` `top|bottom`.
-   Banner ostidagi mini jadval so'ralgan bo'lsa `mini_table` ga oddiy
+   `sectors` ixtiyoriy: foydalanuvchi sohalar kesimini so'ramasa bo'sh ro'yxat
+   ber va bannerning o'zini baribir yarat. So'rasa har sectorning `values`
+   obyektida banner `columns[].key` kalitlariga mos haqiqiy Excel ustunlarini
+   ber. Banner ostidagi mini jadval so'ralgan bo'lsa `mini_table` ga oddiy
    `tables` blokining BARCHA maydonlarini aynan yoz; so'ralmagan bo'lsa null.
    `mini_table.filters` qiymat bo'yicha filtrlash: masalan foizi 100 dan
    balandlar uchun `[{"column":"foiz ustuni","operator":"gt","value":100}]`.
@@ -384,6 +406,26 @@ MAJBURIY qoidalar:
    haqiqiy reja/amalda ustunlarini yoz. Qiymat `fact - plan` bo'ladi. Farq
    bo'yicha filter yoki tartiblash so'ralsa `filters[].column`/`sort_by` ga
    aynan `__difference__` yoz.
+11g. MINI JADVAL QATORI OCHILADIGAN BO'LSA — FAQAT foydalanuvchi ichki
+   qatorlar/sub-itemlar/tafsilotlar ochilishini so'raganda `drilldown` yoz,
+   aks holda `null`. `parent_column` ichki qatorlar varag'idagi bog'lovchi
+   ustun: uning qiymati asosiy jadvalning birinchi ustunidagi qator nomiga
+   (masalan tuman nomiga) teng bo'ladi. `columns`ning BIRINCHISI ichki qator
+   nomi (masalan soha), qolganlari ko'rsatiladigan haqiqiy Excel ustunlari.
+   Ichki qatorlar boshqa visible varaqda bo'lishi mumkin. Ota yoki bola
+   nomlarini va raqamlarni yozma — tizim shu mappinglar orqali fayldan oladi.
+11h. Ichki elementlar ASOSIY QATORNING USTUN GURUHLARIDA bo'lsa (masalan
+   bitta Nurafshon qatorida `I. Investitsiya · reja/amalda/foizda`,
+   `II. Xizmat · reja/amalda/foizda`), `drilldown.mode="column_groups"` qil.
+   `parent_column` asosiy hudud nomi ustuni bo'lsin. `groups`da har bir haqiqiy
+   yuqori sarlavha uchun bitta obyekt ber; `label`ga soha sarlavhasini,
+   `columns`ga FAQAT o'sha guruhning to'liq semantik reja/amalda/foiz ustun
+   nomlarini yoz. Bu rejimda `columns` bo'sh bo'ladi. Ichki elementlar alohida
+   qatorlarda bo'lsa esa `mode="rows"`, `groups=[]` ishlat.
+   MUHIM: `mode="rows"`da `parent_column` bilan `columns[0].column` HECH
+   QACHON bir xil bo'lmasin — aks holda hudud o'ziga child bo'lib qoladi.
+   Bitta hudud qatorida sohalar ustun guruhlari bo'lsa, doim
+   `mode="column_groups"`, `columns=[]` va to'ldirilgan `groups` yoz.
 """
 
 _USER_TEMPLATE = """Fayl: {title}
@@ -686,40 +728,94 @@ def validate_spec(
         # ustunni tiklaymiz; yuborilgan bo'sh/noto'g'ri ro'yxatni yashirmaymiz.
         if raw_banner_columns is None:
             raw_banner_columns = default_banner_columns
-        banner_columns: list[dict[str, str]] = []
+        banner_columns: list[dict[str, Any]] = []
         seen_banner_keys: set[str] = set()
         banner_labels = {column["key"]: column["label"] for column in default_banner_columns}
         if isinstance(raw_banner_columns, list):
-            for raw_column in raw_banner_columns:
+            for column_index, raw_column in enumerate(raw_banner_columns):
                 if not isinstance(raw_column, dict):
                     continue
-                key = str(raw_column.get("key") or "").strip().lower()
-                if key not in banner_labels or key in seen_banner_keys:
+                key = str(raw_column.get("key") or f"value_{column_index + 1}").strip()[:80]
+                if not key or key in seen_banner_keys:
                     continue
-                label = str(raw_column.get("label") or banner_labels[key]).strip()
+                label = str(raw_column.get("label") or banner_labels.get(key) or raw_column.get("column") or key).strip()
                 if not label:
-                    label = banner_labels[key]
-                banner_columns.append({"key": key, "label": label[:60]})
+                    label = banner_labels.get(key) or f"Ustun {column_index + 1}"
+                calculation = (
+                    "difference"
+                    if raw_column.get("calculation") == "difference" or key == "difference"
+                    else "source"
+                )
+                legacy_source = {
+                    "percent": numeric_columns["percent_column"],
+                    "plan": numeric_columns["plan_column"],
+                    "fact": numeric_columns["fact_column"],
+                }.get(key, "")
+                raw_source = str(raw_column.get("column") or legacy_source or "").strip()
+                source_column = resolve(raw_source) if raw_source else ""
+                raw_plan = str(raw_column.get("plan_column") or numeric_columns["plan_column"] or "").strip()
+                raw_fact = str(raw_column.get("fact_column") or numeric_columns["fact_column"] or "").strip()
+                plan_column = resolve(raw_plan) if raw_plan else ""
+                fact_column = resolve(raw_fact) if raw_fact else ""
+                mapped = [plan_column, fact_column] if calculation == "difference" else [source_column]
+                if any(column is None or column not in numeric for column in mapped):
+                    rejects.append(f'"{label}" banner qiymati uchun raqamli ustun topilmadi')
+                    continue
+                normalized_column = {
+                    "key": key,
+                    "label": label[:60],
+                    "column": source_column,
+                    "calculation": calculation,
+                    "plan_column": plan_column,
+                    "fact_column": fact_column,
+                    "unit": (
+                        _clean_unit(raw_column.get("unit"))
+                        if "unit" in raw_column
+                        else "%" if key == "percent"
+                        else _clean_unit(item.get("unit")) or "ta"
+                    ),
+                    "decimal_places": _decimal_places(raw_column.get("decimal_places")),
+                    "value_format": _value_format(raw_column.get("value_format")),
+                }
+                if not any(
+                    field in raw_column for field in (
+                        "column", "calculation", "plan_column", "fact_column",
+                        "unit", "decimal_places", "value_format",
+                    )
+                ):
+                    # Oldingi saqlangan to'rtta key/label formatini aynan
+                    # saqlaymiz; compute baribir legacy manbani taniydi.
+                    normalized_column = {"key": key, "label": label[:60]}
+                banner_columns.append(normalized_column)
                 seen_banner_keys.add(key)
+                if len(banner_columns) >= 10:
+                    break
         if not banner_columns:
             rejects.append(
                 f'"{item.get("title") or "banner"}" uchun ko\'rinadigan ustunlar bo\'sh'
             )
             continue
-        missing = [name for name, value in numeric_columns.items() if value is None]
         not_numeric = [
             value for value in numeric_columns.values()
             if value and value not in numeric
         ]
         total_row_value = str(item.get("total_row_value") or "").strip()
-        total_metrics = [numeric_columns[name] for name in ("plan_column", "fact_column", "percent_column")]
+        total_metrics = [
+            column.get("column") or column.get("plan_column") or column.get("fact_column") or {
+                "percent": numeric_columns["percent_column"],
+                "plan": numeric_columns["plan_column"],
+                "fact": numeric_columns["fact_column"],
+                "difference": numeric_columns["plan_column"] or numeric_columns["fact_column"],
+            }.get(column.get("key"))
+            for column in banner_columns
+        ]
         region_metrics = [numeric_columns[name] for name in ("region_plan_column", "region_fact_column", "region_percent_column")]
         has_legacy_regions = bool(raw_region_column or any(region_metrics))
         requested_rank_by = str(item.get("rank_by") or "").strip().lower()
         if requested_rank_by not in {"percent", "plan", "fact", "difference"}:
             requested_rank_by = ""
         if (
-            total_row_column is None or not total_row_value or missing
+            total_row_column is None or not total_row_value
             or not any(total_metrics)
             or (has_legacy_regions and (not region_column or not any(region_metrics)))
         ):
@@ -758,8 +854,25 @@ def validate_spec(
                 str(sector.get("percent_column") or "").strip(),
             ]
             plan, fact, percent = [sector_resolve(name) if name else "" for name in raw_sector_columns]
+            raw_sector_values = sector.get("values") if isinstance(sector.get("values"), dict) else {}
+            sector_values: dict[str, str] = {}
+            for banner_column in banner_columns:
+                key = banner_column["key"]
+                if banner_column.get("calculation") == "difference":
+                    continue
+                fallback = {"plan": plan, "fact": fact, "percent": percent}.get(key, "")
+                raw_value_column = str(raw_sector_values.get(key) or fallback or "").strip()
+                value_column = sector_resolve(raw_value_column) if raw_value_column else ""
+                if value_column is None or (value_column and value_column not in sector_numeric):
+                    sector_failed = True
+                    value_column = ""
+                sector_values[key] = value_column
+            has_sector_value = any(sector_values.values()) or any(
+                column.get("calculation") == "difference" and plan and fact
+                for column in banner_columns
+            )
             if (
-                not any((plan, fact, percent))
+                not has_sector_value
                 or row_column is None or not row_value
                 or any(column is None for column in (plan, fact, percent))
                 or any(column and column not in sector_numeric for column in (plan, fact, percent))
@@ -778,16 +891,13 @@ def validate_spec(
                 "plan_column": plan,
                 "fact_column": fact,
                 "percent_column": percent,
+                "values": sector_values,
             })
             if len(sectors) >= MAX_BANNER_SECTORS:
                 break
         # Soha kesimi so'ralgan banner yarim ko'rinishda chiqmasin. Bitta
         # noto'g'ri soha butun blokni qayta so'rash uchun aniq signal beradi.
-        if sector_failed or not sectors:
-            if not sectors:
-                rejects.append(
-                    f'"{item.get("title") or "banner"}" uchun sohalar kesimi bo\'sh'
-                )
+        if sector_failed:
             continue
         try:
             region_limit = int(item.get("region_limit") or 10)
@@ -1198,6 +1308,173 @@ def validate_spec(
             limit = int(item.get("limit") or MAX_TABLE_ROWS)
         except (TypeError, ValueError):
             limit = MAX_TABLE_ROWS
+
+        drilldown: dict[str, Any] | None = None
+        raw_drilldown = item.get("drilldown")
+        if isinstance(raw_drilldown, dict):
+            drill_sheet = pick_sheet(raw_drilldown.get("sheet") or sheet["sheet_name"])
+            if drill_sheet is None:
+                _sheet_reject(raw_drilldown)
+            else:
+                drill_resolve = _column_resolver(drill_sheet)
+                parent_column = drill_resolve(raw_drilldown.get("parent_column"))
+                requested_mode = raw_drilldown.get("mode")
+                raw_child_columns = raw_drilldown.get("columns") or []
+                raw_child_name = (
+                    raw_child_columns[0].get("column")
+                    if raw_child_columns and isinstance(raw_child_columns[0], dict)
+                    else ""
+                )
+                child_name_column = drill_resolve(raw_child_name)
+
+                # LLM ba'zan grouped-header faylga rows rejimini qaytarib,
+                # ota va bola nomiga aynan bitta «Hududlar nomi» ustunini
+                # tanlaydi. Bu semantik jihatdan mumkin emas: natijada hudud
+                # o'zining yagona bolasi bo'lib qoladi. Bunday qarama-qarshi
+                # mappingda `JAMI`dan boshqa ko'p-pog'onali guruhlarni topib,
+                # xavfsiz column_groups rejimiga o'tamiz.
+                inferred_groups: list[dict[str, Any]] = []
+                inferred_by_label: dict[str, dict[str, Any]] = {}
+                for meta in drill_sheet.get("columns") or []:
+                    if meta.get("type") != "number":
+                        continue
+                    column_name = str(meta.get("name") or "")
+                    parts = [part.strip() for part in column_name.split(" · ") if part.strip()]
+                    if len(parts) < 2:
+                        continue
+                    group_label = " · ".join(parts[:-1])
+                    if normalize_header(group_label).casefold() in {
+                        "jami", "жами", "umumiy", "умумий", "total",
+                    }:
+                        continue
+                    group = inferred_by_label.setdefault(
+                        group_label, {"label": group_label, "columns": []}
+                    )
+                    leaf = parts[-1]
+                    group["columns"].append({
+                        "column": column_name,
+                        "label": leaf,
+                        "unit": "%" if meta.get("percent_format") or re.search(r"foiz|фоиз|percent|%", leaf, re.I) else "",
+                        "decimal_places": None,
+                    })
+                inferred_groups = [
+                    group for group in inferred_by_label.values()
+                    if group.get("columns")
+                ]
+                if (
+                    requested_mode != "column_groups"
+                    and parent_column
+                    and child_name_column == parent_column
+                    and inferred_groups
+                ):
+                    raw_drilldown = {
+                        **raw_drilldown,
+                        "mode": "column_groups",
+                        "columns": [],
+                        "groups": inferred_groups,
+                        "aggregate": "first",
+                        "sort_by": "",
+                    }
+                    requested_mode = "column_groups"
+                if not parent_column:
+                    rejects.append(
+                        f'"{item.get("title") or names[0]}" tafsilotining '
+                        "bog'lovchi ustuni topilmadi"
+                    )
+                elif requested_mode == "column_groups":
+                    groups: list[dict[str, Any]] = []
+                    for raw_group in raw_drilldown.get("groups") or []:
+                        if not isinstance(raw_group, dict):
+                            continue
+                        group_label = str(raw_group.get("label") or "").strip()[:160]
+                        if not group_label:
+                            rejects.append("ustunlar guruhining nomi bo'sh")
+                            continue
+                        # Oddiy mini jadval tekshiruvchisi barcha ustun
+                        # qoidalarini (shu jumladan Farqni) bir xil saqlaydi.
+                        # Bog'lovchi ustun vaqtincha nomlar ustuni vazifasida.
+                        nested_raw = {
+                            "title": group_label,
+                            "sheet": drill_sheet["sheet_name"],
+                            "columns": [
+                                {"column": parent_column},
+                                *(raw_group.get("columns") or []),
+                            ],
+                            "aggregate": raw_drilldown.get("aggregate") or "sum",
+                            "direction": raw_drilldown.get("direction") or "best",
+                            "limit": raw_drilldown.get("limit") or 20,
+                            **_row_scope(raw_drilldown),
+                        }
+                        nested_spec, nested_rejects = validate_spec(
+                            {"tables": [nested_raw]}, parsed, trusted=trusted
+                        )
+                        rejects.extend(nested_rejects)
+                        nested_table = next(iter(nested_spec.get("tables") or []), None)
+                        if nested_table and len(nested_table.get("columns") or []) >= 2:
+                            groups.append({
+                                "label": group_label,
+                                "columns": nested_table["columns"][1:],
+                            })
+                    if groups:
+                        group_aggregate = (
+                            raw_drilldown.get("aggregate")
+                            if raw_drilldown.get("aggregate") in AGGREGATES
+                            else "sum"
+                        )
+                        if group_aggregate == "count" and any(
+                            column.get("calculation") == "difference"
+                            for group in groups
+                            for column in group.get("columns") or []
+                        ):
+                            group_aggregate = "sum"
+                        try:
+                            group_limit = int(raw_drilldown.get("limit") or 20)
+                        except (TypeError, ValueError):
+                            group_limit = 20
+                        drilldown = {
+                            "title": str(raw_drilldown.get("title") or "Tafsilotlar")[:120],
+                            "mode": "column_groups",
+                            "sheet": drill_sheet["sheet_name"],
+                            "parent_column": parent_column,
+                            "columns": [],
+                            "groups": groups[:100],
+                            "sort_by": "",
+                            "aggregate": group_aggregate,
+                            "direction": (
+                                raw_drilldown.get("direction")
+                                if raw_drilldown.get("direction") in TABLE_DIRECTIONS
+                                else "best"
+                            ),
+                            "limit": max(1, min(TABLE_ROWS_CEILING, group_limit)),
+                            **_row_scope(raw_drilldown),
+                        }
+                    else:
+                        rejects.append(
+                            f'"{item.get("title") or names[0]}" tafsilotida '
+                            "yaroqli ustunlar guruhi topilmadi"
+                        )
+                else:
+                    # Bola jadvali ham oddiy mini jadval qoidalari bilan
+                    # tekshiriladi. `drilldown` olib tashlangani uchun rekursiya
+                    # chuqurlashmaydi; shu bilan farq, birlik va qator oralig'i
+                    # kabi qoidalar ikki joyda turlicha bo'lib ketmaydi.
+                    nested_raw = {
+                        **raw_drilldown,
+                        "title": str(raw_drilldown.get("title") or "Tafsilotlar"),
+                        "sheet": drill_sheet["sheet_name"],
+                        "drilldown": None,
+                    }
+                    nested_spec, nested_rejects = validate_spec(
+                        {"tables": [nested_raw]}, parsed, trusted=trusted
+                    )
+                    rejects.extend(nested_rejects)
+                    if nested_spec.get("tables"):
+                        drilldown = {
+                            **nested_spec["tables"][0],
+                            "mode": "rows",
+                            "groups": [],
+                            "parent_column": parent_column,
+                        }
         tables.append({
             "title": str(item.get("title") or names[0])[:120],
             "sheet": sheet["sheet_name"],
@@ -1237,6 +1514,7 @@ def validate_spec(
             "aggregate": aggregate,
             "direction": direction,
             "limit": max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit)),
+            "drilldown": drilldown,
             **_row_scope(item),
         })
         if len(tables) >= MAX_TABLES:
@@ -1577,6 +1855,30 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         if not total_rows:
             continue
         total_row = total_rows[0]
+        def banner_values(
+            row: dict[str, Any],
+            columns: list[dict[str, Any]],
+            overrides: dict[str, str] | None = None,
+        ) -> dict[str, float | None]:
+            values: dict[str, float | None] = {}
+            overrides = overrides or {}
+            for column in columns:
+                key = column["key"]
+                calculation = column.get("calculation") or ("difference" if key == "difference" else "source")
+                if calculation == "difference":
+                    plan_source = column.get("plan_column") or item.get("plan_column")
+                    fact_source = column.get("fact_column") or item.get("fact_column")
+                    plan = coerce_number(row.get(plan_source)) if plan_source else None
+                    fact = coerce_number(row.get(fact_source)) if fact_source else None
+                    values[key] = fact - plan if fact is not None and plan is not None else None
+                else:
+                    source = overrides.get(key) or column.get("column") or {
+                        "percent": item.get("percent_column"),
+                        "plan": item.get("plan_column"),
+                        "fact": item.get("fact_column"),
+                    }.get(key)
+                    values[key] = coerce_number(row.get(source)) if source else None
+            return values
         totals = metric_set(
             total_row,
             item["plan_column"],
@@ -1594,6 +1896,16 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             )
             if not matched_sector_rows:
                 continue
+            sector_banner_columns = [
+                {
+                    **column,
+                    "plan_column": sector.get("plan_column") or column.get("plan_column"),
+                    "fact_column": sector.get("fact_column") or column.get("fact_column"),
+                }
+                if column.get("calculation") == "difference" or column.get("key") == "difference"
+                else column
+                for column in (item.get("columns") or [])
+            ]
             sectors.append({
                 "label": sector["label"],
                 "sheet": sector_sheet_name,
@@ -1606,6 +1918,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                     sector["plan_column"],
                     sector["fact_column"],
                     sector["percent_column"],
+                ),
+                "values": banner_values(
+                    matched_sector_rows[0], sector_banner_columns, sector.get("values")
                 ),
             })
 
@@ -1694,13 +2009,20 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "value_font_weight": item.get("value_font_weight") or "black",
             "label_position": item.get("label_position") or "bottom",
             "label_font_size": item.get("label_font_size") or 10,
-            "columns": item.get("columns") or [
+            "columns": [
+                ({
+                    **column,
+                    "percent_mode": _percent_mode(sheet, column.get("column")),
+                } if column.get("column") else column)
+                for column in (item.get("columns") or [
                 {"key": "percent", "label": "Foizda"},
                 {"key": "plan", "label": "Reja"},
                 {"key": "fact", "label": "Amalda"},
                 {"key": "difference", "label": "Farq"},
+                ])
             ],
             "totals": totals,
+            "values": banner_values(total_row, item.get("columns") or []),
             "sectors": sectors,
             "regions": regions[: int(item.get("region_limit") or 10)],
             "mini_table": computed_mini_table,
@@ -1871,6 +2193,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         ranked = [
             {
                 "name": renamed.get(key.strip().casefold(), key),
+                # Tafsilotlar ko'rinadigan (qayta nomlangan) yozuv bilan emas,
+                # Excelning asl ota qiymati bilan bog'lanadi.
+                "_source_name": key,
                 "values": {
                     **{c: folded[key][c] for c in num_cols},
                     **{
@@ -1957,6 +2282,263 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             )
             ranked = known + unknown
         limit = int(item.get("limit") or MAX_TABLE_ROWS)
+        visible_rows = ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))]
+
+        computed_drilldown: dict[str, Any] | None = None
+        drill = item.get("drilldown")
+        if (
+            isinstance(drill, dict)
+            and drill.get("mode") == "column_groups"
+            and drill.get("parent_column")
+        ):
+            drill_rows, _ = rows_of(drill)
+            drill_sheet = pick_sheet(drill.get("sheet")) or default or {}
+            groups = [group for group in (drill.get("groups") or []) if group.get("columns")]
+
+            def group_relation_key(value: Any) -> str:
+                return normalize_header(str(value or "")).strip().casefold()
+
+            rows_by_parent: dict[str, list[dict[str, Any]]] = {}
+            scoped_group_rows = data_rows(
+                drill_rows,
+                row_from=drill.get("row_from"),
+                row_to=drill.get("row_to"),
+                skip_totals=drill.get("skip_totals", True),
+                label_column=drill.get("parent_column"),
+                value_columns=None,
+            )
+            for source_row in scoped_group_rows:
+                key = group_relation_key(source_row.get(drill["parent_column"]))
+                if key:
+                    rows_by_parent.setdefault(key, []).append(source_row)
+
+            max_values = max((len(group.get("columns") or []) for group in groups), default=0)
+            output_columns = [{
+                "column": "__child_name__",
+                "label": "Nomi",
+                "numeric": False,
+                "calculation": "source",
+                "unit": "",
+                "decimal_places": None,
+                "value_format": "auto",
+                "percent_mode": "points",
+            }]
+            for column_index in range(max_values):
+                example = next(
+                    (
+                        group["columns"][column_index]
+                        for group in groups
+                        if len(group.get("columns") or []) > column_index
+                    ),
+                    {},
+                )
+                source_for_percent = (
+                    example.get("fact_column")
+                    if example.get("calculation") == "difference"
+                    else example.get("column")
+                ) or ""
+                output_columns.append({
+                    "column": f"__group_value_{column_index}",
+                    "label": example.get("label") or example.get("column") or f"{column_index + 1}-ustun",
+                    "numeric": True,
+                    "calculation": example.get("calculation") or "source",
+                    "unit": example.get("unit") or "",
+                    "decimal_places": example.get("decimal_places"),
+                    "value_format": example.get("value_format") or "auto",
+                    "percent_mode": _percent_mode(drill_sheet, source_for_percent),
+                })
+
+            for parent in visible_rows:
+                if parent.get("manual"):
+                    continue
+                related = rows_by_parent.get(
+                    group_relation_key(parent.get("_source_name")), []
+                )
+                children: list[dict[str, Any]] = []
+                for group in groups:
+                    values: dict[str, float | str] = {}
+                    formats: dict[str, dict[str, Any]] = {}
+                    for column_index, column in enumerate(group.get("columns") or []):
+                        if column.get("calculation") == "difference":
+                            plan_values = [
+                                value
+                                for value in (
+                                    coerce_number(row.get(column.get("plan_column")))
+                                    for row in related
+                                )
+                                if value is not None
+                            ]
+                            fact_values = [
+                                value
+                                for value in (
+                                    coerce_number(row.get(column.get("fact_column")))
+                                    for row in related
+                                )
+                                if value is not None
+                            ]
+                            value = _aggregate(fact_values, drill.get("aggregate") or "sum") - _aggregate(plan_values, drill.get("aggregate") or "sum")
+                        else:
+                            raw_values = [
+                                value
+                                for value in (
+                                    coerce_number(row.get(column.get("column")))
+                                    for row in related
+                                )
+                                if value is not None
+                            ]
+                            value = _aggregate(raw_values, drill.get("aggregate") or "sum")
+                        values[f"__group_value_{column_index}"] = value
+                        source_for_percent = (
+                            column.get("fact_column")
+                            if column.get("calculation") == "difference"
+                            else column.get("column")
+                        ) or ""
+                        formats[f"__group_value_{column_index}"] = {
+                            "unit": column.get("unit") or "",
+                            "decimal_places": column.get("decimal_places"),
+                            "value_format": column.get("value_format") or "auto",
+                            "percent_mode": _percent_mode(drill_sheet, source_for_percent),
+                            "calculation": column.get("calculation") or "source",
+                        }
+                    if related:
+                        children.append({
+                            "name": group["label"],
+                            "values": values,
+                            "formats": formats,
+                        })
+                if children:
+                    parent["children"] = children[: max(1, int(drill.get("limit") or 20))]
+
+            if output_columns and len(output_columns) > 1:
+                computed_drilldown = {
+                    "title": drill.get("title") or "Tafsilotlar",
+                    "columns": output_columns,
+                }
+        elif isinstance(drill, dict) and drill.get("parent_column"):
+            drill_rows, _ = rows_of(drill)
+            drill_sheet = pick_sheet(drill.get("sheet")) or default or {}
+            drill_columns = [
+                c for c in (drill.get("columns") or []) if c.get("column")
+            ]
+            if len(drill_columns) >= 2:
+                drill_names = [c["column"] for c in drill_columns]
+                child_label, child_values = drill_names[0], drill_names[1:]
+                drill_numeric = _numeric_names(drill_sheet)
+                drill_differences = [
+                    c for c in drill_columns if c.get("calculation") == "difference"
+                ]
+                drill_difference_names = {c["column"] for c in drill_differences}
+                drill_numeric.update(drill_difference_names)
+                drill_num_cols = [
+                    c for c in child_values
+                    if c in drill_numeric and c not in drill_difference_names
+                ]
+                drill_text_cols = [c for c in child_values if c not in drill_numeric]
+                drill_dependencies = list(dict.fromkeys(
+                    source
+                    for column in drill_differences
+                    for source in (column.get("plan_column"), column.get("fact_column"))
+                    if source
+                ))
+                drill_aggregate_cols = list(dict.fromkeys(
+                    [*drill_num_cols, *drill_dependencies]
+                ))
+                drill_scoped = data_rows(
+                    drill_rows,
+                    row_from=drill.get("row_from"),
+                    row_to=drill.get("row_to"),
+                    skip_totals=drill.get("skip_totals", True),
+                    label_column=child_label,
+                    value_columns=drill_aggregate_cols or None,
+                )
+
+                def relation_key(value: Any) -> str:
+                    return normalize_header(str(value or "")).strip().casefold()
+
+                by_parent: dict[str, list[dict[str, Any]]] = {}
+                for child_row in drill_scoped:
+                    key = relation_key(child_row.get(drill["parent_column"]))
+                    if key:
+                        by_parent.setdefault(key, []).append(child_row)
+
+                child_limit = max(
+                    1, min(TABLE_ROWS_CEILING, int(drill.get("limit") or 20))
+                )
+                child_sort = drill.get("sort_by") or ""
+                for parent in visible_rows:
+                    if parent.get("manual"):
+                        continue
+                    related = by_parent.get(relation_key(parent.get("_source_name")), [])
+                    child_order, child_folded = _group(
+                        related,
+                        child_label,
+                        drill_aggregate_cols,
+                        drill.get("aggregate") or "sum",
+                    )
+                    child_text: dict[str, dict[str, str]] = {}
+                    for child_row in related:
+                        child_key = str(child_row.get(child_label) or "").strip()
+                        if not child_key:
+                            continue
+                        bucket = child_text.setdefault(child_key, {})
+                        for column in drill_text_cols:
+                            value = str(child_row.get(column) or "").strip()
+                            if column not in bucket and value:
+                                bucket[column] = value
+                    children = [
+                        {
+                            "name": child_key,
+                            "values": {
+                                **{
+                                    column: child_folded[child_key][column]
+                                    for column in drill_num_cols
+                                },
+                                **{
+                                    column["column"]: (
+                                        child_folded[child_key][column["fact_column"]]
+                                        - child_folded[child_key][column["plan_column"]]
+                                    )
+                                    for column in drill_differences
+                                },
+                                **{
+                                    column: child_text.get(child_key, {}).get(column, "")
+                                    for column in drill_text_cols
+                                },
+                            },
+                        }
+                        for child_key in child_order
+                    ]
+                    if child_sort in drill_numeric:
+                        children.sort(
+                            key=lambda child: (
+                                not isinstance(child["values"].get(child_sort), (int, float)),
+                                -float(child["values"].get(child_sort) or 0)
+                                if drill.get("direction") in TABLE_DESCENDING_DIRECTIONS
+                                else float(child["values"].get(child_sort) or 0),
+                            )
+                        )
+                    if children:
+                        parent["children"] = children[:child_limit]
+
+                computed_drilldown = {
+                    "title": drill.get("title") or "Tafsilotlar",
+                    "columns": [
+                        {
+                            "column": c["column"],
+                            "label": c.get("label") or c["column"],
+                            "numeric": c["column"] in drill_numeric,
+                            "calculation": c.get("calculation") or "source",
+                            "unit": c.get("unit") or "",
+                            "decimal_places": c.get("decimal_places"),
+                            "value_format": c.get("value_format") or "auto",
+                            "percent_mode": _percent_mode(drill_sheet, c["column"]),
+                        }
+                        for c in drill_columns
+                    ],
+                }
+
+        for row in visible_rows:
+            row.pop("_source_name", None)
         tables.append({
             "title": item["title"],
             "direction": item.get("direction") or "best",
@@ -1983,8 +2565,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "sort_by": sort_by,
             "filters": item.get("filters") or [],
             "sheet": sheet_name,
+            "drilldown": computed_drilldown,
             "index": position,
-            "rows": ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))],
+            "rows": visible_rows,
         })
 
     charts: list[dict[str, Any]] = []
@@ -2350,8 +2933,9 @@ async def generate_spec(
                 missing.append((
                     "banners",
                     "davr banneri so'ralgan edi, lekin `banners` bo'sh qaytdi — "
-                    "har bir so'ralgan varaq uchun umumiy qiymatlar, `sectors` "
-                    "va eng past hududlar sozlamasi bilan banner qo'sh",
+                    "har bir so'ralgan varaq uchun 1..10 ta haqiqiy Excel qiymat "
+                    "ustuni bilan banner qo'sh; `sectors` va mini_table faqat "
+                    "foydalanuvchi so'ragan bo'lsa qo'shiladi",
                     "AI davr bannerini bermadi — quyidan «Davr banneri» qo'shib sozlash mumkin",
                 ))
             elif wants_banners and expected_banner_sheets:
@@ -2361,7 +2945,7 @@ async def generate_spec(
                     missing.append((
                         "banners",
                         "quyidagi aytilgan visible varaqlar uchun banner yetishmayapti: "
-                        f"{', '.join(absent_sheets)} — har biri uchun `sectors` bilan alohida banner qo'sh",
+                        f"{', '.join(absent_sheets)} — har biri uchun alohida banner qo'sh",
                         "AI barcha so'ralgan davr bannerlarini bermadi: "
                         f"{', '.join(absent_sheets)}",
                     ))

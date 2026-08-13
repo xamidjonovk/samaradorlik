@@ -262,6 +262,43 @@ async def test_ask_runs_stt_llm_tts_chain(scenario):
     assert seen["user"] == "Menga kechikkan topshiriqlar haqida ma'lumot ber"
 
 
+async def test_typed_ask_reuses_assistant_without_stt_or_tts(scenario):
+    user = await _load_user(scenario["user_id"])
+    seen: dict[str, str] = {}
+
+    async def _llm(system_text, user_text, *, max_tokens=300):  # noqa: ARG001
+        seen["system"] = system_text
+        seen["user"] = user_text
+        return "Matnli savolga javob."
+
+    client = await _client_for(user)
+    try:
+        with _allow_all_perms(), \
+                patch.object(yandex, "llm", side_effect=_llm), \
+                patch.object(yandex, "stt") as stt, \
+                patch.object(yandex, "tts") as tts:
+            response = await client.post(
+                "/v1/voice/ask-text",
+                json={"text": "  Qaysi topshiriqlar kechikkan?  "},
+            )
+    finally:
+        await client.aclose()
+        app.dependency_overrides.pop(get_current_user, None)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "question": "Qaysi topshiriqlar kechikkan?",
+        "answer": "Matnli savolga javob.",
+        "audio_b64": None,
+        "navigation": None,
+        "message_draft": None,
+    }
+    assert seen["user"] == "Qaysi topshiriqlar kechikkan?"
+    assert "VC_KECHIKKAN hisobot" in seen["system"]
+    stt.assert_not_called()
+    tts.assert_not_called()
+
+
 async def test_ask_rejects_too_short_audio(scenario):
     user = await _load_user(scenario["user_id"])
     client = await _client_for(user)

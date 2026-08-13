@@ -23,6 +23,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
 import type {
   DashboardItem,
+  DashboardDeadlineSchedule,
   DashboardPeriod,
   ReportDashboardSpec,
 } from "@hokimiyat/shared/types";
@@ -33,6 +34,10 @@ import DashboardSpecEditor, {
 import CategoryPicker, {
   NO_CATEGORY,
 } from "@/components/reports/CategoryPicker";
+import DeadlineScheduleFields, {
+  DEFAULT_DEADLINE_SCHEDULE,
+  deadlineSchedule,
+} from "@/components/reports/DeadlineScheduleFields";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -69,6 +74,9 @@ export default function SelfDashboardItemPage() {
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState(NO_CATEGORY);
   const [period, setPeriod] = useState<DashboardPeriod>("monthly");
+  const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
+    deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE),
+  );
   const [promptText, setPromptText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
@@ -80,6 +88,7 @@ export default function SelfDashboardItemPage() {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("period", period);
+      fd.append("deadline_schedule", JSON.stringify(schedule));
       fd.append("prompt_text", promptText.trim());
       if (categoryId !== NO_CATEGORY) fd.append("category_id", categoryId);
       if (file) fd.append("template", file);
@@ -114,6 +123,7 @@ export default function SelfDashboardItemPage() {
     setTitle("");
     setCategoryId(NO_CATEGORY);
     setPeriod("monthly");
+    setSchedule(deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE));
     setPromptText("");
     setFile(null);
     setSpec(null);
@@ -195,6 +205,11 @@ export default function SelfDashboardItemPage() {
                   ))}
                 </SelectContent>
               </Select>
+              <DeadlineScheduleFields
+                period={period}
+                value={schedule}
+                onChange={setSchedule}
+              />
             </div>
 
             <div className="space-y-1.5">

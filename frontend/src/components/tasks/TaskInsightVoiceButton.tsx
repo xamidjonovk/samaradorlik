@@ -7,7 +7,6 @@ import { notificationsApi, voiceApi } from "@hokimiyat/shared/api";
 import type {
   VoiceAskAnswer,
   VoiceStatus,
-  VoiceSummary,
 } from "@hokimiyat/shared/types";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { MAX_RECORD_MS, PCMRecorder } from "@/lib/pcmRecorder";
@@ -93,6 +92,8 @@ export function TaskInsightVoiceButton() {
   });
 
   const [state, setState] = useState<VoiceState>("idle");
+  const [open, setOpen] = useState(false);
+  const [textQuestion, setTextQuestion] = useState("");
   const [muted, setMuted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
@@ -102,6 +103,9 @@ export function TaskInsightVoiceButton() {
   const [sending, setSending] = useState(false);
 
   const recorderRef = useRef<PCMRecorder | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const recorderTokenRef = useRef(0);
+  const requestTokenRef = useRef(0);
   const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // stopAndAsk quyida e'lon qilinadi, avto-stop taymeri esa undan oldin
   // kerak — ref orqali o'tkazamiz.
@@ -118,6 +122,7 @@ export function TaskInsightVoiceButton() {
   }, []);
 
   const teardownRecorder = useCallback(() => {
+    recorderTokenRef.current += 1;
     clearAutoStop();
     recorderRef.current?.destroy();
     recorderRef.current = null;
@@ -167,15 +172,21 @@ export function TaskInsightVoiceButton() {
     stopAllAudio();
 
     const rec = new PCMRecorder();
+    const recorderToken = ++recorderTokenRef.current;
     recorderRef.current = rec;
     try {
       await rec.init();
     } catch {
+      if (recorderToken !== recorderTokenRef.current) return;
       recorderRef.current = null;
       setErrorMsg(
         "Mikrofonga ruxsat berilmadi. Brauzer sozlamalarida mikrofonni yoqing.",
       );
       setState("idle");
+      return;
+    }
+    if (recorderToken !== recorderTokenRef.current || recorderRef.current !== rec) {
+      rec.destroy();
       return;
     }
     rec.start();
@@ -193,6 +204,7 @@ export function TaskInsightVoiceButton() {
     recorderRef.current = null;
     setAnalyser(null);
     setState("thinking");
+    const requestToken = ++requestTokenRef.current;
 
     let pcm: ArrayBuffer;
     let sr: number;
@@ -207,6 +219,7 @@ export function TaskInsightVoiceButton() {
 
     try {
       const res = await voiceApi.ask(pcm, sr);
+      if (requestToken !== requestTokenRef.current) return;
       const data = res.data as VoiceAskAnswer;
       setQuestion(data.question);
       setAnswer(data.answer);
@@ -214,6 +227,7 @@ export function TaskInsightVoiceButton() {
       play(data.audio_b64, data.answer);
       if (data.navigation) router.push(data.navigation.url);
     } catch (err: unknown) {
+      if (requestToken !== requestTokenRef.current) return;
       const detail =
         (err as { response?: { status?: number; data?: { detail?: string } } })
           ?.response;
@@ -241,21 +255,40 @@ export function TaskInsightVoiceButton() {
     }
   }, [state, stopAndAsk, startRecording]);
 
-  // ── Holat xulosasini eshitish ────────────────────────────────────────────
-  const speakSummary = useCallback(async () => {
+  const askText = useCallback(async () => {
+    const text = textQuestion.trim();
+    if (!text || state !== "idle") return;
+    setTextQuestion("");
     setErrorMsg(null);
+    setQuestion(text);
+    setAnswer(null);
+    setMessageDraft(null);
     setState("thinking");
+    const requestToken = ++requestTokenRef.current;
+    stopAllAudio();
     try {
-      const res = await voiceApi.summary();
-      const data = res.data as VoiceSummary;
-      setQuestion(null);
-      setAnswer(data.text);
-      play(data.audio_b64, data.text);
+      const res = await voiceApi.askText(text);
+      if (requestToken !== requestTokenRef.current) return;
+      const data = res.data as VoiceAskAnswer;
+      setQuestion(data.question);
+      setAnswer(data.answer);
+      setMessageDraft(data.message_draft ?? null);
+      setState("idle");
+      if (data.navigation) router.push(data.navigation.url);
     } catch {
-      setErrorMsg("Xulosani olishda xatolik.");
+      if (requestToken !== requestTokenRef.current) return;
+      setErrorMsg("Javob olishda xatolik. Birozdan so'ng urinib ko'ring.");
       setState("idle");
     }
-  }, [play]);
+  }, [router, state, textQuestion]);
+
+  const closePanel = useCallback(() => {
+    requestTokenRef.current += 1;
+    teardownRecorder();
+    stopAllAudio();
+    setState("idle");
+    setOpen(false);
+  }, [teardownRecorder]);
 
   // ── Yopish / tozalash ────────────────────────────────────────────────────
   const toggleMute = useCallback(() => {
@@ -270,6 +303,7 @@ export function TaskInsightVoiceButton() {
 
   useEffect(() => {
     return () => {
+      requestTokenRef.current += 1;
       teardownRecorder();
       // Audio navbat moduli global: dashboardga o'tganda komponent unmount
       // bo'ladi, lekin foydalanuvchi so'ragan javob sahifa almashgandan keyin
@@ -277,9 +311,24 @@ export function TaskInsightVoiceButton() {
     };
   }, [teardownRecorder]);
 
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) closePanel();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closePanel();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [closePanel, open]);
+
   if (!canRead || !status?.enabled) return null;
 
-  const busy = state === "thinking";
   const sendMessage = async () => {
     if (!messageDraft || sending) return;
     setSending(true);
@@ -300,24 +349,37 @@ export function TaskInsightVoiceButton() {
   };
 
   return (
-    <div className="relative inline-flex">
-      {/* ── AI tahlil trigger — mikrofon yonida, ajratib turuvchi yashil palitra ── */}
+    <div ref={containerRef} className="relative inline-flex">
+      {/* AI assistant launcher. Recording starts only from the open composer. */}
       <button
         type="button"
-        onClick={toggleMic}
-        disabled={busy}
-        title={state === "recording" ? "Savolni yuborish" : "AI tahlil — savol bering"}
-        className="inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
+        onClick={() => (open ? closePanel() : setOpen(true))}
+        title="AI yordamchi"
+        className="relative inline-flex items-center justify-center rounded-full w-10 h-10 shrink-0 text-white shadow-[0_4px_14px_-4px_rgba(20,66,144,.45)] transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/60"
         style={{ background: "linear-gradient(135deg,#1E5590 0%,#0D2E51 100%)" }}
-        aria-label="AI tahlil — topshiriqlar bo'yicha ovozli savol"
+        aria-label="AI yordamchini ochish"
+        aria-expanded={open}
       >
-        <MSIcon name={state === "recording" ? "stop" : "mic"} className="w-5 h-5" />
+        <span className="relative inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/80 text-[10px] font-extrabold leading-none">
+          AI
+        </span>
       </button>
 
-      {(state !== "idle" || answer || errorMsg || messageDraft) && (
-        <div className="absolute right-0 top-12 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-2xl border bg-background p-4 shadow-xl">
+      {open && (
+        <div className="absolute right-0 top-14 z-50 flex max-h-[min(36rem,calc(100vh-8rem))] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border/80 bg-background shadow-[0_20px_55px_-18px_rgba(13,46,81,.38)] ring-1 ring-black/[0.03] dark:ring-white/[0.04]">
+          <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#154273] text-white">
+                <span className="relative inline-flex h-5 w-5 items-center justify-center rounded border border-white/80 text-[9px] font-extrabold">
+                  AI
+                </span>
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">AI yordamchi</p>
+                <p className="truncate text-[11px] text-muted-foreground">Matn yoki ovoz bilan savol bering</p>
+              </div>
+            </div>
             <div className="flex items-center justify-between gap-2">
-              <span>AI tahlil</span>
               <button
                 type="button"
                 onClick={toggleMute}
@@ -331,32 +393,20 @@ export function TaskInsightVoiceButton() {
                 />
                 {muted ? "Ovoz o'chiq" : "Ovoz yoniq"}
               </button>
+              <button
+                type="button"
+                onClick={closePanel}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="AI yordamchini yopish"
+              >
+                <MSIcon name="close" className="h-4 w-4" />
+              </button>
             </div>
+          </div>
 
-          <div className="flex flex-col items-center gap-4 py-2">
-            {/* Mikrofon tugmasi — bosib gapiring, yana bosing */}
-            <button
-              type="button"
-              onClick={toggleMic}
-              disabled={busy}
-              className={[
-                "inline-flex items-center justify-center rounded-full w-20 h-20 text-white transition-all",
-                "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E5590]/40",
-                state === "recording"
-                  ? "bg-red-600 animate-pulse"
-                  : "bg-gradient-to-br from-[#1E5590] to-[#0D2E51]",
-                busy ? "opacity-60 cursor-not-allowed" : "hover:brightness-110",
-              ].join(" ")}
-              aria-label={state === "recording" ? "To'xtatish" : "Gapirish"}
-            >
-              <MSIcon
-                name={state === "recording" ? "stop" : "mic"}
-                className="w-9 h-9"
-              />
-            </button>
-
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
             {state === "recording" && (
-              <>
+              <div className="rounded-xl bg-red-50 p-3 dark:bg-red-950/20">
                 <div className="text-sm text-muted-foreground">
                   Tinglanmoqda — {elapsed}
                 </div>
@@ -373,7 +423,7 @@ export function TaskInsightVoiceButton() {
                     ? `${remaining} soniyadan so'ng avtomatik yuboriladi.`
                     : "Savolingizni ayting, keyin tugmani yana bosing."}
                 </p>
-              </>
+              </div>
             )}
 
             {state === "thinking" && (
@@ -394,14 +444,6 @@ export function TaskInsightVoiceButton() {
               </div>
             )}
 
-            {state === "idle" && !answer && !errorMsg && (
-              <p className="text-xs text-center text-muted-foreground px-4">
-                Tugmani bosing va so&apos;rang, masalan: &laquo;Menga kechikkan
-                topshiriqlar haqida ma&apos;lumot ber&raquo;. Eng ko&apos;pi{" "}
-                {MAX_RECORD_SECONDS} soniya.
-              </p>
-            )}
-
             {errorMsg && (
               <p className="text-xs text-center text-destructive px-4" role="alert">
                 {errorMsg}
@@ -409,13 +451,13 @@ export function TaskInsightVoiceButton() {
             )}
 
             {question && (
-              <div className="w-full text-xs text-muted-foreground">
-                <span className="font-medium">Savolingiz:</span> {question}
+              <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-[#154273] px-3 py-2 text-sm leading-relaxed text-white">
+                {question}
               </div>
             )}
 
             {answer && (
-              <div className="w-full rounded-xl bg-muted/60 p-3 text-sm leading-relaxed whitespace-pre-wrap">
+              <div className="mr-auto max-w-[92%] rounded-2xl rounded-bl-md bg-muted/70 p-3 text-sm leading-relaxed whitespace-pre-wrap">
                 {answer}
               </div>
             )}
@@ -433,16 +475,52 @@ export function TaskInsightVoiceButton() {
               </div>
             )}
 
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={speakSummary}
-              disabled={busy || state === "recording"}
-              className="gap-2"
+          </div>
+
+          <div className="border-t bg-background p-3">
+            <form
+              className="flex items-end gap-2 rounded-2xl border bg-muted/30 p-1.5 focus-within:border-[#1E5590]/60 focus-within:ring-2 focus-within:ring-[#1E5590]/10"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void askText();
+              }}
             >
-              <MSIcon name="summarize" className="w-4 h-4" />
-              Holat xulosasi
-            </Button>
+              <textarea
+                rows={1}
+                value={textQuestion}
+                onChange={(event) => setTextQuestion(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void askText();
+                  }
+                }}
+                disabled={state !== "idle"}
+                placeholder={state === "recording" ? "Ovoz yozilmoqda..." : "Savolingizni yozing..."}
+                aria-label="AI yordamchiga savol"
+                className="max-h-28 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground disabled:opacity-60"
+              />
+              <button
+                type="button"
+                onClick={toggleMic}
+                disabled={state === "thinking" || state === "speaking"}
+                className={[
+                  "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E5590]/50",
+                  state === "recording" ? "animate-pulse bg-red-600" : "bg-[#154273] hover:bg-[#1E5590]",
+                ].join(" ")}
+                aria-label={state === "recording" ? "Ovozli savolni yuborish" : "Ovozli savol yozish"}
+              >
+                <MSIcon name={state === "recording" ? "stop" : "mic"} className="h-4 w-4" />
+              </button>
+              <button
+                type="submit"
+                disabled={state !== "idle" || !textQuestion.trim()}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#154273] text-white transition-colors hover:bg-[#1E5590] disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="Matnli savolni yuborish"
+              >
+                <MSIcon name="arrow_upward" className="h-4 w-4" />
+              </button>
+            </form>
           </div>
         </div>
       )}

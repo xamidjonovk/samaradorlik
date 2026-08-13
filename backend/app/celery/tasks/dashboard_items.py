@@ -56,7 +56,9 @@ async def _do_notify() -> int:
         items = list(result.scalars().unique().all())
 
         for item in items:
-            due_at = item.cycle_due_at or svc.next_due_at(item.period, now)
+            due_at = item.cycle_due_at or svc.next_due_at(
+                item.period, now, item.deadline_schedule
+            )
             pre_deadline = due_at - timedelta(hours=1)
             post_deadline = due_at + timedelta(hours=1)
             if now >= post_deadline:
@@ -64,7 +66,9 @@ async def _do_notify() -> int:
                 if not has_upload:
                     title = f"Hisobot muddati o'tdi: {item.title}"
                     body = "Excel fayl hali yuklanmagan. Iltimos, darhol yuklang."
-                item.cycle_due_at = svc.next_due_at(item.period, due_at)
+                item.cycle_due_at = svc.next_due_at(
+                    item.period, due_at, item.deadline_schedule
+                )
                 item.next_notify_at = item.cycle_due_at - timedelta(hours=1)
             else:
                 has_upload = svc.has_upload_for_occurrence(item, due_at)
@@ -72,7 +76,8 @@ async def _do_notify() -> int:
                 # misleading "yaqinlashmoqda" message after the deadline.
                 if not has_upload and now < due_at:
                     title = f"Muddat yaqinlashmoqda: {item.title}"
-                    body = "Hisobot muddati 20:00 da. Excel faylni yuklang."
+                    local_due = due_at.astimezone(svc.TASHKENT).strftime("%H:%M")
+                    body = f"Hisobot muddati {local_due} da. Excel faylni yuklang."
                 item.cycle_due_at = due_at
                 item.next_notify_at = post_deadline
             should_send = not has_upload and (now >= post_deadline or now < due_at)

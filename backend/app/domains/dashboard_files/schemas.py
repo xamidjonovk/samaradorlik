@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.domains.dashboard_files.models import DashboardPeriod, SubmissionStatus
 
@@ -173,6 +173,35 @@ class ReportTableFilterSpec(BaseModel):
     value: float | str
 
 
+class ReportTableDrilldownGroupSpec(BaseModel):
+    """Bitta Excel qatoridagi semantik ustunlar guruhi (masalan soha)."""
+
+    label: str = Field(min_length=1, max_length=160)
+    columns: List[ReportTableColumnSpec] = Field(default_factory=list)
+
+
+class ReportTableDrilldownSpec(BaseModel):
+    """Mini jadval qatori bosilganda ko'rsatiladigan bog'liq Excel qatorlari.
+
+    `mode="rows"` da `columns`ning birinchisi bola nomi. `column_groups` da
+    har bir `groups[]` bitta soha va o'sha sohaning ustunlarini ifodalaydi.
+    """
+
+    title: str = Field(default="Tafsilotlar", max_length=120)
+    mode: Literal["rows", "column_groups"] = "rows"
+    sheet: str = Field(default="", max_length=255)
+    parent_column: str = Field(default="", max_length=255)
+    columns: List[ReportTableColumnSpec] = Field(default_factory=list)
+    groups: List[ReportTableDrilldownGroupSpec] = Field(default_factory=list, max_length=100)
+    sort_by: str = Field(default="", max_length=255)
+    aggregate: Aggregate = "sum"
+    direction: TableDirection = "best"
+    limit: int = Field(default=20, ge=1, le=1000)
+    row_from: Optional[int] = Field(default=None, ge=1)
+    row_to: Optional[int] = Field(default=None, ge=1)
+    skip_totals: bool = True
+
+
 class ReportTableSpec(BaseModel):
     """«Mini jadval» — tanlangan Excel ustunlaridan iborat oddiy jadval.
 
@@ -208,6 +237,8 @@ class ReportTableSpec(BaseModel):
     row_from: Optional[int] = Field(default=None, ge=1)
     row_to: Optional[int] = Field(default=None, ge=1)
     skip_totals: bool = True
+    #: Ixtiyoriy qator tafsiloti. Bo'sh bo'lsa jadvalning eski xatti-harakati.
+    drilldown: Optional[ReportTableDrilldownSpec] = None
     #: Eski dashboardlarda butun mini jadval uchun bitta birlik saqlangan.
     #: Endi birlik `columns[].unit` da; maydon faqat eski JSONni o'qish uchun.
     unit: str = Field(default="", max_length=24)
@@ -267,13 +298,23 @@ class ReportBannerSectorSpec(BaseModel):
     plan_column: str = Field(default="", max_length=255)
     fact_column: str = Field(default="", max_length=255)
     percent_column: str = Field(default="", max_length=255)
+    #: Yangi umumiy format: banner ustuni kaliti -> shu sohaning Excel ustuni.
+    values: dict[str, str] = {}
 
 
 class ReportBannerColumnSpec(BaseModel):
-    """Bannerda ko'rinadigan dinamik ustun."""
+    """Bannerning bitta, mustaqil sozlanadigan qiymat ustuni."""
 
-    key: Literal["percent", "plan", "fact", "difference"]
+    #: Ichki barqaror kalit. Eski bannerlarda percent/plan/fact/difference.
+    key: str = Field(min_length=1, max_length=80)
     label: str = Field(min_length=1, max_length=60)
+    column: str = Field(default="", max_length=255)
+    calculation: Literal["source", "difference"] = "source"
+    plan_column: str = Field(default="", max_length=255)
+    fact_column: str = Field(default="", max_length=255)
+    unit: str = Field(default="", max_length=24)
+    decimal_places: Optional[int] = Field(default=None, ge=0, le=6)
+    value_format: Literal["auto", "raw"] = "auto"
 
 
 def _default_banner_columns() -> list[ReportBannerColumnSpec]:
@@ -298,7 +339,7 @@ class ReportBannerSpec(BaseModel):
     #: Promtda so'ralgan tartibda ko'rinadigan ustunlar. Eski saqlangan
     #: bannerlarda maydon yo'q — ular oldingi to'rtta ustun bilan ochiladi.
     columns: List[ReportBannerColumnSpec] = Field(
-        default_factory=_default_banner_columns, min_length=1, max_length=4
+        default_factory=_default_banner_columns, min_length=1, max_length=10
     )
     value_font_size: int = Field(default=26, ge=14, le=64)
     value_font_weight: Literal["medium", "semibold", "bold", "extrabold", "black"] = "black"
@@ -425,6 +466,42 @@ class SubmissionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DashboardDeadlineSchedule(BaseModel):
+    """Recurring deadline controls, interpreted in Asia/Tashkent time."""
+
+    use_default: bool = True
+    time: str = Field(default="20:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    weekday: int = Field(default=4, ge=0, le=6)  # Monday=0
+    month_day: int = Field(default=10, ge=1, le=31)
+    quarterly_dates: List[str] = Field(
+        default_factory=lambda: ["03-31", "06-30", "09-30", "12-31"],
+        min_length=4,
+        max_length=4,
+    )
+
+    @field_validator("quarterly_dates")
+    @classmethod
+    def validate_quarterly_dates(cls, values: List[str]) -> List[str]:
+        from datetime import datetime as dt
+
+        for index, value in enumerate(values):
+            try:
+                parsed = dt.strptime(f"2024-{value}", "%Y-%m-%d")
+            except ValueError as exc:
+                raise ValueError("Chorak sanasi MM-DD formatida bo'lishi kerak") from exc
+            allowed_months = (
+                {1, 2, 3, 4},
+                {4, 5, 6, 7},
+                {7, 8, 9, 10},
+                {10, 11, 12, 1},
+            )[index]
+            if parsed.month not in allowed_months:
+                raise ValueError(
+                    f"{index + 1}-chorak sanasi chorak ichida yoki undan keyingi oyda bo'lishi kerak"
+                )
+        return values
+
+
 class DashboardItemOut(BaseModel):
     id: UUID
     title: str
@@ -433,6 +510,9 @@ class DashboardItemOut(BaseModel):
     assignee_id: UUID
     assignee_name: Optional[str] = None
     period: DashboardPeriod
+    deadline_schedule: DashboardDeadlineSchedule = Field(
+        default_factory=DashboardDeadlineSchedule
+    )
     prompt_text: str
     has_template: bool = False
     template_filename: Optional[str] = None
@@ -457,6 +537,7 @@ class DashboardItemUpdate(BaseModel):
     category_id: Optional[UUID] = None
     assignee_id: Optional[UUID] = None
     period: Optional[DashboardPeriod] = None
+    deadline_schedule: Optional[DashboardDeadlineSchedule] = None
     prompt_text: Optional[str] = Field(default=None, min_length=1)
     is_active: Optional[bool] = None
     # Dashboard ta'rifi. `category_id` kabi bu ham haqiqiy nullable: null

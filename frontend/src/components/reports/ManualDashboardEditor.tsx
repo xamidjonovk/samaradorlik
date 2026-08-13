@@ -88,12 +88,18 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
             {(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => (
               <div key={column.key}>
                 <span className="px-1 text-[10px] uppercase text-muted-foreground">{column.label}</span>
-                <DecimalInput ariaLabel={`Banner ${column.key}`} value={banner.totals[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].totals[column.key] = value; })} className={field} />
+                <DecimalInput ariaLabel={`Banner ${column.key}`} value={banner.values?.[column.key] ?? banner.totals[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => {
+                  const target = next.banners![bannerIndex];
+                  target.values = { ...(target.values ?? {}), [column.key]: value };
+                })} className={field} />
               </div>
             ))}
           </div>
-          {banner.sectors.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.sectors.map((sector, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Soha nomi" value={sector.label} onChange={(e) => update((next) => { next.banners![bannerIndex].sectors[rowIndex].label = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Soha ${column.key}`} value={sector[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].sectors[rowIndex][column.key] = value; })} className={field} /></td>)}</tr>)}</tbody></table>}
-          {banner.regions.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.regions.map((region, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Hudud nomi" value={region.name} onChange={(e) => update((next) => { next.banners![bannerIndex].regions[rowIndex].name = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Hudud ${column.key}`} value={region[column.key] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].regions[rowIndex][column.key] = value; })} className={field} /></td>)}</tr>)}</tbody></table>}
+          {banner.sectors.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.sectors.map((sector, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Soha nomi" value={sector.label} onChange={(e) => update((next) => { next.banners![bannerIndex].sectors[rowIndex].label = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Soha ${column.key}`} value={sector.values?.[column.key] ?? sector[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => {
+            const target = next.banners![bannerIndex].sectors[rowIndex];
+            target.values = { ...(target.values ?? {}), [column.key]: value };
+          })} className={field} /></td>)}</tr>)}</tbody></table>}
+          {banner.regions.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.regions.map((region, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Hudud nomi" value={region.name} onChange={(e) => update((next) => { next.banners![bannerIndex].regions[rowIndex].name = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Hudud ${column.key}`} value={region[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => { next.banners![bannerIndex].regions[rowIndex][column.key as "plan" | "fact" | "percent" | "difference"] = value; })} className={field} /></td>)}</tr>)}</tbody></table>}
         </section>
       ))}
 

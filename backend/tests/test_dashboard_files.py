@@ -131,6 +131,62 @@ def test_occurrence_deadlines_are_fixed_at_tashkent_20_00():
     assert pre == due - timedelta(hours=1) and post == due + timedelta(hours=1)
 
 
+def test_custom_deadline_schedules_cover_every_cadence():
+    now = datetime(2026, 8, 13, 12, tzinfo=timezone.utc)  # Thursday 17:00 local
+    base = {
+        "use_default": False,
+        "time": "09:30",
+        "weekday": 0,
+        "month_day": 25,
+        "quarterly_dates": ["02-15", "05-20", "08-14", "11-05"],
+    }
+
+    assert svc.next_due_at(DashboardPeriod.DAILY, now, base) == datetime(
+        2026, 8, 14, 4, 30, tzinfo=timezone.utc
+    )
+    assert svc.next_due_at(DashboardPeriod.WEEKLY, now, base) == datetime(
+        2026, 8, 17, 4, 30, tzinfo=timezone.utc
+    )
+    assert svc.next_due_at(DashboardPeriod.MONTHLY, now, base) == datetime(
+        2026, 8, 25, 4, 30, tzinfo=timezone.utc
+    )
+    quarterly = svc.next_due_at(DashboardPeriod.QUARTERLY, now, base)
+    assert quarterly == datetime(2026, 8, 14, 4, 30, tzinfo=timezone.utc)
+    assert svc.previous_due_at(DashboardPeriod.QUARTERLY, quarterly, base) == datetime(
+        2026, 5, 20, 4, 30, tzinfo=timezone.utc
+    )
+
+
+def test_month_day_31_clamps_to_short_month():
+    schedule = {
+        "use_default": False,
+        "time": "20:00",
+        "weekday": 4,
+        "month_day": 31,
+        "quarterly_dates": ["03-31", "06-30", "09-30", "12-31"],
+    }
+    now = datetime(2027, 2, 1, tzinfo=timezone.utc)
+    assert svc.next_due_at(DashboardPeriod.MONTHLY, now, schedule) == datetime(
+        2027, 2, 28, 15, tzinfo=timezone.utc
+    )
+
+
+def test_q4_deadline_can_be_in_following_january():
+    schedule = {
+        "use_default": False,
+        "time": "10:00",
+        "weekday": 4,
+        "month_day": 10,
+        "quarterly_dates": ["04-05", "07-05", "10-05", "01-15"],
+    }
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    due = svc.next_due_at(DashboardPeriod.QUARTERLY, now, schedule)
+    assert due == datetime(2027, 1, 15, 5, tzinfo=timezone.utc)
+    assert svc.previous_due_at(DashboardPeriod.QUARTERLY, due, schedule) == datetime(
+        2026, 10, 5, 5, tzinfo=timezone.utc
+    )
+
+
 def test_occurrence_upload_window_stops_both_reminders():
     due = datetime(2026, 8, 13, 15, tzinfo=timezone.utc)
     upload = SimpleNamespace(
@@ -1183,7 +1239,7 @@ def test_dashboard_daily_banner_keeps_missing_metrics_empty():
     assert [row["name"] for row in banner["regions"]] == ["B", "A"]
 
 
-def test_dashboard_banner_requires_an_expandable_sector_table():
+def test_dashboard_banner_keeps_working_without_optional_sector_table():
     from app.domains.dashboard_files import dashboard as dash
 
     parsed = {
@@ -1204,8 +1260,48 @@ def test_dashboard_banner_requires_an_expandable_sector_table():
         "sectors": [], "region_column": "Hudud", "region_fact_column": "Jami",
     }]}, parsed, trusted=False)
 
-    assert spec["banners"] == []
-    assert any("sohalar kesimi bo'sh" in reason for reason in rejects)
+    assert rejects == []
+    assert len(spec["banners"]) == 1
+    assert spec["banners"][0]["sectors"] == []
+    computed = dash.compute(spec, parsed)["banners"][0]
+    assert computed["values"]["fact"] == 10
+    assert computed["sectors"] == []
+
+
+def test_dashboard_banner_supports_ten_independent_formatted_columns():
+    from app.domains.dashboard_files import dashboard as dash
+
+    numeric_columns = [f"Qiymat {index}" for index in range(1, 11)]
+    parsed = {
+        "sheet_name": "S",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            *[{"name": name, "type": "number"} for name in numeric_columns],
+        ],
+        "rows": [{"Hudud": "Toshkent viloyati", **{
+            name: index for index, name in enumerate(numeric_columns, 1)
+        }}],
+    }
+    raw = {"banners": [{
+        "title": "Davr", "sheet": "S",
+        "total_row_column": "Hudud", "total_row_value": "Toshkent viloyati",
+        "columns": [{
+            "key": f"metric_{index}", "label": f"Ko'rsatkich {index}",
+            "column": name, "unit": "%" if index == 1 else "ta",
+            "decimal_places": index % 3, "value_format": "auto",
+        } for index, name in enumerate(numeric_columns, 1)],
+        "sectors": [],
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    assert len(spec["banners"][0]["columns"]) == 10
+    computed = dash.compute(spec, parsed)["banners"][0]
+    assert computed["values"] == {
+        f"metric_{index}": float(index) for index in range(1, 11)
+    }
+    assert computed["columns"][0]["unit"] == "%"
+    assert computed["columns"][0]["decimal_places"] == 1
 
 
 def test_banner_sheet_mentions_do_not_confuse_july_with_longer_names():
@@ -1537,6 +1633,229 @@ def _simple_book():
     from app.domains.data_reports.excel import parse_workbook
 
     return parse_workbook(_multi_sheet_bytes())
+
+
+def test_mini_table_optional_drilldown_links_only_related_excel_rows():
+    """Ko'rinadigan ota nomi tahrirlangan bo'lsa ham bog'lanish Excelning asl
+    qiymati bilan qoladi; boshqa tumanning sohalari aralashmasligi kerak."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.domains.dashboard_files import dashboard as dash
+    from app.domains.data_reports.excel import parse_workbook
+
+    wb = Workbook()
+    parent = wb.active
+    parent.title = "Hududlar"
+    parent.append(["Hudud", "Reja", "Fakt"])
+    parent.append(["Bekobod", 100, 80])
+    parent.append(["Angren", 70, 65])
+    children = wb.create_sheet("Sohalar")
+    children.append(["Hudud", "Soha", "Reja", "Fakt"])
+    children.append(["Bekobod", "Sanoat", 60, 45])
+    children.append(["Bekobod", "Qurilish", 40, 35])
+    children.append(["Angren", "Sanoat", 70, 65])
+    payload = io.BytesIO()
+    wb.save(payload)
+    book = parse_workbook(payload.getvalue())
+
+    spec, rejects = dash.validate_spec({"tables": [{
+        "title": "Hududlar",
+        "sheet": "Hududlar",
+        "columns": [{"column": "Hudud"}, {"column": "Fakt"}],
+        "row_labels": {"Bekobod": "Bekobod tumani"},
+        "aggregate": "sum",
+        "direction": "worst",
+        "limit": 10,
+        "drilldown": {
+            "title": "Sohalar kesimida",
+            "sheet": "Sohalar",
+            "parent_column": "Hudud",
+            "columns": [
+                {"column": "Soha"},
+                {"column": "Reja"},
+                {"column": "Fakt"},
+                {"column": "__difference__", "calculation": "difference",
+                 "plan_column": "Reja", "fact_column": "Fakt", "label": "Farq"},
+            ],
+            "aggregate": "sum",
+            "direction": "best",
+            "limit": 20,
+        },
+    }]}, book, trusted=False)
+
+    assert rejects == []
+    table = dash.compute(spec, book)["tables"][0]
+    assert table["drilldown"]["title"] == "Sohalar kesimida"
+    bekobod = next(row for row in table["rows"] if row["name"] == "Bekobod tumani")
+    angren = next(row for row in table["rows"] if row["name"] == "Angren")
+    assert [row["name"] for row in bekobod["children"]] == ["Sanoat", "Qurilish"]
+    assert bekobod["children"][0]["values"]["__difference__"] == -15
+    assert [row["name"] for row in angren["children"]] == ["Sanoat"]
+
+
+def test_mini_table_without_drilldown_keeps_plain_rows():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = _simple_book()
+    spec, _ = dash.validate_spec({"tables": [{
+        "title": "Oddiy",
+        "sheet": "Tumanlar",
+        "columns": [{"column": "Tuman"}, {"column": "Fakt"}],
+        "aggregate": "sum",
+        "direction": "best",
+        "limit": 5,
+    }]}, book)
+    table = dash.compute(spec, book)["tables"][0]
+    assert table["drilldown"] is None
+    assert all("children" not in row for row in table["rows"])
+
+
+def test_mini_table_column_group_drilldown_reads_children_from_same_parent_row():
+    """Bitta hudud qatoridagi ko'p pog'onali soha ustunlari ochilganda har
+    biri alohida bola qatoriga aylanadi; JAMI ustunlari ota jadvalda qoladi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = {"sheets": [{
+        "sheet_name": "Iyul",
+        "row_count": 2,
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "JAMI · reja", "type": "number"},
+            {"name": "JAMI · amalda", "type": "number"},
+            {"name": "Investitsiya loyihalari · reja", "type": "number"},
+            {"name": "Investitsiya loyihalari · amalda", "type": "number"},
+            {"name": "Investitsiya loyihalari · foizda", "type": "number", "percent_format": True},
+            {"name": "Xizmat ko'rsatish · reja", "type": "number"},
+            {"name": "Xizmat ko'rsatish · amalda", "type": "number"},
+            {"name": "Xizmat ko'rsatish · foizda", "type": "number", "percent_format": True},
+        ],
+        "rows": [
+            {"Hudud": "Nurafshon", "JAMI · reja": 153, "JAMI · amalda": 401,
+             "Investitsiya loyihalari · reja": 13, "Investitsiya loyihalari · amalda": 1,
+             "Investitsiya loyihalari · foizda": 0.077,
+             "Xizmat ko'rsatish · reja": 17, "Xizmat ko'rsatish · amalda": 75,
+             "Xizmat ko'rsatish · foizda": 4.41},
+            {"Hudud": "Bekobod", "JAMI · reja": 298, "JAMI · amalda": 315,
+             "Investitsiya loyihalari · reja": 34, "Investitsiya loyihalari · amalda": 23,
+             "Investitsiya loyihalari · foizda": 0.676,
+             "Xizmat ko'rsatish · reja": 52, "Xizmat ko'rsatish · amalda": 56,
+             "Xizmat ko'rsatish · foizda": 1.077},
+        ],
+    }]}
+    raw = {"tables": [{
+        "title": "Hududlar",
+        "sheet": "Iyul",
+        "columns": [{"column": "Hudud"}, {"column": "JAMI · reja"}, {"column": "JAMI · amalda"}],
+        "aggregate": "sum", "direction": "best", "limit": 10,
+        "drilldown": {
+            "title": "Sohalar kesimida", "mode": "column_groups",
+            "sheet": "Iyul", "parent_column": "Hudud", "aggregate": "first",
+            "groups": [
+                {"label": "Investitsiya loyihalari", "columns": [
+                    {"column": "Investitsiya loyihalari · reja", "label": "Reja"},
+                    {"column": "Investitsiya loyihalari · amalda", "label": "Amalda"},
+                    {"column": "Investitsiya loyihalari · foizda", "label": "Foizda", "unit": "%"},
+                ]},
+                {"label": "Xizmat ko'rsatish", "columns": [
+                    {"column": "Xizmat ko'rsatish · reja", "label": "Reja"},
+                    {"column": "Xizmat ko'rsatish · amalda", "label": "Amalda"},
+                    {"column": "Xizmat ko'rsatish · foizda", "label": "Foizda", "unit": "%"},
+                ]},
+            ],
+        },
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, book, trusted=False)
+    assert rejects == []
+    table = dash.compute(spec, book)["tables"][0]
+    nurafshon = next(row for row in table["rows"] if row["name"] == "Nurafshon")
+    bekobod = next(row for row in table["rows"] if row["name"] == "Bekobod")
+    assert [child["name"] for child in nurafshon["children"]] == [
+        "Investitsiya loyihalari", "Xizmat ko'rsatish",
+    ]
+    assert list(nurafshon["children"][0]["values"].values()) == [13, 1, 0.077]
+    assert nurafshon["children"][0]["formats"]["__group_value_2"]["percent_mode"] == "fraction"
+    assert list(bekobod["children"][0]["values"].values()) == [34, 23, 0.676]
+    assert [column["label"] for column in table["drilldown"]["columns"]] == [
+        "Nomi", "Reja", "Amalda", "Foizda",
+    ]
+
+
+def test_column_group_drilldown_safely_normalizes_bad_limit_and_count_difference():
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = {"sheets": [{
+        "sheet_name": "S",
+        "row_count": 1,
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Jami", "type": "number"},
+            {"name": "Soha · reja", "type": "number"},
+            {"name": "Soha · amalda", "type": "number"},
+        ],
+        "rows": [{"Hudud": "A", "Jami": 5, "Soha · reja": 2, "Soha · amalda": 5}],
+    }]}
+    spec, _ = dash.validate_spec({"tables": [{
+        "title": "T", "sheet": "S",
+        "columns": [{"column": "Hudud"}, {"column": "Jami"}],
+        "aggregate": "sum", "direction": "best", "limit": 5,
+        "drilldown": {
+            "title": "D", "mode": "column_groups", "sheet": "S",
+            "parent_column": "Hudud", "aggregate": "count", "limit": "abc",
+            "groups": [{"label": "Soha", "columns": [{
+                "column": "__difference__", "calculation": "difference",
+                "plan_column": "Soha · reja", "fact_column": "Soha · amalda",
+                "label": "Farq",
+            }]}],
+        },
+    }]}, book, trusted=False)
+
+    drill = spec["tables"][0]["drilldown"]
+    assert drill["limit"] == 20
+    assert drill["aggregate"] == "sum"
+    child = dash.compute(spec, book)["tables"][0]["rows"][0]["children"][0]
+    assert child["values"]["__group_value_0"] == 3
+
+
+def test_contradictory_rows_drilldown_auto_switches_to_grouped_headers():
+    """LLM ota va bola nomiga bir xil hudud ustunini tanlasa, hudud o'ziga
+    child bo'lmasin; non-JAMI grouped headerlar avtomatik childga aylansin."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    book = {"sheets": [{
+        "sheet_name": "Iyul", "row_count": 1,
+        "columns": [
+            {"name": "Hududlar nomi", "type": "text"},
+            {"name": "JAMI · reja", "type": "number"},
+            {"name": "Investitsiya · reja", "type": "number"},
+            {"name": "Investitsiya · amalda", "type": "number"},
+            {"name": "Investitsiya · foizda", "type": "number", "percent_format": True},
+            {"name": "Manzil · nomi", "type": "text"},
+        ],
+        "rows": [{"Hududlar nomi": "Nurafshon", "JAMI · reja": 153,
+                  "Investitsiya · reja": 13, "Investitsiya · amalda": 1,
+                  "Investitsiya · foizda": 0.077, "Manzil · nomi": "Markaz"}],
+    }]}
+    raw = {"tables": [{
+        "title": "Hududlar", "sheet": "Iyul",
+        "columns": [{"column": "Hududlar nomi"}, {"column": "JAMI · reja"}],
+        "aggregate": "sum", "direction": "best", "limit": 10,
+        "drilldown": {
+            "title": "Tafsilotlar", "mode": "rows", "sheet": "Iyul",
+            "parent_column": "Hududlar nomi",
+            "columns": [{"column": "Hududlar nomi"}, {"column": "JAMI · reja"}],
+            "aggregate": "sum", "direction": "best", "limit": 20,
+        },
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, book, trusted=False)
+    assert rejects == []
+    assert spec["tables"][0]["drilldown"]["mode"] == "column_groups"
+    children = dash.compute(spec, book)["tables"][0]["rows"][0]["children"]
+    assert [child["name"] for child in children] == ["Investitsiya"]
+    assert list(children[0]["values"].values()) == [13, 1, 0.077]
 
 
 def test_manual_kpi_keeps_the_admin_value_and_needs_no_column():

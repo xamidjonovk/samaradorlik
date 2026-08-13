@@ -12,6 +12,7 @@ Two rules carry the feature:
 from __future__ import annotations
 
 import uuid
+import calendar
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -140,47 +141,109 @@ def next_cycle_start(period: DashboardPeriod, now: datetime | None = None) -> da
 PRE_DEADLINE_LEAD = timedelta(hours=2)
 TASHKENT = ZoneInfo("Asia/Tashkent")
 
+DEFAULT_DEADLINE_SCHEDULE = {
+    "use_default": True,
+    "time": "20:00",
+    "weekday": 4,
+    "month_day": 10,
+    "quarterly_dates": ["03-31", "06-30", "09-30", "12-31"],
+}
 
-def next_due_at(period: DashboardPeriod, now: datetime | None = None) -> datetime:
-    """Next 20:00 Asia/Tashkent occurrence deadline, returned as UTC."""
+
+def normalized_deadline_schedule(schedule: dict | None = None) -> dict:
+    """Return a complete schedule; legacy/explicit-default rows stay stable."""
+    if not schedule or schedule.get("use_default", True):
+        return dict(DEFAULT_DEADLINE_SCHEDULE)
+    result = dict(DEFAULT_DEADLINE_SCHEDULE)
+    result.update(schedule)
+    result["use_default"] = False
+    return result
+
+
+def _schedule_time(schedule: dict) -> tuple[int, int]:
+    hour, minute = str(schedule["time"]).split(":", 1)
+    return int(hour), int(minute)
+
+
+def _local_due(year: int, month: int, day: int, schedule: dict) -> datetime:
+    hour, minute = _schedule_time(schedule)
+    safe_day = min(day, calendar.monthrange(year, month)[1])
+    return datetime(year, month, safe_day, hour, minute, tzinfo=TASHKENT)
+
+
+def _quarter_due(cycle_year: int, index: int, value: str, schedule: dict) -> datetime:
+    """Date for one reporting quarter; Q4 January belongs to next year."""
+    month, day = (int(part) for part in value.split("-", 1))
+    year = cycle_year + 1 if index == 3 and month == 1 else cycle_year
+    return _local_due(year, month, day, schedule)
+
+
+def next_due_at(
+    period: DashboardPeriod,
+    now: datetime | None = None,
+    schedule: dict | None = None,
+) -> datetime:
+    """Next configured Asia/Tashkent deadline, returned as UTC."""
     local = (now or datetime.now(timezone.utc)).astimezone(TASHKENT)
-    candidate = local.replace(hour=20, minute=0, second=0, microsecond=0)
+    config = normalized_deadline_schedule(schedule)
+    hour, minute = _schedule_time(config)
+    candidate = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if period is DashboardPeriod.DAILY:
         if candidate <= local:
             candidate += timedelta(days=1)
     elif period is DashboardPeriod.WEEKLY:
-        candidate += timedelta(days=(4 - candidate.weekday()) % 7)
+        candidate += timedelta(days=(int(config["weekday"]) - candidate.weekday()) % 7)
         if candidate <= local:
             candidate += timedelta(days=7)
     elif period is DashboardPeriod.MONTHLY:
-        candidate = candidate.replace(day=10)
+        candidate = _local_due(local.year, local.month, int(config["month_day"]), config)
         if candidate <= local:
-            candidate = (candidate + relativedelta(months=1)).replace(day=10)
+            following = local + relativedelta(months=1)
+            candidate = _local_due(
+                following.year, following.month, int(config["month_day"]), config
+            )
     else:
-        quarter_end = ((candidate.month - 1) // 3 + 1) * 3
-        candidate = (candidate.replace(month=quarter_end, day=1) + relativedelta(months=1) - timedelta(days=1))
-        if candidate <= local:
-            candidate = (candidate + relativedelta(months=3)).replace(day=1) + relativedelta(months=1) - timedelta(days=1)
+        candidates: list[datetime] = []
+        for year in (local.year - 1, local.year, local.year + 1):
+            for index, value in enumerate(config["quarterly_dates"]):
+                candidates.append(_quarter_due(year, index, value, config))
+        candidate = min(value for value in candidates if value > local)
     return candidate.astimezone(timezone.utc)
 
 
-def previous_due_at(period: DashboardPeriod, due_at: datetime) -> datetime:
+def previous_due_at(
+    period: DashboardPeriod,
+    due_at: datetime,
+    schedule: dict | None = None,
+) -> datetime:
     """Deadline immediately preceding ``due_at`` for the same cadence."""
     local = due_at.astimezone(TASHKENT)
+    config = normalized_deadline_schedule(schedule)
     if period is DashboardPeriod.DAILY:
         previous = local - timedelta(days=1)
     elif period is DashboardPeriod.WEEKLY:
         previous = local - timedelta(days=7)
     elif period is DashboardPeriod.MONTHLY:
-        previous = local - relativedelta(months=1)
+        prior = local - relativedelta(months=1)
+        previous = _local_due(
+            prior.year, prior.month, int(config["month_day"]), config
+        )
     else:
-        previous = local - relativedelta(months=3)
+        candidates: list[datetime] = []
+        for year in (local.year - 2, local.year - 1, local.year):
+            for index, value in enumerate(config["quarterly_dates"]):
+                candidates.append(_quarter_due(year, index, value, config))
+        previous = max(value for value in candidates if value < local)
     return previous.astimezone(timezone.utc)
 
 
-def occurrence_schedule(period: DashboardPeriod, now: datetime | None = None) -> tuple[datetime, datetime, datetime]:
+def occurrence_schedule(
+    period: DashboardPeriod,
+    now: datetime | None = None,
+    schedule: dict | None = None,
+) -> tuple[datetime, datetime, datetime]:
     """Deadline and its Telegram-only 19:00/21:00 reminder windows."""
-    due = next_due_at(period, now)
+    due = next_due_at(period, now, schedule)
     return due, due - timedelta(hours=1), due + timedelta(hours=1)
 
 
@@ -299,7 +362,12 @@ async def list_items(
 def current_submission(item: DashboardItem) -> DashboardSubmission | None:
     """Newest submission inside the current cycle. The relationship is ordered
     created_at DESC, so the first hit is the newest."""
-    start = cycle_start(item.period)
+    due = getattr(item, "cycle_due_at", None) or next_due_at(
+        item.period, schedule=getattr(item, "deadline_schedule", None)
+    )
+    start = previous_due_at(
+        item.period, due, getattr(item, "deadline_schedule", None)
+    )
     for submission in item.submissions:
         created = submission.created_at
         if created.tzinfo is None:
@@ -322,7 +390,9 @@ def has_upload_for_occurrence(item: DashboardItem, due_at: datetime) -> bool:
     not required.  The half-open window also lets migrated rows work without
     adding a cycle id to historical submissions.
     """
-    start = previous_due_at(item.period, due_at)
+    start = previous_due_at(
+        item.period, due_at, getattr(item, "deadline_schedule", None)
+    )
     end = due_at + timedelta(hours=1)
     for submission in item.submissions:
         created = submission.created_at
@@ -331,6 +401,16 @@ def has_upload_for_occurrence(item: DashboardItem, due_at: datetime) -> bool:
         if start < created <= end:
             return True
     return False
+
+
+def occurrence_start(item: DashboardItem, now: datetime | None = None) -> datetime:
+    """Opening deadline boundary for the item's current configured occurrence."""
+    due = getattr(item, "cycle_due_at", None) or next_due_at(
+        item.period, now, getattr(item, "deadline_schedule", None)
+    )
+    return previous_due_at(
+        item.period, due, getattr(item, "deadline_schedule", None)
+    )
 
 
 async def pending_items_for(

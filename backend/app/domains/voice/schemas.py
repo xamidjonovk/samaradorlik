@@ -11,6 +11,12 @@ class TtsIn(BaseModel):
     text: str = Field(..., min_length=1)
 
 
+class VoiceTextAskIn(BaseModel):
+    """POST /voice/ask-text — typed question for the same assistant."""
+
+    text: str = Field(..., min_length=1, max_length=2000)
+
+
 class VoiceNavigationOut(BaseModel):
     url: str
     label: str

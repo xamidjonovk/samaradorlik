@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi, usersApi } from "@hokimiyat/shared/api";
 import type {
   DashboardItem,
+  DashboardDeadlineSchedule,
   DashboardPeriod,
   ReportDashboardSpec,
   User,
@@ -13,6 +14,10 @@ import DashboardSpecEditor, {
   isSpecEmpty,
 } from "@/components/reports/DashboardSpecEditor";
 import CategoryPicker, { NO_CATEGORY } from "@/components/reports/CategoryPicker";
+import DeadlineScheduleFields, {
+  DEFAULT_DEADLINE_SCHEDULE,
+  deadlineSchedule,
+} from "@/components/reports/DeadlineScheduleFields";
 
 import { useHasPermission } from "@/hooks/use-permissions";
 import { Badge } from "@/components/ui/badge";
@@ -362,6 +367,9 @@ function CreateItemDialog({
   const [categoryId, setCategoryId] = useState(NO_CATEGORY);
   const [assigneeId, setAssigneeId] = useState("");
   const [period, setPeriod] = useState<DashboardPeriod>("monthly");
+  const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
+    deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE),
+  );
   const [promptText, setPromptText] = useState("");
   const [template, setTemplate] = useState<File | null>(null);
   const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
@@ -372,6 +380,7 @@ function CreateItemDialog({
     setCategoryId(NO_CATEGORY);
     setAssigneeId("");
     setPeriod("monthly");
+    setSchedule(deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE));
     setPromptText("");
     setTemplate(null);
     setSpec(null);
@@ -385,6 +394,7 @@ function CreateItemDialog({
       fd.append("title", title.trim());
       fd.append("assignee_id", assigneeId);
       fd.append("period", period);
+      fd.append("deadline_schedule", JSON.stringify(schedule));
       fd.append("prompt_text", promptText.trim());
       if (categoryId !== NO_CATEGORY) fd.append("category_id", categoryId);
       if (template) fd.append("template", template);
@@ -460,11 +470,11 @@ function CreateItemDialog({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-muted-foreground">
-              Faqat Telegram botda: yaratishda, muddatdan 1 soat oldin va
-              fayl yuklanmagan bo&apos;lsa 1 soat keyin. Muddat: kunlik 20:00,
-              haftalik juma 20:00, oylik 10-sana 20:00, choraklik oxirgi kun 20:00.
-            </p>
+            <DeadlineScheduleFields
+              period={period}
+              value={schedule}
+              onChange={setSchedule}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -536,6 +546,9 @@ function EditItemDialog({
   const [categoryId, setCategoryId] = useState(item.category_id ?? NO_CATEGORY);
   const [assigneeId, setAssigneeId] = useState(item.assignee_id);
   const [period, setPeriod] = useState<DashboardPeriod>(item.period);
+  const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
+    deadlineSchedule(item.deadline_schedule),
+  );
   const [promptText, setPromptText] = useState(item.prompt_text);
   const [isActive, setIsActive] = useState(item.is_active);
   const [spec, setSpec] = useState<ReportDashboardSpec | null>(
@@ -553,6 +566,7 @@ function EditItemDialog({
         category_id: categoryId === NO_CATEGORY ? null : categoryId,
         assignee_id: assigneeId,
         period,
+        deadline_schedule: schedule,
         prompt_text: promptText.trim(),
         is_active: isActive,
         // Bo'sh ta'rif — «yo'q» degani: keyingi yuklamada AI o'zi tuzadi.
@@ -614,6 +628,11 @@ function EditItemDialog({
                 ))}
               </SelectContent>
             </Select>
+            <DeadlineScheduleFields
+              period={period}
+              value={schedule}
+              onChange={setSchedule}
+            />
           </div>
 
           <div className="space-y-1.5">

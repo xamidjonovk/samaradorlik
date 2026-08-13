@@ -120,6 +120,9 @@ class DashboardItem(Base):
     cycle_due_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), index=True
     )
+    #: User-selectable recurrence deadline definition. NULL means the legacy
+    #: defaults (20:00; Friday; day 10; quarter-end dates).
+    deadline_schedule: Mapped[dict | None] = mapped_column(JSONB)
 
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")

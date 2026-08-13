@@ -14,7 +14,7 @@
  *   • eng yaxshi / eng past — nomlar ro'yxati, ulush chizig'i bilan.
  */
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -38,8 +38,7 @@ import { formatUzNumber, formatUzValue, parseUnitScale } from "@/lib/numberForma
 import type {
   ReportChart,
   ReportBanner,
-  ReportBannerColumnKey,
-  ReportBannerMetricSet,
+  ReportBannerColumnSpec,
   ReportDashboardData,
   ReportKpiTone,
   ReportTable,
@@ -135,15 +134,22 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     { key: "fact" as const, label: "Amalda" },
     { key: "difference" as const, label: "Farq" },
   ];
-  const percent = (value: number | null, percentMode = block.percent_mode) =>
-    value === null ? "—" : formatUzValue(value, "%", 1, 1, "auto", percentMode);
-  const amount = (value: number | null, signed = false) => {
+  const amount = (value: number | null, column: ReportBannerColumnSpec) => {
     if (value === null) return "—";
-    const formatted = formatUzValue(value, block.unit ?? "ta", 1, 0);
-    return signed && value > 0 ? `+${formatted}` : formatted;
+    const formatted = formatUzValue(
+      value,
+      column.unit ?? block.unit ?? "",
+      1,
+      column.decimal_places,
+      column.value_format ?? "auto",
+      column.percent_mode ?? block.percent_mode,
+    );
+    return (column.calculation === "difference" || column.key === "difference") && value > 0 ? `+${formatted}` : formatted;
   };
-  const formatMetric = (metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) =>
-    key === "percent" ? percent(metrics[key], metrics.percent_mode) : amount(metrics[key], key === "difference");
+  const formatMetric = (
+    metrics: { values?: Record<string, number | null>; plan?: number | null; fact?: number | null; percent?: number | null; difference?: number | null },
+    column: ReportBannerColumnSpec,
+  ) => amount(metrics.values?.[column.key] ?? metrics[column.key as "plan" | "fact" | "percent" | "difference"] ?? null, column);
   const valueWeight = {
     medium: 500,
     semibold: 600,
@@ -151,19 +157,19 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     extrabold: 800,
     black: 900,
   }[block.value_font_weight ?? "black"];
-  const metric = (label: string, metrics: ReportBannerMetricSet, key: ReportBannerColumnKey) => (
+  const metric = (column: ReportBannerColumnSpec, metrics: ReportBanner["totals"] & { values?: Record<string, number | null> }) => (
     <div className={cn("flex min-w-0 flex-col text-center", block.label_position === "top" && "flex-col-reverse")}>
       <p
         className="truncate tracking-tight text-[#343C6A] dark:text-foreground"
         style={{ fontSize: block.value_font_size ?? 26, fontWeight: valueWeight }}
       >
-        {formatMetric(metrics, key)}
+        {formatMetric(metrics, column)}
       </p>
       <p
         className={cn("font-semibold uppercase tracking-[0.12em] text-muted-foreground", block.label_position === "top" ? "mb-0.5" : "mt-0.5")}
         style={{ fontSize: block.label_font_size ?? 10 }}
       >
-        {label}
+        {column.label}
       </p>
     </div>
   );
@@ -185,13 +191,18 @@ function BannerBlock({ block }: { block: ReportBanner }) {
           </div>
         </div>
 
-        <div
-          className="grid gap-x-3 gap-y-5 px-4 py-5 sm:px-6"
-          style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}
-        >
-          {columns.map((column) => (
-            <div key={column.key}>{metric(column.label, block.totals, column.key)}</div>
-          ))}
+        <div className="overflow-x-auto">
+          <div
+            className="grid gap-x-3 px-4 py-5 sm:px-6"
+            style={{
+              gridTemplateColumns: `repeat(${columns.length}, minmax(120px, 1fr))`,
+              minWidth: Math.max(360, columns.length * 120),
+            }}
+          >
+            {columns.map((column) => (
+              <div key={column.key}>{metric(column, { ...block.totals, values: block.values })}</div>
+            ))}
+          </div>
         </div>
 
         {block.sectors.length > 0 && (
@@ -225,7 +236,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
                           column.key === "percent" ? "font-bold text-[#4F6BED]" : "text-muted-foreground",
                           column.key === "difference" && "font-semibold text-foreground",
                           columnIndex === columns.length - 1 && "pr-4 sm:pr-6",
-                        )}>{formatMetric(sector, column.key)}</td>
+                        )}>{formatMetric(sector, column)}</td>
                       ))}
                     </tr>
                   ))}</tbody>
@@ -267,7 +278,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
                       column.key === "percent" ? "font-extrabold text-[#BE123C] dark:text-[#FDA4AF]" : "text-muted-foreground",
                       column.key === "difference" && "font-semibold text-foreground",
                       columnIndex === columns.length - 1 && "pr-4 sm:pr-5",
-                    )}>{formatMetric(region, column.key)}</td>
+                    )}>{formatMetric(region, column)}</td>
                   ))}
                 </tr>
               ))}</tbody>
@@ -288,6 +299,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
  * `amalda - reja` qilib hisoblanadi. Yashil/qizil `direction` dan keladi.
  */
 function TableBlock({ block }: { block: ReportTable }) {
+  const [expandedRows, setExpandedRows] = useState<Set<number>>(() => new Set());
   const green =
     block.direction === "best" || block.direction === "ascending_green";
   const accent = green ? "#10B981" : "#F43F5E";
@@ -372,10 +384,34 @@ function TableBlock({ block }: { block: ReportTable }) {
                 </td>
               </tr>
             )}
-            {block.rows.map((row, i) => (
+            {block.rows.map((row, i) => {
+              const expandable = (row.children?.length ?? 0) > 0;
+              const expanded = expandable && expandedRows.has(i);
+              const toggle = () => {
+                if (!expandable) return;
+                setExpandedRows((current) => {
+                  const next = new Set(current);
+                  if (next.has(i)) next.delete(i);
+                  else next.add(i);
+                  return next;
+                });
+              };
+              return (
+              <Fragment key={`${row.name}-${i}`}>
               <tr
-                key={`${row.name}-${i}`}
-                className="border-b border-border/30 last:border-0 hover:bg-background/60"
+                className={cn(
+                  "border-b border-border/30 last:border-0 hover:bg-background/60",
+                  expandable && "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                )}
+                onClick={toggle}
+                onKeyDown={(event) => {
+                  if (expandable && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    toggle();
+                  }
+                }}
+                tabIndex={expandable ? 0 : undefined}
+                aria-expanded={expandable ? expanded : undefined}
               >
                 <td className="px-4 py-2.5 sm:px-5">
                   <div className="flex items-center gap-2">
@@ -388,6 +424,15 @@ function TableBlock({ block }: { block: ReportTable }) {
                     <span className="min-w-0 truncate font-medium" title={row.name}>
                       {row.name}
                     </span>
+                    {expandable && (
+                      <MSIcon
+                        name="expand_more"
+                        className={cn(
+                          "ml-auto h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                          expanded && "rotate-180",
+                        )}
+                      />
+                    )}
                     {/* Qo'lda kiritilgan qator — raqami fayldan emas, shuni
                         yashirish o'quvchini chalg'itadi. */}
                     {row.manual && (
@@ -450,7 +495,58 @@ function TableBlock({ block }: { block: ReportTable }) {
                   );
                 })}
               </tr>
-            ))}
+              {expanded && block.drilldown && (
+                <tr className="border-b border-border/30 bg-background/40">
+                  <td colSpan={columns.length} className="px-3 py-3 sm:px-5">
+                    <div className="overflow-hidden rounded-[14px] border border-dashed border-border/70 bg-background/70">
+                      <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2 text-[11px] font-semibold" style={{ color: accent }}>
+                        <MSIcon name="account_tree" className="h-4 w-4" />
+                        <span className="break-words">{block.drilldown.title}</span>
+                        <span className="ml-auto shrink-0 text-muted-foreground">{row.children!.length} ta</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table
+                          className="w-full border-collapse text-[12px]"
+                          style={{ minWidth: Math.max(360, 160 + (block.drilldown.columns.length - 1) * 90) }}
+                        >
+                          <thead>
+                            <tr className="border-b border-border/40">
+                              {block.drilldown.columns.map((column, columnIndex) => (
+                                <th key={`${column.column}-${columnIndex}`} className={cn("px-3 py-2 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground", columnIndex === 0 || !column.numeric ? "text-left" : "text-right")}>
+                                  {column.label || column.column}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {row.children!.map((child, childIndex) => (
+                              <tr key={`${child.name}-${childIndex}`} className="border-b border-border/30 last:border-0">
+                                <td className="px-3 py-2 font-medium">{child.name}</td>
+                                {block.drilldown!.columns.slice(1).map((column) => {
+                                  const value = child.values[column.column];
+                                  const format = child.formats?.[column.column];
+                                  const formatted = column.numeric && value !== undefined && value !== ""
+                                    ? formatUzValue(Number(value), format?.unit ?? column.unit, 1, format?.decimal_places ?? column.decimal_places, format?.value_format ?? column.value_format, format?.percent_mode ?? column.percent_mode)
+                                    : String(value ?? "");
+                                  const displayed = (format?.calculation ?? column.calculation) === "difference" && Number(value) > 0 && formatted ? `+${formatted}` : formatted;
+                                  return (
+                                    <td key={column.column} className={cn("px-3 py-2 text-muted-foreground", column.numeric ? "text-right tabular-nums" : "text-left")}>
+                                      <span className="whitespace-normal break-words">{displayed || "—"}</span>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -1,6 +1,10 @@
 import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from "axios";
 import Cookies from "js-cookie";
-import type { ReportDashboardData, ReportDashboardSpec } from "../types";
+import type {
+  DashboardDeadlineSchedule,
+  ReportDashboardData,
+  ReportDashboardSpec,
+} from "../types";
 
 export interface RefreshMeta {
   /** Seconds until the new access token expires (from `expires_in`). */
@@ -539,6 +543,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
       category_id?: string | null;
       assignee_id?: string;
       period?: string;
+      deadline_schedule?: DashboardDeadlineSchedule;
       prompt_text?: string;
       is_active?: boolean;
       // null — ta'rifni o'chirish (keyingi yuklamada AI qaytadan tuzadi).
@@ -965,6 +970,7 @@ export const createVoiceApi = (api: AxiosInstance) => ({
       params: { sr },
       headers: { "Content-Type": "application/octet-stream" },
     }),
+  askText: (text: string) => api.post("/voice/ask-text", { text }),
   tts: (text: string) =>
     api.post("/voice/tts", { text }, { responseType: "arraybuffer" }),
   summary: () => api.get("/voice/summary"),

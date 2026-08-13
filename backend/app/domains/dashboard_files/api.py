@@ -23,6 +23,7 @@ from app.domains.dashboard_files.models import (
 from app.domains.dashboard_files.schemas import (
     CategoryCreate,
     CategoryOut,
+    DashboardDeadlineSchedule,
     DashboardItemOut,
     DashboardItemUpdate,
     DashboardPreviewOut,
@@ -138,6 +139,7 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
         assignee_id=item.assignee_id,
         assignee_name=await _user_name(db, item.assignee_id),
         period=item.period,
+        deadline_schedule=svc.normalized_deadline_schedule(item.deadline_schedule),
         prompt_text=item.prompt_text,
         has_template=bool(item.template_minio_key),
         template_filename=item.template_filename,
@@ -263,6 +265,18 @@ def _parse_spec_field(raw: str | None) -> dict | None:
     return None if dash.is_empty(data) else data
 
 
+def _parse_deadline_schedule(raw: str | None) -> dict:
+    text = (raw or "").strip()
+    if not text:
+        return svc.normalized_deadline_schedule()
+    try:
+        return DashboardDeadlineSchedule.model_validate_json(text).model_dump()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=400, detail=f"Muddat sozlamasi noto'g'ri: {exc}"
+        ) from exc
+
+
 def _stream_object(minio_key: str, filename: str) -> StreamingResponse:
     stream = get_object_stream(minio_key)
 
@@ -346,6 +360,7 @@ async def create_item(
     dashboard_spec: Optional[str] = Form(
         None, description="JSON: admin tahrirlagan dashboard ta'rifi (ixtiyoriy)"
     ),
+    deadline_schedule: Optional[str] = Form(None),
     current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
     db: AsyncSession = Depends(get_db),
 ):
@@ -362,6 +377,7 @@ async def create_item(
     if category_id is not None and await svc.get_category(db, category_id) is None:
         raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
 
+    schedule = _parse_deadline_schedule(deadline_schedule)
     item = DashboardItem(
         title=title,
         category_id=category_id,
@@ -370,7 +386,8 @@ async def create_item(
         prompt_text=prompt_text,
         dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
-        cycle_due_at=svc.next_due_at(period),
+        deadline_schedule=schedule,
+        cycle_due_at=svc.next_due_at(period, schedule=schedule),
         next_notify_at=None,
     )
     db.add(item)
@@ -410,6 +427,7 @@ async def create_own_item(
     dashboard_spec: Optional[str] = Form(
         None, description="JSON: tahrirlangan dashboard ta'rifi (ixtiyoriy)"
     ),
+    deadline_schedule: Optional[str] = Form(None),
     publish: bool = Form(
         False,
         description="Shablon faylni shu zahoti topshiriq ijrosi sifatida qabul qilib, dashboardga chiqarish",
@@ -451,6 +469,7 @@ async def create_own_item(
     if publish and data:
         sheets, parsed, workbook = _parse_excel_bytes(data)
 
+    schedule = _parse_deadline_schedule(deadline_schedule)
     item = DashboardItem(
         title=title,
         category_id=category_id,
@@ -459,7 +478,8 @@ async def create_own_item(
         prompt_text=prompt_text,
         dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
-        cycle_due_at=svc.next_due_at(period),
+        deadline_schedule=schedule,
+        cycle_due_at=svc.next_due_at(period, schedule=schedule),
         next_notify_at=None,
     )
     db.add(item)
@@ -522,7 +542,9 @@ async def create_own_item(
             submission.minio_key, data, template.content_type if template else None
         )
         # Joriy davr yopildi — keyingi ogohlantirish keyingi davrga.
-        item.cycle_due_at = svc.next_due_at(period)
+        item.cycle_due_at = svc.next_due_at(
+            period, schedule=item.deadline_schedule
+        )
         item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
     await db.commit()
@@ -550,9 +572,19 @@ async def update_item(
         if await db.scalar(select(User.id).where(User.id == body.assignee_id)) is None:
             raise HTTPException(status_code=400, detail="Bunday xodim topilmadi")
         item.assignee_id = body.assignee_id
+    schedule_changed = "deadline_schedule" in body.model_fields_set
+    if schedule_changed:
+        item.deadline_schedule = (
+            body.deadline_schedule.model_dump()
+            if body.deadline_schedule
+            else svc.normalized_deadline_schedule()
+        )
     if body.period is not None:
         item.period = body.period
-        item.cycle_due_at = svc.next_due_at(body.period)
+    if body.period is not None or schedule_changed:
+        item.cycle_due_at = svc.next_due_at(
+            item.period, schedule=item.deadline_schedule
+        )
         item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
     if body.is_active is not None:
         item.is_active = body.is_active
@@ -1051,7 +1083,9 @@ async def approve_submission(
         if item is not None:
             # Cycle answered — stop nagging until the next one opens.
             # Cycle answered — the next warning belongs to the following cycle.
-            item.cycle_due_at = svc.next_due_at(item.period)
+            item.cycle_due_at = svc.next_due_at(
+                item.period, schedule=item.deadline_schedule
+            )
             item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
         await db.commit()
         await db.refresh(submission)
@@ -1147,7 +1181,7 @@ async def list_tickets(
                 if item.assignee and item.assignee.avatar_key
                 else None
             ),
-            upload_overdue=submission.created_at < svc.cycle_start(item.period),
+            upload_overdue=submission.created_at < svc.occurrence_start(item),
             approved_at=submission.approved_at,
             filename=submission.filename,
             size_bytes=submission.size_bytes,

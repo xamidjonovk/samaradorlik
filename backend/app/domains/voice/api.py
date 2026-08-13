@@ -26,6 +26,7 @@ from app.domains.voice.schemas import (
     VoiceAskOut,
     VoiceStatusOut,
     VoiceSummaryOut,
+    VoiceTextAskIn,
 )
 from app.shared.core.config import settings
 from app.shared.core.rbac import Permission
@@ -83,6 +84,26 @@ async def voice_ask(
         question=question,
         answer=answer,
         audio_b64=base64.b64encode(audio).decode() if audio else None,
+        navigation=result.get("navigation"),
+        message_draft=result.get("message_draft"),
+    )
+
+
+@router.post("/ask-text", response_model=VoiceAskOut)
+async def voice_ask_text(
+    payload: VoiceTextAskIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.TASK_READ)),
+):
+    """Typed question → the same task/dashboard assistant, without STT/TTS."""
+    question = payload.text.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="question is empty")
+    result = await service.answer_question(db, user=current_user, question=question)
+    return VoiceAskOut(
+        question=question,
+        answer=result["answer"],
+        audio_b64=None,
         navigation=result.get("navigation"),
         message_draft=result.get("message_draft"),
     )

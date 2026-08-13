@@ -248,6 +248,16 @@ export interface DataReport {
 // "Dashboardga fayllar" — an admin registers a recurring Excel request aimed at
 // one employee; the employee answers with a filled sheet the LLM summarises.
 export type DashboardPeriod = "daily" | "weekly" | "monthly" | "quarterly";
+
+export interface DashboardDeadlineSchedule {
+  use_default: boolean;
+  time: string;
+  /** Monday=0 ... Sunday=6. */
+  weekday: number;
+  month_day: number;
+  /** Recurring MM-DD dates, one for each quarter. */
+  quarterly_dates: [string, string, string, string];
+}
 export type DashboardSubmissionStatus = "analysed" | "approved";
 
 export interface DashboardItemCategory {
@@ -414,8 +424,33 @@ export interface ReportTableSpec {
   row_from?: number | null;
   row_to?: number | null;
   skip_totals?: boolean;
+  // Qator bosilganda, parent_column orqali shu qatorga bog'langan Excel
+  // qatorlari ochiladi. Bo'sh bo'lsa jadval oddiyligicha qoladi.
+  drilldown?: ReportTableDrilldownSpec | null;
   // Eski saqlangan ta'riflar bilan moslik; yangi kod `columns[].unit` ishlatadi.
   unit?: string;
+}
+
+export interface ReportTableDrilldownSpec {
+  title: string;
+  mode?: "rows" | "column_groups";
+  sheet?: string;
+  parent_column: string;
+  // Birinchisi bola nomi, qolganlari ko'rsatiladigan qiymatlar.
+  columns: ReportTableColumnSpec[];
+  // `column_groups` rejimida har bir element — bitta soha va uning shu
+  // Excel qatoridagi reja/amalda/foiz kabi ustunlari.
+  groups?: {
+    label: string;
+    columns: ReportTableColumnSpec[];
+  }[];
+  sort_by?: string;
+  aggregate: ReportAggregate;
+  direction: ReportTableDirection;
+  limit?: number;
+  row_from?: number | null;
+  row_to?: number | null;
+  skip_totals?: boolean;
 }
 
 export type ReportTableFilterOperator = "gt" | "gte" | "lt" | "lte" | "eq" | "ne" | "contains";
@@ -434,13 +469,22 @@ export interface ReportBannerSectorSpec {
   plan_column: string;
   fact_column: string;
   percent_column: string;
+  values?: Record<string, string>;
 }
 
 export type ReportBannerColumnKey = "percent" | "plan" | "fact" | "difference";
 
 export interface ReportBannerColumnSpec {
-  key: ReportBannerColumnKey;
+  key: string;
   label: string;
+  column?: string;
+  calculation?: "source" | "difference";
+  plan_column?: string;
+  fact_column?: string;
+  unit?: string;
+  decimal_places?: number | null;
+  value_format?: "auto" | "raw";
+  percent_mode?: "fraction" | "points";
 }
 
 /** Davr banneri: umumiy ko'rsatkichlar, ochiladigan sohalar va past hududlar. */
@@ -538,12 +582,36 @@ export interface ReportTable {
   sort_by?: string;
   filters?: ReportTableFilterSpec[];
   sheet?: string | null;
+  drilldown?: {
+    title: string;
+    columns: {
+      column: string;
+      label: string;
+      numeric: boolean;
+      calculation?: "source" | "difference";
+      unit?: string;
+      decimal_places?: number | null;
+      value_format?: "auto" | "raw";
+      percent_mode?: "fraction" | "points";
+    }[];
+  } | null;
   rows: {
     name: string;
     // Ustun nomi → qiymat (raqamli ustunda son, matnlisida satr).
     values: Record<string, number | string>;
     // Qo'lda kiritilgan qator — raqami fayldan emas.
     manual?: boolean;
+    children?: {
+      name: string;
+      values: Record<string, number | string>;
+      formats?: Record<string, {
+        unit?: string;
+        decimal_places?: number | null;
+        value_format?: "auto" | "raw";
+        percent_mode?: "fraction" | "points";
+        calculation?: "source" | "difference";
+      }>;
+    }[];
   }[];
   index?: number;
 }
@@ -568,7 +636,8 @@ export interface ReportBanner {
   label_position?: "top" | "bottom";
   label_font_size?: number;
   totals: ReportBannerMetricSet;
-  sectors: (ReportBannerMetricSet & { label: string })[];
+  values?: Record<string, number | null>;
+  sectors: (ReportBannerMetricSet & { label: string; values?: Record<string, number | null> })[];
   regions: (ReportBannerMetricSet & { name: string })[];
   mini_table?: ReportTable | null;
   index?: number;
@@ -624,6 +693,7 @@ export interface DashboardItem {
   assignee_id: string;
   assignee_name?: string | null;
   period: DashboardPeriod;
+  deadline_schedule: DashboardDeadlineSchedule;
   prompt_text: string;
   has_template: boolean;
   template_filename?: string | null;
