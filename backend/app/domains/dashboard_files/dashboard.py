@@ -172,16 +172,21 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
   "banners": [
     {"title": "Davr ko'rsatkichi: Yanvar–iyul",
      "sheet": "varaq nomi",
+     "sheets": ["varaq nomi", "qo'shimcha varaq nomi"],
      "total_row_column": "jami qatorini topadigan ustun",
      "total_row_value": "jami qatoridagi aniq qiymat",
      "plan_column": "umumiy reja ustuni",
      "fact_column": "umumiy amalda ustuni",
      "percent_column": "umumiy foiz ustuni",
      "columns": [
-       {"key": "foiz", "label": "Foizda", "column": "foiz ustuni",
+       {"key": "foiz", "label": "Foizda", "source": "excel",
+        "sheet": "varaq nomi", "row_column": "jami qatori ustuni",
+        "row_value": "JAMI", "column": "foiz ustuni",
         "calculation": "source", "unit": "%", "decimal_places": 1,
         "value_format": "auto"},
-       {"key": "reja", "label": "Reja", "column": "reja ustuni",
+       {"key": "reja", "label": "Reja", "source": "excel",
+        "sheet": "qo'shimcha varaq nomi", "row_column": "nom ustuni",
+        "row_value": "Toshkent viloyati", "column": "reja ustuni",
         "calculation": "source", "unit": "ta", "decimal_places": 0,
         "value_format": "auto"},
        {"key": "farq", "label": "Farq", "calculation": "difference",
@@ -315,9 +320,14 @@ MAJBURIY qoidalar:
    ma'lumotni `kpis` yoki `tables` da takrorlama.
    `columns` bannerning BITTA qatorida ko'rinadigan 1..10 ta qiymatning AYNAN
    tartibidir. Har bir obyekt mustaqil: noyob `key`, foydalanuvchiga ko'rinadigan
-   `label`, haqiqiy Excel `column`, `unit`, `decimal_places` va `value_format`.
+   `label`, haqiqiy Excel `sheet`, `row_column`, `row_value`, `column`, `unit`,
+   `decimal_places` va `value_format`. Bitta bannerda bir necha varaq aytilsa,
+   ularni `sheets`ga jamla va har bir `columns[].sheet`da tegishli varaqni ber;
+   har bir varaq uchun alohida banner yaratma.
    Oddiy qiymatda `calculation="source"`; farqda `calculation="difference"`,
    `plan_column` va `fact_column`ni ber. Nom yoki qiymatni o'ylab topma.
+   `source="manual"` va `manual_value`ni AI HECH QACHON bermaydi — ular faqat
+   foydalanuvchi tahrirlagichda qo'lda kiritishi uchun.
    `value_font_size` 14..64, `label_font_size` 8..24; `value_font_weight`
    `medium|semibold|bold|extrabold|black`, `label_position` `top|bottom`.
    `sectors` ixtiyoriy: foydalanuvchi sohalar kesimini so'ramasa bo'sh ro'yxat
@@ -699,6 +709,16 @@ def validate_spec(
         if sheet is None:
             _sheet_reject(item)
             continue
+        selected_sheet_names: list[str] = []
+        for raw_sheet_name in item.get("sheets") or [sheet["sheet_name"]]:
+            selected_sheet = pick_sheet(raw_sheet_name)
+            if selected_sheet is None:
+                _sheet_reject({"sheet": raw_sheet_name})
+                continue
+            if selected_sheet["sheet_name"] not in selected_sheet_names:
+                selected_sheet_names.append(selected_sheet["sheet_name"])
+        if sheet["sheet_name"] not in selected_sheet_names:
+            selected_sheet_names.insert(0, sheet["sheet_name"])
         resolve = _column_resolver(sheet)
         numeric = _numeric_names(sheet)
 
@@ -725,9 +745,22 @@ def validate_spec(
         ]
         raw_banner_columns = item.get("columns")
         # Maydon eski saqlangan ta'riflarda yo'q. Faqat shunda avvalgi to'rtta
-        # ustunni tiklaymiz; yuborilgan bo'sh/noto'g'ri ro'yxatni yashirmaymiz.
+        # ustundan faylda haqiqatan manbasi borlarini tiklaymiz. Kunlik
+        # hisobotda faqat `fact` bo'lishi odatiy; yo'q reja/foizni majburan
+        # tekshirish butun bannerni tushirib yuborardi.
         if raw_banner_columns is None:
-            raw_banner_columns = default_banner_columns
+            raw_banner_columns = [
+                column
+                for column in default_banner_columns
+                if (
+                    column["key"] == "plan" and numeric_columns["plan_column"]
+                    or column["key"] == "fact" and numeric_columns["fact_column"]
+                    or column["key"] == "percent" and numeric_columns["percent_column"]
+                    or column["key"] == "difference"
+                    and numeric_columns["plan_column"]
+                    and numeric_columns["fact_column"]
+                )
+            ]
         banner_columns: list[dict[str, Any]] = []
         seen_banner_keys: set[str] = set()
         banner_labels = {column["key"]: column["label"] for column in default_banner_columns}
@@ -741,6 +774,33 @@ def validate_spec(
                 label = str(raw_column.get("label") or banner_labels.get(key) or raw_column.get("column") or key).strip()
                 if not label:
                     label = banner_labels.get(key) or f"Ustun {column_index + 1}"
+                source = "manual" if raw_column.get("source") == "manual" else "excel"
+                if source == "manual":
+                    # AI jadvalda yo'q raqamni fakt sifatida yozolmaydi. Qo'lda
+                    # kiritish faqat tahrirlagichdan kelgan trusted ta'rifda.
+                    manual_value = coerce_number(raw_column.get("manual_value"))
+                    if not trusted or manual_value is None:
+                        rejects.append(f'"{label}" banner qo\'lda qiymati yaroqsiz')
+                        continue
+                    banner_columns.append({
+                        "key": key,
+                        "label": label[:60],
+                        "source": "manual",
+                        "manual_value": manual_value,
+                        "unit": _clean_unit(raw_column.get("unit")),
+                        "decimal_places": _decimal_places(raw_column.get("decimal_places")),
+                        "value_format": _value_format(raw_column.get("value_format")),
+                    })
+                    seen_banner_keys.add(key)
+                    if len(banner_columns) >= 10:
+                        break
+                    continue
+                column_sheet = pick_sheet(raw_column.get("sheet") or sheet["sheet_name"])
+                if column_sheet is None:
+                    _sheet_reject(raw_column)
+                    continue
+                column_resolve = _column_resolver(column_sheet)
+                column_numeric = _numeric_names(column_sheet)
                 calculation = (
                     "difference"
                     if raw_column.get("calculation") == "difference" or key == "difference"
@@ -752,18 +812,30 @@ def validate_spec(
                     "fact": numeric_columns["fact_column"],
                 }.get(key, "")
                 raw_source = str(raw_column.get("column") or legacy_source or "").strip()
-                source_column = resolve(raw_source) if raw_source else ""
+                source_column = column_resolve(raw_source) if raw_source else ""
                 raw_plan = str(raw_column.get("plan_column") or numeric_columns["plan_column"] or "").strip()
                 raw_fact = str(raw_column.get("fact_column") or numeric_columns["fact_column"] or "").strip()
-                plan_column = resolve(raw_plan) if raw_plan else ""
-                fact_column = resolve(raw_fact) if raw_fact else ""
+                plan_column = column_resolve(raw_plan) if raw_plan else ""
+                fact_column = column_resolve(raw_fact) if raw_fact else ""
                 mapped = [plan_column, fact_column] if calculation == "difference" else [source_column]
-                if any(column is None or column not in numeric for column in mapped):
+                raw_column_row = str(raw_column.get("row_column") or item.get("total_row_column") or "").strip()
+                column_row = column_resolve(raw_column_row) if raw_column_row else ""
+                column_row_value = str(raw_column.get("row_value") or item.get("total_row_value") or "").strip()
+                if (
+                    any(column is None or column not in column_numeric for column in mapped)
+                    or column_row is None
+                    or not column_row_value
+                    or not _match_rows(column_sheet.get("rows") or [], column_row, column_row_value)
+                ):
                     rejects.append(f'"{label}" banner qiymati uchun raqamli ustun topilmadi')
                     continue
                 normalized_column = {
                     "key": key,
                     "label": label[:60],
+                    "source": "excel",
+                    "sheet": column_sheet["sheet_name"],
+                    "row_column": column_row,
+                    "row_value": column_row_value,
                     "column": source_column,
                     "calculation": calculation,
                     "plan_column": plan_column,
@@ -779,7 +851,8 @@ def validate_spec(
                 }
                 if not any(
                     field in raw_column for field in (
-                        "column", "calculation", "plan_column", "fact_column",
+                        "source", "sheet", "row_column", "row_value", "column",
+                        "calculation", "plan_column", "fact_column",
                         "unit", "decimal_places", "value_format",
                     )
                 ):
@@ -801,6 +874,7 @@ def validate_spec(
         ]
         total_row_value = str(item.get("total_row_value") or "").strip()
         total_metrics = [
+            True if column.get("source") == "manual" else
             column.get("column") or column.get("plan_column") or column.get("fact_column") or {
                 "percent": numeric_columns["percent_column"],
                 "plan": numeric_columns["plan_column"],
@@ -925,6 +999,10 @@ def validate_spec(
         banners.append({
             "title": str(item.get("title") or sheet["sheet_name"])[:160],
             "sheet": sheet["sheet_name"],
+            "sheets": list(dict.fromkeys([
+                *selected_sheet_names,
+                *(column.get("sheet") for column in banner_columns if column.get("sheet")),
+            ])),
             "total_row_column": total_row_column,
             "total_row_value": total_row_value,
             **numeric_columns,
@@ -1864,12 +1942,27 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             overrides = overrides or {}
             for column in columns:
                 key = column["key"]
+                if column.get("source") == "manual":
+                    values[key] = coerce_number(column.get("manual_value"))
+                    continue
+                source_row = row
+                if not overrides and column.get("sheet"):
+                    source_sheet = pick_sheet(column.get("sheet")) or sheet
+                    matched_rows = _match_rows(
+                        source_sheet.get("rows") or [],
+                        column.get("row_column") or item.get("total_row_column"),
+                        column.get("row_value") or item.get("total_row_value"),
+                    )
+                    if not matched_rows:
+                        values[key] = None
+                        continue
+                    source_row = matched_rows[0]
                 calculation = column.get("calculation") or ("difference" if key == "difference" else "source")
                 if calculation == "difference":
                     plan_source = column.get("plan_column") or item.get("plan_column")
                     fact_source = column.get("fact_column") or item.get("fact_column")
-                    plan = coerce_number(row.get(plan_source)) if plan_source else None
-                    fact = coerce_number(row.get(fact_source)) if fact_source else None
+                    plan = coerce_number(source_row.get(plan_source)) if plan_source else None
+                    fact = coerce_number(source_row.get(fact_source)) if fact_source else None
                     values[key] = fact - plan if fact is not None and plan is not None else None
                 else:
                     source = overrides.get(key) or column.get("column") or {
@@ -1877,7 +1970,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                         "plan": item.get("plan_column"),
                         "fact": item.get("fact_column"),
                     }.get(key)
-                    values[key] = coerce_number(row.get(source)) if source else None
+                    values[key] = coerce_number(source_row.get(source)) if source else None
             return values
         totals = metric_set(
             total_row,
@@ -1998,6 +2091,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         banners.append({
             "title": item["title"],
             "sheet": sheet_name,
+            "sheets": item.get("sheets") or [sheet_name],
             "unit": item.get("unit") or "ta",
             "percent_mode": (
                 _percent_mode(sheet, item["percent_column"])
@@ -2012,7 +2106,13 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "columns": [
                 ({
                     **column,
-                    "percent_mode": _percent_mode(sheet, column.get("column")),
+                    "percent_mode": "points",
+                } if column.get("source") == "manual" else {
+                    **column,
+                    "percent_mode": _percent_mode(
+                        pick_sheet(column.get("sheet")) or sheet,
+                        column.get("column"),
+                    ),
                 } if column.get("column") else column)
                 for column in (item.get("columns") or [
                 {"key": "percent", "label": "Foizda"},
@@ -2733,13 +2833,31 @@ def _extract_json(text: str) -> dict[str, Any]:
 
 
 def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
-    text = complete(
-        system=system,
-        user=user_msg,
-        max_output_tokens=6000,
-        json_mode=True,
-    )
-    return _extract_json(text)
+    last_error: Exception | None = None
+    # Reasoning model 200 qaytarib, output budgetni ichki reasoningga sarflab
+    # `content=""` yoki yarim JSON berishi mumkin. Bir marta kattaroq limit
+    # bilan qayta urinish buni foydalanuvchiga xato qilib chiqarmaydi.
+    for output_limit in (6000, 12000):
+        text = complete(
+            system=system,
+            user=user_msg,
+            max_output_tokens=output_limit,
+            json_mode=True,
+        )
+        try:
+            parsed = _extract_json(text)
+            if not isinstance(parsed, dict):
+                raise ValueError("AI javobi JSON obyekt emas")
+            return parsed
+        except (json.JSONDecodeError, ValueError) as exc:
+            last_error = exc
+            logger.warning(
+                "dashboard_files: incomplete JSON response at output limit %s",
+                output_limit,
+            )
+    raise ValueError(
+        "AI JSON javobini yakunlamadi; qayta urinib ko'ring"
+    ) from last_error
 
 
 def _column_letter(index: int) -> str:
@@ -2939,13 +3057,23 @@ async def generate_spec(
                     "AI davr bannerini bermadi — quyidan «Davr banneri» qo'shib sozlash mumkin",
                 ))
             elif wants_banners and expected_banner_sheets:
-                generated_sheets = {banner.get("sheet") for banner in spec["banners"]}
+                generated_sheets = {
+                    name
+                    for banner in spec["banners"]
+                    for name in [
+                        banner.get("sheet"),
+                        *(banner.get("sheets") or []),
+                        *(column.get("sheet") for column in banner.get("columns") or []),
+                    ]
+                    if name
+                }
                 absent_sheets = [name for name in expected_banner_sheets if name not in generated_sheets]
                 if absent_sheets:
                     missing.append((
                         "banners",
                         "quyidagi aytilgan visible varaqlar uchun banner yetishmayapti: "
-                        f"{', '.join(absent_sheets)} — har biri uchun alohida banner qo'sh",
+                        f"{', '.join(absent_sheets)} — ularni bitta bannerning `sheets` "
+                        "ro'yxati va tegishli `columns[].sheet` manbalari bilan birlashtir",
                         "AI barcha so'ralgan davr bannerlarini bermadi: "
                         f"{', '.join(absent_sheets)}",
                     ))
@@ -3045,7 +3173,30 @@ async def edit_block(
     blocks = spec.get(kind) or []
     if not blocks:
         return None, f"AI so'ralgan {label} blokini qaytarmadi"
-    return blocks[0], None
+    edited = blocks[0]
+    if kind == "banners" and isinstance(block, dict):
+        # `generate_spec(... trusted=False)` AI yozgan manual raqamlarni ataylab
+        # olib tashlaydi. Ammo mavjud blokdagi manual ustunlar AI'niki emas —
+        # ularni foydalanuvchi kiritgan. Oddiy sarlavha/uslub tahriri shu
+        # qiymatlarni o'chirmasligi uchun avvalgi joylariga qaytaramiz.
+        manual_columns = [
+            (index, column)
+            for index, column in enumerate(block.get("columns") or [])
+            if isinstance(column, dict) and column.get("source") == "manual"
+        ]
+        if manual_columns:
+            edited_columns = [
+                column
+                for column in (edited.get("columns") or [])
+                if not (
+                    isinstance(column, dict)
+                    and any(column.get("key") == manual.get("key") for _, manual in manual_columns)
+                )
+            ]
+            for index, manual in manual_columns:
+                edited_columns.insert(min(index, len(edited_columns)), manual)
+            edited = {**edited, "columns": edited_columns[:10]}
+    return edited, None
 
 
 async def build(

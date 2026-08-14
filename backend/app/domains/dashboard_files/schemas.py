@@ -308,6 +308,13 @@ class ReportBannerColumnSpec(BaseModel):
     #: Ichki barqaror kalit. Eski bannerlarda percent/plan/fact/difference.
     key: str = Field(min_length=1, max_length=80)
     label: str = Field(min_length=1, max_length=60)
+    source: Literal["excel", "manual"] = "excel"
+    manual_value: Optional[float] = None
+    #: Bitta banner ichida turli varaqlardagi ko'rsatkichlarni birlashtirish.
+    #: Bo'sh bo'lsa bannerning asosiy varag'i/qatori ishlatiladi.
+    sheet: str = Field(default="", max_length=255)
+    row_column: str = Field(default="", max_length=255)
+    row_value: str = Field(default="", max_length=255)
     column: str = Field(default="", max_length=255)
     calculation: Literal["source", "difference"] = "source"
     plan_column: str = Field(default="", max_length=255)
@@ -331,6 +338,7 @@ class ReportBannerSpec(BaseModel):
 
     title: str = Field(min_length=1, max_length=160)
     sheet: str = Field(default="", max_length=255)
+    sheets: List[str] = Field(default_factory=list, max_length=50)
     total_row_column: str = Field(min_length=1, max_length=255)
     total_row_value: str = Field(min_length=1, max_length=255)
     plan_column: str = Field(default="", max_length=255)

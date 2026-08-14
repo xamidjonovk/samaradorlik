@@ -187,7 +187,9 @@ function BannerBlock({ block }: { block: ReportBanner }) {
             <h3 className="break-words text-[15px] font-extrabold text-[#343C6A] dark:text-foreground sm:text-[17px]">
               {block.title}
             </h3>
-            {block.sheet && <p className="text-[11px] text-muted-foreground">{block.sheet} varag‘i</p>}
+            {(block.sheets?.length || block.sheet) && <p className="text-[11px] text-muted-foreground">
+              {block.sheets?.length ? block.sheets.join(" + ") : block.sheet} varag‘i
+            </p>}
           </div>
         </div>
 

@@ -718,15 +718,16 @@ export default function DashboardSpecEditor({
     const banner: ReportBannerSpec = {
       title: `Davr ko'rsatkichi: ${firstSheet.sheet_name}`,
       sheet: firstSheet.sheet_name,
+      sheets: [firstSheet.sheet_name],
       total_row_column: totalRowColumn,
       total_row_value: "JAMI",
       plan_column: plan,
       fact_column: fact,
       percent_column: percent,
       columns: [
-        { key: "plan", label: "Reja", column: plan, calculation: "source", unit: "ta", decimal_places: null, value_format: "auto" },
-        ...(fact !== plan ? [{ key: "fact", label: "Amalda", column: fact, calculation: "source" as const, unit: "ta", decimal_places: null, value_format: "auto" as const }] : []),
-        ...(percent !== fact && percent !== plan ? [{ key: "percent", label: "Foizda", column: percent, calculation: "source" as const, unit: "%", decimal_places: 1, value_format: "auto" as const }] : []),
+        { key: "plan", label: "Reja", source: "excel", sheet: firstSheet.sheet_name, row_column: totalRowColumn, row_value: "JAMI", column: plan, calculation: "source", unit: "ta", decimal_places: null, value_format: "auto" },
+        ...(fact !== plan ? [{ key: "fact", label: "Amalda", source: "excel" as const, sheet: firstSheet.sheet_name, row_column: totalRowColumn, row_value: "JAMI", column: fact, calculation: "source" as const, unit: "ta", decimal_places: null, value_format: "auto" as const }] : []),
+        ...(percent !== fact && percent !== plan ? [{ key: "percent", label: "Foizda", source: "excel" as const, sheet: firstSheet.sheet_name, row_column: totalRowColumn, row_value: "JAMI", column: percent, calculation: "source" as const, unit: "%", decimal_places: 1, value_format: "auto" as const }] : []),
       ],
       value_font_size: 26,
       value_font_weight: "black",
@@ -924,12 +925,11 @@ export default function DashboardSpecEditor({
     const banner = current.banners[i];
     if (!banner) return null;
     const numeric = columnOptions(banner.sheet, true);
-    const bannerValueOptions = [
-      ...numeric,
-      { value: TABLE_DIFFERENCE_COLUMN, label: "Hisoblangan: Farq (amalda − reja)" },
-    ];
     const all = columnOptions(banner.sheet);
     const bannerColumns = banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS;
+    const selectedSheets = banner.sheets?.length
+      ? banner.sheets
+      : [banner.sheet].filter((name): name is string => Boolean(name));
     const visibleKeys = new Set(bannerColumns.map((column) => column.key));
     const legacySource = (column: ReportBannerColumnSpec) => ({
       percent: banner.percent_column,
@@ -955,6 +955,10 @@ export default function DashboardSpecEditor({
       setBannerColumns([...bannerColumns, {
         key: `value_${Date.now()}_${bannerColumns.length + 1}`,
         label: numeric.find((option) => option.value === source)?.label ?? `Ustun ${bannerColumns.length + 1}`,
+        source: "excel",
+        sheet: banner.sheet,
+        row_column: banner.total_row_column,
+        row_value: banner.total_row_value,
         column: source,
         calculation: "source",
         unit: "",
@@ -1097,8 +1101,41 @@ export default function DashboardSpecEditor({
         <Field label="Banner sarlavhasi" className="col-span-2 sm:col-span-3">
           <Input className="h-9 text-xs" value={banner.title} onChange={(e) => patch("banners", i, { title: e.target.value })} />
         </Field>
-        <Field label="Varaq">
-          <Picker value={banner.sheet ?? ""} onChange={(value) => patch("banners", i, { sheet: value })} options={sheetOptions} />
+        <Field label="Asosiy varaq">
+          <Picker value={banner.sheet ?? ""} onChange={(value) => patch("banners", i, {
+            sheet: value,
+            sheets: [...new Set([value, ...selectedSheets])],
+          })} options={sheetOptions} />
+        </Field>
+
+        <Field label="Birlashtiriladigan varaqlar" className="col-span-2 sm:col-span-4">
+          <div className="flex flex-wrap gap-2 rounded-[10px] border border-dashed p-2">
+            {sheets.map((sourceSheet) => {
+              const checked = selectedSheets.includes(sourceSheet.sheet_name);
+              return <label key={sourceSheet.sheet_name} className="flex items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                      ? [...new Set([...selectedSheets, sourceSheet.sheet_name])]
+                      : selectedSheets.filter((name) => name !== sourceSheet.sheet_name);
+                    if (!next.length) return;
+                    const primary = next.includes(banner.sheet ?? "") ? banner.sheet : next[0];
+                    patch("banners", i, {
+                      sheet: primary,
+                      sheets: next,
+                      columns: bannerColumns.map((item) => item.sheet && !next.includes(item.sheet)
+                        ? { ...item, sheet: primary, row_column: "", row_value: "", column: "", plan_column: "", fact_column: "" }
+                        : item),
+                    });
+                  }}
+                />
+                {sourceSheet.sheet_name}
+              </label>;
+            })}
+          </div>
+          <p className="mt-1 text-[10px] text-muted-foreground">Bir banner ichidagi har bir ko‘rsatkich uchun shu varaqlardan alohida manba tanlanadi.</p>
         </Field>
 
         {columnField("JAMI qatori ustuni", banner.total_row_column, (value) => patch("banners", i, { total_row_column: value }), false)}
@@ -1108,16 +1145,47 @@ export default function DashboardSpecEditor({
         <Field label="Ko‘rinadigan ustunlar" className="col-span-2 sm:col-span-4">
           <div className="space-y-2 rounded-[12px] border border-dashed p-2">
             {bannerColumns.map((column, columnIndex) => {
+              const columnSheet = column.sheet || banner.sheet;
+              const columnNumeric = columnOptions(columnSheet, true);
+              const bannerValueOptions = [
+                ...columnNumeric,
+                { value: TABLE_DIFFERENCE_COLUMN, label: "Hisoblangan: Farq (amalda − reja)" },
+              ];
+              const manual = column.source === "manual";
               return (
                 <div key={column.key} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-1.5">
+                  <div className="min-w-[125px] flex-[0_1_150px]">
+                    <Picker value={manual ? "manual" : "excel"} options={[
+                      { value: "excel" as const, label: "Excel ustuni" },
+                      { value: "manual" as const, label: "Qo‘lda kiritish" },
+                    ]} onChange={(source) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? {
+                      ...item,
+                      source,
+                      manual_value: source === "manual" ? (item.manual_value ?? 0) : null,
+                    } : item))} />
+                  </div>
+                  {!manual && selectedSheets.length > 1 && <div className="min-w-[135px] flex-[1_1_170px]">
+                    <Picker value={columnSheet ?? ""} options={sheetOptions.filter((option) => selectedSheets.includes(option.value))} onChange={(sheet) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? {
+                      ...item, sheet, row_column: "", row_value: "", column: "", plan_column: "", fact_column: "",
+                    } : item))} />
+                  </div>}
                   <div className="min-w-[150px] flex-[1_1_210px]">
-                    <Picker
+                    {manual ? <Input
+                      className="h-9 text-xs"
+                      type="number"
+                      step="any"
+                      value={column.manual_value ?? 0}
+                      aria-label="Banner qo‘lda qiymati"
+                      onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, manual_value: Number(event.target.value) } : item))}
+                    /> : <Picker
                       value={sourceOf(column)}
                       options={bannerValueOptions}
                       onChange={(source) => {
-                        const sourceLabel = numeric.find((option) => option.value === source)?.label ?? source;
+                        const sourceLabel = columnNumeric.find((option) => option.value === source)?.label ?? source;
                         setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? {
                           ...item,
+                          source: "excel",
+                          sheet: columnSheet,
                           column: source === TABLE_DIFFERENCE_COLUMN ? "" : source,
                           calculation: source === TABLE_DIFFERENCE_COLUMN ? "difference" : "source",
                           plan_column: source === TABLE_DIFFERENCE_COLUMN ? (item.plan_column || banner.plan_column) : "",
@@ -1125,8 +1193,14 @@ export default function DashboardSpecEditor({
                           label: item.label || (source === TABLE_DIFFERENCE_COLUMN ? "Farq" : sourceLabel),
                         } : item));
                       }}
-                    />
+                    />}
                   </div>
+                  {!manual && <div className="min-w-[130px] flex-[1_1_170px]"><Picker value={column.row_column || banner.total_row_column} onChange={(row_column) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, row_column } : item))} options={columnOptions(columnSheet)} /></div>}
+                  {!manual && <Input className="h-9 min-w-[130px] flex-[1_1_170px] text-xs" value={column.row_value || banner.total_row_value} placeholder="JAMI qatori" aria-label="Banner ustuni qator qiymati" onChange={(event) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, row_value: event.target.value } : item))} />}
+                  {!manual && column.calculation === "difference" && <>
+                    <div className="min-w-[150px] flex-[1_1_190px]"><Picker value={column.plan_column || banner.plan_column} onChange={(plan_column) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, plan_column } : item))} options={columnNumeric} /></div>
+                    <div className="min-w-[150px] flex-[1_1_190px]"><Picker value={column.fact_column || banner.fact_column} onChange={(fact_column) => setBannerColumns(bannerColumns.map((item, index) => index === columnIndex ? { ...item, fact_column } : item))} options={columnNumeric} /></div>
+                  </>}
                   <Input
                     className="h-9 min-w-[130px] flex-[1_1_180px] text-xs"
                     value={column.label}
@@ -1180,7 +1254,7 @@ export default function DashboardSpecEditor({
               );
             })}
             <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs" disabled={bannerColumns.length >= 10} onClick={addBannerColumn}><MSIcon name="add" className="mr-1 h-3.5 w-3.5" />Ustun qo&apos;shish ({bannerColumns.length}/10)</Button>
-            <p className="text-[10px] text-muted-foreground">Bitta qatorda 1–10 ta ustun. Har birining Excel manbasi, nomi, birligi, kasr xonalari va tartibi mustaqil.</p>
+            <p className="text-[10px] text-muted-foreground">Bitta qatorda 1–10 ta ustun. Har biri Excelning alohida varaq/qatoridan yoki qo‘lda kiritilgan qiymatdan olinishi mumkin.</p>
           </div>
         </Field>
         {needsPlan && columnField("Umumiy reja", banner.plan_column, (value) => patch("banners", i, { plan_column: value }))}
@@ -1226,7 +1300,7 @@ export default function DashboardSpecEditor({
                 <div className="min-w-[130px] flex-1"><Picker value={sector.sheet || banner.sheet || ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, sheet: value, row_column: "", plan_column: "", fact_column: "", percent_column: "" } : item) })} options={sheetOptions} /></div>
                 <div className="min-w-[130px] flex-1"><Picker value={sector.row_column ?? ""} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_column: value } : item) })} options={columnOptions(sector.sheet || banner.sheet)} /></div>
                 <Input className="h-9 min-w-[130px] flex-1 text-xs" value={sector.row_value ?? ""} placeholder="JAMI qatori qiymati" onChange={(event) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, row_value: event.target.value } : item) })} />
-                {bannerColumns.filter((column) => column.calculation !== "difference").map((column) => <div key={column.key} className="min-w-[150px] flex-1"><Picker value={sector.values?.[column.key] ?? ({ plan: sector.plan_column, fact: sector.fact_column, percent: sector.percent_column }[column.key] ?? "")} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, values: { ...(item.values ?? {}), [column.key]: value } } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>)}
+                {bannerColumns.filter((column) => column.calculation !== "difference" && column.source !== "manual").map((column) => <div key={column.key} className="min-w-[150px] flex-1"><Picker value={sector.values?.[column.key] ?? ({ plan: sector.plan_column, fact: sector.fact_column, percent: sector.percent_column }[column.key] ?? "")} onChange={(value) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, values: { ...(item.values ?? {}), [column.key]: value } } : item) })} options={columnOptions(sector.sheet || banner.sheet, true)} /></div>)}
                 <Button type="button" size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label="Sohani olib tashlash" onClick={() => patch("banners", i, { sectors: banner.sectors.filter((_, index) => index !== sectorIndex) })}><MSIcon name="close" className="h-4 w-4" /></Button>
               </div>
             ))}

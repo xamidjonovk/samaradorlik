@@ -973,10 +973,11 @@ async def update_submission_dashboard(
                 blocks[at] = new_block
             else:
                 blocks.append(new_block)
-            # Yangi blok ham jadvalga nisbatan tekshiriladi: model o'zidan
-            # raqam yozgan bo'lsa (`trusted=False`) u shu yerda tushadi.
+            # `edit_block` AI qiymatlarini allaqachon `trusted=False` bilan
+            # tozaladi va mavjud foydalanuvchi manual banner ustunlarini
+            # qayta qo'shdi. Ikkinchi tekshiruv ularni yana o'chirmasligi kerak.
             effective, _ = dash.validate_spec(
-                {**effective, kind: blocks}, sheets, trusted=False
+                {**effective, kind: blocks}, sheets, trusted=True
             )
     elif ai_prompt or body.regenerate:
         item_for_prompt = await db.get(DashboardItem, submission.item_id)

@@ -1304,6 +1304,83 @@ def test_dashboard_banner_supports_ten_independent_formatted_columns():
     assert computed["columns"][0]["decimal_places"] == 1
 
 
+def test_banner_merges_excel_columns_from_multiple_sheets_and_manual_value():
+    """Bitta Davr banneri bir necha varaq va qo'lda kiritilgan qiymatni
+    bitta ko'rsatkichlar qatorida birlashtiradi."""
+    from app.domains.dashboard_files import dashboard as dash
+    from app.domains.dashboard_files.schemas import ReportDashboardSpec
+
+    parsed = {"sheets": [
+        {
+            "sheet_name": "Yanvar",
+            "columns": [
+                {"name": "Hudud", "type": "text"},
+                {"name": "Fakt", "type": "number"},
+            ],
+            "rows": [{"Hudud": "JAMI", "Fakt": 12}],
+        },
+        {
+            "sheet_name": "Fevral",
+            "columns": [
+                {"name": "Nomi", "type": "text"},
+                {"name": "Reja", "type": "number"},
+            ],
+            "rows": [{"Nomi": "Toshkent viloyati", "Reja": 20}],
+        },
+    ]}
+    raw = {"banners": [{
+        "title": "Ikki oy", "sheet": "Yanvar", "sheets": ["Yanvar", "Fevral"],
+        "total_row_column": "Hudud", "total_row_value": "JAMI",
+        "columns": [
+            {
+                "key": "yanvar", "label": "Yanvar amalda", "source": "excel",
+                "sheet": "Yanvar", "row_column": "Hudud", "row_value": "JAMI",
+                "column": "Fakt",
+            },
+            {
+                "key": "fevral", "label": "Fevral reja", "source": "excel",
+                "sheet": "Fevral", "row_column": "Nomi",
+                "row_value": "Toshkent viloyati", "column": "Reja",
+            },
+            {
+                "key": "izoh_raqami", "label": "Qo'lda", "source": "manual",
+                "manual_value": 7.5, "unit": "ta",
+            },
+        ],
+        "sectors": [],
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=True)
+    assert rejects == []
+    ReportDashboardSpec.model_validate(spec)
+    assert spec["banners"][0]["sheets"] == ["Yanvar", "Fevral"]
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["values"] == {"yanvar": 12.0, "fevral": 20.0, "izoh_raqami": 7.5}
+
+    untrusted, ai_rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert any("qo'lda qiymati" in reason for reason in ai_rejects)
+    assert all(
+        column["key"] != "izoh_raqami"
+        for column in untrusted["banners"][0]["columns"]
+    )
+
+
+def test_dashboard_openai_retries_empty_or_truncated_json(monkeypatch):
+    from app.domains.dashboard_files import dashboard as dash
+
+    replies = iter(["", '{"banners": [], "kpis": [], "tables": []}'])
+    limits: list[int] = []
+
+    def fake_complete(**kwargs):
+        limits.append(kwargs["max_output_tokens"])
+        return next(replies)
+
+    monkeypatch.setattr(dash, "complete", fake_complete)
+
+    assert dash._call_openai("system", "user")["banners"] == []
+    assert limits == [6000, 12000]
+
+
 def test_banner_sheet_mentions_do_not_confuse_july_with_longer_names():
     from app.domains.dashboard_files import dashboard as dash
 
@@ -2479,6 +2556,58 @@ async def test_edit_block_rewrites_only_the_asked_block(monkeypatch):
     # Ko'rsatma matnida qaysi blok ustida ishlash aniq aytilgan.
     assert "diagramma" in seen["user_prompt"]
     assert "gorizontal ustunli qil" in seen["user_prompt"]
+
+
+async def test_editing_banner_with_ai_keeps_existing_manual_column(monkeypatch):
+    from app.domains.dashboard_files import dashboard as dash
+
+    existing = {
+        "title": "Eski", "sheet": "Tumanlar", "sheets": ["Tumanlar"],
+        "total_row_column": "Tuman", "total_row_value": "Chirchiq",
+        "columns": [
+            {
+                "key": "manual_budget", "label": "Qo'lda budjet",
+                "source": "manual", "manual_value": 42.5, "unit": "mlrd",
+            },
+            {
+                "key": "fact", "label": "Amalda", "source": "excel",
+                "sheet": "Tumanlar", "row_column": "Tuman",
+                "row_value": "Chirchiq", "column": "Fakt",
+            },
+        ],
+        "sectors": [],
+    }
+
+    async def _fake_generate(**_kwargs):
+        return {
+            "banners": [{
+                **existing,
+                "title": "Yangi nom",
+                "columns": [existing["columns"][1]],
+            }],
+            "kpis": [], "highlights": [], "charts": [], "notes": [], "tables": [],
+        }, None
+
+    monkeypatch.setattr(dash, "generate_spec", _fake_generate)
+
+    block, error = await dash.edit_block(
+        kind="banners",
+        block=existing,
+        instruction="sarlavhani o'zgartir",
+        title="T",
+        admin_prompt="",
+        parsed=_simple_book(),
+    )
+
+    assert error is None and block["title"] == "Yangi nom"
+    assert block["columns"][0] == existing["columns"][0]
+    # Endpoint `edit_block`dan keyin butun specni yana tekshiradi; shu ikkinchi
+    # bosqich ham foydalanuvchi qiymatini saqlashi shart.
+    effective, rejects = dash.validate_spec(
+        {"banners": [block]}, _simple_book(), trusted=True
+    )
+    assert rejects == []
+    assert effective["banners"][0]["columns"][0]["manual_value"] == 42.5
 
 
 async def test_edit_block_reports_when_the_model_returns_nothing(monkeypatch):

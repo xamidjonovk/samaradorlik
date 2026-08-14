@@ -477,6 +477,11 @@ export type ReportBannerColumnKey = "percent" | "plan" | "fact" | "difference";
 export interface ReportBannerColumnSpec {
   key: string;
   label: string;
+  source?: "excel" | "manual";
+  manual_value?: number | null;
+  sheet?: string;
+  row_column?: string;
+  row_value?: string;
   column?: string;
   calculation?: "source" | "difference";
   plan_column?: string;
@@ -491,6 +496,7 @@ export interface ReportBannerColumnSpec {
 export interface ReportBannerSpec {
   title: string;
   sheet?: string;
+  sheets?: string[];
   total_row_column: string;
   total_row_value: string;
   plan_column: string;
@@ -627,6 +633,7 @@ export interface ReportBannerMetricSet {
 export interface ReportBanner {
   title: string;
   sheet?: string | null;
+  sheets?: string[];
   unit?: string;
   percent_mode?: "fraction" | "points";
   rank_by?: "percent" | "fact" | "plan" | "difference";
