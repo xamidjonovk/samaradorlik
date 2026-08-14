@@ -24,6 +24,7 @@ from app.domains.auth.deps import get_current_user
 from app.domains.departments.models import Department
 from app.domains.tasks.models import Task, TaskAssignee, TaskPriority, TaskStatus
 from app.domains.users.models import User
+from app.domains.voice import api as voice_api
 from app.domains.voice import service as voice_service
 from app.domains.voice import yandex
 from app.domains.voice.numbers_uz import numbers_to_words
@@ -149,7 +150,9 @@ async def test_answer_question_returns_local_summary_when_llm_is_down():
         voice_service,
         "build_summary_text",
         new=AsyncMock(return_value="Sizda 3 ta faol topshiriq bor."),
-    ), patch.object(yandex, "llm", new=AsyncMock(return_value=None)):
+    ), patch.object(yandex, "llm", new=AsyncMock(return_value=None)), patch.object(
+        voice_service, "_openai_answer", new=AsyncMock(return_value=None)
+    ):
         result = await voice_service.answer_question(
             MagicMock(), user=MagicMock(), question="Nechta topshiriq bor?"
         )
@@ -159,6 +162,42 @@ async def test_answer_question_returns_local_summary_when_llm_is_down():
         "navigation": None,
         "message_draft": None,
     }
+
+
+async def test_answer_question_uses_openai_when_yandex_llm_is_down():
+    raw = '{"answer":"OpenAI zaxira javobi", "screen":{"kind":"none"}}'
+    with patch.object(
+        voice_service, "build_context", new=AsyncMock(return_value="context")
+    ), patch.object(
+        voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))
+    ), patch.object(yandex, "llm", new=AsyncMock(return_value=None)), patch.object(
+        voice_service, "_openai_answer", new=AsyncMock(return_value=raw)
+    ) as openai_answer:
+        result = await voice_service.answer_question(
+            MagicMock(), user=MagicMock(), question="Bugun nima muhim?"
+        )
+
+    openai_answer.assert_awaited_once()
+    assert result["answer"] == "OpenAI zaxira javobi"
+
+
+async def test_openai_stt_fallback_wraps_pcm_as_wav():
+    captured: dict[str, object] = {}
+
+    def _transcribe(audio, **kwargs):  # noqa: ANN001
+        captured["audio"] = audio
+        captured.update(kwargs)
+        return {"text": "Muddati o‘tgan topshiriqlarni ko‘rsating"}
+
+    with patch.object(voice_service, "transcribe_audio", side_effect=_transcribe):
+        result = await voice_service.transcribe_with_openai(
+            b"\x00\x00" * 3200, sample_rate=16000
+        )
+
+    assert result == "Muddati o‘tgan topshiriqlarni ko‘rsating"
+    assert captured["filename"] == "voice-question.wav"
+    assert captured["mime_type"] == "audio/wav"
+    assert bytes(captured["audio"])[:4] == b"RIFF"
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +420,11 @@ async def test_ask_returns_422_when_speech_not_recognized(scenario):
 
     client = await _client_for(user)
     try:
-        with _allow_all_perms(), patch.object(yandex, "stt", side_effect=_empty_stt):
+        with _allow_all_perms(), patch.object(
+            yandex, "stt", side_effect=_empty_stt
+        ), patch.object(
+            voice_service, "transcribe_with_openai", new=AsyncMock(return_value=None)
+        ):
             r = await client.post(
                 "/v1/voice/ask",
                 content=PCM,
@@ -393,6 +436,26 @@ async def test_ask_returns_422_when_speech_not_recognized(scenario):
 
     assert r.status_code == 422
     assert r.json()["detail"] == "speech not recognized"
+
+
+async def test_ask_uses_openai_stt_when_speechkit_returns_no_text():
+    request = MagicMock()
+    request.body = AsyncMock(return_value=PCM)
+    with patch.object(yandex, "stt", new=AsyncMock(return_value=None)), patch.object(
+        voice_service,
+        "transcribe_with_openai",
+        new=AsyncMock(return_value="Qaysi topshiriqlar kechikkan?"),
+    ) as openai_stt, patch.object(
+        voice_service,
+        "answer_question",
+        new=AsyncMock(return_value={"answer": "Sizda kechikkan topshiriq bor."}),
+    ), patch.object(voice_service, "synthesize", new=AsyncMock(return_value=None)):
+        result = await voice_api.voice_ask(
+            request, sr=16000, db=MagicMock(), current_user=MagicMock()
+        )
+
+    assert result.question == "Qaysi topshiriqlar kechikkan?"
+    openai_stt.assert_awaited_once_with(PCM, sample_rate=16000)
 
 
 async def test_ask_survives_dead_llm_and_tts(scenario):
@@ -410,6 +473,7 @@ async def test_ask_survives_dead_llm_and_tts(scenario):
         with _allow_all_perms(), \
                 patch.object(yandex, "stt", side_effect=_stt), \
                 patch.object(yandex, "llm", side_effect=_dead), \
+                patch.object(voice_service, "_openai_answer", new=AsyncMock(return_value=None)), \
                 patch.object(yandex, "tts", side_effect=_dead):
             r = await client.post(
                 "/v1/voice/ask",

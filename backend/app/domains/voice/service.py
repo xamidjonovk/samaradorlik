@@ -8,9 +8,12 @@ oldin raqamlar so'zga aylantiriladi.
 """
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 import logging
 import re
+import wave
 from urllib.parse import urlencode
 
 from sqlalchemy import select
@@ -23,6 +26,7 @@ from app.domains.task_sources.models import TaskSource
 from app.domains.users.models import User
 from app.domains.voice import yandex
 from app.domains.voice.numbers_uz import numbers_to_words
+from app.shared.openai_client import OpenAIAPIError, complete, transcribe_audio
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +45,57 @@ VOICE_GROUP_LIMIT: int = 6
 LLM_FAILURE_TEXT = (
     "Kechirasiz, hozir javob tayyorlay olmadim. Birozdan so'ng qayta urinib ko'ring."
 )
+
+
+def _pcm_as_wav(pcm: bytes, sample_rate: int) -> bytes:
+    """Wrap browser LPCM in WAV so it can be sent to the OpenAI STT fallback."""
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm)
+    return output.getvalue()
+
+
+async def transcribe_with_openai(pcm: bytes, *, sample_rate: int) -> str | None:
+    """Use OpenAI only when the primary SpeechKit recognizer returns no text."""
+    try:
+        result = await asyncio.to_thread(
+            transcribe_audio,
+            _pcm_as_wav(pcm, sample_rate),
+            filename="voice-question.wav",
+            mime_type="audio/wav",
+            prompt="Bu o'zbekcha savol. Faqat aytilgan matnni aniq qaytaring.",
+            language="uz",
+        )
+    except OpenAIAPIError as exc:
+        logger.warning("voice: OpenAI STT fallback failed: %s", exc)
+        return None
+    except Exception:  # noqa: BLE001 - the primary voice path must remain available
+        logger.exception("voice: OpenAI STT fallback crashed")
+        return None
+
+    text = str(result.get("text") or "").strip()
+    return text or None
+
+
+async def _openai_answer(system: str, question: str) -> str | None:
+    """Second LLM provider for a recognized voice question when YandexGPT is down."""
+    try:
+        return await asyncio.to_thread(
+            complete,
+            system=system,
+            user=question,
+            max_output_tokens=600,
+            json_mode=True,
+            timeout_seconds=45.0,
+        )
+    except OpenAIAPIError as exc:
+        logger.warning("voice: OpenAI answer fallback failed: %s", exc)
+    except Exception:  # noqa: BLE001 - retain the useful local summary fallback
+        logger.exception("voice: OpenAI answer fallback crashed")
+    return None
 
 
 _DASHBOARD_SCALES: tuple[tuple[float, str], ...] = (
@@ -279,6 +334,8 @@ Javobni FAQAT quyidagi JSON ko'rinishida yozing:
 {{"answer":"ovozda o'qiladigan 2-4 gap", "screen":{{"kind":"tasks|dashboard|none", "dashboard_id":"id yoki bo'sh", "assignee":"ism yoki bo'sh", "department":"bo'lim yoki bo'sh", "deadline":"YYYY-MM-DD yoki bo'sh", "source":"manba yoki bo'sh"}}, "message":{{"title":"", "body":"", "recipient":{{"mode":"all|users|department|none", "names":[], "departments":[]}}}}}}
 Dashboard savolida xulosadan foydalanib mos dashboard_idni yozing. Xabar jo'natish so'rovida message maydonini to'ldiring, lekin xabar yuborilgan deb aytmang. Boshqa savolda message recipient.mode="none" bo'lsin."""
     raw = await yandex.llm(system, question, max_tokens=600)
+    if not raw:
+        raw = await _openai_answer(system, question)
     parsed = _json_from_llm(raw or "")
     if not parsed:
         # Eski model yoki vaqtinchalik provider faqat oddiy matn qaytarsa ham

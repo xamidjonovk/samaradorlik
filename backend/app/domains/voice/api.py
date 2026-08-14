@@ -74,6 +74,8 @@ async def voice_ask(
 
     question = await yandex.stt(body, sample_rate=sr)
     if not question:
+        question = await service.transcribe_with_openai(body, sample_rate=sr)
+    if not question:
         raise HTTPException(status_code=422, detail="speech not recognized")
 
     result = await service.answer_question(db, user=current_user, question=question)
