@@ -117,6 +117,8 @@ class AiTaskCandidateOut(BaseModel):
     reviewed_at: Optional[datetime]
     rejection_reason: Optional[str]
     task_id: Optional[uuid.UUID]
+    assignee_name_hint: Optional[str] = None
+    suggested_assignee_id: Optional[uuid.UUID] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

@@ -40,6 +40,25 @@ export async function createAudioSession(
   return (await res.json()) as AudioSessionDTO;
 }
 
+export async function uploadMeetingDocument(file: File): Promise<AudioSessionDTO> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiFetch(`${BASE}/sessions/document`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = await res.text();
+    try {
+      detail = JSON.parse(detail)?.detail ?? detail;
+    } catch {
+      // Keep the raw server response.
+    }
+    throw new Error(detail || `uploadMeetingDocument: ${res.status}`);
+  }
+  return (await res.json()) as AudioSessionDTO;
+}
+
 export async function endAudioSession(
   sessionId: string
 ): Promise<AudioSessionEndDTO> {

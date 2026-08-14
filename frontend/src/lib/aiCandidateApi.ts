@@ -21,6 +21,8 @@ export interface AiTaskCandidateDTO {
   title: string;
   description: string | null;
   assignee_role: string | null;
+  assignee_name_hint?: string | null;
+  suggested_assignee_id?: string | null;
   deadline_raw: string | null;
   priority: "low" | "medium" | "high";
   status: CandidateStatus;
@@ -40,6 +42,7 @@ export interface ApprovePayload {
   title?: string;
   description?: string;
   assignee_role?: string;
+  assignee_user_id?: string;
   deadline_raw?: string;
   priority?: "low" | "medium" | "high";
 }

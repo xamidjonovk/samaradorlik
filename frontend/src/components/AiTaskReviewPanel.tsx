@@ -23,7 +23,9 @@ import {
   rejectCandidate,
 } from "@/lib/aiCandidateApi";
 import { Button } from "@/components/ui/button";
+import { AssigneeAutocomplete } from "@/components/AssigneeAutocomplete";
 import { cn } from "@/lib/utils";
+import type { User } from "@hokimiyat/shared/types";
 
 interface AiTaskReviewPanelProps {
   sessionId: string | null;
@@ -66,6 +68,7 @@ function CandidateCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [rejecting, setRejecting] = useState(false);
+  const [assignee, setAssignee] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,6 +92,7 @@ function CandidateCard({
         payload.description = edit.description || undefined;
       if (edit.assignee_role !== (candidate.assignee_role ?? ""))
         payload.assignee_role = edit.assignee_role || undefined;
+      if (assignee) payload.assignee_user_id = assignee.id;
       if (edit.deadline_raw !== (candidate.deadline_raw ?? ""))
         payload.deadline_raw = edit.deadline_raw || undefined;
       if (edit.priority !== candidate.priority) payload.priority = edit.priority;
@@ -98,7 +102,7 @@ function CandidateCard({
     } finally {
       setBusy(false);
     }
-  }, [candidate, edit, onApprove]);
+  }, [assignee, candidate, edit, onApprove]);
 
   const handleReject = useCallback(async () => {
     if (!reject.reason.trim()) return;
@@ -147,9 +151,9 @@ function CandidateCard({
       {/* W5 chip row (non-editing) */}
       {!editing && (
         <div className="flex flex-wrap items-center gap-2">
-          {candidate.assignee_role && (
+          {(candidate.assignee_name_hint || candidate.assignee_role) && (
             <span className="text-[11px] font-bold text-[#396AFF] bg-[#EAF0FF] px-2.5 py-[3px] rounded-full">
-              {candidate.assignee_role}
+              {candidate.assignee_name_hint ?? candidate.assignee_role}
             </span>
           )}
           <span
@@ -187,6 +191,19 @@ function CandidateCard({
               className="rounded border bg-background px-2 py-1 focus:outline-none focus:ring-2 focus:ring-primary"
               value={edit.assignee_role}
               onChange={(e) => setEdit((s) => ({ ...s, assignee_role: e.target.value }))}
+              disabled={busy}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-muted-foreground">Ijrochi</span>
+            {candidate.assignee_name_hint && !assignee && (
+              <span className="text-[11px] text-[#396AFF]">
+                AI taklifi: {candidate.assignee_name_hint}
+              </span>
+            )}
+            <AssigneeAutocomplete
+              value={assignee}
+              onChange={setAssignee}
               disabled={busy}
             />
           </label>
@@ -254,7 +271,7 @@ function CandidateCard({
           loading={busy}
           onClick={handleApprove}
         >
-          {busy ? "Saqlanmoqda…" : "Tasdiqlash"}
+          {busy ? "Saqlanmoqda…" : "Topshiriq yaratish"}
         </Button>
 
         {!rejecting && (
@@ -312,6 +329,7 @@ function CandidateCard({
 export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelProps) {
   const [candidates, setCandidates] = useState<AiTaskCandidateDTO[]>([]);
   const [loading, setLoading] = useState(false);
+  const [polling, setPolling] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const fetch = useCallback(async () => {
@@ -321,8 +339,10 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
     try {
       const result = await listCandidates(sessionId, "pending_review");
       setCandidates(result.data);
+      if (result.data.length > 0) setPolling(false);
     } catch (e) {
       setError((e as Error).message);
+      setPolling(false);
     } finally {
       setLoading(false);
     }
@@ -331,7 +351,18 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
   // Auto-load when sessionId appears (after session end).
   useEffect(() => {
     if (sessionId) {
+      setPolling(true);
       void fetch();
+      let attempts = 0;
+      const timer = window.setInterval(() => {
+        attempts += 1;
+        void fetch();
+        if (attempts >= 30) {
+          window.clearInterval(timer);
+          setPolling(false);
+        }
+      }, 4000);
+      return () => window.clearInterval(timer);
     }
   }, [sessionId, fetch]);
 
@@ -405,7 +436,9 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
             <div className="text-xs text-muted-foreground">
               {count > 0
                 ? `Audiodan ${count} ta vazifa aniqlandi`
-                : "Kutilayotgan taklif yo'q"}
+                : polling
+                  ? "AI topshiriqlarni ajratmoqda…"
+                  : "Kutilayotgan taklif yo'q"}
             </div>
           </div>
         </div>
@@ -427,7 +460,7 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
                 disabled={bulkBusy}
                 className="text-[12.5px] font-semibold text-white bg-[#1814F3] hover:bg-[#1410d0] disabled:opacity-50 px-3.5 py-2 rounded-[10px] transition-colors"
               >
-                {count} tasini yaratish
+                {count} ta topshiriq yaratish
               </button>
             </>
           )}
@@ -443,7 +476,7 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
         </p>
       )}
 
-      {!loading && !error && count === 0 && (
+      {!loading && !polling && !error && count === 0 && (
         <p className="mt-4 text-xs text-muted-foreground">
           Kutilayotgan vazifa taklifi yo&apos;q. Yig&apos;ilish tugagandan keyin
           AI tahlil natijalarini tekshiring.

@@ -185,6 +185,7 @@ def transcribe_audio(
     filename: str,
     mime_type: str,
     prompt: str | None = None,
+    language: str | None = None,
     diarize: bool = False,
 ) -> dict[str, Any]:
     audio, filename, mime_type = _prepare_audio(
@@ -205,6 +206,8 @@ def transcribe_audio(
         raise OpenAIAPIError(f"{setting} sozlanmagan")
 
     form: dict[str, str] = {"model": model}
+    if language:
+        form["language"] = language
     if diarize:
         form.update(
             response_format="diarized_json",

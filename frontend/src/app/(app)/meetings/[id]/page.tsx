@@ -13,6 +13,7 @@ import {
 } from "@/lib/audioApi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { AiTaskReviewPanel } from "@/components/AiTaskReviewPanel";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -507,6 +508,8 @@ export default function SessionPlaybackPage() {
             ))}
         </div>
       </div>
+
+      <AiTaskReviewPanel sessionId={sessionId} />
     </div>
   );
 }

@@ -124,11 +124,13 @@ def test_openai_client_uses_specialized_transcription_model(monkeypatch):
         b"webm-audio",
         filename="audio.webm",
         mime_type="audio/webm;codecs=opus",
+        language="uz",
     )
 
     assert result == {"text": "Salom dunyo"}
     assert captured["url"].endswith("/v1/audio/transcriptions")
     assert captured["data"]["model"] == "gpt-transcribe"
+    assert captured["data"]["language"] == "uz"
     assert captured["files"]["file"] == (
         "audio.webm",
         b"webm-audio",

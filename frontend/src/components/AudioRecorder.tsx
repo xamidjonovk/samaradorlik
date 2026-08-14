@@ -19,7 +19,12 @@ import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTrayEvents } from "@/hooks/use-tray-events";
 import { useMeetingHeartbeat } from "@/hooks/use-meeting-heartbeat";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
-import { createAudioSession, endAudioSession, tagSessionTemplate } from "@/lib/audioApi";
+import {
+  createAudioSession,
+  endAudioSession,
+  tagSessionTemplate,
+  uploadMeetingDocument,
+} from "@/lib/audioApi";
 import { getBySession } from "@/lib/audioChunkQueueAdapter";
 import { triggerSWUpload } from "@/lib/audioUploadSW";
 import { triggerTauriUpload } from "@/lib/audioUploadTauri";
@@ -173,7 +178,9 @@ export function AudioRecorder({
   // True while we are waiting for trailing chunks to upload + the end-session
   // call to complete. Disables the Stop button so users cannot double-click.
   const [finalizing, setFinalizing] = useState(false);
+  const [documentUploading, setDocumentUploading] = useState(false);
   const [pendingRemaining, setPendingRemaining] = useState<number | null>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
 
   // Mirror sessionId into a ref so the recorder's onChunk closure (captured
   // when start() is called) can read the latest id even after re-renders.
@@ -276,6 +283,26 @@ export function AudioRecorder({
     // Keep sessionId so transcript panel can still show final results.
   }, [recorder, sessionId, onSessionEnd, finalizing]);
 
+  const handleDocumentUpload = useCallback(
+    async (file: File | undefined) => {
+      if (!file || documentUploading) return;
+      setCreateError(null);
+      setDocumentUploading(true);
+      try {
+        const session = await uploadMeetingDocument(file);
+        sessionIdRef.current = session.id;
+        setSessionId(session.id);
+        onSessionEnd?.(session.id);
+      } catch (err) {
+        setCreateError((err as Error).message);
+      } finally {
+        setDocumentUploading(false);
+        if (documentInputRef.current) documentInputRef.current.value = "";
+      }
+    },
+    [documentUploading, onSessionEnd]
+  );
+
   // Wire tray-menu events (pause / stop) to the recorder when inside Tauri.
   // Also keeps the tray icon colour in sync with recording state.
   // Placed after handleStop so the ref in useTrayEvents captures the real fn.
@@ -315,17 +342,19 @@ export function AudioRecorder({
   // W5 status line under the timer.
   const statusText = finalizing
     ? "YAKUNLANMOQDA"
-    : isRecording
-      ? "YOZILMOQDA"
-      : isPaused
-        ? "TO'XTATILGAN"
-        : creating
-          ? "SESSIYA YARATILMOQDA"
-          : isEnded
-            ? "SESSIYA YAKUNLANDI"
-            : isError
-              ? "XATOLIK"
-              : "TAYYOR";
+    : documentUploading
+      ? "HUJJAT YUKLANMOQDA"
+      : isRecording
+        ? "YOZILMOQDA"
+        : isPaused
+          ? "TO'XTATILGAN"
+          : creating
+            ? "SESSIYA YARATILMOQDA"
+            : isEnded
+              ? "SESSIYA YAKUNLANDI"
+              : isError
+                ? "XATOLIK"
+                : "TAYYOR";
 
   const live = isRecording || isPaused;
 
@@ -387,7 +416,7 @@ export function AudioRecorder({
         {(isIdle || isError) && (
           <button
             type="button"
-            disabled={creating || (!captureMic && !captureSystem)}
+            disabled={creating || documentUploading || (!captureMic && !captureSystem)}
             onClick={handleStart}
             className={cn(
               "h-[74px] w-[74px] rounded-full flex items-center justify-center",
@@ -442,6 +471,7 @@ export function AudioRecorder({
           <button
             type="button"
             onClick={resetForNewSession}
+            disabled={documentUploading}
             className="h-[74px] w-[74px] rounded-full bg-[#7C5CFC] shadow-[0_0_0_8px_rgba(124,92,252,.2)] flex items-center justify-center hover:scale-105 transition-transform"
             aria-label="Yangi sessiya"
           >
@@ -450,9 +480,25 @@ export function AudioRecorder({
         )}
 
         {(isIdle || isEnded || isError) && (
-          <label className="h-[52px] w-[52px] rounded-full bg-white/10 flex items-center justify-center cursor-not-allowed opacity-60">
-            <MSIcon name="upload_file" size={26} />
-          </label>
+          <>
+            <input
+              ref={documentInputRef}
+              type="file"
+              className="sr-only"
+              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+              onChange={(event) => void handleDocumentUpload(event.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => documentInputRef.current?.click()}
+              disabled={documentUploading || creating || finalizing}
+              className="h-[52px] w-[52px] rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors disabled:opacity-50"
+              aria-label="Yig'ilish bayonnomasini yuklash"
+              title="PDF, DOCX, TXT yoki MD yuklash"
+            >
+              <MSIcon name={documentUploading ? "hourglass_top" : "upload_file"} size={26} />
+            </button>
+          </>
         )}
       </div>
 
@@ -492,6 +538,12 @@ export function AudioRecorder({
             </p>
           )}
         </div>
+      )}
+
+      {(isIdle || isEnded || isError) && (
+        <p className="mt-3 text-[11px] text-[#6B7290]">
+          Fayl tugmasi orqali PDF, DOCX, TXT yoki MD bayonnoma yuklash mumkin.
+        </p>
       )}
 
       {/* live counters */}
@@ -538,4 +590,3 @@ export function AudioRecorder({
     </div>
   );
 }
-

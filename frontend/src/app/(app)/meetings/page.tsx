@@ -24,8 +24,11 @@ import {
   listAudioSessions,
   listMeetingTemplates,
   getMeetingAnalytics,
+  getSessionUtterances,
+  TranscriptError,
   type AudioSessionListItemDTO,
   type MeetingTemplateDTO,
+  type SessionUtterancesDTO,
 } from "@/lib/audioApi";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -356,6 +359,86 @@ function SessionList({ sessions, loading, onRefresh }: SessionListProps) {
   );
 }
 
+function MeetingTranscriptPanel({ sessionId }: { sessionId: string }) {
+  const [transcript, setTranscript] = useState<SessionUtterancesDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    let attempts = 0;
+
+    const load = async () => {
+      try {
+        const result = await getSessionUtterances(sessionId);
+        if (!cancelled) {
+          setTranscript(result);
+          setError(null);
+        }
+      } catch (err) {
+        attempts += 1;
+        const retryable = err instanceof TranscriptError && [404, 425].includes(err.status);
+        if (!cancelled && retryable && attempts < 30) {
+          timer = window.setTimeout(load, 4000);
+          return;
+        }
+        if (!cancelled) setError("Transkripsiyani yuklab bo'lmadi.");
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [sessionId]);
+
+  return (
+    <div className={cn(W5_CARD, "p-5 sm:p-6")}>
+      <div className="flex items-center justify-between gap-3 mb-3">
+        <div>
+          <div className="text-base font-bold text-[#343C6A] dark:text-foreground">
+            Transkripsiya
+          </div>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            AI aniqlagan yig&apos;ilish matni
+          </p>
+        </div>
+        {transcript?.model_name && (
+          <span className="rounded-full bg-[#EAF0FF] px-2.5 py-1 text-[11px] font-semibold text-[#396AFF]">
+            {transcript.model_name === "document-text" ? "Hujjat" : transcript.model_name}
+          </span>
+        )}
+      </div>
+
+      {!transcript && !error && (
+        <p className="rounded-xl bg-muted/50 px-4 py-6 text-center text-sm text-muted-foreground">
+          Audio matnga aylantirilmoqda…
+        </p>
+      )}
+      {error && (
+        <p className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {transcript && (
+        <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+          {transcript.utterances.map((utterance) => (
+            <div key={utterance.idx} className="rounded-xl border border-[#E6EAF3] dark:border-border p-3">
+              <div className="text-[11px] font-bold text-[#396AFF] mb-1">
+                {utterance.speaker_name ?? utterance.speaker_id}
+              </div>
+              <p className="whitespace-pre-wrap text-sm leading-6 text-[#343C6A] dark:text-foreground">
+                {utterance.text}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // MeetingsPage
 // ---------------------------------------------------------------------------
@@ -465,10 +548,10 @@ export default function MeetingsPage() {
         {/* Right column: AI review panel (fills remaining width) */}
         <div className="flex-1 min-w-0">
           {endedSessionId ? (
-            <AiTaskReviewPanel
-              sessionId={endedSessionId}
-              className="h-full"
-            />
+            <div className="flex flex-col gap-4">
+              <MeetingTranscriptPanel sessionId={endedSessionId} />
+              <AiTaskReviewPanel sessionId={endedSessionId} />
+            </div>
           ) : (
             <div
               className={cn(

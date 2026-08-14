@@ -817,6 +817,26 @@ def test_meeting_transcription_model() -> None:
     assert mt.model_name == "gemini-2.5-pro"
 
 
+def test_meeting_transcription_passes_uzbek_language_hint(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    transport = MagicMock(
+        return_value={
+            "segments": [
+                {"speaker": "A", "start": 0, "end": 1, "text": "Salom"}
+            ]
+        }
+    )
+    monkeypatch.setattr(_gemini_mod, "transcribe_audio", transport)
+
+    result = _gemini_mod.transcribe_meeting(audio_path, languages=["uz", "ru"])
+
+    assert transport.call_args.kwargs["language"] == "uz"
+    assert result.utterances[0].language == "uz"
+
+
 # ---------------------------------------------------------------------------
 # ── Test 7: finalize → analyze pipeline end-to-end (all mocked) ──────────────
 # ---------------------------------------------------------------------------

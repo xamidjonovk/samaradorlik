@@ -124,7 +124,7 @@ export function SummaryTickets() {
           </div>
           {total > 0 && (
             <span className="ml-auto rounded-full border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/10 px-3.5 py-1.5 text-[13px] font-bold text-[#343C6A] dark:text-foreground backdrop-blur-sm">
-              {total} ta xulosa
+              {total} ta hisobot
             </span>
           )}
         </div>
@@ -210,7 +210,7 @@ export function SummaryTickets() {
                       {c.ticket_count}
                     </span>
                     <span className="text-[13px] font-medium text-muted-foreground">
-                      ta xulosa
+                      ta hisobot
                     </span>
                   </p>
                 </Link>

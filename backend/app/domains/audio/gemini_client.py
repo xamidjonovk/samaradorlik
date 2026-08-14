@@ -96,7 +96,8 @@ def transcribe_meeting(
 
     from app.shared.core.config import settings
 
-    del languages, template_context
+    del template_context
+    language = languages[0] if languages else None
     try:
         audio = path.read_bytes()
     except OSError as exc:
@@ -109,9 +110,12 @@ def transcribe_meeting(
                 audio,
                 filename=path.name,
                 mime_type=mime_type,
+                language=language,
                 diarize=True,
             )
             utterances = _utterances_from_response(data)
+            for utterance in utterances:
+                utterance.language = language
             if not utterances:
                 raise _PermanentSTTError(
                     "openai_empty_response: OpenAI returned no diarized utterances"
