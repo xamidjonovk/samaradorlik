@@ -8,8 +8,8 @@
  * Usage:
  *   <AiTaskReviewPanel sessionId={id} />
  *
- * The panel polls for pending candidates once after mount (auto-refresh
- * after session end).  Manual refresh via the Reload button.
+ * The panel keeps polling while transcription is in progress, then gives the
+ * analysis worker a bounded window to publish candidates.
  */
 
 "use client";
@@ -24,6 +24,7 @@ import {
 } from "@/lib/aiCandidateApi";
 import { Button } from "@/components/ui/button";
 import { AssigneeAutocomplete } from "@/components/AssigneeAutocomplete";
+import { getSessionUtterances, TranscriptError } from "@/lib/audioApi";
 import { cn } from "@/lib/utils";
 import type { User } from "@hokimiyat/shared/types";
 
@@ -333,37 +334,66 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
   const [error, setError] = useState<string | null>(null);
 
   const fetch = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId) return null;
     setLoading(true);
     setError(null);
     try {
       const result = await listCandidates(sessionId, "pending_review");
       setCandidates(result.data);
       if (result.data.length > 0) setPolling(false);
+      return result.data.length;
     } catch (e) {
       setError((e as Error).message);
       setPolling(false);
+      return null;
     } finally {
       setLoading(false);
     }
   }, [sessionId]);
 
-  // Auto-load when sessionId appears (after session end).
+  // Do not start the candidate timeout until transcription is actually ready.
+  // Otherwise long meetings outlive the old fixed two-minute polling window.
   useEffect(() => {
-    if (sessionId) {
-      setPolling(true);
-      void fetch();
-      let attempts = 0;
-      const timer = window.setInterval(() => {
-        attempts += 1;
-        void fetch();
-        if (attempts >= 30) {
-          window.clearInterval(timer);
-          setPolling(false);
+    if (!sessionId) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+    let readyAttempts = 0;
+    setPolling(true);
+
+    const poll = async () => {
+      const count = await fetch();
+      if (cancelled || count === null || count > 0) return;
+
+      try {
+        await getSessionUtterances(sessionId);
+        readyAttempts += 1;
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof TranscriptError && err.status === 425) {
+          timer = window.setTimeout(poll, 6000);
+          return;
         }
-      }, 4000);
-      return () => window.clearInterval(timer);
-    }
+        if (!(err instanceof TranscriptError) || err.status >= 500) {
+          timer = window.setTimeout(poll, 6000);
+          return;
+        }
+        setPolling(false);
+        return;
+      }
+
+      if (readyAttempts >= 30) {
+        setPolling(false);
+        return;
+      }
+      timer = window.setTimeout(poll, 4000);
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
   }, [sessionId, fetch]);
 
   const [bulkBusy, setBulkBusy] = useState(false);

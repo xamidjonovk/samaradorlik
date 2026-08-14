@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AiTaskReviewPanel } from "@/components/AiTaskReviewPanel";
 import { cn } from "@/lib/utils";
+import { transcriptMessage } from "@/lib/meetingTranscriptErrors";
 
 // ---------------------------------------------------------------------------
 // formatTime helper
@@ -25,95 +26,6 @@ function formatTime(ms: number): string {
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-// Map a transcript HTTP status (+ error_reason embedded in `detail` for 422)
-// → friendly Uzbek message + optional hint + whether a retry button makes
-// sense. 425 = still processing, 422 = transcription failed permanently
-// (audio_sessions.error_reason drives the sub-cases below), 404 = no
-// transcript stored, other = generic.
-//
-// `detail` for 422 has the shape "Transcription failed: {error_reason}" —
-// see backend/app/domains/audio/api.py::get_session_utterances. error_reason
-// codes come from finalize.py / gemini_client.py (see docs/Audio System —
-// Gemini Migration.md § "Error reason codes").
-function transcriptMessage(
-  status: number | null,
-  detail: string
-): { title: string; hint?: string; tone: "info" | "error"; canRetry: boolean } {
-  if (status === 425) {
-    return {
-      title: "Transkripsiya hali tayyor emas.",
-      hint: "AI tahlil davom etmoqda — bir oz kuting va sahifani yangilang.",
-      tone: "info",
-      canRetry: false,
-    };
-  }
-  if (status === 422) {
-    if (detail.includes("no chunks in MinIO")) {
-      return {
-        title: "Audio yozuvi saqlanmadi.",
-        hint:
-          "Yozuv juda qisqa bo'lgan yoki tarmoq uzilishi tufayli audio qismlar serverga yetib bormagan. Qayta urinib ko'ring yoki yangi yozuv boshlang.",
-        tone: "error",
-        canRetry: true,
-      };
-    }
-    if (detail.includes("gemini_blocked_")) {
-      return {
-        title: "Transkripsiya AI tomonidan bloklandi.",
-        hint:
-          "Google Gemini ushbu audioni xavfsizlik siyosati asosida qayta ishlamadi. Qayta urinib ko'ring; takrorlansa, texnik xizmatga murojaat qiling.",
-        tone: "error",
-        canRetry: true,
-      };
-    }
-    if (detail.includes("gemini_empty_response")) {
-      return {
-        title: "Ovoz aniqlanmadi.",
-        hint:
-          "Yozuvda tushunarli nutq topilmadi (jimlik yoki juda past ovoz). Mikrofon yoqilganini yoki tab audiosi ulashilganini tekshirib, qayta yozib ko'ring.",
-        tone: "error",
-        canRetry: true,
-      };
-    }
-    if (detail.includes("audio_too_short")) {
-      return {
-        title: "Yozuv juda qisqa.",
-        hint: "Kamida 5 soniyalik nutq kerak. Qayta yozib ko'ring.",
-        tone: "error",
-        canRetry: false,
-      };
-    }
-    if (detail.includes("ffmpeg")) {
-      return {
-        title: "Audio qayta ishlashda texnik xatolik.",
-        hint: "Server tomonidagi audio konvertatsiyasi muvaffaqiyatsiz tugadi. Qayta urinib ko'ring.",
-        tone: "error",
-        canRetry: true,
-      };
-    }
-    return {
-      title: "Transkripsiya muvaffaqiyatsiz tugadi.",
-      hint: detail || undefined,
-      tone: "error",
-      canRetry: true,
-    };
-  }
-  if (status === 404) {
-    return {
-      title: "Transkripsiya topilmadi.",
-      hint: "Bu sessiya uchun saqlangan transkripsiya yo'q.",
-      tone: "error",
-      canRetry: false,
-    };
-  }
-  return {
-    title: "Transkripsiyani yuklab bo'lmadi.",
-    hint: detail || undefined,
-    tone: "error",
-    canRetry: false,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -207,12 +119,21 @@ export default function SessionPlaybackPage() {
     loadTranscript();
   }, [loadTranscript]);
 
+  // A long recording may remain in PROCESSING for several minutes. 425 is a
+  // progress signal, not a failure, so keep refreshing until the worker
+  // produces a transcript or returns a terminal status.
+  useEffect(() => {
+    if (transcriptStatus !== 425) return;
+    const timer = window.setTimeout(loadTranscript, 6000);
+    return () => window.clearTimeout(timer);
+  }, [loadTranscript, transcriptStatus]);
+
   // Re-trigger finalize for an ERROR session (backend:
   // POST /sessions/{id}/retry-finalize — resets status to PROCESSING and
   // re-publishes the finalize signal so finalize-worker picks it up again).
-  // Only shown when transcriptMessage() judges the failure retryable (e.g.
-  // gemini_empty_response, no-chunks, ffmpeg failure — NOT audio_too_short,
-  // which will just fail again with the same audio).
+  // Only shown when transcriptMessage() judges the saved audio retryable
+  // (e.g. an empty provider response or ffmpeg failure — not missing chunks,
+  // silence, or audio_too_short, which would fail again unchanged).
   const handleRetryFinalize = useCallback(async () => {
     if (!sessionId || retrying) return;
     setRetryError(null);

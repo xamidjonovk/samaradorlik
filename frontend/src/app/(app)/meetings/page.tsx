@@ -25,6 +25,7 @@ import {
   listMeetingTemplates,
   getMeetingAnalytics,
   getSessionUtterances,
+  retryFinalize,
   TranscriptError,
   type AudioSessionListItemDTO,
   type MeetingTemplateDTO,
@@ -33,6 +34,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import {
+  shouldPollTranscript,
+  shouldRetryTranscriptTransport,
+  transcriptMessage,
+} from "@/lib/meetingTranscriptErrors";
 
 // ── W5 design tokens (BankDash direction) ───────────────────────────────
 // Shared with the dashboard redesign: round cards, soft drop shadow, deep
@@ -361,28 +367,50 @@ function SessionList({ sessions, loading, onRefresh }: SessionListProps) {
 
 function MeetingTranscriptPanel({ sessionId }: { sessionId: string }) {
   const [transcript, setTranscript] = useState<SessionUtterancesDTO | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ status: number | null; detail: string } | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    let attempts = 0;
+    let processingAttempts = 0;
+    let transportAttempts = 0;
+
+    setTranscript(null);
+    setFailure(null);
+
+    const schedule = (callback: () => void, delay: number) => {
+      timer = window.setTimeout(callback, delay);
+    };
 
     const load = async () => {
       try {
         const result = await getSessionUtterances(sessionId);
         if (!cancelled) {
           setTranscript(result);
-          setError(null);
+          setFailure(null);
         }
       } catch (err) {
-        attempts += 1;
-        const retryable = err instanceof TranscriptError && [404, 425].includes(err.status);
-        if (!cancelled && retryable && attempts < 30) {
-          timer = window.setTimeout(load, 4000);
+        const status = err instanceof TranscriptError ? err.status : null;
+        const detail = err instanceof TranscriptError ? err.detail : String(err);
+
+        if (!cancelled && shouldPollTranscript(status)) {
+          processingAttempts += 1;
+          // Long meetings can legitimately take well over two minutes. Keep
+          // polling while the backend explicitly reports PROCESSING, with a
+          // capped backoff to avoid hammering the API.
+          schedule(load, Math.min(4000 + processingAttempts * 1000, 15_000));
           return;
         }
-        if (!cancelled) setError("Transkripsiyani yuklab bo'lmadi.");
+
+        transportAttempts += 1;
+        if (!cancelled && shouldRetryTranscriptTransport(status, transportAttempts)) {
+          schedule(load, 2000 * transportAttempts);
+          return;
+        }
+
+        if (!cancelled) setFailure({ status, detail });
       }
     };
 
@@ -391,7 +419,30 @@ function MeetingTranscriptPanel({ sessionId }: { sessionId: string }) {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [sessionId]);
+  }, [reloadKey, sessionId]);
+
+  const handleRetry = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      if (failure && transcriptMessage(failure.status, failure.detail).canRetry) {
+        await retryFinalize(sessionId);
+      }
+      setFailure(null);
+      setReloadKey((value) => value + 1);
+    } catch (err) {
+      setFailure({
+        status: err instanceof TranscriptError ? err.status : null,
+        detail: err instanceof TranscriptError ? err.detail : String(err),
+      });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  const failureMessage = failure
+    ? transcriptMessage(failure.status, failure.detail)
+    : null;
 
   return (
     <div className={cn(W5_CARD, "p-5 sm:p-6")}>
@@ -411,15 +462,38 @@ function MeetingTranscriptPanel({ sessionId }: { sessionId: string }) {
         )}
       </div>
 
-      {!transcript && !error && (
+      {!transcript && !failure && (
         <p className="rounded-xl bg-muted/50 px-4 py-6 text-center text-sm text-muted-foreground">
-          Audio matnga aylantirilmoqda…
+          Audio matnga aylantirilmoqda. Jarayon tugaguncha avtomatik kutamiz…
         </p>
       )}
-      {error && (
-        <p className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {error}
-        </p>
+      {failureMessage && (
+        <div
+          className={cn(
+            "rounded-xl px-4 py-4 text-sm",
+            failureMessage.tone === "info"
+              ? "bg-[#EAF0FF] text-[#396AFF]"
+              : "bg-destructive/10 text-destructive"
+          )}
+        >
+          <p className="font-semibold">{failureMessage.title}</p>
+          {failureMessage.hint && (
+            <p className="mt-1 text-xs opacity-80">{failureMessage.hint}</p>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className="mt-3"
+            loading={retrying}
+            onClick={() => void handleRetry()}
+          >
+            {retrying
+              ? "Qayta ishlanmoqda…"
+              : failureMessage.canRetry
+                ? "Qayta ishlash"
+                : "Yangilash"}
+          </Button>
+        </div>
       )}
       {transcript && (
         <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
