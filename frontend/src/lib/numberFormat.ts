@@ -147,7 +147,11 @@ const SCALE_WORDS: { re: RegExp; factor: number; label: string }[] = [
  */
 export function parseUnitScale(unit?: string | null): { factor: number; rest: string } {
   const u = (unit ?? "").trim();
-  if (!u) return { factor: 1, rest: "" };
+  // Eski spec va AI javoblarida birlik yo'qligi `(bo'sh)` deb saqlangan
+  // bo'lishi mumkin. Bu texnik belgi ekranga chiqmasligi kerak.
+  if (!u || /^(?:\(\s*)?(?:bo['‘]sh|bosh|none|null|-)(?:\s*\))?$/iu.test(u)) {
+    return { factor: 1, rest: "" };
+  }
   for (const scale of SCALE_WORDS) {
     const match = scale.re.exec(u);
     if (match) {
