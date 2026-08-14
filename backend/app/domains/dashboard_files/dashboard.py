@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from pydantic_core import from_json
@@ -2743,7 +2744,79 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
 # ── spec tuzish ─────────────────────────────────────────────────────────────
 
 
-def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
+def _fallback_banner(sheet: dict[str, Any]) -> dict[str, Any] | None:
+    """AI javob bermaganda ham mavjud Excel qatoridan banner yasaydi."""
+    columns = sheet.get("columns") or []
+    rows = sheet.get("rows") or []
+    numeric = [c["name"] for c in columns if c.get("type") == "number"]
+    row_column = _first_text_column(sheet) or (columns[0]["name"] if columns else "")
+    if not numeric or not row_column or not rows:
+        return None
+
+    # Odatdagi faylda «Jami» qatori bo'ladi. U yo'q bo'lsa, hech narsani
+    # yig'indi deb ko'rsatmaymiz: birinchi haqiqiy qator o'z nomi bilan chiqadi.
+    row = next(
+        (
+            candidate
+            for candidate in rows
+            if _looks_like_total(str(candidate.get(row_column) or ""))
+        ),
+        rows[0],
+    )
+    row_value = str(row.get(row_column) or "").strip()
+    if not row_value:
+        return None
+    name = sheet["sheet_name"]
+    return {
+        "title": name if _looks_like_total(row_value) else f"{name}: {row_value}",
+        "sheet": name,
+        "sheets": [name],
+        "total_row_column": row_column,
+        "total_row_value": row_value,
+        "plan_column": "",
+        "fact_column": "",
+        "percent_column": "",
+        "columns": [
+            {
+                "key": f"value_{index + 1}",
+                "label": column,
+                "source": "excel",
+                "sheet": name,
+                "row_column": row_column,
+                "row_value": row_value,
+                "column": column,
+                "calculation": "source",
+                "plan_column": "",
+                "fact_column": "",
+                "unit": "",
+                "decimal_places": None,
+                "value_format": "auto",
+            }
+            for index, column in enumerate(numeric[:10])
+        ],
+        "row_count": 1,
+        "value_font_size": 26,
+        "value_font_weight": "black",
+        "label_position": "bottom",
+        "label_font_size": 10,
+        "sectors": [],
+        "mini_table": None,
+        "rank_by": None,
+        "region_column": "",
+        "region_plan_column": "",
+        "region_fact_column": "",
+        "region_percent_column": "",
+        "region_limit": 10,
+        "unit": "ta",
+    }
+
+
+def fallback_spec(
+    parsed: dict[str, Any],
+    *,
+    include_banner: bool = False,
+    banner_sheets: list[str] | None = None,
+) -> dict[str, Any]:
     """LLM ishlamasa ham dashboard bo'sh qolmasin.
 
     Asosiy varaqning tuzilishidan: birinchi raqamli ustunlar — ko'rsatkich
@@ -2822,8 +2895,25 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     # Diagramma ATAYLAB qo'shilmaydi: so'ralmagan diagramma dashboardni
     # to'ldirib tashlaydi. Kerak bo'lsa promtda so'raladi yoki tahrirlagichdan
     # qo'lda qo'shiladi.
+    wanted_sheets = set(banner_sheets or [])
+    banner_candidates = (
+        [
+            candidate
+            for candidate in workbook.get("sheets") or []
+            if candidate["sheet_name"] in wanted_sheets
+        ]
+        if wanted_sheets
+        else [sheet]
+    )
+    fallback_banners = [
+        banner
+        for candidate in banner_candidates
+        if include_banner
+        for banner in [_fallback_banner(candidate)]
+        if banner is not None
+    ][:MAX_BANNERS]
     return {
-        "banners": [],
+        "banners": fallback_banners,
         "kpis": kpis,
         "highlights": highlights,
         "charts": [],
@@ -2876,16 +2966,22 @@ def _extract_json(text: str) -> dict[str, Any]:
 def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
     last_error: Exception | None = None
     recovered: dict[str, Any] | None = None
+    call_deadline = time.monotonic() + _OPENAI_CALL_BUDGET_SECONDS
     # Reasoning model 200 qaytarib, output budgetni ichki reasoningga sarflab
     # `content=""` yoki yarim JSON berishi mumkin. Bir marta kattaroq limit
     # bilan qayta urinamiz. Ikkinchi javob ham kesilsa, allaqachon tugallangan
     # bloklar saqlanadi va keyingi qat'iy validatsiyadan o'tadi.
     for output_limit in (6000, 12000):
+        remaining = call_deadline - time.monotonic()
+        if remaining <= 0:
+            last_error = TimeoutError("AI javobi vaqt chegarasidan oshdi")
+            break
         text = complete(
             system=system,
             user=user_msg,
             max_output_tokens=output_limit,
             json_mode=True,
+            timeout_seconds=remaining,
         )
         try:
             parsed, is_complete = _extract_json_response(text)
@@ -2933,11 +3029,14 @@ def _column_letter(index: int) -> str:
 _WIDE_SHEET_COLUMNS = 12
 #: Keng varaqda har bir ustun uchun shuncha namuna qiymat ko'rsatiladi.
 _WIDE_SAMPLE_VALUES = 3
-#: Brauzer dashboard preview'ni 180 soniya kutadi. Modelning noto'liq JSON
-#: retrylari ketma-ket 2–4 ta 120 soniyalik HTTP chaqiruvga aylanib ketishi
-#: mumkin; butun generatsiyaga bitta budjet qo'yib, mijoz uzishidan oldin
-#: faktik fallback dashboardni qaytaramiz.
-_SPEC_GENERATION_BUDGET_SECONDS = 150.0
+#: `dashboard-preview` interaktiv ekran: reverse-proxy yoki brauzer uzishidan
+#: oldin albatta foydali preview qaytishi kerak. AI bundan uzoqroq o'ylasa,
+#: zaxira dashboard (so'ralgan banner bilan) ko'rsatiladi.
+_SPEC_GENERATION_BUDGET_SECONDS = 50.0
+#: `wait_for()` thread ichidagi sinxron HTTP so'rovni to'xtata olmaydi. Shu
+#: sabab OpenAI transporti ham qisqaroq deadline oladi; aks holda foydalanuvchi
+#: javob olgach worker threadlar 120 soniyagacha band qolardi.
+_OPENAI_CALL_BUDGET_SECONDS = 45.0
 
 
 def _sheet_block(sheet: dict[str, Any]) -> str:
@@ -3189,9 +3288,20 @@ async def generate_spec(
         error = f"AI bergan bloklar jadvalga mos kelmadi ({feedback}) — avtomatik dashboard ishlatildi"
         logger.warning("dashboard_files: spec bo'sh chiqdi (%s urinish): %s", attempt, feedback)
 
-    # Ikkinchi urinishda ham diagramma chiqmasa — KPI'lari bor ta'rif zaxira
-    # ta'rifdan yaxshiroq, shuning uchun o'sha qaytadi.
-    return best or fallback_spec(parsed), error
+    fallback = fallback_spec(
+        parsed,
+        include_banner=wants_banners,
+        banner_sheets=expected_banner_sheets,
+    )
+    # AI qisman to'g'ri dashboard bergan, lekin aynan so'ralgan bannerni
+    # bermagan bo'lsa, KPI/jadvallarni saqlaymiz va bannerni deterministik
+    # zaxiradan qo'shamiz. Aks holda timeoutdan keyin `best` tanlanib, banner
+    # yana bo'sh qolardi.
+    if best is not None:
+        if wants_banners and not best.get("banners"):
+            best = {**best, "banners": fallback["banners"]}
+        return best, error
+    return fallback, error
 
 
 #: Blok turlarining o'zbekcha nomi — bitta blokni qayta yozdirishda modelga

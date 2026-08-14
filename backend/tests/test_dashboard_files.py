@@ -2529,6 +2529,59 @@ async def test_slow_ai_returns_fallback_before_preview_client_times_out(monkeypa
     assert "vaqt chegarasidan oshdi" in (error or "")
 
 
+async def test_slow_ai_returns_requested_banner_in_fallback(monkeypatch):
+    """Banner AI timeout sabab bo'sh qolmaydi."""
+    import time
+
+    from app.domains.dashboard_files import dashboard as dash
+
+    def _slow_call(_system, _user_msg):
+        time.sleep(0.15)
+        return {}
+
+    monkeypatch.setattr(dash, "_SPEC_GENERATION_BUDGET_SECONDS", 0.02)
+    monkeypatch.setattr(dash, "_call_openai", _slow_call)
+
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="Davr banneri kerak",
+        parsed=_parsed_sheet(),
+    )
+    computed = dash.compute(spec, _parsed_sheet())
+
+    assert "vaqt chegarasidan oshdi" in (error or "")
+    assert spec["banners"]
+    assert computed["banners"][0]["values"] == {
+        "value_1": 300_000_000_000,
+        "value_2": 280_000_000_000,
+    }
+
+
+async def test_missing_ai_banner_is_added_without_dropping_valid_kpis(monkeypatch):
+    """AI qisman javob bersa, banner ham, uning bergan KPI'i ham saqlanadi."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    monkeypatch.setattr(
+        dash,
+        "_call_openai",
+        lambda _system, _user_msg: {
+            "banners": [],
+            "kpis": [{"label": "Reja", "column": "Reja", "aggregate": "sum"}],
+            "tables": [],
+        },
+    )
+
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="Davr banneri kerak",
+        parsed=_parsed_sheet(),
+    )
+
+    assert error and "banner" in error
+    assert spec["banners"]
+    assert spec["kpis"][0]["label"] == "Reja"
+
+
 async def test_employee_prompt_regenerates_and_keeps_the_admin_spec_as_base(monkeypatch):
     """Qo'shimcha ko'rsatma berilganda ta'rif qaytadan tuziladi va mavjud
     ta'rif modelga NAMUNA sifatida beriladi — adminning bloklari yo'qolmasin."""

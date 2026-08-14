@@ -118,6 +118,7 @@ def complete(
     max_output_tokens: int,
     json_mode: bool = False,
     files: list[tuple[str, str, bytes]] | None = None,
+    timeout_seconds: float = 120.0,
 ) -> str:
     if not settings.OPENAI_MODEL:
         raise OpenAIAPIError("OPENAI_MODEL sozlanmagan")
@@ -164,7 +165,7 @@ def complete(
                 "Content-Type": "application/json",
             },
             json=payload,
-            timeout=120.0,
+            timeout=max(1.0, float(timeout_seconds)),
         )
         response.raise_for_status()
         data = response.json()
