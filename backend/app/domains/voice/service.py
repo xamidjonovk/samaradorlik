@@ -283,13 +283,17 @@ Dashboard savolida xulosadan foydalanib mos dashboard_idni yozing. Xabar jo'nati
     if not parsed:
         # Eski model yoki vaqtinchalik provider faqat oddiy matn qaytarsa ham
         # ovozli javob uzilmasin; faqat avtomatik navigatsiya bo'lmaydi.
+        fallback = raw or await build_summary_text(db, user=user)
         return {
-            "answer": (raw or LLM_FAILURE_TEXT).strip(),
+            "answer": fallback.strip(),
             "navigation": None,
             "message_draft": None,
         }
 
-    answer = str(parsed.get("answer") or LLM_FAILURE_TEXT).strip()[:1600]
+    answer = str(parsed.get("answer") or "").strip()
+    if not answer:
+        answer = await build_summary_text(db, user=user)
+    answer = answer[:1600]
     screen = parsed.get("screen") if isinstance(parsed.get("screen"), dict) else {}
     navigation = None
     if screen.get("kind") == "dashboard" and str(screen.get("dashboard_id")) in dashboard_lookup:

@@ -6,8 +6,10 @@ import compatibility; no Google API is called.
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 import time
+from functools import lru_cache
 from typing import List, Optional
 
 from pydantic import BaseModel, Field, ValidationError
@@ -86,18 +88,89 @@ def _utterances_from_response(data: dict) -> list[Utterance]:
     return utterances
 
 
+@lru_cache(maxsize=1)
+def _get_whisper_model():
+    """Load the local Uzbek STT model once per finalize-worker process."""
+
+    from faster_whisper import WhisperModel
+
+    model_size = os.environ.get("WHISPER_MODEL_SIZE", "small")
+    device = os.environ.get("WHISPER_DEVICE", "cpu")
+    compute_type = os.environ.get("WHISPER_COMPUTE_TYPE", "int8")
+    logger.info(
+        "Loading meeting faster-whisper model size=%s device=%s compute_type=%s",
+        model_size,
+        device,
+        compute_type,
+    )
+    return WhisperModel(model_size, device=device, compute_type=compute_type)
+
+
+def _transcribe_with_whisper(
+    path: pathlib.Path,
+    *,
+    language: str | None,
+) -> MeetingTranscription:
+    """Transcribe locally when OpenAI is unavailable or not configured."""
+
+    try:
+        model = _get_whisper_model()
+        segments, _info = model.transcribe(
+            str(path),
+            language=language or "uz",
+            beam_size=5,
+            vad_filter=True,
+            initial_prompt=(
+                "Bu o'zbek tilidagi rasmiy yig'ilish bayonnomasi. "
+                "Ismlar, tashkilotlar, sanalar va topshiriqlarni aniq yozing."
+            ),
+        )
+        utterances = [
+            Utterance(
+                speaker_id="Speaker 1",
+                start_ms=max(0, round(float(segment.start) * 1000)),
+                end_ms=max(0, round(float(segment.end) * 1000)),
+                text=str(segment.text).strip(),
+                language=language or "uz",
+            )
+            for segment in segments
+            if str(segment.text).strip()
+        ]
+    except Exception as exc:  # noqa: BLE001 — workerga provider xatosi sifatida chiqadi
+        raise _TransientSTTError(f"faster-whisper transcription failed: {exc}") from exc
+
+    if not utterances:
+        raise _PermanentSTTError(
+            "whisper_empty_response: audio ichidan nutq aniqlanmadi"
+        )
+    model_size = os.environ.get("WHISPER_MODEL_SIZE", "small")
+    return MeetingTranscription(
+        utterances=utterances,
+        model_name=f"faster-whisper-{model_size}",
+        gemini_file_uri=None,
+    )
+
+
 def transcribe_meeting(
     path: pathlib.Path,
     languages: list[str] | None = None,
     mime_type: str = "audio/webm",
     template_context: dict | None = None,
 ) -> MeetingTranscription:
-    """Diarize a merged meeting file with OpenAI's diarization model."""
+    """Transcribe a merged meeting file with OpenAI or local Whisper."""
 
     from app.shared.core.config import settings
 
     del template_context
     language = languages[0] if languages else None
+    provider = settings.STT_PROVIDER.strip().lower()
+    if provider == "whisper" or not settings.OPENAI_API_KEY:
+        if not settings.OPENAI_API_KEY:
+            logger.warning(
+                "OPENAI_API_KEY is not configured; using local faster-whisper"
+            )
+        return _transcribe_with_whisper(path, language=language)
+
     try:
         audio = path.read_bytes()
     except OSError as exc:
@@ -136,7 +209,12 @@ def transcribe_meeting(
                 time.sleep(delay)
                 delay = min(delay * 2, 30.0)
                 continue
-            error_type = _TransientSTTError if exc.retryable else _PermanentSTTError
-            raise error_type(str(exc)) from exc
+            logger.warning(
+                "OpenAI diarization unavailable after %d attempt(s); "
+                "falling back to local faster-whisper: %s",
+                attempt + 1,
+                exc,
+            )
+            return _transcribe_with_whisper(path, language=language)
 
     raise _TransientSTTError("OpenAI diarization retries exhausted")

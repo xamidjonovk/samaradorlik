@@ -12,10 +12,10 @@ from __future__ import annotations
 import base64
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Request, Response
 from sqlalchemy import delete
 
 from app.domains.ai import service as ai_service
@@ -103,6 +103,62 @@ async def test_provider_short_circuits_without_key():
         assert await yandex.stt(b"\x00" * 4000) is None
         assert await yandex.llm("s", "u") is None
         assert await yandex.tts("salom") is None
+
+
+async def test_llm_retries_a_temporary_provider_failure():
+    responses = [
+        Response(503, request=Request("POST", yandex.LLM_URL)),
+        Response(
+            200,
+            request=Request("POST", yandex.LLM_URL),
+            json={
+                "result": {
+                    "alternatives": [{"message": {"text": "Tayyor javob"}}]
+                }
+            },
+        ),
+    ]
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):  # noqa: ANN002
+            return None
+
+        async def post(self, *args, **kwargs):  # noqa: ANN002, ARG002
+            return responses.pop(0)
+
+    async def _no_sleep(_delay):  # noqa: ANN001
+        return None
+
+    with patch.object(yandex.settings, "YANDEX_API_KEY", "key"), \
+            patch.object(yandex.settings, "YANDEX_FOLDER_ID", "folder"), \
+            patch.object(yandex.httpx, "AsyncClient", return_value=_Client()), \
+            patch.object(yandex.asyncio, "sleep", side_effect=_no_sleep):
+        assert await yandex.llm("system", "savol") == "Tayyor javob"
+    assert responses == []
+
+
+async def test_answer_question_returns_local_summary_when_llm_is_down():
+    with patch.object(
+        voice_service, "build_context", new=AsyncMock(return_value="context")
+    ), patch.object(
+        voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))
+    ), patch.object(
+        voice_service,
+        "build_summary_text",
+        new=AsyncMock(return_value="Sizda 3 ta faol topshiriq bor."),
+    ), patch.object(yandex, "llm", new=AsyncMock(return_value=None)):
+        result = await voice_service.answer_question(
+            MagicMock(), user=MagicMock(), question="Nechta topshiriq bor?"
+        )
+
+    assert result == {
+        "answer": "Sizda 3 ta faol topshiriq bor.",
+        "navigation": None,
+        "message_draft": None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +396,7 @@ async def test_ask_returns_422_when_speech_not_recognized(scenario):
 
 
 async def test_ask_survives_dead_llm_and_tts(scenario):
-    """Provayder o'lik bo'lsa ham 200 qaytadi: uzr matni, audiosiz."""
+    """Provayder o'lik bo'lsa ham 200 va foydali lokal xulosa qaytadi."""
     user = await _load_user(scenario["user_id"])
 
     async def _stt(pcm, *, sample_rate=16000, lang=None):  # noqa: ARG001
@@ -366,7 +422,8 @@ async def test_ask_survives_dead_llm_and_tts(scenario):
 
     assert r.status_code == 200
     body = r.json()
-    assert body["answer"] == voice_service.LLM_FAILURE_TEXT
+    assert body["answer"] != voice_service.LLM_FAILURE_TEXT
+    assert "topshiriq" in body["answer"].lower()
     assert body["audio_b64"] is None
 
 

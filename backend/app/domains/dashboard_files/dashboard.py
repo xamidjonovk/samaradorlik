@@ -2887,6 +2887,11 @@ def _column_letter(index: int) -> str:
 _WIDE_SHEET_COLUMNS = 12
 #: Keng varaqda har bir ustun uchun shuncha namuna qiymat ko'rsatiladi.
 _WIDE_SAMPLE_VALUES = 3
+#: Brauzer dashboard preview'ni 180 soniya kutadi. Modelning noto'liq JSON
+#: retrylari ketma-ket 2–4 ta 120 soniyalik HTTP chaqiruvga aylanib ketishi
+#: mumkin; butun generatsiyaga bitta budjet qo'yib, mijoz uzishidan oldin
+#: faktik fallback dashboardni qaytaramiz.
+_SPEC_GENERATION_BUDGET_SECONDS = 150.0
 
 
 def _sheet_block(sheet: dict[str, Any]) -> str:
@@ -3029,6 +3034,7 @@ async def generate_spec(
         )
     )
     best: dict[str, Any] | None = None
+    deadline = asyncio.get_running_loop().time() + _SPEC_GENERATION_BUDGET_SECONDS
 
     for attempt in (1, 2):
         user_msg = _payload(
@@ -3041,7 +3047,23 @@ async def generate_spec(
             base_spec=base_spec,
         )
         try:
-            raw = await asyncio.to_thread(_call_openai, _SYSTEM, user_msg)
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise TimeoutError
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(_call_openai, _SYSTEM, user_msg),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            error = (
+                "AI dashboard tuzish vaqt chegarasidan oshdi — "
+                "avtomatik dashboard ishlatildi"
+            )
+            logger.warning(
+                "dashboard_files: spec generation exceeded %.0fs budget",
+                _SPEC_GENERATION_BUDGET_SECONDS,
+            )
+            break
         except Exception as exc:  # noqa: BLE001 — dashboard yo'qligi yuklashni buzmasin
             error = f"AI dashboard tuzolmadi: {exc}"
             logger.warning(

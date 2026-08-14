@@ -2475,6 +2475,32 @@ async def test_saved_spec_is_reused_without_calling_the_ai(monkeypatch):
     assert dashboard["kpis"][0]["value"] == 13400 + 6100 + 7050
 
 
+async def test_slow_ai_returns_fallback_before_preview_client_times_out(monkeypatch):
+    """AI retry osilib qolsa ham endpointga yaroqli dashboard tez qaytadi."""
+    import time
+
+    from app.domains.dashboard_files import dashboard as dash
+
+    def _slow_call(_system, _user_msg):
+        time.sleep(0.15)
+        return {}
+
+    monkeypatch.setattr(dash, "_SPEC_GENERATION_BUDGET_SECONDS", 0.02)
+    monkeypatch.setattr(dash, "_call_openai", _slow_call)
+
+    started = time.monotonic()
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="asosiy ko'rsatkichlarni chiqar",
+        parsed=_simple_book(),
+    )
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 0.1
+    assert not dash.is_empty(spec)
+    assert "vaqt chegarasidan oshdi" in (error or "")
+
+
 async def test_employee_prompt_regenerates_and_keeps_the_admin_spec_as_base(monkeypatch):
     """Qo'shimcha ko'rsatma berilganda ta'rif qaytadan tuziladi va mavjud
     ta'rif modelga NAMUNA sifatida beriladi — adminning bloklari yo'qolmasin."""

@@ -567,7 +567,9 @@ def _stub_modules():
 # ---------------------------------------------------------------------------
 
 class TestRunFinalizeSync:
-    def test_returns_utterances_from_gemini(self, tmp_path: pathlib.Path) -> None:
+    def test_returns_utterances_from_gemini(
+        self, tmp_path: pathlib.Path, monkeypatch
+    ) -> None:
         """_run_finalize_sync returns correct utterances dict from Gemini stub."""
         chunk_path = tmp_path / "chunk_0.webm"
         chunk_path.write_bytes(b"\x00" * 64)
@@ -587,8 +589,10 @@ class TestRunFinalizeSync:
         # finalize.py imports transcribe_meeting lazily via:
         #   from app.domains.audio.gemini_client import transcribe_meeting
         # Patch the stub module so the lazy import resolves to our fake.
-        sys.modules["app.domains.audio.gemini_client"].transcribe_meeting = (
-            MagicMock(return_value=fake_transcription)
+        monkeypatch.setattr(
+            sys.modules["app.domains.audio.gemini_client"],
+            "transcribe_meeting",
+            MagicMock(return_value=fake_transcription),
         )
 
         # finalize.py's _MIN_OPUS_BYTES guard (10_000) rejects clips shorter
@@ -835,6 +839,38 @@ def test_meeting_transcription_passes_uzbek_language_hint(
 
     assert transport.call_args.kwargs["language"] == "uz"
     assert result.utterances[0].language == "uz"
+
+
+def test_meeting_transcription_uses_whisper_without_openai_key(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "STT_PROVIDER", "openai")
+    local_result = _gemini_mod.MeetingTranscription(
+        utterances=[
+            _gemini_mod.Utterance(
+                speaker_id="Speaker 1",
+                start_ms=0,
+                end_ms=1000,
+                text="Yig'ilish boshlandi",
+                language="uz",
+            )
+        ],
+        model_name="faster-whisper-small",
+    )
+    local = MagicMock(return_value=local_result)
+    remote = MagicMock()
+    monkeypatch.setattr(_gemini_mod, "_transcribe_with_whisper", local)
+    monkeypatch.setattr(_gemini_mod, "transcribe_audio", remote)
+
+    result = _gemini_mod.transcribe_meeting(audio_path, languages=["uz", "ru"])
+
+    local.assert_called_once_with(audio_path, language="uz")
+    remote.assert_not_called()
+    assert result.model_name == "faster-whisper-small"
 
 
 # ---------------------------------------------------------------------------

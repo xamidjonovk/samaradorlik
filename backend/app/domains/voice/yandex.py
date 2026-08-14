@@ -10,6 +10,7 @@ ilova ishlayveradi.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -26,6 +27,8 @@ TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 _STT_TIMEOUT = 30.0
 _LLM_TIMEOUT = 45.0
 _TTS_TIMEOUT = 30.0
+_LLM_ATTEMPTS = 3
+_LLM_RETRY_DELAY = 0.5
 
 
 def enabled() -> bool:
@@ -82,7 +85,11 @@ async def stt(pcm: bytes, *, sample_rate: int = 16000, lang: str | None = None) 
 # LLM — YandexGPT Foundation Models
 # ---------------------------------------------------------------------------
 async def llm(system_text: str, user_text: str, *, max_tokens: int = 300) -> str | None:
-    """system + user xabardan javob matnini qaytaradi, xatoda None."""
+    """system + user xabardan javob matnini qaytaradi, xatoda None.
+
+    YandexGPT'dagi qisqa 429/5xx va tarmoq uzilishlari foydalanuvchiga darhol
+    xato bo'lib ko'rinmasligi uchun uch martagacha qayta uriniladi.
+    """
     if not enabled():
         return None
 
@@ -98,17 +105,40 @@ async def llm(system_text: str, user_text: str, *, max_tokens: int = 300) -> str
 
     try:
         async with httpx.AsyncClient(timeout=_LLM_TIMEOUT) as client:
-            resp = await client.post(LLM_URL, headers=_headers(), json=payload)
-            if resp.status_code != 200:
-                _log_bad("llm", resp)
-                return None
-            alternatives = (resp.json().get("result") or {}).get("alternatives") or []
-            if not alternatives:
-                logger.warning("yandex llm: bo'sh alternatives")
-                return None
-            return (alternatives[0].get("message", {}).get("text") or "").strip() or None
-    except Exception:  # noqa: BLE001
-        logger.exception("yandex llm request error")
+            for attempt in range(_LLM_ATTEMPTS):
+                try:
+                    resp = await client.post(LLM_URL, headers=_headers(), json=payload)
+                    if resp.status_code == 200:
+                        alternatives = (
+                            (resp.json().get("result") or {}).get("alternatives") or []
+                        )
+                        if not alternatives:
+                            logger.warning("yandex llm: bo'sh alternatives")
+                            return None
+                        return (
+                            alternatives[0].get("message", {}).get("text") or ""
+                        ).strip() or None
+
+                    _log_bad(f"llm(attempt={attempt + 1})", resp)
+                    retryable = resp.status_code == 429 or resp.status_code >= 500
+                    if not retryable or attempt == _LLM_ATTEMPTS - 1:
+                        return None
+                except (httpx.TimeoutException, httpx.NetworkError) as exc:
+                    logger.warning(
+                        "yandex llm request attempt %d/%d failed: %s",
+                        attempt + 1,
+                        _LLM_ATTEMPTS,
+                        exc,
+                    )
+                    if attempt == _LLM_ATTEMPTS - 1:
+                        return None
+                except Exception:  # noqa: BLE001
+                    logger.exception("yandex llm request error")
+                    return None
+
+                await asyncio.sleep(_LLM_RETRY_DELAY * (2**attempt))
+    except Exception:  # noqa: BLE001 — so'rov yo'liga otilmaydi
+        logger.exception("yandex llm client error")
     return None
 
 
