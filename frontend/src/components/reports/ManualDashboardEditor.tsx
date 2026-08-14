@@ -25,6 +25,19 @@ const manualNumber = (raw: string) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+const splitBannerColumns = <T,>(columns: T[], requestedRows?: number): T[][] => {
+  const rowCount = Math.min(Math.max(1, requestedRows ?? 1), columns.length, 4);
+  const baseSize = Math.floor(columns.length / rowCount);
+  const extraColumns = columns.length % rowCount;
+  let offset = 0;
+  return Array.from({ length: rowCount }, (_, index) => {
+    const size = baseSize + (index < extraColumns ? 1 : 0);
+    const row = columns.slice(offset, offset + size);
+    offset += size;
+    return row;
+  });
+};
+
 function DecimalInput({
   value,
   onValueChange,
@@ -83,18 +96,42 @@ export default function ManualDashboardEditor({ value, onChange }: Props) {
 
       {(value.banners ?? []).map((banner, bannerIndex) => (
         <section key={bannerIndex} className="overflow-x-auto rounded-xl border bg-card p-3">
-          <Input value={banner.title} aria-label="Banner sarlavhasi" onChange={(e) => update((next) => { next.banners![bannerIndex].title = e.target.value; })} className="mb-2 h-8 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]" />
-          <div className="grid min-w-[360px] gap-2 rounded-lg bg-[#4F6BED]/[0.06] p-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}>
-            {(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => (
-              <div key={column.key}>
-                <span className="px-1 text-[10px] uppercase text-muted-foreground">{column.label}</span>
-                <DecimalInput ariaLabel={`Banner ${column.key}`} value={banner.values?.[column.key] ?? banner.totals[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => {
-                  const target = next.banners![bannerIndex];
-                  target.values = { ...(target.values ?? {}), [column.key]: value };
-                })} className={field} />
-              </div>
-            ))}
+          <div className="mb-2 flex items-center gap-2">
+            <Input value={banner.title} aria-label="Banner sarlavhasi" onChange={(e) => update((next) => { next.banners![bannerIndex].title = e.target.value; })} className="h-8 flex-1 border-transparent bg-transparent px-1 font-bold hover:border-border focus:border-[#4F6BED]" />
+            <label className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
+              Qatorlar
+              <select
+                aria-label="Banner qatorlari"
+                className="h-8 rounded-md border bg-background px-2 text-xs"
+                value={banner.row_count ?? 1}
+                onChange={(event) => update((next) => { next.banners![bannerIndex].row_count = Number(event.target.value); })}
+              >
+                {[1, 2, 3, 4].map((count) => <option key={count} value={count}>{count}</option>)}
+              </select>
+            </label>
           </div>
+          {(() => {
+            const columns = banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS;
+            const rows = splitBannerColumns(columns, banner.row_count);
+            const maxColumns = Math.max(...rows.map((row) => row.length));
+            return (
+              <div className="min-w-[360px] overflow-hidden rounded-lg bg-[#4F6BED]/[0.06]" style={{ minWidth: Math.max(360, maxColumns * 120) }}>
+                {rows.map((row, rowIndex) => (
+                  <div key={row.map((column) => column.key).join("-")} className={rowIndex ? "grid gap-x-2 border-t border-[#4F6BED]/15 p-2" : "grid gap-x-2 p-2"} style={{ gridTemplateColumns: `repeat(${row.length}, minmax(120px, 1fr))` }}>
+                    {row.map((column) => (
+                      <div key={column.key}>
+                        <span className="px-1 text-[10px] uppercase text-muted-foreground">{column.label}</span>
+                        <DecimalInput ariaLabel={`Banner ${column.key}`} value={banner.values?.[column.key] ?? banner.totals[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => {
+                          const target = next.banners![bannerIndex];
+                          target.values = { ...(target.values ?? {}), [column.key]: value };
+                        })} className={field} />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
           {banner.sectors.length > 0 && <table className="mt-2 w-full min-w-[360px] text-sm"><tbody>{banner.sectors.map((sector, rowIndex) => <tr key={rowIndex} className="border-t"><td className="p-1"><Input aria-label="Soha nomi" value={sector.label} onChange={(e) => update((next) => { next.banners![bannerIndex].sectors[rowIndex].label = e.target.value; })} className={field} /></td>{(banner.columns?.length ? banner.columns : DEFAULT_BANNER_COLUMNS).map((column) => <td key={column.key} className="p-1"><DecimalInput ariaLabel={`Soha ${column.key}`} value={sector.values?.[column.key] ?? sector[column.key as "plan" | "fact" | "percent" | "difference"] ?? 0} onValueChange={(value) => update((next) => {
             const target = next.banners![bannerIndex].sectors[rowIndex];
             target.values = { ...(target.values ?? {}), [column.key]: value };

@@ -192,6 +192,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
        {"key": "farq", "label": "Farq", "calculation": "difference",
         "plan_column": "reja ustuni", "fact_column": "amalda ustuni",
         "unit": "ta", "decimal_places": 0, "value_format": "auto"}],
+     "row_count": 1,
      "value_font_size": 26,
      "value_font_weight": "black",
      "label_position": "bottom",
@@ -318,8 +319,10 @@ MAJBURIY qoidalar:
    Excel manba ustuni yozilmaydi: `columns` da `difference` ko'rsatiladi,
    tizim qiymatni `amalda - reja` qilib hisoblaydi. Banner so'ralgan
    ma'lumotni `kpis` yoki `tables` da takrorlama.
-   `columns` bannerning BITTA qatorida ko'rinadigan 1..10 ta qiymatning AYNAN
-   tartibidir. Har bir obyekt mustaqil: noyob `key`, foydalanuvchiga ko'rinadigan
+   `columns` bannerda ko'rinadigan 1..10 ta qiymatning AYNAN tartibidir.
+   `row_count` ularni nechta gorizontal qatorga bo'lishini bildiradi: 1..4,
+   default 1. Foydalanuvchi promtda qator sonini aytsa aynan o'shani ber.
+   Har bir obyekt mustaqil: noyob `key`, foydalanuvchiga ko'rinadigan
    `label`, haqiqiy Excel `sheet`, `row_column`, `row_value`, `column`, `unit`,
    `decimal_places` va `value_format`. Bitta bannerda bir necha varaq aytilsa,
    ularni `sheets`ga jamla va har bir `columns[].sheet`da tegishli varaqni ber;
@@ -1007,6 +1010,7 @@ def validate_spec(
             "total_row_value": total_row_value,
             **numeric_columns,
             "columns": banner_columns,
+            "row_count": bounded_int("row_count", 1, 1, 4),
             "value_font_size": bounded_int("value_font_size", 26, 14, 64),
             "value_font_weight": (
                 item.get("value_font_weight")
@@ -1925,6 +1929,10 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
 
     banners: list[dict[str, Any]] = []
     for position, item in enumerate(spec.get("banners") or []):
+        try:
+            banner_row_count = max(1, min(4, int(item.get("row_count") or 1)))
+        except (TypeError, ValueError):
+            banner_row_count = 1
         rows, sheet_name = rows_of(item)
         sheet = pick_sheet(item.get("sheet")) or default or {}
         total_rows = _match_rows(
@@ -2099,6 +2107,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
                 else "points"
             ),
             "rank_by": rank_by,
+            "row_count": banner_row_count,
             "value_font_size": item.get("value_font_size") or 26,
             "value_font_weight": item.get("value_font_weight") or "black",
             "label_position": item.get("label_position") or "bottom",

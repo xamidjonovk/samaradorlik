@@ -134,6 +134,18 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     { key: "fact" as const, label: "Amalda" },
     { key: "difference" as const, label: "Farq" },
   ];
+  const requestedRowCount = Math.max(1, Math.min(4, block.row_count ?? 1));
+  const rowCount = Math.min(requestedRowCount, columns.length);
+  const baseColumnsPerRow = Math.floor(columns.length / rowCount);
+  const extraColumns = columns.length % rowCount;
+  let columnOffset = 0;
+  const columnRows = Array.from({ length: rowCount }, (_, index) => {
+    const size = baseColumnsPerRow + (index < extraColumns ? 1 : 0);
+    const row = columns.slice(columnOffset, columnOffset + size);
+    columnOffset += size;
+    return row;
+  });
+  const columnsPerRow = Math.max(...columnRows.map((row) => row.length));
   const amount = (value: number | null, column: ReportBannerColumnSpec) => {
     if (value === null) return "—";
     const formatted = formatUzValue(
@@ -194,15 +206,20 @@ function BannerBlock({ block }: { block: ReportBanner }) {
         </div>
 
         <div className="overflow-x-auto">
-          <div
-            className="grid gap-x-3 px-4 py-5 sm:px-6"
-            style={{
-              gridTemplateColumns: `repeat(${columns.length}, minmax(120px, 1fr))`,
-              minWidth: Math.max(360, columns.length * 120),
-            }}
-          >
-            {columns.map((column) => (
-              <div key={column.key}>{metric(column, { ...block.totals, values: block.values })}</div>
+          <div style={{ minWidth: Math.max(360, columnsPerRow * 120) }}>
+            {columnRows.map((row, rowIndex) => (
+              <div
+                key={row.map((column) => column.key).join("-")}
+                className={cn(
+                  "grid gap-x-3 px-4 py-5 sm:px-6",
+                  rowIndex > 0 && "border-t border-[#4F6BED]/20",
+                )}
+                style={{ gridTemplateColumns: `repeat(${row.length}, minmax(120px, 1fr))` }}
+              >
+                {row.map((column) => (
+                  <div key={column.key}>{metric(column, { ...block.totals, values: block.values })}</div>
+                ))}
+              </div>
             ))}
           </div>
         </div>

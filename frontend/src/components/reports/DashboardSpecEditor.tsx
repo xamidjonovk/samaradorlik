@@ -729,6 +729,7 @@ export default function DashboardSpecEditor({
         ...(fact !== plan ? [{ key: "fact", label: "Amalda", source: "excel" as const, sheet: firstSheet.sheet_name, row_column: totalRowColumn, row_value: "JAMI", column: fact, calculation: "source" as const, unit: "ta", decimal_places: null, value_format: "auto" as const }] : []),
         ...(percent !== fact && percent !== plan ? [{ key: "percent", label: "Foizda", source: "excel" as const, sheet: firstSheet.sheet_name, row_column: totalRowColumn, row_value: "JAMI", column: percent, calculation: "source" as const, unit: "%", decimal_places: 1, value_format: "auto" as const }] : []),
       ],
+      row_count: 1,
       value_font_size: 26,
       value_font_weight: "black",
       label_position: "bottom",
@@ -1100,6 +1101,14 @@ export default function DashboardSpecEditor({
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Field label="Banner sarlavhasi" className="col-span-2 sm:col-span-3">
           <Input className="h-9 text-xs" value={banner.title} onChange={(e) => patch("banners", i, { title: e.target.value })} />
+        </Field>
+        <Field label="Ko'rsatkich qatorlari">
+          <Picker value={String(banner.row_count ?? 1)} onChange={(value) => patch("banners", i, { row_count: Number(value) })} options={[
+            { value: "1", label: "1 qator (default)" },
+            { value: "2", label: "2 qator" },
+            { value: "3", label: "3 qator" },
+            { value: "4", label: "4 qator" },
+          ]} />
         </Field>
         <Field label="Asosiy varaq">
           <Picker value={banner.sheet ?? ""} onChange={(value) => patch("banners", i, {

@@ -503,6 +503,8 @@ export interface ReportBannerSpec {
   fact_column: string;
   percent_column: string;
   columns: ReportBannerColumnSpec[];
+  /** Ko'rsatkichlarni 1–4 gorizontal qatorga bo'lib ko'rsatadi. */
+  row_count?: number;
   value_font_size?: number;
   value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
   label_position?: "top" | "bottom";
@@ -638,6 +640,8 @@ export interface ReportBanner {
   percent_mode?: "fraction" | "points";
   rank_by?: "percent" | "fact" | "plan" | "difference";
   columns: ReportBannerColumnSpec[];
+  /** Ko'rsatkichlarni 1–4 gorizontal qatorga bo'lib ko'rsatadi. */
+  row_count?: number;
   value_font_size?: number;
   value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
   label_position?: "top" | "bottom";

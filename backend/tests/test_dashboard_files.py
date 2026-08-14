@@ -926,7 +926,9 @@ def test_dashboard_banner_computes_totals_sectors_and_low_regions():
 
     spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
     assert rejects == []
+    assert spec["banners"][0]["row_count"] == 1
     banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["row_count"] == 1
     assert banner["totals"] == {"plan": 100.0, "fact": 115.0, "percent": 1.15, "difference": 15.0}
     assert banner["columns"] == [
         {"key": "percent", "label": "Foizda"},
@@ -949,6 +951,7 @@ def test_dashboard_banner_computes_totals_sectors_and_low_regions():
 
 def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
     from app.domains.dashboard_files import dashboard as dash
+    from app.domains.dashboard_files.schemas import ReportDashboardSpec
 
     parsed = {
         "sheet_name": "iyul",
@@ -966,11 +969,13 @@ def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
     requested_columns = [
         {"key": "fact", "label": "Bajarildi"},
         {"key": "difference", "label": "Rejadan farqi"},
+        {"key": "plan", "label": "Tasdiqlangan reja"},
     ]
     raw = {"banners": [{
         "title": "Iyul", "sheet": "iyul", "total_row_column": "Nomi",
         "total_row_value": "Toshkent viloyati", "plan_column": "Reja",
         "fact_column": "Amalda", "percent_column": "Foiz",
+        "row_count": 3,
         "columns": requested_columns,
         "sectors": [{"label": "Jami", "plan_column": "Reja",
                      "fact_column": "Amalda", "percent_column": "Foiz"}],
@@ -980,8 +985,11 @@ def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
 
     spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
     assert rejects == []
+    assert spec["banners"][0]["row_count"] == 3
+    ReportDashboardSpec.model_validate(spec)
     assert spec["banners"][0]["columns"] == requested_columns
     banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["row_count"] == 3
     assert banner["columns"] == requested_columns
     assert banner["rank_by"] == "fact"
 

@@ -349,6 +349,7 @@ class ReportBannerSpec(BaseModel):
     columns: List[ReportBannerColumnSpec] = Field(
         default_factory=_default_banner_columns, min_length=1, max_length=10
     )
+    row_count: int = Field(default=1, ge=1, le=4)
     value_font_size: int = Field(default=26, ge=14, le=64)
     value_font_weight: Literal["medium", "semibold", "bold", "extrabold", "black"] = "black"
     label_position: Literal["top", "bottom"] = "bottom"
