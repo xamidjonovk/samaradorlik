@@ -1247,6 +1247,25 @@ def test_table_include_rows_keeps_exact_prompted_excel_rows():
     assert rows[1]["values"] == {"Reja": 30, "Amalda": 25}
 
 
+def test_stale_table_include_rows_do_not_reject_dashboard_generation():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Yangi varaq",
+        "columns": [{"name": "Hudud", "type": "text"}, {"name": "Fakt", "type": "number"}],
+        "rows": [{"Hudud": "Yangiyo‘l", "Fakt": 8}],
+    }
+    spec, rejects = dash.validate_spec({"tables": [{
+        "title": "Eski tanlov", "sheet": "Yangi varaq",
+        "columns": [{"column": "Hudud"}, {"column": "Fakt"}],
+        "include_rows": ["Eski fayldagi qator"],
+    }]}, parsed, trusted=False)
+
+    assert rejects == []
+    assert spec["tables"][0]["include_rows"] == []
+    assert dash.compute(spec, parsed)["tables"][0]["rows"][0]["name"] == "Yangiyo‘l"
+
+
 async def test_prompt_rows_reject_wrong_ai_table_and_use_exact_excel_fallback(monkeypatch):
     from app.domains.dashboard_files import dashboard as dash
 
@@ -1498,7 +1517,7 @@ def test_dashboard_openai_retries_empty_or_truncated_json(monkeypatch):
     monkeypatch.setattr(dash, "complete", fake_complete)
 
     assert dash._call_openai("system", "user")["banners"] == []
-    assert limits == [6000, 12000]
+    assert limits == [12000, 16000]
 
 
 def test_dashboard_openai_recovers_blocks_when_both_json_responses_are_truncated(
@@ -1526,7 +1545,7 @@ def test_dashboard_openai_recovers_blocks_when_both_json_responses_are_truncated
     assert spec["kpis"][0]["label"] == "Jami"
     assert spec["kpis"][0]["column"] == "Reja"
     assert spec["notes"][0]["text"] == "Tayyor"
-    assert limits == [6000, 12000]
+    assert limits == [12000, 16000]
 
 
 def test_banner_sheet_mentions_do_not_confuse_july_with_longer_names():
@@ -2686,6 +2705,26 @@ async def test_openai_timeout_returns_banner_fallback_without_raw_error(monkeypa
 
     assert spec["banners"]
     assert error == "AI javobi vaqtida kelmadi — Excel ma'lumotidan avtomatik dashboard yaratildi"
+
+
+async def test_invalid_ai_json_returns_fallback_without_exposing_internal_error(monkeypatch):
+    from app.domains.dashboard_files import dashboard as dash
+
+    monkeypatch.setattr(
+        dash,
+        "_call_openai",
+        lambda _system, _message: (_ for _ in ()).throw(
+            ValueError('mini jadval qatori "Eski qator" topilmadi; incomplete JSON response at output limit 6000')
+        ),
+    )
+
+    spec, error = await dash.generate_spec(
+        title="T", admin_prompt="oddiy jadval", parsed=_simple_book()
+    )
+
+    assert not dash.is_empty(spec)
+    assert error == "AI javobi to'liq olinmadi — Excel ma'lumotidan avtomatik dashboard yaratildi"
+    assert "qatori" not in error and "JSON" not in error
 
 
 async def test_missing_ai_banner_is_added_without_dropping_valid_kpis(monkeypatch):

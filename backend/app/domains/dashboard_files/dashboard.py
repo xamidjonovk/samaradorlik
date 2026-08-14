@@ -468,9 +468,12 @@ MAJBURIY qoidalar:
 8. `aggregate="count"` dan tashqari holatda o'lchanadigan ustunlar faqat
    RAQAMLI bo'lsin.
 9. STANDART DASHBOARD = `kpis` + `tables`. Boshqacha aytilmagan bo'lsa AYNAN
-   shu ikkisini ber: 3 tadan 8 tagacha `kpis`, va jadvalda reja/fakt juftligi
+   shu ikkisini ber: 3 tadan 6 tagacha `kpis`, va jadvalda reja/fakt juftligi
    bo'lsa 2 ta `tables` (biri "best", biri "worst"). Eng ko'p ishlatiladigani
    shu — «ko'rsatkich kartochkasi + mini jadval».
+9d. JAVOBNI IXCHAM QIL: faqat so'ralgan bloklarni ber, Excel qatorlari yoki
+   katak qiymatlarini JSONga hech qachon ko'chirma. Odatdagi so'rovda 6 tadan
+   ko'p KPI, 2 tadan ko'p jadval, 2 tadan ko'p banner yoki diagramma yozma.
 9c. `highlights` — FAQAT so'ralganda. U mini jadval ko'rsatadigan narsani
    kambag'alroq ko'rinishda takrorlaydi: bitta ustunli ro'yxat. Jadvalda
    ko'rsatiladigan bitta ustundan boshqa narsa bo'lmasagina `tables` o'rniga
@@ -1512,7 +1515,13 @@ def validate_spec(
             requested = str(raw_name or "").strip()
             matched = available_rows.get(_match_text(requested))
             if not matched:
-                rejects.append(f'mini jadval qatori "{requested}" topilmadi')
+                # Saqlangan eski spec boshqa fayl/varaq bilan qayta
+                # ishlatilganda qator nomi tabiiy ravishda topilmasligi
+                # mumkin. Bitta eskirgan filtr butun dashboardni AI xatosi
+                # deb to'xtatmasin; prompt-moslik tekshiruvi kerak bo'lsa
+                # modeldan qayta so'raydi, tahrirlovchi esa yangi varaqda
+                # qatorlarni tozalab beradi.
+                logger.info('dashboard_files: ignored missing include_rows value "%s"', requested)
                 continue
             if matched not in include_rows:
                 include_rows.append(matched)
@@ -3115,7 +3124,7 @@ def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
     # `content=""` yoki yarim JSON berishi mumkin. Bir marta kattaroq limit
     # bilan qayta urinamiz. Ikkinchi javob ham kesilsa, allaqachon tugallangan
     # bloklar saqlanadi va keyingi qat'iy validatsiyadan o'tadi.
-    for output_limit in (6000, 12000):
+    for output_limit in (12000, 16000):
         remaining = call_deadline - time.monotonic()
         if remaining <= 0:
             last_error = TimeoutError("AI javobi vaqt chegarasidan oshdi")
@@ -3139,7 +3148,7 @@ def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
             )
         except (json.JSONDecodeError, ValueError) as exc:
             last_error = exc
-        if output_limit == 6000:
+        if output_limit == 12000:
             logger.warning(
                 "dashboard_files: incomplete JSON response at output limit "
                 "%s; retrying with a larger limit",
@@ -3495,7 +3504,10 @@ async def generate_spec(
             )
             break
         except Exception as exc:  # noqa: BLE001 — dashboard yo'qligi yuklashni buzmasin
-            error = f"AI dashboard tuzolmadi: {exc}"
+            # JSON kesilishi, eski qator filtri kabi ichki texnik sabablarni
+            # foydalanuvchiga xato sifatida qaytarmaymiz: pastda Excelning
+            # o'zidan yaroqli zaxira dashboard quriladi.
+            error = "AI javobi to'liq olinmadi — Excel ma'lumotidan avtomatik dashboard yaratildi"
             logger.warning(
                 "dashboard_files: spec failed on attempt %s: %s", attempt, exc, exc_info=True
             )
