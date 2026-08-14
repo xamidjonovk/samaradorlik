@@ -28,6 +28,34 @@ from app.shared.db.session import AsyncSessionLocal
 pytestmark = pytest.mark.asyncio
 
 
+async def test_score_consumer_limits_poll_batch_and_allows_long_processing(monkeypatch):
+    """Sekin score yozuvlari consumer guruhini rebalance qilmasligi kerak."""
+    captured: dict = {}
+
+    class FakeConsumer:
+        def __init__(self, *_topics, **kwargs):
+            captured.update(kwargs)
+
+        async def start(self):
+            return None
+
+        async def stop(self):
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    monkeypatch.setattr(task_events, "AIOKafkaConsumer", FakeConsumer)
+
+    await task_events.run_score_consumer()
+
+    assert captured["max_poll_records"] == task_events._SCORE_MAX_POLL_RECORDS
+    assert captured["max_poll_interval_ms"] == task_events._SCORE_MAX_POLL_INTERVAL_MS
+
+
 async def _mk_user(role=Role.XODIM) -> uuid.UUID:
     uid = uuid.uuid4()
     async with AsyncSessionLocal() as db:

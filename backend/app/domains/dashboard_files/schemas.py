@@ -220,6 +220,9 @@ class ReportTableSpec(BaseModel):
     sort_by: str = Field(default="", max_length=255)
     #: Masalan: foiz ustuni > 100. Barcha filtrlar AND bilan birlashadi.
     filters: List[ReportTableFilterSpec] = Field(default_factory=list, max_length=8)
+    #: Faqat shu Excel qatorlarini ko'rsatish. Bir nechta nom OR bilan
+    #: tanlanadi; promptda aytilgan hudud/tashkilotlarni aniq saqlash uchun.
+    include_rows: List[str] = Field(default_factory=list, max_length=100)
     #: Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha, katta-kichik
     #: harfga bardoshli).
     exclude_rows: List[str] = []
@@ -354,6 +357,11 @@ class ReportBannerSpec(BaseModel):
     value_font_weight: Literal["medium", "semibold", "bold", "extrabold", "black"] = "black"
     label_position: Literal["top", "bottom"] = "bottom"
     label_font_size: int = Field(default=10, ge=8, le=24)
+    #: Ochiladigan sohalar jadvalining nomi.
+    sectors_title: str = Field(default="Sohalar kesimida", max_length=120)
+    #: `None` — eski dashboardlar kabi barcha banner ustunlari ko'rinadi;
+    #: bo'sh ro'yxat — faqat soha nomi ko'rinadi.
+    sector_columns: Optional[List[str]] = Field(default=None, max_length=10)
     sectors: List[ReportBannerSectorSpec] = []
     #: Yangi bannerlar to'liq ReportTableSpec mini-jadvalidan foydalanadi.
     #: None bo'lsa banner ostida mini-jadval umuman ko'rinmaydi.

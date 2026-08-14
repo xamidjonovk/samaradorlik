@@ -44,6 +44,7 @@ import app.shared.db.registry  # noqa: F401 — registers domains with no api.py
 logger = logging.getLogger(__name__)
 
 _consumer_task: asyncio.Task | None = None
+_score_task: asyncio.Task | None = None
 
 
 @asynccontextmanager
@@ -52,7 +53,7 @@ async def lifespan(app: FastAPI):
 
     # Per-domain Kafka consumers — registered here, owned by their domain.
     from app.domains.tasks.events import run_dashboard_consumer, run_score_consumer
-    global _consumer_task
+    global _consumer_task, _score_task
     _consumer_task = asyncio.create_task(run_dashboard_consumer())
     _score_task = asyncio.create_task(run_score_consumer())
     logger.info("Kafka consumers started")
@@ -68,6 +69,13 @@ async def lifespan(app: FastAPI):
         _consumer_task.cancel()
         try:
             await _consumer_task
+        except asyncio.CancelledError:
+            pass
+
+    if _score_task:
+        _score_task.cancel()
+        try:
+            await _score_task
         except asyncio.CancelledError:
             pass
 

@@ -134,6 +134,12 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     { key: "fact" as const, label: "Amalda" },
     { key: "difference" as const, label: "Farq" },
   ];
+  // `undefined`/`null` — eski saqlangan bannerlarning avvalgi ko'rinishi.
+  // Bo'sh massiv esa foydalanuvchi faqat soha nomini ko'rsatishni tanlaganini
+  // anglatadi.
+  const sectorColumns = block.sector_columns == null
+    ? columns
+    : columns.filter((column) => block.sector_columns!.includes(column.key));
   const requestedRowCount = Math.max(1, Math.min(4, block.row_count ?? 1));
   const rowCount = Math.min(requestedRowCount, columns.length);
   const baseColumnsPerRow = Math.floor(columns.length / rowCount);
@@ -233,28 +239,28 @@ function BannerBlock({ block }: { block: ReportBanner }) {
               className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13px] font-bold text-[#343C6A] transition-colors hover:bg-white/55 dark:text-foreground dark:hover:bg-white/[.04] sm:px-6"
             >
               <MSIcon name="account_tree" className="h-4 w-4 text-[#4F6BED]" />
-              <span className="flex-1">Sohalar kesimida</span>
+              <span className="flex-1">{block.sectors_title || "Sohalar kesimida"}</span>
               <span className="text-[11px] font-medium text-muted-foreground">{block.sectors.length} ta</span>
               <MSIcon name={expanded ? "expand_less" : "expand_more"} className="h-5 w-5" />
             </button>
             {expanded && (
               <div className="overflow-x-auto border-t border-[#4F6BED]/10">
-                <table className="w-full border-collapse text-[12px]" style={{ minWidth: Math.max(360, 180 + columns.length * 100) }}>
+                <table className="w-full border-collapse text-[12px]" style={{ minWidth: Math.max(360, 180 + sectorColumns.length * 100) }}>
                   <thead><tr className="bg-white/45 dark:bg-white/[.03]">
                     <th className="px-4 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground sm:px-6">Soha</th>
-                    {columns.map((column, columnIndex) => (
-                      <th key={column.key} className={cn(tableHead, columnIndex === columns.length - 1 && "pr-4 sm:pr-6")}>{column.label}</th>
+                    {sectorColumns.map((column, columnIndex) => (
+                      <th key={column.key} className={cn(tableHead, columnIndex === sectorColumns.length - 1 && "pr-4 sm:pr-6")}>{column.label}</th>
                     ))}
                   </tr></thead>
                   <tbody>{block.sectors.map((sector, index) => (
                     <tr key={`${sector.label}-${index}`} className="border-t border-[#4F6BED]/10 hover:bg-white/55 dark:hover:bg-white/[.04]">
                       <td className="px-4 py-2.5 font-medium sm:px-6">{sector.label}</td>
-                      {columns.map((column, columnIndex) => (
+                      {sectorColumns.map((column, columnIndex) => (
                         <td key={column.key} className={cn(
                           "px-3 py-2.5 text-right tabular-nums",
                           column.key === "percent" ? "font-bold text-[#4F6BED]" : "text-muted-foreground",
                           column.key === "difference" && "font-semibold text-foreground",
-                          columnIndex === columns.length - 1 && "pr-4 sm:pr-6",
+                          columnIndex === sectorColumns.length - 1 && "pr-4 sm:pr-6",
                         )}>{formatMetric(sector, column)}</td>
                       ))}
                     </tr>

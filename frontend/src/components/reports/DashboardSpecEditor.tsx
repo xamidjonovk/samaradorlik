@@ -734,6 +734,7 @@ export default function DashboardSpecEditor({
       value_font_weight: "black",
       label_position: "bottom",
       label_font_size: 10,
+      sectors_title: "Sohalar kesimida",
       sectors: [],
       mini_table: null,
       region_column: "",
@@ -947,6 +948,7 @@ export default function DashboardSpecEditor({
     const needsPlan = visibleKeys.has("plan") || hasDifference;
     const needsFact = visibleKeys.has("fact") || hasDifference;
     const needsPercent = visibleKeys.has("percent");
+    const sectorColumnKeys = banner.sector_columns ?? bannerColumns.map((column) => column.key);
     const setBannerColumns = (columns: ReportBannerColumnSpec[]) =>
       patch("banners", i, { columns });
     const addBannerColumn = () => {
@@ -1301,8 +1303,37 @@ export default function DashboardSpecEditor({
                 if (!event.target.checked) patch("banners", i, { sectors: [] });
                 else addSector();
               }} />
-              Banner ichida ochiladigan “Sohalar kesimida” bo‘limini ko‘rsatish
+              Banner ichida ochiladigan bo‘limni ko‘rsatish
             </label>
+            {banner.sectors.length > 0 && <>
+              <Input
+                className="h-9 text-xs"
+                value={banner.sectors_title ?? "Sohalar kesimida"}
+                placeholder="Bo‘lim nomi"
+                aria-label="Sohalar bo‘limi nomi"
+                onChange={(event) => patch("banners", i, { sectors_title: event.target.value })}
+              />
+              <div className="rounded-[10px] border bg-background/50 p-2">
+                <p className="mb-1.5 text-[11px] font-medium">Bo‘limda ko‘rinadigan ustunlar</p>
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                  {bannerColumns.map((column) => {
+                    const checked = sectorColumnKeys.includes(column.key);
+                    return <label key={column.key} className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => patch("banners", i, {
+                          sector_columns: checked
+                            ? sectorColumnKeys.filter((key) => key !== column.key)
+                            : [...sectorColumnKeys, column.key],
+                        })}
+                      />
+                      {column.label || column.key}
+                    </label>;
+                  })}
+                </div>
+              </div>
+            </>}
             {banner.sectors.map((sector, sectorIndex) => (
               <div key={sectorIndex} className="flex flex-wrap gap-1.5 rounded-[10px] border bg-background/50 p-2">
                 <Input className="h-9 min-w-[150px] flex-1 text-xs" value={sector.label} placeholder="Soha nomi" onChange={(e) => patch("banners", i, { sectors: banner.sectors.map((item, index) => index === sectorIndex ? { ...item, label: e.target.value } : item) })} />
@@ -1711,6 +1742,28 @@ export default function DashboardSpecEditor({
     updateTable: (value: Partial<ReportTableSpec>) => void,
   ) {
     const cols = t.columns ?? [];
+    const sourceSheet = sheetOf(t.sheet);
+    const resetSourceSheet = (sheetName: string) => {
+      const nextSheet = sheetOf(sheetName);
+      const label = nextSheet?.columns.find((column) => column.type !== "number")?.name
+        ?? nextSheet?.columns[0]?.name
+        ?? "";
+      const values = (nextSheet?.columns ?? [])
+        .filter((column) => column.type === "number")
+        .slice(0, 3)
+        .map((column) => ({ column: column.name, label: "", unit: "", decimal_places: null }));
+      updateTable({
+        sheet: sheetName,
+        columns: label ? [{ column: label, label: "", unit: "", decimal_places: null }, ...values] : [],
+        sort_by: values[0]?.column ?? "",
+        filters: [],
+        include_rows: [],
+        exclude_rows: [],
+        row_labels: {},
+        row_from: null,
+        row_to: null,
+      });
+    };
     const numericNames = new Set(
       (sheetOf(t.sheet)?.columns ?? [])
         .filter((c) => c.type === "number")
@@ -1767,6 +1820,36 @@ export default function DashboardSpecEditor({
       });
     return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Field label="Excel manbasi" className="col-span-2 sm:col-span-4">
+        <div className="grid grid-cols-2 gap-2 rounded-[12px] border border-dashed p-2 sm:grid-cols-4">
+          <Field label="Varaq">
+            <Picker
+              value={t.sheet ?? ""}
+              onChange={resetSourceSheet}
+              options={sheetOptions}
+            />
+          </Field>
+          <Field label="Qator nomi ustuni">
+            <Picker
+              value={cols[0]?.column ?? ""}
+              onChange={(column) => setCols([
+                { column, label: cols[0]?.label ?? "", unit: "", decimal_places: null },
+                ...cols.slice(1),
+              ])}
+              options={columnOptions(t.sheet)}
+            />
+          </Field>
+          <RowScopeFields
+            value={t}
+            rowCount={sourceSheet?.row_count}
+            onChange={(value) => updateTable(value)}
+          />
+          <p className="col-span-2 text-[10px] text-muted-foreground sm:col-span-4">
+            Varaq, qator nomi ustuni va qator oralig‘ini tanlang; pastdagi
+            qatorlar hamda ko‘rsatkich ustunlari aynan shu Excel kataklaridan olinadi.
+          </p>
+        </div>
+      </Field>
       <Field label="Sarlavha" className="col-span-2">
         <Input
           className="h-9 text-xs"
@@ -1774,15 +1857,6 @@ export default function DashboardSpecEditor({
           onChange={(e) => updateTable({ title: e.target.value })}
         />
       </Field>
-      {sheets.length > 1 && (
-        <Field label="Varaq">
-          <Picker
-            value={t.sheet ?? ""}
-            onChange={(v) => updateTable({ sheet: v, columns: [], sort_by: "", filters: [] })}
-            options={sheetOptions}
-          />
-        </Field>
-      )}
       <Field label="Nechta qator">
         <Input
           className="h-9 text-xs"
@@ -2057,8 +2131,41 @@ export default function DashboardSpecEditor({
           Uchalasi ham qiymatlarga tegmaydi — fayldagi qator o'z kataklari
           bilan qoladi, faqat ko'rinadigan nomi yoki ro'yxatdagi o'rni
           o'zgaradi. */}
-      <Field label="Qatorlar" className="col-span-2 sm:col-span-4">
+      <Field label="Exceldan olinadigan qatorlar" className="col-span-2 sm:col-span-4">
         <div className="space-y-2">
+          {(t.include_rows ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {(t.include_rows ?? []).map((name, ri) => (
+                <button
+                  key={`${name}-${ri}`}
+                  type="button"
+                  title="Tanlovdan olib tashlash"
+                  onClick={() =>
+                    updateTable({
+                      include_rows: (t.include_rows ?? []).filter((_, xi) => xi !== ri),
+                    })
+                  }
+                  className="rounded-full border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] text-primary hover:bg-primary/10"
+                >
+                  {name} ×
+                </button>
+              ))}
+            </div>
+          )}
+          <Picker
+            value=""
+            onChange={(v) => {
+              if (!v) return;
+              updateTable({
+                include_rows: [...(t.include_rows ?? []), v],
+                limit: Math.max(t.limit ?? 0, (t.include_rows?.length ?? 0) + 1),
+              });
+            }}
+            options={[
+              { value: "", label: "— Excel qatorini qo‘shish —" },
+              ...rowOptions.filter((o) => !(t.include_rows ?? []).includes(o.value)),
+            ]}
+          />
           {(t.exclude_rows ?? []).length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {(t.exclude_rows ?? []).map((name, ri) => (
@@ -2226,12 +2333,6 @@ export default function DashboardSpecEditor({
           </p>
         </div>
       </Field>
-
-      <RowScopeFields
-        value={t}
-        rowCount={sheetOf(t.sheet)?.row_count}
-        onChange={(v) => updateTable(v)}
-      />
 
       <Field label="Qator tafsilotlari" className="col-span-2 sm:col-span-4">
         <div className="space-y-3 rounded-[12px] border border-dashed p-3">

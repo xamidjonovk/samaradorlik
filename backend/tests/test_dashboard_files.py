@@ -994,6 +994,49 @@ def test_dashboard_banner_keeps_requested_column_subset_order_and_labels():
     assert banner["rank_by"] == "fact"
 
 
+def test_banner_sector_title_and_column_selection_are_validated_and_computed():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "S",
+        "columns": [
+            {"name": "Nomi", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Amalda", "type": "number"},
+        ],
+        "rows": [{"Nomi": "JAMI", "Reja": 20, "Amalda": 15}],
+    }
+    raw = {"banners": [{
+        "title": "Davr", "sheet": "S", "total_row_column": "Nomi",
+        "total_row_value": "JAMI", "plan_column": "Reja", "fact_column": "Amalda",
+        "columns": [
+            {"key": "jami_reja", "label": "Reja", "column": "Reja"},
+            {"key": "jami_xizmat", "label": "Xizmat", "column": "Amalda"},
+        ],
+        "sectors_title": "Xizmatlar kesimida",
+        "sector_columns": ["jami_xizmat", "mavjud_emas", "jami_xizmat"],
+        "sectors": [{"label": "Xizmat", "fact_column": "Amalda", "values": {"jami_xizmat": "Amalda"}}],
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    saved = spec["banners"][0]
+    assert saved["sectors_title"] == "Xizmatlar kesimida"
+    assert saved["sector_columns"] == ["jami_xizmat"]
+    banner = dash.compute(spec, parsed)["banners"][0]
+    assert banner["sectors_title"] == "Xizmatlar kesimida"
+    assert banner["sector_columns"] == ["jami_xizmat"]
+
+    legacy, legacy_rejects = dash.validate_spec(
+        {"banners": [{key: value for key, value in raw["banners"][0].items() if key not in {"sectors_title", "sector_columns"}}]},
+        parsed,
+        trusted=False,
+    )
+    assert legacy_rejects == []
+    assert legacy["banners"][0]["sectors_title"] == "Sohalar kesimida"
+    assert legacy["banners"][0]["sector_columns"] is None
+
+
 def test_banner_uses_multiple_sheets_optional_filtered_table_and_display_settings():
     from app.domains.dashboard_files import dashboard as dash
     from app.domains.dashboard_files.schemas import ReportDashboardSpec
@@ -1170,6 +1213,75 @@ def test_table_filters_support_text_equality_inequality_contains_and_and_logic()
     assert rejects == []
     table = dash.compute(spec, parsed)["tables"][0]
     assert [row["name"] for row in table["rows"]] == ["Chirchiq shahri"]
+
+
+def test_table_include_rows_keeps_exact_prompted_excel_rows():
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hududlar",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Amalda", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "JAMI", "Reja": 100, "Amalda": 90},
+            {"Hudud": "Chirchiq", "Reja": 30, "Amalda": 25},
+            {"Hudud": "Bekobod", "Reja": 20, "Amalda": 18},
+            {"Hudud": "Olmaliq", "Reja": 50, "Amalda": 47},
+        ],
+    }
+    raw = {"tables": [{
+        "title": "Tanlangan hududlar", "sheet": "Hududlar",
+        "columns": [{"column": "Hudud"}, {"column": "Reja"}, {"column": "Amalda"}],
+        "include_rows": ["bekobod", "Chirchiq", "JAMI"],
+        "aggregate": "sum", "direction": "best", "limit": 1,
+    }]}
+
+    spec, rejects = dash.validate_spec(raw, parsed, trusted=False)
+    assert rejects == []
+    assert spec["tables"][0]["include_rows"] == ["Bekobod", "Chirchiq", "JAMI"]
+    rows = dash.compute(spec, parsed)["tables"][0]["rows"]
+    assert [row["name"] for row in rows] == ["JAMI", "Chirchiq", "Bekobod"]
+    assert rows[1]["values"] == {"Reja": 30, "Amalda": 25}
+
+
+async def test_prompt_rows_reject_wrong_ai_table_and_use_exact_excel_fallback(monkeypatch):
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hududlar",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Reja", "type": "number"},
+            {"name": "Amalda", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "Chirchiq", "Reja": 30, "Amalda": 25},
+            {"Hudud": "Bekobod", "Reja": 20, "Amalda": 18},
+            {"Hudud": "Olmaliq", "Reja": 50, "Amalda": 47},
+        ],
+    }
+    wrong_but_valid = {
+        "tables": [{
+            "title": "Boshqa hudud", "sheet": "Hududlar",
+            "columns": [{"column": "Hudud"}, {"column": "Reja"}],
+            "aggregate": "sum", "direction": "best", "limit": 5,
+        }],
+    }
+    monkeypatch.setattr(dash, "_call_openai", lambda _system, _message: wrong_but_valid)
+
+    spec, error = await dash.generate_spec(
+        title="T", admin_prompt="", user_prompt="Chirchiq va Bekobod qatorlarini Reja va Amalda ustunlari bilan chiqar",
+        parsed=parsed,
+    )
+
+    assert error and "aniq Excel ma'lumotlarini" in error
+    table = spec["tables"][0]
+    assert table["include_rows"] == ["Chirchiq", "Bekobod"]
+    assert [column["column"] for column in table["columns"]] == ["Hudud", "Reja", "Amalda"]
+    assert [row["name"] for row in dash.compute(spec, parsed)["tables"][0]["rows"]] == ["Chirchiq", "Bekobod"]
 
 
 def test_mini_table_calculates_filters_and_sorts_by_difference():
@@ -2555,6 +2667,25 @@ async def test_slow_ai_returns_requested_banner_in_fallback(monkeypatch):
         "value_1": 300_000_000_000,
         "value_2": 280_000_000_000,
     }
+
+
+async def test_openai_timeout_returns_banner_fallback_without_raw_error(monkeypatch):
+    from app.domains.dashboard_files import dashboard as dash
+    from app.shared.openai_client import OpenAIAPIError
+
+    def _timeout(_system, _user_msg):
+        raise OpenAIAPIError("The read operation timed out", transient=True)
+
+    monkeypatch.setattr(dash, "_call_openai", _timeout)
+
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="Davr banneri kerak",
+        parsed=_parsed_sheet(),
+    )
+
+    assert spec["banners"]
+    assert error == "AI javobi vaqtida kelmadi — Excel ma'lumotidan avtomatik dashboard yaratildi"
 
 
 async def test_missing_ai_banner_is_added_without_dropping_valid_kpis(monkeypatch):

@@ -410,6 +410,8 @@ export interface ReportTableSpec {
   sort_by?: string;
   // Barcha shartlar AND bilan birlashadi. Masalan: Foiz > 100.
   filters?: ReportTableFilterSpec[];
+  // Faqat shu Exceldagi qatorlar ko'rinadi (bir nechta qiymat OR bilan).
+  include_rows?: string[];
   // Jadvaldan chiqarib tashlanadigan qatorlar (nomi bo'yicha).
   exclude_rows?: string[];
   // Qatorning KO'RINADIGAN nomi: {Exceldagi nom: yangi nom}. Qiymatlar
@@ -509,6 +511,9 @@ export interface ReportBannerSpec {
   value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
   label_position?: "top" | "bottom";
   label_font_size?: number;
+  sectors_title?: string;
+  /** Bo'sh/yo'q bo'lsa eski dashboardlardagi kabi barcha banner ustunlari. */
+  sector_columns?: string[] | null;
   sectors: ReportBannerSectorSpec[];
   mini_table?: ReportTableSpec | null;
   rank_by?: "percent" | "plan" | "fact" | "difference" | null;
@@ -646,6 +651,8 @@ export interface ReportBanner {
   value_font_weight?: "medium" | "semibold" | "bold" | "extrabold" | "black";
   label_position?: "top" | "bottom";
   label_font_size?: number;
+  sectors_title?: string;
+  sector_columns?: string[] | null;
   totals: ReportBannerMetricSet;
   values?: Record<string, number | null>;
   sectors: (ReportBannerMetricSet & { label: string; values?: Record<string, number | null> })[];

@@ -37,7 +37,7 @@ from typing import Any
 from pydantic_core import from_json
 
 from app.domains.data_reports.excel import coerce_number, normalize_header
-from app.shared.openai_client import complete
+from app.shared.openai_client import OpenAIAPIError, complete
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +166,97 @@ def _mentioned_sheet_names(text: str, sheets: list[dict[str, Any]]) -> list[str]
     return [sheet["sheet_name"] for sheet in sheets if sheet.get("sheet_name") in found]
 
 
+def _match_text(value: Any) -> str:
+    """Excel nomlarini prompt bilan katta-kichik harf va bo'shliqsiz solishtirish."""
+    return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+
+
+def _prompt_has_name(prompt: str, value: Any) -> bool:
+    """Promptdagi alohida Excel nomini topadi; qisman so'z mosligini olmaydi."""
+    candidate = _match_text(value)
+    if len(candidate) < 3:
+        return False
+    parts = [re.escape(part) for part in candidate.split()]
+    return bool(re.search(r"(?<!\w)" + r"\s+".join(parts) + r"(?!\w)", prompt.casefold()))
+
+
+def _prompt_evidence(text: str, parsed: dict[str, Any]) -> dict[str, Any]:
+    """Promptda AYNAN aytilgan, Excelda bor dalillar.
+
+    Bu faqat real nomlar uchun ishlaydi: umumiy tabiiy til ko'rsatmasi avvalgi
+    AI tanlov oqimida qoladi, lekin "Chirchiq", "E ustun" kabi aniq talab
+    modelning xohishiga tashlab qo'yilmaydi.
+    """
+    workbook = as_workbook(parsed)
+    sheets = workbook.get("sheets") or []
+    mentioned_sheets = _mentioned_sheet_names(text, sheets)
+    sheet_scope = set(mentioned_sheets)
+    evidence: dict[str, Any] = {"sheets": mentioned_sheets, "columns": {}, "rows": {}}
+
+    # «E, F va G ustunlar» ni ham haqiqiy ustun nomlariga aylantiramiz.
+    letters: set[str] = set()
+    for match in re.finditer(
+        r"\b([A-Z](?:\s*,\s*[A-Z])*(?:\s+(?:va|and)\s+[A-Z])?)\s+ustun(?:lari|larni|ni)?\b",
+        text,
+        re.IGNORECASE,
+    ):
+        letters.update(re.findall(r"[A-Z]", match.group(1).upper()))
+
+    for sheet in sheets:
+        sheet_name = str(sheet.get("sheet_name") or "")
+        columns = sheet.get("columns") or []
+        # Varaq aytilgan bo'lsa, harfli ustun faqat shu varaqda majburiy.
+        # Varaq aytilmagan holda nom mosligi yetarli; harfni barcha varaqda
+        # majburlash foydalanuvchining qaysi jadvalni nazarda tutganini buzadi.
+        selected_columns = [
+            str(column.get("name") or "")
+            for index, column in enumerate(columns)
+            if str(column.get("name") or "")
+            and (
+                _prompt_has_name(text, column.get("name"))
+                or (bool(sheet_scope) and _column_letter(index) in letters)
+            )
+        ]
+        if selected_columns:
+            evidence["columns"][sheet_name] = selected_columns
+
+        label_column = _first_text_column(sheet)
+        if not label_column:
+            continue
+        values: list[str] = []
+        seen: set[str] = set()
+        for row in sheet.get("rows") or []:
+            value = str(row.get(label_column) or "").strip()
+            key = _match_text(value)
+            if key and key not in seen and _prompt_has_name(text, value):
+                seen.add(key)
+                values.append(value)
+        if values:
+            evidence["rows"][sheet_name] = {"column": label_column, "values": values}
+    return evidence
+
+
+def _prompt_evidence_block(evidence: dict[str, Any]) -> str:
+    """Model uchun kichik, lekin tekshiriladigan majburiy kontekst."""
+    lines: list[str] = []
+    if evidence.get("sheets"):
+        lines.append("Varaqlar: " + ", ".join(f'\"{name}\"' for name in evidence["sheets"]))
+    for sheet, columns in (evidence.get("columns") or {}).items():
+        lines.append(f'\"{sheet}\" ustunlari: ' + ", ".join(f'\"{name}\"' for name in columns))
+    for sheet, row_data in (evidence.get("rows") or {}).items():
+        values = ", ".join(f'\"{name}\"' for name in row_data["values"])
+        lines.append(f'\"{sheet}\".\"{row_data["column"]}\" qatorlari: {values}')
+    if not lines:
+        return ""
+    return (
+        "PROMPTDAGI MAJBURIY MA'LUMOTLAR (Excelda topilgan):\n- "
+        + "\n- ".join(lines)
+        + "\nBu nomlarning har birini so'ralgan blokda AYNAN ishlat. Qatorlar bo'lsa, "
+        "ularni shu varaqdagi mini jadvalning `include_rows` ro'yxatiga yoz; "
+        "boshqa qator bilan almashtirma.\n\n"
+    )
+
+
 _SYSTEM = """Sen hokimlik uchun ishlaydigan ma'lumot tahlilchisisan. Foydalanuvchi
 Excel faylining VARAQLARI, ustunlari va namuna qatorlarini beradi. Vazifang —
 FOYDALANUVCHI KO'RSATMASIDA aytilgan dashboardni tuzish.
@@ -200,6 +291,8 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "value_font_weight": "black",
      "label_position": "bottom",
      "label_font_size": 10,
+     "sectors_title": "Sohalar kesimida",
+     "sector_columns": ["foiz", "reja", "amalda"],
      "sectors": [
        {"label": "soha nomi", "sheet": "manba varaq nomi",
         "row_column": "jami qatori ustuni", "row_value": "jami qatori qiymati",
@@ -216,7 +309,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
           "plan_column": "jami reja", "fact_column": "jami amalda",
           "label": "Farq", "unit": "ta"}],
        "sort_by": "__difference__", "direction": "worst", "aggregate": "sum",
-       "limit": 10, "filters": [], "row_from": null, "row_to": null,
+       "limit": 10, "filters": [], "include_rows": [], "row_from": null, "row_to": null,
        "skip_totals": true},
      "unit": "ta"}
   ],
@@ -265,6 +358,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
         "label": "Farq", "unit": "ta", "decimal_places": null}],
      "sort_by": "qaysi ustun bo'yicha tartiblanadi (yoki \"\" — jadvaldagi tartib)",
      "filters": [{"column": "filtr ustuni", "operator": "gt|gte|lt|lte|eq|ne|contains", "value": 100}],
+     "include_rows": ["Exceldagi qator nomi", "..."],
      "direction": "best|worst",
      "limit": 5,
      "drilldown": null yoki {
@@ -312,6 +406,10 @@ MAJBURIY qoidalar:
    hudud/tashkilotni qo'shma, yetishmayotgan raqamni taxmin qilma. Jadvalda
    3 ta qator bo'lsa jadval 3 qatorli bo'ladi — `limit` shunchaki yuqori
    chegara.
+4aa. `PROMPTDAGI MAJBURIY MA'LUMOTLAR` qismi berilsa, undagi har bir varaq,
+   ustun va qatorni SAQLA. Aniq qatorlar uchun mini jadvalning `include_rows`
+   maydoniga qator nomlarini so'zma-so'z yoz; ular o'rniga top/bottom reyting
+   yoki o'xshash qatorni qo'yma.
 4b. BANNER (`banners`) — foydalanuvchi bitta davr uchun umumiy reja/amalda/
    foiz, ochiladigan sohalar kesimi va eng past hududlarni BIRGA so'rasa,
    aynan shu blokni ishlat. Har bir aytilgan varaq/davr uchun alohida banner
@@ -322,6 +420,8 @@ MAJBURIY qoidalar:
    Excel manba ustuni yozilmaydi: `columns` da `difference` ko'rsatiladi,
    tizim qiymatni `amalda - reja` qilib hisoblaydi. Banner so'ralgan
    ma'lumotni `kpis` yoki `tables` da takrorlama.
+   `sectors_title` bilan ochiladigan bo'lim nomini berish mumkin; `sector_columns`
+   bo'lsa unda faqat banner `columns[].key` dagi shu kalitlar ko'rinadi.
    `columns` bannerda ko'rinadigan 1..10 ta qiymatning AYNAN tartibidir.
    `row_count` ularni nechta gorizontal qatorga bo'lishini bildiradi: 1..4,
    default 1. Foydalanuvchi promtda qator sonini aytsa aynan o'shani ber.
@@ -913,6 +1013,17 @@ def validate_spec(
             continue
 
         sectors: list[dict[str, str]] = []
+        banner_column_keys = {str(column["key"]) for column in banner_columns}
+        raw_sector_columns = item.get("sector_columns")
+        sector_columns: list[str] | None = None
+        if isinstance(raw_sector_columns, list):
+            sector_columns = []
+            for raw_key in raw_sector_columns:
+                key = str(raw_key or "").strip()
+                if key in banner_column_keys and key not in sector_columns:
+                    sector_columns.append(key)
+                if len(sector_columns) >= len(banner_columns):
+                    break
         sector_failed = False
         raw_sectors = item.get("sectors") or []
         for sector in raw_sectors:
@@ -1022,6 +1133,8 @@ def validate_spec(
             ),
             "label_position": item.get("label_position") if item.get("label_position") in {"top", "bottom"} else "bottom",
             "label_font_size": bounded_int("label_font_size", 10, 8, 24),
+            "sectors_title": str(item.get("sectors_title") or "Sohalar kesimida").strip()[:120] or "Sohalar kesimida",
+            "sector_columns": sector_columns,
             "sectors": sectors,
             "mini_table": mini_table,
             "rank_by": requested_rank_by or None,
@@ -1389,6 +1502,22 @@ def validate_spec(
             })
             if len(filters) >= 8:
                 break
+        available_rows: dict[str, str] = {}
+        for source_row in sheet.get("rows") or []:
+            value = str(source_row.get(names[0]) or "").strip()
+            if value:
+                available_rows.setdefault(_match_text(value), value)
+        include_rows: list[str] = []
+        for raw_name in item.get("include_rows") or []:
+            requested = str(raw_name or "").strip()
+            matched = available_rows.get(_match_text(requested))
+            if not matched:
+                rejects.append(f'mini jadval qatori "{requested}" topilmadi')
+                continue
+            if matched not in include_rows:
+                include_rows.append(matched)
+            if len(include_rows) >= TABLE_ROWS_CEILING:
+                break
         try:
             limit = int(item.get("limit") or MAX_TABLE_ROWS)
         except (TypeError, ValueError):
@@ -1566,6 +1695,7 @@ def validate_spec(
             "columns": columns,
             "sort_by": sort_by,
             "filters": filters,
+            "include_rows": include_rows,
             "exclude_rows": [
                 str(name).strip()
                 for name in (item.get("exclude_rows") or [])
@@ -2115,6 +2245,8 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             "value_font_weight": item.get("value_font_weight") or "black",
             "label_position": item.get("label_position") or "bottom",
             "label_font_size": item.get("label_font_size") or 10,
+            "sectors_title": item.get("sectors_title") or "Sohalar kesimida",
+            "sector_columns": item.get("sector_columns"),
             "columns": [
                 ({
                     **column,
@@ -2273,7 +2405,9 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             rows,
             row_from=item.get("row_from"),
             row_to=item.get("row_to"),
-            skip_totals=item.get("skip_totals", True),
+            # Foydalanuvchi aniq qator (masalan JAMI) tanlagan bo'lsa uni
+            # umumiy yig'indi filtri yashirib yubormaydi.
+            skip_totals=False if item.get("include_rows") else item.get("skip_totals", True),
             label_column=label_col,
             # Filtr faqat raqamli ustunlar bo'yicha: matnli ustuni bo'sh qator
             # ham jadvalda qolishi kerak.
@@ -2336,6 +2470,12 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             if str(row.get("name") or "").strip()
             and str(row.get("name") or "").strip().casefold() not in excluded
         ]
+        included = {_match_text(name) for name in (item.get("include_rows") or [])}
+        if included:
+            ranked = [
+                row for row in ranked
+                if _match_text(row.get("_source_name") or row.get("name")) in included
+            ]
         def matches_filters(row: dict[str, Any]) -> bool:
             for table_filter in item.get("filters") or []:
                 column = table_filter.get("column")
@@ -2373,7 +2513,7 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
         ranked = [row for row in ranked if matches_filters(row)]
         # Filtr tabiiy ravishda bitta yoki umuman mos qator qoldirmasligi
         # mumkin; aniq shart natijasini yashirib, jadvalni butunlay yo'qotma.
-        if not item.get("filters") and len(ranked) < MIN_TABLE_ROWS:
+        if not item.get("filters") and not item.get("include_rows") and len(ranked) < MIN_TABLE_ROWS:
             continue
 
         # Tartiblash: ko'rsatilgan ustun bo'yicha (raqamli bo'lsa), aks holda
@@ -2394,6 +2534,8 @@ def compute(spec: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any]:
             )
             ranked = known + unknown
         limit = int(item.get("limit") or MAX_TABLE_ROWS)
+        if item.get("include_rows"):
+            limit = max(limit, len(item["include_rows"]))
         visible_rows = ranked[: max(MIN_TABLE_ROWS, min(TABLE_ROWS_CEILING, limit))]
 
         computed_drilldown: dict[str, Any] | None = None
@@ -2799,6 +2941,8 @@ def _fallback_banner(sheet: dict[str, Any]) -> dict[str, Any] | None:
         "value_font_weight": "black",
         "label_position": "bottom",
         "label_font_size": 10,
+        "sectors_title": "Sohalar kesimida",
+        "sector_columns": None,
         "sectors": [],
         "mini_table": None,
         "rank_by": None,
@@ -3032,11 +3176,11 @@ _WIDE_SAMPLE_VALUES = 3
 #: `dashboard-preview` interaktiv ekran: reverse-proxy yoki brauzer uzishidan
 #: oldin albatta foydali preview qaytishi kerak. AI bundan uzoqroq o'ylasa,
 #: zaxira dashboard (so'ralgan banner bilan) ko'rsatiladi.
-_SPEC_GENERATION_BUDGET_SECONDS = 50.0
+_SPEC_GENERATION_BUDGET_SECONDS = 90.0
 #: `wait_for()` thread ichidagi sinxron HTTP so'rovni to'xtata olmaydi. Shu
 #: sabab OpenAI transporti ham qisqaroq deadline oladi; aks holda foydalanuvchi
 #: javob olgach worker threadlar 120 soniyagacha band qolardi.
-_OPENAI_CALL_BUDGET_SECONDS = 45.0
+_OPENAI_CALL_BUDGET_SECONDS = 80.0
 
 
 def _sheet_block(sheet: dict[str, Any]) -> str:
@@ -3114,6 +3258,7 @@ def _payload(
     parsed: dict[str, Any],
     feedback: str | None = None,
     base_spec: dict[str, Any] | None = None,
+    prompt_evidence: dict[str, Any] | None = None,
 ) -> str:
     workbook = as_workbook(parsed)
     return _USER_TEMPLATE.format(
@@ -3124,6 +3269,7 @@ def _payload(
         skipped=skipped_note(workbook),
         summary=(
             _base_spec_block(base_spec)
+            + _prompt_evidence_block(prompt_evidence or {})
             + (
                 f"SHU FAYL BO'YICHA MATNLI XULOSA:\n{summary_text[:1500]}\n\n"
                 if summary_text
@@ -3139,6 +3285,128 @@ def _payload(
             else ""
         ),
     )
+
+
+def _spec_tables(spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Oddiy va banner ichidagi mini jadvallarni bir joyda ko'radi."""
+    tables = [table for table in spec.get("tables") or [] if isinstance(table, dict)]
+    tables.extend(
+        banner["mini_table"]
+        for banner in spec.get("banners") or []
+        if isinstance(banner, dict) and isinstance(banner.get("mini_table"), dict)
+    )
+    return tables
+
+
+def _prompt_fidelity_issues(spec: dict[str, Any], evidence: dict[str, Any]) -> list[str]:
+    """Excelga yaroqli, ammo promptni buzgan AI javobini rad etadi."""
+    issues: list[str] = []
+    all_blocks = [
+        *(spec.get("kpis") or []), *(spec.get("highlights") or []),
+        *(spec.get("charts") or []), *(spec.get("banners") or []), *_spec_tables(spec),
+    ]
+    used_sheets = {
+        str(block.get("sheet") or "")
+        for block in all_blocks
+        if isinstance(block, dict) and block.get("sheet")
+    }
+    for banner in spec.get("banners") or []:
+        if isinstance(banner, dict):
+            used_sheets.update(str(name) for name in banner.get("sheets") or [] if name)
+            for column in banner.get("columns") or []:
+                if isinstance(column, dict) and column.get("sheet"):
+                    used_sheets.add(str(column["sheet"]))
+    absent_sheets = [name for name in evidence.get("sheets") or [] if name not in used_sheets]
+    if absent_sheets:
+        issues.append("aytilgan varaqlar ishlatilmagan: " + ", ".join(absent_sheets))
+
+    for sheet, required_columns in (evidence.get("columns") or {}).items():
+        used: set[str] = set()
+        for block in all_blocks:
+            if not isinstance(block, dict) or block.get("sheet") != sheet:
+                continue
+            for key in ("column", "category_column", "value_column", "x_column", "plan_column", "fact_column", "percent_column"):
+                if block.get(key):
+                    used.add(str(block[key]))
+            used.update(str(name) for name in block.get("y_columns") or [] if name)
+            for column in block.get("columns") or []:
+                if isinstance(column, dict) and (not column.get("sheet") or column.get("sheet") == sheet):
+                    used.update(str(column.get(key) or "") for key in ("column", "plan_column", "fact_column") if column.get(key))
+        missing = [name for name in required_columns if name not in used]
+        if missing:
+            issues.append(f'"{sheet}" varagidagi aytilgan ustunlar ishlatilmagan: ' + ", ".join(missing))
+
+    for sheet, row_data in (evidence.get("rows") or {}).items():
+        expected = {_match_text(value) for value in row_data["values"]}
+        matched = False
+        for table in _spec_tables(spec):
+            if table.get("sheet") != sheet:
+                continue
+            columns = table.get("columns") or []
+            label = columns[0].get("column") if columns and isinstance(columns[0], dict) else ""
+            included = {_match_text(value) for value in table.get("include_rows") or []}
+            if label == row_data["column"] and expected.issubset(included):
+                matched = True
+                break
+        if not matched:
+            issues.append(
+                f'"{sheet}" varagidagi qatorlar mini jadvalda include_rows bilan saqlanmagan: '
+                + ", ".join(row_data["values"])
+            )
+    return issues
+
+
+def _prompt_evidence_tables(parsed: dict[str, Any], evidence: dict[str, Any]) -> list[dict[str, Any]]:
+    """AI ikki urinishda ham aniq qatorni unutsa, Excelning o'zidan jadval quradi."""
+    sheets = {str(sheet.get("sheet_name") or ""): sheet for sheet in as_workbook(parsed).get("sheets") or []}
+    tables: list[dict[str, Any]] = []
+    for sheet_name, row_data in (evidence.get("rows") or {}).items():
+        sheet = sheets.get(sheet_name)
+        if not sheet:
+            continue
+        label_column = row_data["column"]
+        required = (evidence.get("columns") or {}).get(sheet_name) or []
+        columns = [label_column] + [
+            name for name in required
+            if name != label_column and any(meta.get("name") == name for meta in sheet.get("columns") or [])
+        ]
+        if len(columns) < 2:
+            numeric = next((meta.get("name") for meta in sheet.get("columns") or [] if meta.get("type") == "number"), None)
+            if numeric:
+                columns.append(numeric)
+        if len(columns) < 2:
+            continue
+        names = row_data["values"]
+        tables.append({
+            "title": f"{', '.join(names[:3])} — {sheet_name}",
+            "sheet": sheet_name,
+            "columns": [{"column": name, "label": name, "unit": ""} for name in columns],
+            "sort_by": "",
+            "filters": [],
+            "include_rows": names,
+            "exclude_rows": [],
+            "aggregate": "sum",
+            "direction": "best",
+            "limit": len(names),
+            "skip_totals": False,
+        })
+    return tables
+
+
+def _with_prompt_evidence_fallback(
+    spec: dict[str, Any], parsed: dict[str, Any], evidence: dict[str, Any]
+) -> dict[str, Any]:
+    forced = _prompt_evidence_tables(parsed, evidence)
+    if not forced:
+        return spec
+    row_sheets = set((evidence.get("rows") or {}).keys())
+    return {
+        **spec,
+        "tables": [
+            *forced,
+            *(table for table in spec.get("tables") or [] if table.get("sheet") not in row_sheets),
+        ],
+    }
 
 
 async def generate_spec(
@@ -3163,6 +3431,7 @@ async def generate_spec(
     # sanalardi), foydalanuvchi esa diagrammasiz dashboard olib, sababini
     # bilmasdi.
     asked = f"{admin_prompt or ''} {user_prompt or ''}"
+    prompt_evidence = _prompt_evidence(asked, parsed)
     wants_banners = bool(_BANNER_WORDS.search(asked))
     expected_banner_sheets = _mentioned_sheet_names(
         asked, as_workbook(parsed).get("sheets") or []
@@ -3172,12 +3441,12 @@ async def generate_spec(
     # juftligi bo'lsa u chiqishi KERAK. Model uni bermasa qayta so'raladi.
     # Mini jadval — standart blok: varaqda nomlar ustuni va kamida bitta
     # raqamli ustun bo'lsa u chiqishi KERAK. Model uni bermasa qayta so'raladi.
-    wants_tables = not wants_banners and (
+    wants_tables = bool(prompt_evidence["rows"]) or (not wants_banners and (
         bool(_TABLE_WORDS.search(asked)) or any(
             _first_text_column(s) and _numeric_names(s)
             for s in as_workbook(parsed).get("sheets") or []
         )
-    )
+    ))
     best: dict[str, Any] | None = None
     deadline = asyncio.get_running_loop().time() + _SPEC_GENERATION_BUDGET_SECONDS
 
@@ -3190,6 +3459,7 @@ async def generate_spec(
             parsed=parsed,
             feedback=feedback,
             base_spec=base_spec,
+            prompt_evidence=prompt_evidence,
         )
         try:
             remaining = deadline - asyncio.get_running_loop().time()
@@ -3207,6 +3477,21 @@ async def generate_spec(
             logger.warning(
                 "dashboard_files: spec generation exceeded %.0fs budget",
                 _SPEC_GENERATION_BUDGET_SECONDS,
+            )
+            break
+        except OpenAIAPIError as exc:
+            # Tarmoqdagi vaqtinchalik uzilish yoki model sekinligi preview'ni
+            # 500/504 qilmaydi. Quyida Excel asosidagi zaxira spec qaytadi.
+            error = (
+                "AI javobi vaqtida kelmadi — Excel ma'lumotidan avtomatik "
+                "dashboard yaratildi"
+                if exc.transient
+                else f"AI dashboard tuzolmadi: {exc}"
+            )
+            logger.warning(
+                "dashboard_files: OpenAI spec request failed on attempt %s: %s",
+                attempt,
+                exc,
             )
             break
         except Exception as exc:  # noqa: BLE001 — dashboard yo'qligi yuklashni buzmasin
@@ -3269,6 +3554,14 @@ async def generate_spec(
                     "uchun alohida)",
                     "AI mini jadval bermadi — quyidan «Mini jadval» qo'shib o'zingiz sozlashingiz mumkin",
                 ))
+            fidelity_issues = _prompt_fidelity_issues(spec, prompt_evidence)
+            if fidelity_issues:
+                missing.append((
+                    "prompt",
+                    "foydalanuvchi aytgan Excel ma'lumotlari aynan saqlanmadi: "
+                    + "; ".join(fidelity_issues),
+                    "AI promptdagi aniq Excel ma'lumotlarini to'liq ishlatmadi",
+                ))
             if not missing:
                 return spec, None
             # Bloklar bor, lekin so'ralganining bir qismi yo'q: ta'rifni saqlab
@@ -3300,8 +3593,8 @@ async def generate_spec(
     if best is not None:
         if wants_banners and not best.get("banners"):
             best = {**best, "banners": fallback["banners"]}
-        return best, error
-    return fallback, error
+        return _with_prompt_evidence_fallback(best, parsed, prompt_evidence), error
+    return _with_prompt_evidence_fallback(fallback, parsed, prompt_evidence), error
 
 
 #: Blok turlarining o'zbekcha nomi — bitta blokni qayta yozdirishda modelga
