@@ -33,6 +33,8 @@ import logging
 import re
 from typing import Any
 
+from pydantic_core import from_json
+
 from app.domains.data_reports.excel import coerce_number, normalize_header
 from app.shared.openai_client import complete
 
@@ -2830,22 +2832,54 @@ def fallback_spec(parsed: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _extract_json(text: str) -> dict[str, Any]:
+def _extract_json_response(text: str) -> tuple[dict[str, Any], bool]:
+    """AI javobini o'qiydi; kesilgan javobdagi tugallangan bloklarni saqlaydi.
+
+    `complete=True` — butun JSON qat'iy parse bo'ldi. `False` bo'lsa model
+    output limitida javobni kesgan, lekin boshlanishidagi tugallangan bloklar
+    tiklangan. Natija baribir `validate_spec()` orqali tekshiriladi, shuning
+    uchun yarim qolgan yoki o'ylab topilgan blok dashboardga o'tmaydi.
+    """
     text = (text or "").strip()
     fence = re.search(r"```(?:json)?\s*(.+?)\s*```", text, re.S)
     if fence:
         text = fence.group(1)
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
+    start = text.find("{")
+    if start == -1:
         raise ValueError("javobda JSON topilmadi")
-    return json.loads(text[start:end + 1])
+
+    candidate = text[start:]
+    end = candidate.rfind("}")
+    if end > 0:
+        try:
+            parsed = json.loads(candidate[:end + 1])
+            if not isinstance(parsed, dict):
+                raise ValueError("AI javobi JSON obyekt emas")
+            return parsed, True
+        except json.JSONDecodeError:
+            pass
+
+    try:
+        partial = from_json(candidate, allow_partial=True)
+    except ValueError as exc:
+        raise ValueError("AI JSON javobini o'qib bo'lmadi") from exc
+    if not isinstance(partial, dict) or is_empty(partial):
+        raise ValueError("kesilgan AI javobida tugallangan dashboard bloki yo'q")
+    return partial, False
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    parsed, _complete = _extract_json_response(text)
+    return parsed
 
 
 def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
     last_error: Exception | None = None
+    recovered: dict[str, Any] | None = None
     # Reasoning model 200 qaytarib, output budgetni ichki reasoningga sarflab
     # `content=""` yoki yarim JSON berishi mumkin. Bir marta kattaroq limit
-    # bilan qayta urinish buni foydalanuvchiga xato qilib chiqarmaydi.
+    # bilan qayta urinamiz. Ikkinchi javob ham kesilsa, allaqachon tugallangan
+    # bloklar saqlanadi va keyingi qat'iy validatsiyadan o'tadi.
     for output_limit in (6000, 12000):
         text = complete(
             system=system,
@@ -2854,16 +2888,28 @@ def _call_openai(system: str, user_msg: str) -> dict[str, Any]:
             json_mode=True,
         )
         try:
-            parsed = _extract_json(text)
-            if not isinstance(parsed, dict):
-                raise ValueError("AI javobi JSON obyekt emas")
-            return parsed
-        except (json.JSONDecodeError, ValueError) as exc:
-            last_error = exc
-            logger.warning(
-                "dashboard_files: incomplete JSON response at output limit %s",
+            parsed, is_complete = _extract_json_response(text)
+            if is_complete:
+                return parsed
+            recovered = merge_specs(recovered, parsed)
+            logger.info(
+                "dashboard_files: recovered dashboard blocks from truncated "
+                "JSON at output limit %s",
                 output_limit,
             )
+        except (json.JSONDecodeError, ValueError) as exc:
+            last_error = exc
+        if output_limit == 6000:
+            logger.warning(
+                "dashboard_files: incomplete JSON response at output limit "
+                "%s; retrying with a larger limit",
+                output_limit,
+            )
+    if recovered is not None:
+        logger.warning(
+            "dashboard_files: using validated blocks recovered from truncated JSON"
+        )
+        return recovered
     raise ValueError(
         "AI JSON javobini yakunlamadi; qayta urinib ko'ring"
     ) from last_error

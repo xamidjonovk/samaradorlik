@@ -1389,6 +1389,34 @@ def test_dashboard_openai_retries_empty_or_truncated_json(monkeypatch):
     assert limits == [6000, 12000]
 
 
+def test_dashboard_openai_recovers_blocks_when_both_json_responses_are_truncated(
+    monkeypatch,
+):
+    from app.domains.dashboard_files import dashboard as dash
+
+    replies = iter([
+        '{"banners":[],"kpis":[{"label":"Jami","column":"Reja",'
+        '"aggregate":"sum"}],"tables":[',
+        '{"notes":[{"title":"Izoh","text":"Tayyor"}],'
+        '"tables":[{"title":"Kesilgan jadval",',
+    ])
+    limits: list[int] = []
+
+    def fake_complete(**kwargs):
+        limits.append(kwargs["max_output_tokens"])
+        return next(replies)
+
+    monkeypatch.setattr(dash, "complete", fake_complete)
+
+    raw = dash._call_openai("system", "user")
+    spec, _rejects = dash.validate_spec(raw, _simple_book(), trusted=False)
+
+    assert spec["kpis"][0]["label"] == "Jami"
+    assert spec["kpis"][0]["column"] == "Reja"
+    assert spec["notes"][0]["text"] == "Tayyor"
+    assert limits == [6000, 12000]
+
+
 def test_banner_sheet_mentions_do_not_confuse_july_with_longer_names():
     from app.domains.dashboard_files import dashboard as dash
 
