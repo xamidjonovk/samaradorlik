@@ -828,9 +828,7 @@ def test_meeting_transcription_passes_uzbek_language_hint(
     audio_path.write_bytes(b"audio")
     transport = MagicMock(
         return_value={
-            "segments": [
-                {"speaker": "A", "start": 0, "end": 1, "text": "Salom"}
-            ]
+            "text": "Yig'ilish boshlandi"
         }
     )
     monkeypatch.setattr(_gemini_mod, "transcribe_audio", transport)
@@ -838,6 +836,9 @@ def test_meeting_transcription_passes_uzbek_language_hint(
     result = _gemini_mod.transcribe_meeting(audio_path, languages=["uz", "ru"])
 
     assert transport.call_args.kwargs["language"] == "uz"
+    assert not transport.call_args.kwargs.get("diarize", False)
+    assert "rasmiy yig'ilish" in transport.call_args.kwargs["prompt"]
+    assert result.model_name == "gpt-transcribe"
     assert result.utterances[0].language == "uz"
 
 

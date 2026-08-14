@@ -1,4 +1,4 @@
-"""OpenAI meeting diarization client.
+"""OpenAI meeting transcription client.
 
 The module name and ``gemini_file_uri`` output field remain for database and
 import compatibility; no Google API is called.
@@ -12,7 +12,7 @@ import time
 from functools import lru_cache
 from typing import List, Optional
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from app.shared.openai_client import OpenAIAPIError, transcribe_audio
 
@@ -38,7 +38,7 @@ class Utterance(BaseModel):
 
 class MeetingTranscription(BaseModel):
     utterances: List[Utterance]
-    model_name: str = Field(..., description="OpenAI diarization model used")
+    model_name: str = Field(..., description="OpenAI transcription model used")
     gemini_file_uri: Optional[str] = Field(
         None,
         description="Legacy field retained for persisted-record compatibility",
@@ -49,43 +49,34 @@ def _build_prompt(
     languages: list[str],
     template_context: dict | None = None,
 ) -> str:
-    """Retained for callers/tests; the diarization endpoint needs no prompt."""
+    """Give the same Uzbek accuracy guidance used by the main AI microphone."""
 
-    language_text = " and ".join(languages) if languages else "Uzbek and Russian"
+    language_text = ", ".join(languages) if languages else "uz, ru"
     context = template_context or {}
     meeting_name = context.get("name")
-    prefix = f"Meeting: {meeting_name}. " if meeting_name else ""
-    return f"{prefix}Transcribe and diarize {language_text} meeting audio."
+    meeting_hint = f"Yig'ilish nomi: {meeting_name}. " if meeting_name else ""
+    return (
+        f"{meeting_hint}Bu {language_text} tillaridagi rasmiy yig'ilish audiosi. "
+        "Faqat aytilgan matnni aniq qaytaring. Ismlar, tashkilotlar, sonlar, "
+        "sanalar va topshiriqlarni o'zgartirmang."
+    )
 
 
-def _utterances_from_response(data: dict) -> list[Utterance]:
-    segments = data.get("segments") or []
-    utterances: list[Utterance] = []
-    for segment in segments:
-        if not isinstance(segment, dict):
-            continue
-        text = str(segment.get("text") or "").strip()
-        if not text:
-            continue
-        speaker = str(segment.get("speaker") or "Speaker").strip()
-        try:
-            start_ms = max(0, round(float(segment.get("start") or 0) * 1000))
-            end_ms = max(start_ms, round(float(segment.get("end") or 0) * 1000))
-            utterances.append(
-                Utterance(
-                    speaker_id=speaker,
-                    speaker_name=None,
-                    start_ms=start_ms,
-                    end_ms=end_ms,
-                    text=text,
-                    language=None,
-                )
-            )
-        except (TypeError, ValueError, ValidationError) as exc:
-            raise _PermanentSTTError(
-                f"OpenAI diarization segment is invalid: {segment}"
-            ) from exc
-    return utterances
+def _utterance_from_text(text: str, language: str | None) -> list[Utterance]:
+    """Plain gpt-transcribe returns one accurate meeting transcript, not speakers."""
+    text = text.strip()
+    if not text:
+        return []
+    return [
+        Utterance(
+            speaker_id="Speaker 1",
+            speaker_name=None,
+            start_ms=0,
+            end_ms=0,
+            text=text,
+            language=language,
+        )
+    ]
 
 
 @lru_cache(maxsize=1)
@@ -161,7 +152,6 @@ def transcribe_meeting(
 
     from app.shared.core.config import settings
 
-    del template_context
     language = languages[0] if languages else None
     provider = settings.STT_PROVIDER.strip().lower()
     if provider == "whisper" or not settings.OPENAI_API_KEY:
@@ -184,24 +174,22 @@ def transcribe_meeting(
                 filename=path.name,
                 mime_type=mime_type,
                 language=language,
-                diarize=True,
+                prompt=_build_prompt(languages or [], template_context),
             )
-            utterances = _utterances_from_response(data)
-            for utterance in utterances:
-                utterance.language = language
+            utterances = _utterance_from_text(str(data.get("text") or ""), language)
             if not utterances:
                 raise _PermanentSTTError(
-                    "openai_empty_response: OpenAI returned no diarized utterances"
+                    "openai_empty_response: OpenAI returned no transcript text"
                 )
             return MeetingTranscription(
                 utterances=utterances,
-                model_name=settings.OPENAI_DIARIZATION_MODEL,
+                model_name=settings.OPENAI_STT_MODEL,
                 gemini_file_uri=None,
             )
         except OpenAIAPIError as exc:
             if exc.retryable and attempt < 4:
                 logger.warning(
-                    "OpenAI diarization attempt %d/5 failed; retrying in %.1fs: %s",
+                    "OpenAI meeting transcription attempt %d/5 failed; retrying in %.1fs: %s",
                     attempt + 1,
                     delay,
                     exc,
@@ -210,11 +198,11 @@ def transcribe_meeting(
                 delay = min(delay * 2, 30.0)
                 continue
             logger.warning(
-                "OpenAI diarization unavailable after %d attempt(s); "
+                "OpenAI meeting transcription unavailable after %d attempt(s); "
                 "falling back to local faster-whisper: %s",
                 attempt + 1,
                 exc,
             )
             return _transcribe_with_whisper(path, language=language)
 
-    raise _TransientSTTError("OpenAI diarization retries exhausted")
+    raise _TransientSTTError("OpenAI transcription retries exhausted")
