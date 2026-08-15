@@ -912,10 +912,11 @@ async def create_task(
 @router.get("", response_model=dict)
 async def list_tasks(
     status_filter: TaskStatus | None = Query(None, alias="status"),
-    priority_filter: str | None = Query(None, alias="priority"),
+    priority_filter: TaskPriority | None = Query(None, alias="priority"),
     type_filter: TaskType | None = Query(None, alias="type"),
     department_id: UUID | None = None,
     assignee_id: UUID | None = None,
+    creator_id: UUID | None = None,
     search: str | None = None,
     deadline_from: datetime | None = Query(None),
     deadline_to: datetime | None = Query(None),
@@ -966,12 +967,16 @@ async def list_tasks(
 
     if status_filter:
         filters.append(Task.status == status_filter)
+    if priority_filter:
+        filters.append(Task.priority == priority_filter)
     if type_filter:
         filters.append(Task.type == type_filter)
     if department_id:
         filters.append(Task.department_id == department_id)
     if assignee_id:
         filters.append(Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id == assignee_id)))
+    if creator_id:
+        filters.append(Task.creator_id == creator_id)
     if search:
         filters.append(or_(Task.title.ilike(f"%{search}%"), Task.description.ilike(f"%{search}%")))
     if deadline_from:

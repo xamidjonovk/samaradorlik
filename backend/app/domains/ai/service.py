@@ -539,6 +539,7 @@ def _task_row(task: Task, now: datetime) -> dict:
         "department": task.department.name if task.department else None,
         "assignees": _assignee_names(task),
         "creator": creator.full_name if creator is not None else None,
+        "source": task.source.name if task.source is not None else None,
         "flags": flags,
         "completed_at": completed_at.strftime("%Y-%m-%d") if completed_at else None,
     }
@@ -550,6 +551,7 @@ def _qa_task_query(scope):
         selectinload(Task.department),
         selectinload(Task.flags),
         selectinload(Task.creator),
+        selectinload(Task.source),
     )
     if scope is not None:
         stmt = stmt.where(scope)
@@ -714,6 +716,8 @@ def _render_task_lines(rows: list[dict]) -> str:
             parts.append("ijrochi: " + ", ".join(r["assignees"]))
         if r.get("creator"):
             parts.append(f"yaratgan: {r['creator']}")
+        if r.get("source"):
+            parts.append(f"manba: {r['source']}")
         if r.get("flags"):
             parts.append("belgilar: " + ", ".join(r["flags"]))
         if r.get("completed_at"):

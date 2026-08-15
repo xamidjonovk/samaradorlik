@@ -10,8 +10,10 @@ tekshiradi (provayder o'lik bo'lsa ham ilova ishlashi shart).
 from __future__ import annotations
 
 import base64
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -147,6 +149,8 @@ async def test_answer_question_returns_local_summary_when_llm_is_down():
     ), patch.object(
         voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))
     ), patch.object(
+        voice_service, "_organization_context", new=AsyncMock(return_value="directory")
+    ), patch.object(
         voice_service,
         "build_summary_text",
         new=AsyncMock(return_value="Sizda 3 ta faol topshiriq bor."),
@@ -170,6 +174,8 @@ async def test_answer_question_uses_openai_when_yandex_llm_is_down():
         voice_service, "build_context", new=AsyncMock(return_value="context")
     ), patch.object(
         voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))
+    ), patch.object(
+        voice_service, "_organization_context", new=AsyncMock(return_value="directory")
     ), patch.object(yandex, "llm", new=AsyncMock(return_value=None)), patch.object(
         voice_service, "_openai_answer", new=AsyncMock(return_value=raw)
     ) as openai_answer:
@@ -219,6 +225,82 @@ def test_system_prompt_maps_user_wording_to_data_terms():
     for word in ("shoshilinch", "muddati o'tgan", "bloklangan", "ish yuki",
                  "ustuvorlik: yuqori", "OXIRGI BAJARILGANLAR"):
         assert word in prompt
+
+
+def test_uzbek_day_without_year_uses_current_tashkent_year():
+    current_year = datetime.now(timezone(timedelta(hours=5))).year
+    assert voice_service._extract_deadline("Muddati 14-avgust bo'lganlarini ko'rsat") == (
+        f"{current_year}-08-14"
+    )
+
+
+def test_single_named_recipient_is_never_treated_as_everyone():
+    assert voice_service._explicit_all_recipients(
+        "Sun'iy intellekt bo'yicha maslahatchi Komiljonga xabar jo'nat"
+    ) is False
+    assert voice_service._explicit_all_recipients("Barcha xodimlarga xabar jo'nat") is True
+
+    komiljon = SimpleNamespace(
+        full_name="Komiljon Karimov",
+        job_title="Sun'iy intellekt bo'yicha maslahatchi",
+        role_description=None,
+        role_description_self=None,
+    )
+    boshqa = SimpleNamespace(
+        full_name="Ali Valiyev",
+        job_title="Bosh mutaxassis",
+        role_description=None,
+        role_description_self=None,
+    )
+    assert voice_service._users_mentioned(
+        "Sun'iy intellekt bo'yicha maslahatchi Komiljonga xabar jo'nat",
+        [boshqa, komiljon],
+    ) == [komiljon]
+
+
+async def test_recipient_resolver_overrides_wrong_all_mode_for_named_person():
+    komiljon = SimpleNamespace(
+        id=uuid.uuid4(),
+        full_name="Komiljon Karimov",
+        job_title="Sun'iy intellekt bo'yicha maslahatchi",
+        role_description=None,
+        role_description_self=None,
+        department_id=None,
+    )
+    boshqa = SimpleNamespace(
+        id=uuid.uuid4(),
+        full_name="Ali Valiyev",
+        job_title="Bosh mutaxassis",
+        role_description=None,
+        role_description_self=None,
+        department_id=None,
+    )
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [boshqa, komiljon]
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=result)
+
+    ids, names = await voice_service._resolve_recipients(
+        db,
+        {"mode": "all", "names": [], "departments": []},
+        question="Sun'iy intellekt bo'yicha maslahatchi Komiljonga xabar jo'nat",
+    )
+
+    assert ids == [str(komiljon.id)]
+    assert names == ["Komiljon Karimov"]
+
+
+def test_explicit_page_command_uses_server_page_catalog():
+    assert voice_service._direct_page_match("Narx monitoring sahifasini och") == "region_prices"
+    assert voice_service._direct_page_match("Topshiriqlarni ko'rsat") == "tasks"
+    assert voice_service._direct_page_match("Bugun narxlar qanday?") is None
+
+
+def test_source_catalog_match_tolerates_sentence_suffixes():
+    source = SimpleNamespace(name="Viloyat hokimi")
+    assert voice_service._best_named_match(
+        "Viloyat hokimidan tushgan topshiriqlar", [source]
+    ) is source
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +474,45 @@ async def test_typed_ask_reuses_assistant_without_stt_or_tts(scenario):
     assert "VC_KECHIKKAN hisobot" in seen["system"]
     stt.assert_not_called()
     tts.assert_not_called()
+
+
+async def test_task_request_uses_resolved_filters_and_db_answer():
+    source_id = uuid.uuid4()
+    raw = json.dumps({
+        "answer": "Model taxmini ishlatilmasligi kerak.",
+        "screen": {
+            "kind": "tasks",
+            "source": "Viloyat hokimi",
+            "deadline_from": "",
+            "deadline_to": "",
+        },
+        "message": {"recipient": {"mode": "none"}},
+    })
+    resolved = {"source_id": str(source_id), "source_name": "Viloyat hokimi"}
+    task = SimpleNamespace(title="VC_KECHIKKAN hisobot")
+    with patch.object(
+        voice_service, "build_context", new=AsyncMock(return_value="context")
+    ), patch.object(
+        voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))
+    ), patch.object(
+        voice_service, "_organization_context", new=AsyncMock(return_value="directory")
+    ), patch.object(
+        voice_service, "_resolve_task_filters", new=AsyncMock(return_value=resolved)
+    ), patch.object(
+        voice_service, "_filtered_tasks", new=AsyncMock(return_value=(1, [task]))
+    ), patch.object(yandex, "llm", new=AsyncMock(return_value=raw)):
+        result = await voice_service.answer_question(
+            MagicMock(),
+            user=MagicMock(),
+            question="Viloyat hokimidan tushgan topshiriqlarni ko'rsat",
+        )
+
+    assert result["navigation"]["url"] == (
+        f"/tasks?scope=auto&source_id={source_id}"
+    )
+    assert "1 ta topshiriq topildi" in result["answer"]
+    assert "VC_KECHIKKAN hisobot" in result["answer"]
+    assert "Model taxmini" not in result["answer"]
 
 
 async def test_ask_rejects_too_short_audio(scenario):

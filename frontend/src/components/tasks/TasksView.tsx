@@ -84,6 +84,7 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
   { value: "locked", label: STATUS_LABEL.locked },
   { value: "assigned", label: STATUS_LABEL.assigned },
   { value: "in_progress", label: STATUS_LABEL.in_progress },
+  { value: "blocked", label: STATUS_LABEL.blocked },
   { value: "in_review", label: STATUS_LABEL.in_review },
   { value: "completed", label: STATUS_LABEL.completed },
   { value: "cancelled", label: STATUS_LABEL.cancelled },
@@ -189,6 +190,8 @@ export function TasksView({ mode }: { mode: TasksMode }) {
   const { hasUnread, markSeen } = useCommentSeen();
 
   useEffect(() => {
+    setStatus(searchParams.get("status") ?? ALL);
+    setPriority(searchParams.get("priority") ?? ALL);
     setDepartment(searchParams.get("department_id") ?? ALL);
     setAssignee(searchParams.get("assignee_id") ?? ALL);
     setDeadlineFrom(searchParams.get("deadline_from")?.slice(0, 10) ?? "");
@@ -217,17 +220,22 @@ export function TasksView({ mode }: { mode: TasksMode }) {
   const serverParams = useMemo(() => {
     const p: Record<string, unknown> = { page, page_size: PAGE_SIZE };
     if (status !== ALL) p.status = status;
+    if (priority !== ALL) p.priority = priority;
     if (department !== ALL) p.department_id = department;
     if (assignee !== ALL) p.assignee_id = assignee;
-    if (deadlineFrom) p.deadline_from = `${deadlineFrom}T00:00:00`;
-    if (deadlineTo) p.deadline_to = `${deadlineTo}T23:59:59`;
+    // Sana filtri hokimiyatning mahalliy kuni (UTC+5) bo'yicha. Aks holda
+    // 00:00–04:59 oralig'idagi topshiriqlar qo'shni kunga tushib qoladi.
+    if (deadlineFrom) p.deadline_from = `${deadlineFrom}T00:00:00+05:00`;
+    if (deadlineTo) p.deadline_to = `${deadlineTo}T23:59:59+05:00`;
     const sourceId = searchParams.get("source_id");
     if (sourceId) p.source_id = sourceId;
+    const creatorId = searchParams.get("creator_id");
+    if (creatorId) p.creator_id = creatorId;
     const scope = searchParams.get("scope");
     if (scope) p.scope = scope;
     if (search.trim()) p.search = search.trim();
     return p;
-  }, [page, status, department, assignee, deadlineFrom, deadlineTo, search, searchParams]);
+  }, [page, status, priority, department, assignee, deadlineFrom, deadlineTo, search, searchParams]);
 
   // Kechikkan (bajarilmagan) topshiriqlar — serverdan, sidebar belgisi bilan
   // bitta so'rovdan.
