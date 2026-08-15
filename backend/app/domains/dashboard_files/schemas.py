@@ -427,6 +427,9 @@ class SubmissionDashboardUpdate(BaseModel):
     """
 
     spec: ReportDashboardSpec
+    #: Dashboard kartochkasi tepasida ko'rinadigan hisobot nomi. Tahrirlash
+    #: rejimida spec bilan birga saqlanadi; DB ustuni String(255).
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
     save_to_item: bool = True
     #: To'ldirilsa — AI mavjud ta'rif USTIGA shu ko'rsatmani qo'shadi (blok
     #: qo'shadi yoki so'ralganini to'g'rilaydi) va natija qayta hisoblanadi.

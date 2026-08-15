@@ -924,6 +924,9 @@ async def update_submission_dashboard(
     )
     if submission.author_id != current_user.id and not is_manager:
         raise HTTPException(status_code=403, detail="Faqat muallif tahrirlay oladi")
+    requested_title = (body.title or submission.title).strip()
+    if not requested_title:
+        raise HTTPException(status_code=400, detail="Sarlavha bo'sh bo'lishi mumkin emas")
     # Tasdiqlangan yuklamaning KO'RINISHI tahrirlanadi, XULOSA MATNI esa yo'q
     # (uni `update_submission` hamon qulflaydi). Sabab: rahbar dashboardida
     # allaqachon chiqib turgan blokni to'g'rilash — eng ko'p so'raladigan ish,
@@ -962,7 +965,7 @@ async def update_submission_dashboard(
             kind=kind,
             block=current_block,
             instruction=block_prompt,
-            title=submission.title,
+            title=requested_title,
             admin_prompt=(body.prompt_override or "").strip()
             or (item_for_prompt.prompt_text if item_for_prompt else ""),
             parsed=sheets,
@@ -987,7 +990,7 @@ async def update_submission_dashboard(
             item_for_prompt.prompt_text if item_for_prompt else ""
         )
         generated, ai_error = await dash.generate_spec(
-            title=submission.title,
+            title=requested_title,
             admin_prompt=admin_prompt,
             user_prompt=ai_prompt or None,
             summary_text=submission.summary_text,
@@ -1017,6 +1020,8 @@ async def update_submission_dashboard(
     # qaytariladi, lekin DB'ga tegilmaydi: boshqalar ko'radigan dashboard
     # faqat «Saqlash» bosilganda (persist=True) o'zgaradi.
     if body.persist:
+        if body.title is not None:
+            submission.title = requested_title
         submission.dashboard_spec = effective
         # Qo'lda tahrir qilingan matn/qiymatlar faqat HOZIRGI yuklamaga
         # tegishli. `dashboard_spec` o'zgarmaydi, shuning uchun yangi Excel
@@ -1025,6 +1030,8 @@ async def update_submission_dashboard(
         if body.save_to_item:
             item = await db.get(DashboardItem, submission.item_id)
             if item is not None:
+                if body.title is not None:
+                    item.title = requested_title
                 # AI bilan qo'shilgan yoki almashtirilgan blok faqat JSON
                 # ta'rifda emas, asosiy promptda ham qoladi. Aks holda yangi
                 # fayl yuklanganda eski prompt generatsiyani avvalgi holatga

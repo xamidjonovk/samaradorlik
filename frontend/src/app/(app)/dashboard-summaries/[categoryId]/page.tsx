@@ -28,6 +28,7 @@ import type {
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -369,6 +370,7 @@ function TicketEditor({
   const savedPrompt = ticket.prompt_text ?? "";
 
   const [draftSpec, setDraftSpec] = useState<ReportDashboardSpec | null>(savedSpec);
+  const [title, setTitle] = useState(ticket.title);
   const [prompt, setPrompt] = useState(savedPrompt);
   const [saving, setSaving] = useState(false);
   const [busyAi, setBusyAi] = useState(false);
@@ -417,6 +419,7 @@ function TicketEditor({
         aiPrompt,
         false, // persist=false — bu faqat ko'rish
         {
+          title: title.trim(),
           regenerate,
           // Oddiy recompute promtdan foydalanmaydi. Saqlangan uzun promtni
           // bekorga yuborish request validation'ni yiqitmasin.
@@ -426,7 +429,7 @@ function TicketEditor({
       );
       return res.data as SpecPreview;
     },
-    [ticket.id, prompt],
+    [ticket.id, prompt, title],
   );
 
   const recompute = useCallback(
@@ -507,6 +510,7 @@ function TicketEditor({
         canManage, // xodim faqat o'z yuklamasini, admin esa shablonni ham yangilaydi
         undefined,
         true, // persist
+        { title: title.trim() },
       );
       await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
       onClose();
@@ -527,7 +531,7 @@ function TicketEditor({
         false,
         undefined,
         true,
-        { manual_dashboard: manualDashboard },
+        { title: title.trim(), manual_dashboard: manualDashboard },
       );
       await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
       onClose();
@@ -561,7 +565,7 @@ function TicketEditor({
         <span className="text-[11px] text-muted-foreground">
           o&apos;zgarishlar «Saqlash» bosilgunicha hech kimga ko&apos;rinmaydi
         </span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
           <Button
             size="sm"
             variant="secondary"
@@ -592,7 +596,7 @@ function TicketEditor({
           >
             Bekor qilish
           </Button>
-          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving} onClick={save}>
+          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving || !title.trim()} onClick={save}>
             <MSIcon name="save" className="mr-1 h-4 w-4" />
             {saving ? "Saqlanmoqda..." : "Saqlash"}
           </Button>
@@ -610,6 +614,35 @@ function TicketEditor({
       </div>
 
       {err && <p className="text-xs text-destructive">{err}</p>}
+
+      <div className="space-y-1.5 rounded-[14px] border border-white/60 bg-white/50 p-3 dark:border-white/10 dark:bg-white/[.06]">
+        <label
+          htmlFor={`dashboard-title-${ticket.id}`}
+          className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"
+        >
+          <MSIcon name="title" className="h-3.5 w-3.5" />
+          Dashboard sarlavhasi
+          {title.trim() !== ticket.title.trim() && (
+            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-600">
+              o&apos;zgardi
+            </span>
+          )}
+        </label>
+        <Input
+          id={`dashboard-title-${ticket.id}`}
+          value={title}
+          maxLength={255}
+          aria-invalid={!title.trim()}
+          aria-describedby={!title.trim() ? `dashboard-title-error-${ticket.id}` : undefined}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Dashboard sarlavhasini kiriting"
+        />
+        {!title.trim() && (
+          <p id={`dashboard-title-error-${ticket.id}`} className="text-[10px] text-destructive">
+            Sarlavha bo&apos;sh bo&apos;lishi mumkin emas.
+          </p>
+        )}
+      </div>
 
       {/* Topshiriq promti — dashboard shu matndan tug'iladi, shuning uchun u
           tahrirlagichning boshida turadi. */}
@@ -643,7 +676,7 @@ function TicketEditor({
       {manualMode ? (
         <>
           <ManualDashboardEditor value={manualDashboard} onChange={setManualDashboard} />
-          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving} onClick={saveManualDashboard}>
+          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving || !title.trim()} onClick={saveManualDashboard}>
             <MSIcon name="save" className="mr-1 h-4 w-4" />
             {saving ? "Saqlanmoqda..." : "Manual tahrirlarni saqlash"}
           </Button>
@@ -655,7 +688,7 @@ function TicketEditor({
         key={previewData ? "regenerated" : "initial"}
         file={null}
         promptText={prompt}
-        title={ticket.title}
+        title={title}
         spec={draftSpec}
         onSpecChange={setDraftSpec}
         recompute={recompute}

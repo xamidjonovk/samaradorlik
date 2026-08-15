@@ -609,6 +609,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
      *  bo'lmaydi); `block` — FAQAT bitta elementni promt bo'yicha qayta
      *  yozish (qolgan bloklarga tegilmaydi). */
     opts?: {
+      title?: string;
       regenerate?: boolean;
       prompt_override?: string;
       block?: { kind: string; index: number; prompt: string };
@@ -619,6 +620,7 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
       `/dashboard-files/submissions/${submissionId}/dashboard`,
       {
         spec,
+        title: opts?.title?.trim() || null,
         save_to_item,
         ai_prompt: ai_prompt || null,
         persist,
