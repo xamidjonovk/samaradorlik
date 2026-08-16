@@ -211,7 +211,7 @@ export default function PresentationPage() {
               value={tab.id}
               className="flex h-12 items-center gap-2 text-xs font-semibold sm:text-sm"
             >
-              <MSIcon className="h-4 w-4">{tab.icon}</MSIcon>
+              <MSIcon name={tab.icon} className="h-4 w-4" />
               {tab.label}
             </TabsTrigger>
           ))}
@@ -224,7 +224,7 @@ export default function PresentationPage() {
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base leading-6">
                     <span className="mr-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary">
-                      <MSIcon className="h-4 w-4">{m.icon}</MSIcon>
+                      <MSIcon name={m.icon} className="h-4 w-4" />
                     </span>
                     {m.title}
                   </CardTitle>
@@ -326,4 +326,3 @@ export default function PresentationPage() {
     </div>
   );
 }
-
