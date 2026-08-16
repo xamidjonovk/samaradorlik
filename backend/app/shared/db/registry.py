@@ -13,6 +13,7 @@ does the same for autogenerate.
 """
 
 import app.domains.audio.models  # noqa: F401
+import app.domains.ai_command_center.models  # noqa: F401
 import app.domains.audit.models  # noqa: F401
 import app.domains.auth.models  # noqa: F401
 import app.domains.blockers.models  # noqa: F401
@@ -25,6 +26,7 @@ import app.domains.districts.models  # noqa: F401
 import app.domains.initiative.models  # noqa: F401
 import app.domains.notifications.models  # noqa: F401
 import app.domains.permissions.models  # noqa: F401
+import app.domains.problem_cases.models  # noqa: F401
 import app.domains.recurrences.models  # noqa: F401
 import app.domains.region_analytics.models  # noqa: F401
 import app.domains.saved_views.models  # noqa: F401

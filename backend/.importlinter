@@ -36,12 +36,14 @@ name = app.domains.X must not import app.domains.Y (peers stay independent)
 type = independence
 modules =
     app.domains.audit
+    app.domains.ai_command_center
     app.domains.auth
     app.domains.blockers
     app.domains.calendar
     app.domains.deadline_requests
     app.domains.departments
     app.domains.notifications
+    app.domains.problem_cases
     app.domains.recurrences
     app.domains.region_analytics
     app.domains.reports
@@ -49,6 +51,12 @@ modules =
     app.domains.tasks
     app.domains.users
 ignore_imports =
+    app.domains.ai_command_center.api -> app.domains.auth.deps
+    app.domains.ai_command_center.api -> app.domains.users.models
+    app.domains.problem_cases.api -> app.domains.auth.deps
+    app.domains.problem_cases.api -> app.domains.users.models
+    app.domains.problem_cases.service -> app.domains.departments.models
+    app.domains.problem_cases.service -> app.domains.users.models
     app.domains.audit.api -> app.domains.auth.deps
     app.domains.audit.api -> app.domains.users.models
     app.domains.region_analytics.api -> app.domains.auth.deps

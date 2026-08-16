@@ -24,6 +24,7 @@ import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import { CommentThread } from "./CommentThread";
 import { CreateTaskForm } from "./CreateTaskForm";
 import { TaskReviewDialog } from "./TaskReviewDialog";
+import { TaskResponseProblemSection } from "@/components/problems/TaskResponseProblemSection";
 import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
@@ -1284,6 +1285,11 @@ export function TaskDrawer({
                               ))}
                             </ul>
                           )}
+                          {r.author.id === me?.id && (
+                            <div className="pt-1">
+                              <TaskResponseProblemSection taskId={task.id} responseId={r.id} />
+                            </div>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1450,6 +1456,10 @@ export function TaskDrawer({
                   </section>
                 )}
 
+                {(isCreator || me?.role === "super_admin") && (
+                  <TaskResponseProblemSection taskId={task.id} />
+                )}
+
                 {task.status === "in_progress" && isAssignee && (
                   <section className="space-y-2">
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
@@ -1580,6 +1590,7 @@ export function TaskDrawer({
                       rows={3}
                       placeholder="Bajarilgan ish bo'yicha izoh (ixtiyoriy)..."
                     />
+                    <TaskResponseProblemSection taskId={task.id} />
                     <div className="flex items-center gap-2">
                       <Button
                         type="button"

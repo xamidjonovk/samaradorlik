@@ -4,7 +4,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useQuery } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
-import { tasksApi, usersApi, departmentsApi } from "@hokimiyat/shared/api";
+import { tasksApi, usersApi, departmentsApi, problemsApi } from "@hokimiyat/shared/api";
 import { useAuthStore } from "@/store/authStore";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { VoiceTaskButton } from "@/components/tasks/VoiceTaskButton";
@@ -197,6 +197,25 @@ export default function DashboardPage() {
     queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
     enabled: canLeaderboard && secondaryReady,
   });
+  const { data: leaderProblems = [] } = useQuery({
+    queryKey: ["leader-problems", "count"],
+    queryFn: () =>
+      problemsApi
+        .leaderInbox({ limit: 10 })
+        .then((response) =>
+          Array.isArray(response.data)
+            ? response.data
+            : response.data?.items ?? [],
+        ),
+    enabled:
+      user?.role === "rahbar" ||
+      user?.role === "bolim_boshlighi" ||
+      user?.role === "super_admin",
+  });
+  const showProblemPill =
+    user?.role === "rahbar" ||
+    user?.role === "bolim_boshlighi" ||
+    user?.role === "super_admin";
 
   const tasks: Task[] = data ?? [];
 
@@ -289,6 +308,10 @@ export default function DashboardPage() {
     return d > 0 ? `${d} kun` : "bugun";
   };
 
+  const urgentLabel = urgentTasks.length > 0
+    ? `Bugun ${urgentTasks.length} ta vazifa diqqat talab qiladi`
+    : "Bugun shoshilinch vazifa yo'q";
+
   if (isLoading) {
     return (
       <div className="p-4 sm:p-6 space-y-6">
@@ -346,9 +369,7 @@ export default function DashboardPage() {
             {heroDate}
           </div>
           <div className="text-white text-2xl sm:text-3xl font-extrabold tracking-tight mt-1.5 mb-4">
-            {urgentTasks.length > 0
-              ? `Bugun ${urgentTasks.length} ta vazifa diqqat talab qiladi`
-              : "Bugun shoshilinch vazifa yo'q"}
+            {urgentLabel}
           </div>
           <div className="flex flex-wrap gap-3">
             <HeroPill
@@ -367,16 +388,19 @@ export default function DashboardPage() {
               valueClass="text-[#FFC97A]"
             />
             <HeroPill
-              value={escalated}
-              label="Eskalatsiya"
-              valueClass="text-[#FF8FD6]"
-            />
-            <HeroPill
               value={myMeetings?.total ?? 0}
-              label="Mening majlislarim"
+              label="Majlislarim"
               valueClass="text-[#A7D8FF]"
               href="/majlis/meniki"
             />
+            {showProblemPill ? (
+              <HeroPill
+                value={leaderProblems.length}
+                label="Muammolar"
+                valueClass="text-[#FFB86B]"
+                href="/problems"
+              />
+            ) : null}
           </div>
         </div>
         {/* completion donut ring */}

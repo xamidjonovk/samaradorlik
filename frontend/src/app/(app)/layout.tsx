@@ -111,6 +111,20 @@ const NAV: NavItem[] = [
     icon: "dashboard",
     roles: null,
   },
+  {
+    href: "/problems",
+    label: "Muammolar",
+    icon: "crisis_alert",
+    roles: null,
+    permissionKey: "problem:view_own",
+  },
+  {
+    href: "/ai-hokimlik",
+    label: "AI Kengash",
+    icon: "neurology",
+    roles: null,
+    permission: (u) => u.role === "super_admin" || (u.level ?? 9) <= 3,
+  },
   { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
   {
     href: "/tasks",

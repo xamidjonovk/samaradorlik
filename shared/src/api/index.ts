@@ -352,6 +352,114 @@ export const createBlockersApi = (api: AxiosInstance) => ({
   resolve: (id: string) => api.post(`/blockers/${id}/resolve`),
 });
 
+/** Problem cases are a separate workflow from task blockers. Every mutation
+ * accepts an optional idempotency key, which lets the UI safely retry on a
+ * flaky connection without duplicating a route or a notification. */
+const normalizeProblem = (raw: Record<string, any>) => ({
+  ...raw,
+  description: raw.description ?? raw.initial_description ?? "",
+  impact: raw.impact ?? raw.impact_description ?? null,
+  updated_at: raw.updated_at ?? raw.last_activity_at,
+  reporter: raw.reporter ?? { id: raw.reporter_id, full_name: "Murojaatchi" },
+  current_leader: raw.current_leader ?? null,
+  executive_summary: raw.executive_summary ?? raw.root_cause_summary ?? null,
+  root_cause: raw.root_cause ?? (raw.root_cause_summary ? { text: raw.root_cause_summary, classification: raw.root_cause_kind, confidence: raw.root_cause_status ?? "hypothesis" } : null),
+  why_steps: (raw.why_steps ?? []).map((step: Record<string, any>) => ({ ...step, question: step.question ?? step.question_text, answer: step.answer ?? step.answer_summary })),
+  files: raw.files ?? [],
+  pending_requests: (raw.pending_requests ?? []).map((request: Record<string, any>) => ({ ...request, question: request.question ?? request.question_text, reason: request.reason ?? request.selection_basis, recipient: request.recipient ?? { id: request.recipient_id, full_name: "Mas’ul xodim" }, problem_version: raw.version })),
+  routes: (raw.routes ?? []).map((route: Record<string, any>) => ({ ...route, created_at: route.created_at ?? route.sent_at, to_leader: route.to_leader ?? { id: route.to_leader_id, full_name: "Rahbar" }, from_leader: route.from_leader ?? (route.from_user_id ? { id: route.from_user_id, full_name: "Avvalgi rahbar" } : null) })),
+});
+
+const normalizeResponse = <T>(response: T & { data: unknown }) => {
+  const raw = response.data;
+  const data = Array.isArray(raw) ? raw.map((item) => normalizeProblem(item as Record<string, any>)) : normalizeProblem((raw ?? {}) as Record<string, any>);
+  return { ...response, data };
+};
+
+export const createProblemsApi = (api: AxiosInstance) => ({
+  create: (body: unknown, idempotencyKey?: string) =>
+    api.post("/problems/", body, idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined),
+  get: (id: string) => api.get(`/problems/${id}`).then(normalizeResponse),
+  update: (id: string, body: { title?: string; initial_description?: string; impact_description?: string; severity?: string; confidentiality?: string; expected_version: number }) => api.patch(`/problems/${id}`, body),
+  remove: (id: string) => api.delete(`/problems/${id}`),
+  mine: (params?: Record<string, unknown>) => api.get("/problems/mine", { params }).then(normalizeResponse),
+  requestsMine: () => api.get("/problems/requests/mine").then((response) => ({ ...response, data: (response.data as Record<string, any>[]).map((request) => ({ ...request, question: request.question ?? request.question_text, reason: request.reason ?? request.selection_basis, recipient: { id: request.recipient_id, full_name: "Mas’ul xodim" } })) })),
+  leaderInbox: (params?: Record<string, unknown>) => api.get("/problems/leader/inbox", { params }).then(normalizeResponse),
+  uploadFile: (id: string, file: File, expectedVersion: number) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("expected_version", String(expectedVersion));
+    return api.post(`/problems/${id}/files`, formData, { headers: { "Content-Type": "multipart/form-data" } });
+  },
+  startAnalysis: (id: string, body: { consent: true; expected_version: number }) => api.post(`/problems/${id}/start-analysis`, body),
+  answerWhy: (problemId: string, stepId: string, body: { text: string; expected_version: number }) =>
+    api.post(`/problems/${problemId}/why-steps/${stepId}/answer`, body),
+  informationRequestSuggestions: (id: string) => api.get(`/problems/${id}/information-request-suggestions`),
+  createInformationRequest: (id: string, body: { recipient_id: string; question_text: string; selection_basis: string; expected_version: number; due_at?: string; why_step_id?: string }) =>
+    api.post(`/problems/${id}/information-requests`, body),
+  answerRequest: (id: string, body: { text: string; expected_version: number; suggested_recipient_id?: string }) =>
+    api.post(`/problems/requests/${id}/answer`, body),
+  declineRequest: (id: string, body: { reason: string; expected_version: number; suggested_recipient_id?: string }) => api.post(`/problems/requests/${id}/decline`, body),
+  requestExtension: (id: string, body: { reason: string; requested_due_at: string; expected_version: number }) => api.post(`/problems/requests/${id}/request-extension`, body),
+  reporterReview: (id: string, body: { decision: "confirm" | "correct" | "add_evidence"; note?: string; expected_version: number }) =>
+    api.post(`/problems/${id}/reporter-review`, body),
+  eligibleLeaders: (id: string) => api.get(`/problems/${id}/eligible-leaders`).then((response) => { const data = response.data as { default_leader?: Record<string, any> | null; eligible?: Record<string, any>[] }; const items = (data.eligible ?? []).map((leader) => ({ ...leader, is_default: leader.id === data.default_leader?.id, can_receive: true })); return { ...response, data: items }; }),
+  submitToLeader: (id: string, body: { leader_id?: string; expected_version: number; idempotency_key: string }) =>
+    api.post(`/problems/${id}/submit-to-leader`, body),
+  messages: (id: string, cursor?: string) => api.get(`/problems/${id}/messages`, { params: cursor ? { cursor } : undefined }).then((response) => ({ ...response, data: (response.data as Record<string, any>[]).map((message) => ({ ...message, content: message.content ?? message.body, author: message.author ?? { id: message.author_id, full_name: "Ishtirokchi" } })) })),
+  sendMessage: (id: string, body: { body: string; reply_to_id?: string; idempotency_key: string }) => api.post(`/problems/${id}/messages`, body),
+  markRead: (id: string) => api.post(`/problems/${id}/mark-read`),
+  remind: (id: string, requestId: string) => api.post(`/problems/${id}/remind`, undefined, { params: { request_id: requestId } }),
+  rerouteRequest: (id: string, body: { request_id: string; recipient_id: string; selection_basis: string; expected_version: number }) => api.post(`/problems/${id}/reroute-request`, body),
+  escalate: (id: string, body: { leader_id?: string; summary: string; expected_version: number; idempotency_key: string }) => api.post(`/problems/${id}/escalate`, body),
+  routeToCouncil: (id: string, body: { question: string; expected_version: number }) => api.post(`/problems/${id}/route-to-council`, body),
+  resolve: (id: string, body: { resolution_note: string; expected_version: number }) => api.post(`/problems/${id}/resolve`, body),
+  requestReopen: (id: string, body: { reason: string; expected_version: number }) => api.post(`/problems/${id}/request-reopen`, body),
+  routes: (id: string) => api.get(`/problems/${id}/routes`).then((response) => ({ ...response, data: (response.data as Record<string, any>[]).map((route) => ({ ...route, created_at: route.created_at ?? route.sent_at, to_leader: { id: route.to_leader_id, full_name: "Rahbar" }, from_leader: route.from_user_id ? { id: route.from_user_id, full_name: "Avvalgi rahbar" } : null })) })),
+  timeline: (id: string) => api.get(`/problems/${id}/timeline`).then((response) => ({ ...response, data: (response.data as Record<string, any>[]).map((event) => ({ ...event, type: event.type ?? event.event_type, title: event.title ?? event.event_type, created_at: event.created_at ?? event.occurred_at, actor: event.actor ?? (event.actor_id ? { id: event.actor_id, full_name: "Ishtirokchi" } : null) })) })),
+});
+
+/** One command-center workspace: all reads and governed writes remain scoped
+ * to a DecisionCase, so the UI never needs a second AI menu/context. */
+export const createAiCommandCenterApi = (api: AxiosInstance) => ({
+  createCase: (body: { title: string; question: string; sensitivity?: "internal" | "restricted" | "confidential"; evidence?: unknown[] }) => api.post("/ai-command-center/cases", body),
+  cases: () => api.get("/ai-command-center/cases"),
+  case: (id: string) => api.get(`/ai-command-center/cases/${id}`),
+  updateCase: (id: string, body: { title?: string; question?: string; sensitivity?: "internal" | "restricted" | "confidential" }) => api.patch(`/ai-command-center/cases/${id}`, body),
+  deleteCase: (id: string) => api.delete(`/ai-command-center/cases/${id}`),
+  runCouncil: (id: string, body: { agent_keys: string[]; provider_enabled?: boolean }) => api.post(`/ai-command-center/cases/${id}/council`, body),
+  graph: (id: string) => api.get(`/ai-command-center/cases/${id}/graph`),
+  timeline: (id: string) => api.get(`/ai-command-center/cases/${id}/timeline`),
+  evidence: (id: string) => api.get(`/ai-command-center/cases/${id}/evidence`),
+  addEvidence: (id: string, body: { kind: "external"; ref_type: "manual_link"; ref_id: string; label: string; excerpt?: string; source_url?: string }) => api.post(`/ai-command-center/cases/${id}/evidence`, body),
+  uploadEvidenceFile: (id: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post(`/ai-command-center/cases/${id}/evidence/file`, form, { headers: { "Content-Type": "multipart/form-data" } });
+  },
+  evidenceFileUrl: (id: string, evidenceId: string) => `/api/v1/ai-command-center/cases/${id}/evidence/files/${evidenceId}`,
+  claims: (id: string) => api.get(`/ai-command-center/cases/${id}/claims`),
+  challengeClaim: (id: string, body: { reason: string; evidence_ids?: string[] }) => api.post(`/ai-command-center/claims/${id}/challenge`, body),
+  compareScenarios: (id: string, body: { baseline: number; options: Array<{ name: string; expected_delta: number; confidence: number; assumptions?: string[] }>; workload?: Record<string, number>; dependencies?: Array<Record<string, unknown>> }) => api.post(`/ai-command-center/cases/${id}/scenarios/compare`, body),
+  proposeAction: (id: string, body: { action_type: string; payload: Record<string, unknown>; idempotency_key: string }) => api.post(`/ai-command-center/cases/${id}/actions`, body),
+  action: (id: string) => api.get(`/ai-command-center/actions/${id}`),
+  editAction: (id: string, body: { payload: Record<string, unknown>; reason: string }) => api.put(`/ai-command-center/actions/${id}`, body),
+  rejectAction: (id: string, reason: string) => api.post(`/ai-command-center/actions/${id}/reject`, { reason }),
+  retryAction: (id: string) => api.post(`/ai-command-center/actions/${id}/retry`),
+  confirmAction: (action: { id: string; payload_hash: string; version: number }) => api.post(`/ai-command-center/actions/${action.id}/confirm`, {
+    confirmation_text: "CONFIRM",
+    expected_payload_hash: action.payload_hash,
+    expected_version: action.version,
+  }),
+  createMission: (caseId: string, body: { objective: string; metric_key: string; baseline: number; target: number }) => api.post(`/ai-command-center/cases/${caseId}/missions`, body),
+  mission: (id: string) => api.get(`/ai-command-center/missions/${id}`),
+  missionSnapshots: (id: string) => api.get(`/ai-command-center/missions/${id}/snapshots`),
+  addMissionSnapshot: (id: string, body: { value: number; note?: string }) => api.post(`/ai-command-center/missions/${id}/snapshots`, body),
+  activateMission: (id: string) => api.post(`/ai-command-center/missions/${id}/activate`),
+  replanMission: (id: string, reason: string) => api.post(`/ai-command-center/missions/${id}/replan`, { reason }),
+  closeMission: (id: string, reason: string) => api.post(`/ai-command-center/missions/${id}/close`, { reason }),
+});
+
 export const createNotificationsApi = (api: AxiosInstance) => ({
   list: (params?: Record<string, unknown>) =>
     api.get("/notifications", { params }),
@@ -1092,6 +1200,8 @@ export const adminTaskHistoryGrantsApi = {
 };
 export const removalRequestsApi = createRemovalRequestsApi(api);
 export const blockersApi = createBlockersApi(api);
+export const problemsApi = createProblemsApi(api);
+export const aiCommandCenterApi = createAiCommandCenterApi(api);
 export const notificationsApi = createNotificationsApi(api);
 export const devicesApi = createDevicesApi(api);
 export const usersApi = createUsersApi(api);

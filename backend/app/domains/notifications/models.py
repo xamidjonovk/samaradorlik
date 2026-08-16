@@ -69,6 +69,16 @@ class NotificationType(str, enum.Enum):
     # Dashboardga fayllar: the assignee is re-nagged every period until an
     # approved summary exists for the current cycle.
     DASHBOARD_ITEM_DUE = "dashboard_item_due"
+    # Muammoli vaziyatlar: every event targets one resolved user id. The
+    # domain never turns a person request into a department/all-staff send.
+    PROBLEM_INFORMATION_REQUESTED = "problem_information_requested"
+    PROBLEM_SENT_TO_LEADER = "problem_sent_to_leader"
+    PROBLEM_MESSAGE = "problem_message"
+    PROBLEM_ESCALATED = "problem_escalated"
+    PROBLEM_RESOLVED = "problem_resolved"
+    PROBLEM_REQUEST_REMINDER = "problem_request_reminder"
+    AI_COMMAND_MESSAGE = "ai_command_message"
+    AI_COMMAND_INFORMATION_REQUEST = "ai_command_information_request"
 
 
 class NotificationChannel(str, enum.Enum):

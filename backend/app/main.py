@@ -8,10 +8,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1 import admin
 from app.api.v1.ws import router as ws_router
 from app.domains.ai import api as ai
+from app.domains.ai_command_center import api as ai_command_center
 from app.domains.assistant import api as assistant
 from app.domains.audio import api as audio
 from app.domains.districts import api as districts
 from app.domains.permissions import api as permissions
+from app.domains.problem_cases import api as problem_cases
 from app.domains.audit import api as audit
 from app.domains.auth import api as auth
 from app.domains.blockers import api as blockers
@@ -39,7 +41,10 @@ from app.domains.telegram import api as telegram
 from app.domains.users import api as users
 from app.shared.core.config import settings
 from app.shared.kafka.producer import stop_producer
+from app.orchestration.ai_actions import register_ai_action_adapters
 import app.shared.db.registry  # noqa: F401 — registers domains with no api.py (e.g. staff)
+
+register_ai_action_adapters()
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +107,7 @@ app.add_middleware(
 
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(ai.router)
+api_router.include_router(ai_command_center.router)
 api_router.include_router(voice.router)
 api_router.include_router(auth.router)
 api_router.include_router(tasks.router)
@@ -127,6 +133,7 @@ api_router.include_router(initiative.router)
 api_router.include_router(startups.router)
 api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
+api_router.include_router(problem_cases.router)
 api_router.include_router(task_sources.router)
 api_router.include_router(taskflow.router)
 api_router.include_router(region_analytics.router)

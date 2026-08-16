@@ -1948,6 +1948,7 @@ async def update_status(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
+    is_supervisor = any(row.user_id == current_user.id for row in task.supervisors)
 
     # An executor can do the work and hand it over without anyone ever pressing
     # "Jarayonda", so the task is still ASSIGNED when they submit for review.

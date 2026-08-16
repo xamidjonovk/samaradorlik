@@ -187,6 +187,15 @@ def require_permission(permission: Permission):
         return current_user
     return _check
 
+def require_ai_level_access():
+    """AI Kengash is available to seniority levels 1–3 and administrators."""
+    async def _check(current_user: User = Depends(get_current_user)) -> User:
+        role = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
+        if role == "super_admin" or (current_user.level is not None and current_user.level <= 3):
+            return current_user
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="AI Kengash faqat 1–3 darajali xodimlar uchun")
+    return _check
+
 
 def get_redis_client():
     return aioredis.from_url(settings.REDIS_URL, decode_responses=True)

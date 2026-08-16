@@ -83,6 +83,16 @@ TELEGRAM_EVENTS: frozenset[str] = frozenset({
     "report.ready",
     "kpi.weekly",
     "manual.broadcast",
+    # Muammoli vaziyat va AI Hokimlik: always exact user IDs. Sensitive
+    # question text stays behind the authenticated mini-app deep-link.
+    "problem.information_requested",
+    "problem.request_reminder",
+    "problem.sent_to_leader",
+    "problem.escalated_to_next_leader",
+    "problem.message",
+    "problem.resolved",
+    "ai_command.message",
+    "ai_command.information_requested",
 })
 
 
@@ -166,7 +176,7 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
                     "📊 Faylni yuklash", "/dashboard-files"
                 )
             else:
-                app_button = keyboards.miniapp_button("🌐 Tizimni ochish")
+                app_button = keyboards.miniapp_button("🌐 Tizimda ko‘rish", (event.data or {}).get("url"))
             if app_button:
                 markup = {"inline_keyboard": [[app_button]]}
 

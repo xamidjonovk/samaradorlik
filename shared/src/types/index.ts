@@ -117,6 +117,160 @@ export interface User {
 
 export type Gender = "male" | "female";
 
+// ── Muammoli vaziyatlar / adaptive 5 Whys ──────────────────────────────────
+// These wire types deliberately keep facts, AI interpretation and pending
+// information distinct. The UI must never turn an unfinished interview into a
+// leader-ready conclusion.
+export type ProblemSeverity = "low" | "medium" | "high" | "critical";
+export type ProblemConfidentiality = "normal" | "restricted";
+export type ProblemStatus =
+  | "draft" | "intake" | "interviewing_reporter" | "collecting_responses"
+  | "analyzing" | "needs_more_info" | "root_cause_ready" | "reporter_review"
+  | "ready_to_send" | "ready_to_send_with_pending" | "incomplete_escalated"
+  | "sent_to_leader" | "leader_reviewing" | "escalated_to_next_leader"
+  | "council_case_created" | "actioned" | "resolved" | "closed"
+  | "critical_early_alert" | "paused_by_reporter" | "awaiting_leader_selection"
+  | "awaiting_recipient_selection"
+  | "cancelled" | "restricted_review";
+export type RootCauseConfidence = "supported" | "contested" | "hypothesis";
+export type InformationRequestStatus = "pending" | "answered" | "declined" | "overdue" | "extension_requested" | "closed";
+
+export interface ProblemPerson {
+  id: string;
+  full_name: string;
+  avatar_url?: string | null;
+  job_title?: string | null;
+  department_name?: string | null;
+}
+
+export interface ProblemFile {
+  id: string;
+  filename: string;
+  size_bytes?: number;
+  content_type?: string | null;
+  created_at?: string;
+  url?: string | null;
+}
+
+export interface ProblemWhyStep {
+  id: string;
+  level: number;
+  question: string;
+  question_goal?: string | null;
+  answer?: string | null;
+  answer_author?: ProblemPerson | null;
+  answered_at?: string | null;
+  evidence_ids?: string[];
+  status?: "pending" | "answered" | "confirmed";
+}
+
+export interface ProblemInformationRequest {
+  id: string;
+  recipient: ProblemPerson;
+  question: string;
+  reason?: string | null;
+  due_at?: string | null;
+  created_at?: string;
+  status: InformationRequestStatus;
+  delivery_status?: string | null;
+  reminder_count?: number;
+  answer?: string | null;
+  files?: ProblemFile[];
+  problem_version?: number;
+}
+
+export interface ProblemInformationRequestSuggestion {
+  recipient: ProblemPerson;
+  selection_basis: string;
+  proposed_question: string;
+  rank: number;
+  requires_reporter_confirmation: true;
+}
+
+export interface ProblemRootCause {
+  text: string;
+  classification?: string | null;
+  confidence: RootCauseConfidence;
+  evidence_count?: number;
+  missing_information?: string[];
+  corrective_actions?: string[];
+}
+
+export interface ProblemRoute {
+  id: string;
+  sequence_no: number;
+  from_leader?: ProblemPerson | null;
+  to_leader: ProblemPerson;
+  summary?: string | null;
+  created_at: string;
+  status?: "active" | "superseded" | "resolved";
+}
+
+export interface ProblemMessage {
+  id: string;
+  content: string;
+  author: ProblemPerson;
+  created_at: string;
+  read_at?: string | null;
+  files?: ProblemFile[];
+}
+
+export interface ProblemTimelineEvent {
+  id: string;
+  type: string;
+  title: string;
+  description?: string | null;
+  created_at: string;
+  actor?: ProblemPerson | null;
+}
+
+export interface ProblemCase {
+  id: string;
+  title: string;
+  description: string;
+  status: ProblemStatus;
+  severity: ProblemSeverity;
+  confidentiality: ProblemConfidentiality;
+  reporter: ProblemPerson;
+  linked_task_id?: string | null;
+  linked_response_id?: string | null;
+  occurred_at?: string | null;
+  location?: string | null;
+  impact?: string | null;
+  created_at: string;
+  updated_at?: string;
+  version?: number;
+  executive_summary?: string | null;
+  root_cause?: ProblemRootCause | null;
+  why_steps?: ProblemWhyStep[];
+  files?: ProblemFile[];
+  pending_requests?: ProblemInformationRequest[];
+  routes?: ProblemRoute[];
+  unread_messages?: number;
+  current_leader?: ProblemPerson | null;
+  selected_leader_id?: string | null;
+}
+
+export interface ProblemListResponse { items: ProblemCase[]; next_cursor?: string | null; total?: number; }
+
+export interface EligibleProblemLeader extends ProblemPerson {
+  relationship_label?: string | null;
+  is_default: boolean;
+  can_receive: boolean;
+}
+
+// ── AI Hokimlik / Command Center ────────────────────────────────────────────
+export type DecisionCaseStatus = "intake" | "council_review" | "awaiting_approval" | "mission_active" | "closed" | string;
+export interface DecisionCase { id: string; owner_id: string; title: string; question: string; status: DecisionCaseStatus; sensitivity: "internal" | "restricted" | "confidential"; evidence_version: number; summary?: string | null; confidence: number; created_at: string; }
+export interface CommandEvidence { id: string; kind: "task" | "file" | "message" | "problem" | "external" | string; label: string; ref_type: string; ref_id: string; excerpt?: string | null; source_url?: string | null; snapshot_locator?: Record<string, unknown>; is_stale?: boolean; stale_at?: string | null; }
+export interface CommandClaim { id: string; statement: string; type: "supported" | "hypothesis" | "contested" | string; confidence: number; evidence_ids: string[]; contested_by?: string | null; }
+export interface CouncilFinding { agent: string; statement: string; evidence_ids: string[]; confidence?: number; }
+export interface CouncilResult { run_id?: string; provider?: string; findings?: CouncilFinding[]; synthesis?: { statement?: string; open_questions?: string[]; confidence?: number }; [key: string]: unknown; }
+export interface ScenarioOption { name: string; expected_delta: number; confidence: number; assumptions?: string[]; assumptions_required?: string[]; projected_value?: number; projected_interval?: [number, number]; adjusted_confidence?: number; workload_penalty?: number; dependency_penalty?: number; uncertainty?: number; engine_version?: string; }
+export interface ActionProposal { id: string; case_id: string; action_type: "create_task" | "send_message" | "schedule_meeting" | "request_information" | "escalate_case"; payload: Record<string, unknown>; payload_hash: string; version: number; dry_run: { safe_to_confirm?: boolean; missing_fields?: string[]; preview?: string; [key: string]: unknown }; risk_level: string; status: string; idempotency_key: string; receipt?: Record<string, unknown> | null; expires_at?: string | null; }
+export interface Mission { id: string; case_id: string; objective: string; metric_key: string; baseline: number; target: number; status: string; replan_state?: Record<string, unknown>; }
+export interface MissionSnapshot { id: string; value: number; note?: string | null; captured_at: string; }
+
 // One score delta in the performance-tab timeline (GET /users/me/performance).
 export interface ScoreHistoryItem {
   created_at: string; // ISO datetime
