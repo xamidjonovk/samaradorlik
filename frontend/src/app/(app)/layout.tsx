@@ -126,12 +126,11 @@ const NAV: NavItem[] = [
     permission: (u) => u.role === "super_admin" || (u.level ?? 9) <= 3,
   },
   {
-    href: "/taqdimot",
-    label: "Taqdimot",
-    icon: "auto_awesome",
+    href: "/kanban",
+    label: "Kanban",
+    icon: "view_kanban",
     roles: null,
   },
-  { href: "/kanban", label: "Kanban", icon: "view_kanban", roles: null },
   {
     href: "/tasks",
     label: "Topshiriqlar",
