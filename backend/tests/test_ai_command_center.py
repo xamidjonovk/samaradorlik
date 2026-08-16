@@ -5,8 +5,9 @@ import pytest
 import app.shared.db.registry  # noqa: F401 — configure all ORM relationships
 
 from app.domains.ai_command_center.service import (
-    CASE_TRANSITIONS, can_access_case, confidence, dry_run, evidence_fingerprint,
+    CASE_TRANSITIONS, allows_external_council, can_access_case, can_forward_case_to, confidence, council_chat_sort_key, dry_run, evidence_fingerprint,
     graph_projection, payload_hash, require_case_transition, scenario_compare,
+    trusted_finding_sources,
 )
 from app.domains.ai_command_center import service
 
@@ -118,6 +119,40 @@ def test_access_policy_denies_unrelated_rahbar_and_employee():
     assert not can_access_case(case, SimpleNamespace(id=uuid4(), role="rahbar"))
     assert not can_access_case(case, SimpleNamespace(id=uuid4(), role="xodim"))
     assert can_access_case(case, SimpleNamespace(id=uuid4(), role="super_admin"))
+
+def test_restricted_council_forward_requires_same_department_and_clearance():
+    department = uuid4()
+    sender = SimpleNamespace(department_id=department)
+    case = SimpleNamespace(sensitivity="restricted")
+    assert can_forward_case_to(case, sender, SimpleNamespace(department_id=department, level=3))
+    assert not can_forward_case_to(case, sender, SimpleNamespace(department_id=uuid4(), level=2))
+    assert not can_forward_case_to(case, sender, SimpleNamespace(department_id=department, level=4))
+
+def test_external_provider_is_disabled_for_protected_cases():
+    assert allows_external_council(SimpleNamespace(sensitivity="internal"), True)
+    assert not allows_external_council(SimpleNamespace(sensitivity="restricted"), True)
+    assert not allows_external_council(SimpleNamespace(sensitivity="confidential"), True)
+
+def test_legal_sources_are_tool_verified_and_lex_only():
+    external = [
+        {"url": "https://lex.uz/docs/123", "title": "Qonun"},
+        {"url": "https://example.com/article", "title": "Blog"},
+    ]
+    supplied = [
+        {"url": "https://lex.uz/docs/123"},
+        {"url": "https://example.com/article"},
+        {"url": "javascript:alert(1)"},
+        {"url": "https://invented.example/fake"},
+    ]
+    assert trusted_finding_sources("legal", supplied, external) == [{"url": "https://lex.uz/docs/123", "title": "Qonun"}]
+
+def test_chat_sort_accepts_old_naive_and_new_aware_timestamps():
+    from datetime import datetime, timezone
+    rows = [
+        {"id": "new", "created_at": datetime(2026, 8, 16, 12, 1, tzinfo=timezone.utc)},
+        {"id": "old", "created_at": datetime(2026, 8, 16, 12, 0)},
+    ]
+    assert [row["id"] for row in sorted(rows, key=council_chat_sort_key)] == ["old", "new"]
 
 
 @pytest.mark.asyncio

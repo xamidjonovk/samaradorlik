@@ -10,6 +10,7 @@ import httpx
 from app.shared.core.config import settings
 
 _CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
+_RESPONSES_URL = "https://api.openai.com/v1/responses"
 _TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 _MAX_FILE_INPUT_BYTES = 50 * 1024 * 1024
 _MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -178,6 +179,70 @@ def complete(
         ) from exc
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise OpenAIAPIError(f"OpenAI javobi noto'g'ri: {exc}") from exc
+
+
+def complete_with_web_search(
+    *, system: str, user: str, max_output_tokens: int, files: list[tuple[str, str, bytes]] | None = None, timeout_seconds: float = 120.0,
+) -> tuple[str, list[dict[str, str]]]:
+    """Return JSON text plus the public URLs used by the Responses web-search tool."""
+    if not settings.OPENAI_MODEL:
+        raise OpenAIAPIError("OPENAI_MODEL sozlanmagan")
+    response_input: str | list[dict[str, Any]] = user
+    if files:
+        content: list[dict[str, Any]] = []
+        for filename, mime_type, file_data in files:
+            encoded = base64.b64encode(file_data).decode("ascii")
+            if mime_type.startswith("image/"):
+                content.append({"type": "input_image", "image_url": f"data:{mime_type};base64,{encoded}"})
+            else:
+                content.append({"type": "input_file", "filename": filename, "file_data": f"data:{mime_type};base64,{encoded}"})
+        content.append({"type": "input_text", "text": user})
+        response_input = [{"role": "user", "content": content}]
+    payload = {
+        "model": settings.OPENAI_MODEL,
+        "instructions": system,
+        "input": response_input,
+        "tools": [{"type": "web_search", "search_context_size": "medium"}],
+        "text": {"format": {"type": "json_object"}},
+        "max_output_tokens": max_output_tokens,
+        "store": False,
+    }
+    try:
+        response = httpx.post(
+            _RESPONSES_URL,
+            headers={**_auth_headers(), "Content-Type": "application/json"},
+            json=payload,
+            timeout=max(1.0, float(timeout_seconds)),
+        )
+        response.raise_for_status()
+        data = response.json()
+        text_parts: list[str] = []
+        sources: dict[str, dict[str, str]] = {}
+        for item in data.get("output", []):
+            if item.get("type") == "message":
+                for part in item.get("content", []):
+                    if part.get("type") != "output_text":
+                        continue
+                    text_parts.append(str(part.get("text") or ""))
+                    for annotation in part.get("annotations", []):
+                        if annotation.get("type") == "url_citation" and annotation.get("url"):
+                            url = str(annotation["url"])
+                            sources[url] = {"url": url, "title": str(annotation.get("title") or url)}
+            if item.get("type") == "web_search_call":
+                for source in (item.get("action") or {}).get("sources", []):
+                    if source.get("url"):
+                        url = str(source["url"])
+                        sources[url] = {"url": url, "title": str(source.get("title") or url)}
+        output = "".join(text_parts).strip()
+        if not output:
+            raise OpenAIAPIError("OpenAI web qidiruv javobi bo'sh")
+        return output, list(sources.values())
+    except httpx.HTTPStatusError as exc:
+        _raise_http_error(exc)
+    except httpx.HTTPError as exc:
+        raise OpenAIAPIError(f"OpenAI web qidiruv javobini olib bo'lmadi: {exc}", transient=True) from exc
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise OpenAIAPIError(f"OpenAI web qidiruv javobi noto'g'ri: {exc}") from exc
 
 
 def transcribe_audio(

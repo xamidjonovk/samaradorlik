@@ -30,6 +30,24 @@ class CouncilRunIn(BaseModel):
     agent_keys: list[str] = Field(default_factory=lambda: ['operations','finance','legal','critic','strategist'], max_length=8)
     provider_enabled: bool = False
 
+class CouncilMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+    reply_to_id: str | None = Field(None, max_length=160)
+    reply_to_agent: str | None = Field(None, max_length=64)
+    evidence_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    use_current_data: bool = True
+    agent_keys: list[str] = Field(default_factory=lambda: ['operations','finance','legal','critic','strategist'], max_length=8)
+    provider_enabled: bool = True
+
+class CouncilForwardIn(BaseModel):
+    recipient_id: UUID
+    text: str = Field(min_length=1, max_length=10000)
+    reply_to_id: str | None = Field(None, max_length=160)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+
+class CouncilEmployeeReplyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+
 class ActionProposalIn(BaseModel):
     action_type: Literal['create_task','send_message','schedule_meeting','request_information','escalate_case']
     payload: dict[str, Any] = Field(default_factory=dict)

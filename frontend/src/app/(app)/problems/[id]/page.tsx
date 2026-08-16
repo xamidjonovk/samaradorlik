@@ -15,9 +15,9 @@ import {
   ProblemRouteTrail,
   ProblemTimeline,
   ReporterProfileCard,
-  WhyChainTimeline,
 } from "@/components/problems/ProblemDetailPanels";
 import { InformationRequestSuggestions } from "@/components/problems/InformationRequestSuggestions";
+import { FiveWhysChat } from "@/components/problems/FiveWhysInterview";
 import { ProblemStatusBadge, SeverityBadge, formatProblemDate } from "@/components/problems/problem-shared";
 
 function ExecutiveSummary({ problem }: { problem: ProblemCase }) {
@@ -190,7 +190,7 @@ export default function ProblemDetailPage() {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
           <section className="space-y-5">
             <AnalysisPanel problem={problem} />
-            <WhyChainTimeline steps={problem.why_steps} />
+            <FiveWhysChat problem={problem} />
             <InformationRequestSuggestions problemId={problem.id} />
             <PendingRespondentsPanel problemId={problem.id} requests={problem.pending_requests} />
             <ProblemConversation problemId={problem.id} />

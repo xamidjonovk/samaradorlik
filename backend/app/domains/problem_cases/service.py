@@ -59,7 +59,18 @@ async def assess_why(case, level: int, answers: list[str]) -> tuple[dict,str,str
         provider="openai"
     except Exception:  # provider/key/network/JSON failure all use same auditable fallback
         payload=_fallback_assessment(case,level,answers[-1]); provider="deterministic-fallback"
-    if level < 3: payload["enough"]=False
+    final_data = any(
+        marker in answer.casefold()
+        for answer in answers
+        for marker in ("bori shu", "boshqa ma’lumot yo‘q", "boshqa ma'lumot yo'q", "mavjud ma’lumot shu")
+    )
+    if final_data:
+        payload["enough"] = True
+        payload["missing_information"] = []
+        if not payload.get("root_cause_summary", "").strip():
+            payload["root_cause_summary"] = " ".join(answers)[-10000:]
+    elif level < 3:
+        payload["enough"]=False
     if level >= 5: payload["enough"]=True
     return payload,provider,prompt_hash
 

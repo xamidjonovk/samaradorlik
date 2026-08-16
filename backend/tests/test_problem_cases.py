@@ -156,6 +156,13 @@ def test_ai_assessment_cannot_stop_before_three_answers(monkeypatch):
     payload, provider, _ = asyncio.run(service.assess_why(_analysis_case(),2,["a","b"]))
     assert provider == "openai" and payload["enough"] is False
 
+def test_reporter_can_finalize_with_all_available_information(monkeypatch):
+    monkeypatch.setattr(service,"complete",lambda **_: '{"enough":false,"next_question":"Yana?","question_goal":"cause","root_cause_summary":"Mavjud faktlar asosidagi xulosa","root_cause_kind":"process","confidence":62,"missing_information":["Yana dalil"]}')
+    payload, provider, _ = asyncio.run(service.assess_why(_analysis_case(),1,["Boshqa ma’lumot yo‘q, bori shu."]))
+    assert provider == "openai"
+    assert payload["enough"] is True
+    assert payload["missing_information"] == []
+
 def test_ai_assessment_stops_at_five_even_if_provider_refuses(monkeypatch):
     monkeypatch.setattr(service,"complete",lambda **_: '{"enough":false,"next_question":"Nega?","question_goal":"cause","root_cause_summary":"xulosa","root_cause_kind":"process","confidence":88,"missing_information":[]}')
     payload, _, _ = asyncio.run(service.assess_why(_analysis_case(),5,["a"]*5))

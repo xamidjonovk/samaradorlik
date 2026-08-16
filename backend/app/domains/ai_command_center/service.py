@@ -10,12 +10,14 @@ import hashlib
 import json
 import asyncio
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.shared.openai_client import complete
+from app.shared.openai_client import complete, complete_with_web_search
 from app.shared.ai_actions import AIActionContext, execute_action, preflight_action
+from app.shared.storage import get_object_stream
 
 from .models import ActionProposal, CaseClaim, CaseEvent, CaseEvidence, CouncilRun, DecisionCase, Mission, MissionSnapshot, ScenarioRun
 from .schemas import EvidenceIn
@@ -56,6 +58,73 @@ def can_access_case(case: DecisionCase, user, *, required_scope: str = "read") -
 def can_manage_case(case: DecisionCase, user) -> bool:
     role = getattr(getattr(user, "role", None), "value", getattr(user, "role", ""))
     return role == "super_admin" or case.owner_id == user.id
+
+def can_forward_case_to(case: DecisionCase, sender, recipient) -> bool:
+    """Sensitivity-aware exact-recipient policy for sharing council text."""
+    sensitivity = getattr(case, "sensitivity", "internal")
+    if sensitivity == "internal":
+        return True
+    same_department = bool(getattr(sender, "department_id", None) and sender.department_id == getattr(recipient, "department_id", None))
+    level = getattr(recipient, "level", None)
+    if sensitivity == "restricted":
+        return same_department and isinstance(level, int) and level <= 3
+    return same_department and isinstance(level, int) and level <= 2
+
+def allows_external_council(case: DecisionCase, provider_enabled: bool) -> bool:
+    return bool(provider_enabled and getattr(case, "sensitivity", "internal") == "internal")
+
+def trusted_finding_sources(agent: str, sources: object, external_sources: list[dict]) -> list[dict[str, str]]:
+    allowed = {str(item.get("url")): str(item.get("title") or item.get("url")) for item in external_sources if isinstance(item, dict) and item.get("url")}
+    result: list[dict[str, str]] = []
+    for item in sources if isinstance(sources, list) else []:
+        if not isinstance(item, dict) or str(item.get("url")) not in allowed:
+            continue
+        url = str(item["url"])
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"}:
+            continue
+        if agent == "legal" and not (parsed.hostname == "lex.uz" or str(parsed.hostname).endswith(".lex.uz")):
+            continue
+        result.append({"url": url, "title": allowed[url]})
+    return result[:8]
+
+def council_chat_sort_key(item: dict) -> tuple[float, str]:
+    created = item["created_at"]
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created.timestamp(), item["id"]
+
+def provider_evidence_files(evidence: list[CaseEvidence]) -> list[tuple[str, str, bytes]]:
+    files: list[tuple[str, str, bytes]] = []
+    total_file_bytes = 0
+    per_file_limit, total_limit = 20 * 1024 * 1024, 40 * 1024 * 1024
+    for item in evidence:
+        metadata = getattr(item, "metadata_json", None) or {}
+        object_key = metadata.get("object_key")
+        declared_size = int(metadata.get("size_bytes") or 0)
+        if item.kind != "file" or not object_key or declared_size > per_file_limit or total_file_bytes + declared_size > total_limit:
+            continue
+        try:
+            stream = get_object_stream(object_key)
+            try:
+                chunks, actual_size = [], 0
+                for chunk in stream.stream(64 * 1024):
+                    actual_size += len(chunk)
+                    if actual_size > per_file_limit or total_file_bytes + actual_size > total_limit:
+                        chunks = []
+                        break
+                    chunks.append(chunk)
+            finally:
+                stream.close()
+                stream.release_conn()
+            if not chunks:
+                continue
+            payload = b"".join(chunks)
+            files.append((item.label, str(metadata.get("content_type") or "application/octet-stream"), payload))
+            total_file_bytes += len(payload)
+        except Exception:
+            continue
+    return files
 
 async def update_case(db: AsyncSession, *, case: DecisionCase, actor_id: UUID, title: str | None, question: str | None, sensitivity: str | None) -> DecisionCase:
     if case.status == "deleted":
@@ -123,18 +192,25 @@ def dry_run(action_type: str, payload: dict) -> dict:
     return {"safe_to_confirm": not missing and not unsupported, "missing_fields": missing, "policy_context_missing": ["governed_adapter"] if unsupported else [], "side_effects": [action_type] if not missing and not unsupported else [], "recipient_count": 1 if payload.get("recipient_id") else 0, "payload_hash": payload_hash(payload)}
 
 
-async def provider_council_output(*, question: str, agent_keys: list[str], evidence: list[CaseEvidence]) -> dict:
+async def provider_council_output(*, question: str, agent_keys: list[str], evidence: list[CaseEvidence], conversation: list[dict] | None = None, web_search_enabled: bool = False) -> dict:
     """Provider adapter with a narrow, citation-only contract.
 
     Do not pass arbitrary app context or retain hidden reasoning.  The model
     can only name EvidenceRef IDs included below and returns final claims.
     """
     refs = [{"id": str(item.id), "kind": item.kind, "label": item.label, "excerpt": (item.excerpt or "")[:1200]} for item in evidence]
-    prompt = json.dumps({"question": question, "agents": agent_keys, "evidence_refs": refs, "required_schema": {"findings": [{"agent": "one supplied agent", "statement": "short Uzbek final finding", "evidence_ids": ["only supplied IDs"], "open_questions": ["optional"]}], "synthesis": {"statement": "short final Uzbek synthesis", "open_questions": ["optional"]}}, "rules": ["Do not invent evidence IDs.", "Any factual conclusion must have at least one evidence_id.", "If evidence is insufficient, use an empty evidence_ids list and phrase it as uncertainty.", "Return JSON only; no analysis or chain of thought."]}, ensure_ascii=False)
-    raw = await asyncio.to_thread(complete, system="Siz audit qilinadigan hokimlik AI kengashisiz. Faqat yakuniy, qisqa, citationli JSON qaytaring; yashirin mulohaza yozmang.", user=prompt, max_output_tokens=2400, json_mode=True, timeout_seconds=45)
+    prompt = json.dumps({"question": question, "agents": agent_keys, "conversation": conversation or [], "evidence_refs": refs, "required_schema": {"findings": [{"agent": "one supplied agent", "statement": "short Uzbek final finding", "evidence_ids": ["only supplied IDs"], "sources": [{"title": "source title", "url": "public URL"}], "open_questions": ["only if decision-critical"]}], "synthesis": {"statement": "clear actionable Uzbek synthesis", "open_questions": ["only if decision-critical"]}}, "rules": ["Do not invent evidence IDs or URLs.", "Use evidence IDs and web sources when available.", "The legal agent must prefer official lex.uz sources and cite the exact URL.", "If the user says this is all available information, make explicitly labelled reasonable assumptions and give the best answer instead of repeatedly requesting evidence.", "Ask only questions that can materially change the decision.", "Return JSON only; no analysis or chain of thought."]}, ensure_ascii=False)
+    system = "Siz audit qilinadigan hokimlik AI kengashisiz. Har bir agent o‘z mutaxassisligi bo‘yicha mustaqil, amaliy fikr beradi. Faqat yakuniy, qisqa, manbali JSON qaytaring; yashirin mulohaza yozmang."
+    external_sources: list[dict[str, str]] = []
+    files = await asyncio.to_thread(provider_evidence_files, evidence)
+    if web_search_enabled:
+        raw, external_sources = await asyncio.to_thread(complete_with_web_search, system=system, user=prompt, max_output_tokens=3200, files=files or None, timeout_seconds=60)
+    else:
+        raw = await asyncio.to_thread(complete, system=system, user=prompt, max_output_tokens=2400, json_mode=True, files=files or None, timeout_seconds=45)
     data = json.loads(raw)
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise ValueError("Provider response schema invalid")
+    data["external_sources"] = external_sources
     return data
 
 
@@ -243,22 +319,27 @@ async def get_mission_snapshots(db: AsyncSession, mission_id: UUID) -> list[Miss
     return (await db.execute(select(MissionSnapshot).where(MissionSnapshot.mission_id == mission_id).order_by(MissionSnapshot.captured_at.asc()))).scalars().all()
 
 
-async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agent_keys: list[str], provider_enabled: bool = False) -> dict:
+async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agent_keys: list[str], provider_enabled: bool = False, *, question_override: str | None = None, conversation: list[dict] | None = None, reply_to_id: str | None = None) -> dict:
     evidence = (await db.execute(select(CaseEvidence).where(CaseEvidence.case_id == case.id))).scalars().all()
     valid = [key for key in agent_keys if key in COUNCIL_AGENTS] or ["operations", "critic", "strategist"]
     evidence_ids, findings = [str(item.id) for item in evidence], []
     provider, provider_error, provided = "deterministic", None, None
-    if provider_enabled:
+    allow_external_provider = allows_external_council(case, provider_enabled)
+    if allow_external_provider:
         try:
-            provided = await provider_council_output(question=case.question, agent_keys=valid, evidence=evidence)
+            provided = await provider_council_output(question=question_override or case.question, agent_keys=valid, evidence=evidence, conversation=conversation, web_search_enabled=True)
             provider = "openai"
         except Exception as exc:  # Provider failure must never block public-sector workflow.
             provider, provider_error = "deterministic_fallback", type(exc).__name__
     supplied_findings = provided.get("findings", []) if provided else []
     for index, agent in enumerate(valid):
         supplied = supplied_findings[index] if index < len(supplied_findings) and supplied_findings[index].get("agent") == agent else None
-        if agent == "critic": statement, claim_type = "Dalillar orasida qarama-qarshilik yoki yetishmayotgan manbalarni tekshirish zarur.", "risk"
-        elif not evidence: statement, claim_type = "Xulosa chiqarish uchun tekshiriladigan dalil hali yetarli emas.", "hypothesis"
+        active_question = (question_override or case.question).strip()
+        if agent == "operations": statement, claim_type = f"Amaliy yondashuv: “{active_question[:240]}” bo‘yicha mas’ul, birinchi qadam va tekshirish muddatini aniq belgilang.", "hypothesis"
+        elif agent == "finance": statement, claim_type = "Resurs agenti: variantlarni vaqt, mavjud quvvat va kutiladigan foyda bo‘yicha solishtirib, eng kam qaytarilmas xarajatli qadamdan boshlashni tavsiya qiladi.", "hypothesis"
+        elif agent == "legal": statement, claim_type = "Yurist agent: qarordan oldin vakolat va tartibning amaldagi huquqiy asosini lex.uz manbasi bilan tekshirish, topilmagan normani esa fakt sifatida ko‘rsatmaslik kerak.", "hypothesis"
+        elif agent == "critic": statement, claim_type = "Tanqidchi agent: eng xavfli taxminni kichik, qaytariladigan sinov bilan tekshiring; ma’lumot boshqa bo‘lmasa, mavjud holat asosida qaror chegaralarini ochiq yozing.", "risk"
+        elif not evidence: statement, claim_type = "Strateg agent: mavjud ma’lumotni yakuniy kirish deb qabul qilib, qaytariladigan birinchi qadam, mezon va qayta ko‘rish nuqtasi bilan ishchi qaror qabul qilish mumkin.", "hypothesis"
         else: statement, claim_type = f"{agent} tahlili: {len(evidence)} ta dalil ishchi xulosani qo‘llab-quvvatlaydi; qaror oldidan manbalar tasdiqlansin.", "supported"
         if supplied:
             statement = str(supplied.get("statement") or statement)[:4000]
@@ -274,17 +355,43 @@ async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agen
             "confidence": claim.confidence,
             "citation_count": len(cited),
             "evidence_ids": cited,
+            "sources": trusted_finding_sources(agent, supplied.get("sources", []) if supplied else [], provided.get("external_sources", []) if provided else []),
+            "open_questions": supplied.get("open_questions", []) if supplied else [],
         })
-    default_synthesis = "Dalillarga asoslangan qaror xulosasi: " + ("qaror variantlari inson tomonidan tasdiqlanishi kerak." if evidence else "avval qo‘shimcha dalil va mas’ul javoblari yig‘ilishi kerak.")
+    default_synthesis = "Mavjud ma’lumotlar asosida eng xavfsiz yo‘l: aniq mas’ul va muddatli, qaytariladigan birinchi qadamni boshlash; natijani belgilangan mezon bo‘yicha qayta ko‘rib chiqish."
     provider_synthesis = provided.get("synthesis", {}) if provided else {}
-    synthesis = {"statement": str(provider_synthesis.get("statement") or default_synthesis)[:4000], "evidence_fingerprint": evidence_fingerprint(evidence), "confidence": confidence(evidence_count=len(evidence), direct_count=len(evidence), contested_count="critic" in valid), "open_questions": provider_synthesis.get("open_questions", []) if provided else ([] if evidence else ["Asosiy sababni tasdiqlovchi birlamchi manba yoki mas’ul javobi kerak."])}
+    external_sources = provided.get("external_sources", []) if provided else []
+    synthesis = {"statement": str(provider_synthesis.get("statement") or default_synthesis)[:4000], "evidence_fingerprint": evidence_fingerprint(evidence), "confidence": confidence(evidence_count=len(evidence), direct_count=len(evidence), contested_count="critic" in valid), "open_questions": provider_synthesis.get("open_questions", []) if provided else [], "sources": trusted_finding_sources("strategist", external_sources, external_sources)}
     require_case_transition(case, "council_review")
     case.status, case.summary, case.confidence = "council_review", synthesis["statement"], synthesis["confidence"]
     result = {"provider": provider, "provider_error": provider_error, "findings": findings, "synthesis": synthesis, "confidence": case.confidence, "requires_human_confirmation": True}
-    db.add(CouncilRun(case_id=case.id, requested_by_id=actor_id, status="completed", provider=result["provider"], evidence_version=case.evidence_version, prompt_metadata={"agent_keys": valid, "provider_requested": provider_enabled, "evidence_fingerprint": evidence_fingerprint(evidence), "schema": "citation_only_v1"}, visible_rationale="Faktlar citation talab qiladi; dalilsiz xulosa hypothesis sifatida saqlanadi.", result=result))
+    run = CouncilRun(case_id=case.id, requested_by_id=actor_id, status="completed", provider=result["provider"], evidence_version=case.evidence_version, prompt_metadata={"agent_keys": valid, "provider_requested": provider_enabled, "evidence_fingerprint": evidence_fingerprint(evidence), "schema": "council_chat_v2", "question": question_override, "reply_to_id": reply_to_id}, visible_rationale="Agentlar mavjud dalil, ochiq taxmin va tashqi manbalarni ajratib ko‘rsatadi.", result=result)
+    db.add(run)
     await append_event(db, case_id=case.id, actor_id=actor_id, event_type="council.completed", payload={"agents": valid, "confidence": case.confidence}, rationale=case.summary)
     await db.flush()
-    return result
+    return {**result, "run_id": str(run.id), "created_at": run.created_at}
+
+
+async def council_chat_messages(db: AsyncSession, case_id: UUID) -> list[dict]:
+    runs = (await db.execute(select(CouncilRun).where(CouncilRun.case_id == case_id).order_by(CouncilRun.created_at))).scalars().all()
+    scenarios = (await db.execute(select(ScenarioRun).where(ScenarioRun.case_id == case_id).order_by(ScenarioRun.created_at))).scalars().all()
+    events = (await db.execute(select(CaseEvent).where(CaseEvent.case_id == case_id, CaseEvent.event_type.in_(["chat.user", "chat.forwarded", "chat.employee"])).order_by(CaseEvent.created_at))).scalars().all()
+    messages: list[dict] = []
+    for event in events:
+        payload = event.payload or {}
+        kind = "user" if event.event_type == "chat.user" else "employee" if event.event_type == "chat.employee" else "forwarded"
+        messages.append({"id": str(event.id), "kind": kind, "sender_key": "employee" if kind == "employee" else "user", "sender_name": payload.get("employee_name"), "text": str(payload.get("text") or ""), "reply_to_id": payload.get("reply_to_id"), "evidence_ids": payload.get("evidence_ids", []), "recipient_name": payload.get("recipient_name"), "created_at": event.created_at})
+    for run in runs:
+        result = run.result or {}
+        reply_to = (run.prompt_metadata or {}).get("reply_to_id")
+        for index, finding in enumerate(result.get("findings", [])):
+            messages.append({"id": f"run:{run.id}:{index}", "kind": "agent", "sender_key": finding.get("agent"), "text": finding.get("statement", ""), "reply_to_id": reply_to, "evidence_ids": finding.get("evidence_ids", []), "sources": finding.get("sources", []), "open_questions": finding.get("open_questions", []), "confidence": finding.get("confidence"), "created_at": run.created_at})
+        synthesis = result.get("synthesis") or {}
+        if synthesis.get("statement"):
+            messages.append({"id": f"run:{run.id}:synthesis", "kind": "synthesis", "sender_key": "strategist", "text": synthesis.get("statement"), "reply_to_id": reply_to, "sources": synthesis.get("sources", []), "open_questions": synthesis.get("open_questions", []), "confidence": synthesis.get("confidence"), "created_at": run.created_at})
+    for scenario in scenarios:
+        messages.append({"id": f"scenario:{scenario.id}", "kind": "scenario", "sender_key": "strategist", "text": "Qaror variantlari hisoblandi", "scenario_results": (scenario.result or {}).get("scenarios", []), "created_at": scenario.created_at})
+    return sorted(messages, key=council_chat_sort_key)
 
 
 async def challenge_claim(db: AsyncSession, *, claim: CaseClaim, actor_id: UUID, reason: str, evidence_ids: list[UUID]) -> CaseClaim:

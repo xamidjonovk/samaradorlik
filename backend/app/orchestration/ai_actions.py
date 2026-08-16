@@ -36,7 +36,7 @@ async def _exact_notification(context: AIActionContext, *, event_type: str, noti
 
 async def send_message(context: AIActionContext) -> dict:
     payload = context.proposal.payload
-    return await _exact_notification(context, event_type="ai_command.message", notif_type="ai_command_message", title=payload.get("title") or "AI Kengash xabari", body=payload["text"], data={"case_id": str(context.proposal.case_id), "action_id": str(context.proposal.id)})
+    return await _exact_notification(context, event_type="ai_command.message", notif_type="ai_command_message", title=payload.get("title") or "AI Kengash xabari", body=payload["text"], data={"case_id": str(context.proposal.case_id), "action_id": str(context.proposal.id), "url": f"/ai-hokimlik/javob/{context.proposal.id}"})
 
 
 async def exact_recipient_preflight(context: AIActionContext) -> dict:

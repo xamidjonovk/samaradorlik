@@ -12,14 +12,15 @@ from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
 from app.shared.storage import MAX_UPLOAD_BYTES, delete_object, get_object_stream, put_object
 from . import service
-from .models import ActionProposal, CaseClaim, CaseEvidence, DecisionCase, Mission
-from .schemas import ActionEditIn, ActionOut, ActionProposalIn, ActionRejectIn, CaseCreate, CaseOut, CaseUpdate, ClaimChallengeIn, ConfirmActionIn, CouncilRunIn, EvidenceIn, IdOut, MissionCreate, ScenarioCompareIn, SnapshotIn
+from .models import ActionProposal, CaseClaim, CaseEvent, CaseEvidence, DecisionCase, Mission
+from .schemas import ActionEditIn, ActionOut, ActionProposalIn, ActionRejectIn, CaseCreate, CaseOut, CaseUpdate, ClaimChallengeIn, ConfirmActionIn, CouncilEmployeeReplyIn, CouncilForwardIn, CouncilMessageIn, CouncilRunIn, EvidenceIn, IdOut, MissionCreate, ScenarioCompareIn, SnapshotIn
 
 router=APIRouter(
     prefix='/ai-command-center',
     tags=['ai-command-center'],
     dependencies=[Depends(require_ai_level_access())],
 )
+reply_router=APIRouter(prefix='/ai-command-replies',tags=['ai-command-replies'])
 
 async def _case(db, case_id, user):
     row=await db.get(DecisionCase,case_id)
@@ -55,6 +56,63 @@ async def case_detail(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:
 @router.post('/cases/{case_id}/council')
 async def council(case_id:UUID,body:CouncilRunIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_RUN_COUNCIL))):
     row=await _case(db,case_id,current_user); result=await service.run_council(db,row,current_user.id,body.agent_keys,body.provider_enabled); await db.commit(); return result
+
+@router.get('/cases/{case_id}/messages')
+async def council_messages(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:User=Depends(get_current_user)):
+    await _case(db,case_id,current_user)
+    return await service.council_chat_messages(db,case_id)
+
+@router.post('/cases/{case_id}/messages')
+async def council_message(case_id:UUID,body:CouncilMessageIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_RUN_COUNCIL))):
+    row=await _case(db,case_id,current_user)
+    event=await service.append_event(db,case_id=case_id,actor_id=current_user.id,event_type='chat.user',payload={'text':body.text,'reply_to_id':body.reply_to_id,'reply_to_agent':body.reply_to_agent,'evidence_ids':[str(item) for item in body.evidence_ids],'use_current_data':body.use_current_data})
+    history=await service.council_chat_messages(db,case_id)
+    conversation=[{'sender':item.get('sender_key'),'text':item.get('text'),'reply_to_id':item.get('reply_to_id')} for item in history[-30:]]
+    result=await service.run_council(db,row,current_user.id,body.agent_keys,body.provider_enabled,question_override=body.text,conversation=conversation,reply_to_id=str(event.id))
+    await db.commit()
+    return result
+
+@router.post('/cases/{case_id}/forward')
+async def council_forward(case_id:UUID,body:CouncilForwardIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_APPROVE_ACTION))):
+    row=await _case(db,case_id,current_user)
+    recipient=(await db.execute(select(User).where(User.id==body.recipient_id,User.is_active.is_(True),User.deleted_at.is_(None)))).scalar_one_or_none()
+    if not recipient: raise HTTPException(404,'Faol xodim topilmadi')
+    if not service.can_forward_case_to(row,current_user,recipient): raise HTTPException(403,'Bu maxfiylik darajasidagi xabarni tanlangan xodimga yuborish mumkin emas')
+    proposal=await service.propose_action(db,case=row,actor_id=current_user.id,action_type='send_message',payload={'recipient_id':str(recipient.id),'text':body.text,'reply_to_id':body.reply_to_id},idempotency_key=body.idempotency_key,actor=current_user)
+    if not proposal.dry_run.get('safe_to_confirm'): raise HTTPException(422,'Xabarni ushbu xodimga yuborib bo‘lmadi')
+    proposal=await service.confirm_action(db,proposal=proposal,actor_id=current_user.id,expected_payload_hash=proposal.payload_hash,expected_version=proposal.version)
+    proposal=await service.execute_confirmed_action(db,proposal=proposal,actor=current_user)
+    if proposal.status != 'succeeded': raise HTTPException(502,'Xabar yetkazilmadi')
+    await service.append_event(db,case_id=case_id,actor_id=current_user.id,event_type='chat.forwarded',payload={'text':body.text,'reply_to_id':body.reply_to_id,'recipient_id':str(recipient.id),'recipient_name':recipient.full_name,'action_id':str(proposal.id)})
+    await db.commit()
+    return {'status':'succeeded','recipient_id':str(recipient.id),'recipient_name':recipient.full_name}
+
+@reply_router.get('/{action_id}')
+async def forwarded_message(action_id:UUID,db:AsyncSession=Depends(get_db),current_user:User=Depends(get_current_user)):
+    proposal=await db.get(ActionProposal,action_id)
+    if not proposal or proposal.action_type!='send_message' or str((proposal.payload or {}).get('recipient_id'))!=str(current_user.id): raise HTTPException(404,'Xabar topilmadi')
+    case=await db.get(DecisionCase,proposal.case_id)
+    if not case: raise HTTPException(404,'AI Kengash ishi topilmadi')
+    sender=await db.get(User,proposal.created_by_id)
+    if not sender or not service.can_forward_case_to(case,sender,current_user): raise HTTPException(404,'Xabar topilmadi')
+    reply_events=(await db.execute(select(CaseEvent).where(CaseEvent.case_id==case.id,CaseEvent.event_type=='chat.employee'))).scalars().all()
+    answered=any(str((event.payload or {}).get('action_id'))==str(proposal.id) for event in reply_events)
+    return {'action_id':str(proposal.id),'case_id':str(case.id),'case_title':case.title,'text':str((proposal.payload or {}).get('text') or ''),'answered':answered,'reply_count':sum(str((event.payload or {}).get('action_id'))==str(proposal.id) for event in reply_events)}
+
+@reply_router.post('/{action_id}')
+async def reply_forwarded_message(action_id:UUID,body:CouncilEmployeeReplyIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(get_current_user)):
+    proposal=(await db.execute(select(ActionProposal).where(ActionProposal.id==action_id).with_for_update())).scalar_one_or_none()
+    if not proposal or proposal.action_type!='send_message' or str((proposal.payload or {}).get('recipient_id'))!=str(current_user.id): raise HTTPException(404,'Xabar topilmadi')
+    case=await db.get(DecisionCase,proposal.case_id)
+    if not case: raise HTTPException(404,'AI Kengash ishi topilmadi')
+    sender=await db.get(User,proposal.created_by_id)
+    if not sender or not service.can_forward_case_to(case,sender,current_user): raise HTTPException(404,'Xabar topilmadi')
+    event=await service.append_event(db,case_id=case.id,actor_id=current_user.id,event_type='chat.employee',payload={'text':body.text,'reply_to_id':(proposal.payload or {}).get('reply_to_id'),'employee_name':current_user.full_name,'action_id':str(proposal.id)})
+    history=await service.council_chat_messages(db,case.id)
+    conversation=[{'sender':item.get('sender_key'),'text':item.get('text'),'reply_to_id':item.get('reply_to_id')} for item in history[-30:]]
+    await service.run_council(db,case,current_user.id,['operations','finance','legal','critic','strategist'],True,question_override=body.text,conversation=conversation,reply_to_id=str(event.id))
+    await db.commit()
+    return {'status':'answered','case_id':str(case.id)}
 
 @router.get('/cases/{case_id}/graph')
 async def graph(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_VIEW_EVIDENCE))):

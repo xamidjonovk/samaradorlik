@@ -6,6 +6,7 @@ import { aiCommandCenterApi, usersApi } from "@hokimiyat/shared/api";
 import type {
   ActionProposal,
   CommandClaim,
+  CouncilChatMessage,
   CommandEvidence,
   CouncilResult,
   DecisionCase,
@@ -67,7 +68,7 @@ type AgentDef = {
 const AGENTS: readonly AgentDef[] = [
   {
     key: "operations",
-    name: "Ijro xodimi",
+    name: "Ijro agenti",
     role: "Topshiriq, muddat va yuklama",
     vibe: "chart",
     tone: "#3B82F6",
@@ -76,7 +77,7 @@ const AGENTS: readonly AgentDef[] = [
   },
   {
     key: "finance",
-    name: "Resurs xodimi",
+    name: "Resurs agenti",
     role: "Resurs, vaqt va byudjet bog‘lanishi",
     vibe: "wallet",
     tone: "#F59E0B",
@@ -85,7 +86,7 @@ const AGENTS: readonly AgentDef[] = [
   },
   {
     key: "legal",
-    name: "Nazorat xodimi",
+    name: "Yurist agent",
     role: "Me’yor, xavf va qoidalar",
     vibe: "gavel",
     tone: "#8B5CF6",
@@ -94,7 +95,7 @@ const AGENTS: readonly AgentDef[] = [
   },
   {
     key: "critic",
-    name: "Tanqidchi xodim",
+    name: "Tanqidchi agent",
     role: "Qarama-qarshi dalillarni izlaydi",
     vibe: "gpp_bad",
     tone: "#EF4444",
@@ -103,7 +104,7 @@ const AGENTS: readonly AgentDef[] = [
   },
   {
     key: "strategist",
-    name: "Strategik xodim",
+    name: "Strategik agent",
     role: "Xulosa va qaror variantlari",
     vibe: "psychology",
     tone: "#14B8A6",
@@ -762,6 +763,154 @@ function CouncilPanel({
   );
 }
 
+function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () => void }) {
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [replyTo, setReplyTo] = useState<CouncilChatMessage | null>(null);
+  const [forwarded, setForwarded] = useState<CouncilChatMessage | null>(null);
+  const [recipient, setRecipient] = useState("");
+  const [scenarioOpen, setScenarioOpen] = useState(false);
+  const [baseline, setBaseline] = useState("0");
+  const [scenarioOptions, setScenarioOptions] = useState([
+    { name: "", expected_delta: "0", confidence: "60" },
+    { name: "", expected_delta: "0", confidence: "60" },
+  ]);
+  const [error, setError] = useState<string | null>(null);
+
+  const messages = useQuery({
+    queryKey: ["ai-council-messages", caseId],
+    queryFn: () => aiCommandCenterApi.messages(caseId).then((response) => response.data as CouncilChatMessage[]),
+    refetchInterval: 10_000,
+  });
+  const refreshChat = () => {
+    qc.invalidateQueries({ queryKey: ["ai-council-messages", caseId] });
+    onUpdate();
+  };
+  const start = useMutation({
+    mutationFn: () => aiCommandCenterApi.runCouncil(caseId, { agent_keys: AGENTS.map((agent) => agent.key), provider_enabled: true }),
+    onSuccess: refreshChat,
+    onError: (cause) => setError(errorText(cause)),
+  });
+  const send = useMutation({
+    mutationFn: async () => {
+      if (!text.trim() && !file) throw new Error("Xabar yoki fayl kiriting");
+      const evidenceIds: string[] = [];
+      if (file) {
+        const uploaded = await aiCommandCenterApi.uploadEvidenceFile(caseId, file);
+        if (uploaded.data?.id) evidenceIds.push(String(uploaded.data.id));
+      }
+      return aiCommandCenterApi.sendMessage(caseId, {
+        text: text.trim() || `${file?.name} faylini tahlil qiling`,
+        reply_to_id: replyTo?.id,
+        reply_to_agent: replyTo?.sender_key,
+        evidence_ids: evidenceIds,
+        use_current_data: true,
+        agent_keys: AGENTS.map((agent) => agent.key),
+        provider_enabled: true,
+      });
+    },
+    onSuccess: () => {
+      setText(""); setFile(null); setReplyTo(null); setError(null); refreshChat();
+    },
+    onError: (cause) => setError(errorText(cause)),
+  });
+  const forward = useMutation({
+    mutationFn: () => aiCommandCenterApi.forwardMessage(caseId, {
+      recipient_id: recipient,
+      text: forwarded?.text || "",
+      reply_to_id: forwarded?.id,
+      idempotency_key: idKey(),
+    }),
+    onSuccess: () => { setForwarded(null); setRecipient(""); setError(null); refreshChat(); },
+    onError: (cause) => setError(errorText(cause)),
+  });
+  const compare = useMutation({
+    mutationFn: () => aiCommandCenterApi.compareScenarios(caseId, {
+      baseline: Number(baseline) || 0,
+      options: scenarioOptions.map((option) => ({
+        name: option.name.trim(),
+        expected_delta: Number(option.expected_delta) || 0,
+        confidence: Math.max(0, Math.min(100, Number(option.confidence) || 0)),
+      })),
+      workload: {}, dependencies: [],
+    }),
+    onSuccess: () => { setScenarioOpen(false); setError(null); refreshChat(); },
+    onError: (cause) => setError(errorText(cause)),
+  });
+  const items = messages.data ?? [];
+  const byId = new Map(items.map((message) => [message.id, message]));
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-3">
+        <div>
+          <p className="font-bold text-foreground">AI Kengash guruhi</p>
+          <p className="text-xs text-muted-foreground">5 agent · xabarlar va xulosalar doimiy saqlanadi</p>
+        </div>
+        <div className="flex -space-x-2" aria-label="Kengash agentlari">
+          {AGENTS.map((agent) => <span key={agent.key} title={agent.name} className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-card text-[10px] font-bold text-white" style={{ backgroundColor: agent.tone }}>{avatarOf(agent.name)}</span>)}
+        </div>
+      </header>
+
+      <div className="min-h-80 space-y-3 bg-muted/20 p-3 sm:p-5 md:max-h-[62dvh] md:overflow-y-auto">
+        {messages.isLoading ? <div className="space-y-3"><Skeleton className="h-24 w-4/5"/><Skeleton className="ml-auto h-16 w-2/3"/></div> : null}
+        {!messages.isLoading && !items.length ? (
+          <div className="flex min-h-72 flex-col items-center justify-center text-center">
+            <MSIcon name="forum" className="h-11 w-11 text-primary" />
+            <p className="mt-3 font-semibold">Agentlar tahlilni boshlashga tayyor</p>
+            <p className="mt-1 max-w-md text-sm text-muted-foreground">Har bir agent ketma-ket fikrini yozadi. Keyin istalgan xabarga reply qilishingiz mumkin.</p>
+            <Button className="mt-4" loading={start.isPending} onClick={() => start.mutate()}><MSIcon name="auto_awesome" className="mr-1 h-4 w-4"/>Kengashni ishga tushirish</Button>
+          </div>
+        ) : null}
+        {items.map((message) => {
+          const own = message.kind === "user" || message.kind === "forwarded";
+          const employee = message.kind === "employee";
+          const agent = AGENTS.find((item) => item.key === message.sender_key) ?? AGENTS[4];
+          const replied = message.reply_to_id ? byId.get(message.reply_to_id) : undefined;
+          return (
+            <article key={message.id} className={`flex items-end gap-2 ${own ? "justify-end" : "justify-start"}`}>
+              {!own ? <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: employee ? "#64748B" : agent.tone }}>{employee ? avatarOf(message.sender_name || "Xodim") : avatarOf(agent.name)}</span> : null}
+              <div className={`max-w-[88%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[76%] ${own ? "rounded-br-sm bg-primary text-primary-foreground" : message.kind === "synthesis" ? "border border-emerald-300/50 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-50" : "rounded-bl-sm border border-border bg-card text-foreground"}`}>
+                <p className={`text-xs font-semibold ${own ? "text-primary-foreground/75" : "text-primary"}`}>{message.kind === "forwarded" ? `${message.recipient_name}ga yuborildi` : own ? "Siz" : employee ? message.sender_name || "Xodim javobi" : message.kind === "scenario" ? "Qaror laboratoriyasi" : message.kind === "synthesis" ? "Kengash xulosasi" : agent.name}</p>
+                {replied ? <div className={`mt-1 border-l-2 pl-2 text-xs ${own ? "border-primary-foreground/50 text-primary-foreground/75" : "border-primary/40 text-muted-foreground"}`}><span className="line-clamp-2">{replied.text}</span></div> : null}
+                <p className="mt-1 whitespace-pre-wrap text-sm leading-6">{message.text}</p>
+                {message.scenario_results?.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2">{message.scenario_results.map((option) => <div key={option.name} className="rounded-lg border border-border bg-background/70 p-2 text-xs"><b>{option.name}</b><p className="mt-1">Natija: {option.projected_value ?? "—"} · Ishonch: {option.confidence}%</p>{option.projected_interval ? <p className="text-muted-foreground">Oraliq: {option.projected_interval[0]}–{option.projected_interval[1]}</p> : null}</div>)}</div> : null}
+                {message.open_questions?.map((question) => <button key={question} type="button" onClick={() => { setReplyTo(message); setText(question); }} className="mt-2 block w-full rounded-lg border border-current/15 px-2 py-1.5 text-left text-xs hover:bg-black/5">↩ {question}</button>)}
+                {message.sources?.length ? <div className="mt-2 flex flex-wrap gap-1">{message.sources.slice(0, 4).map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="rounded-full bg-background/70 px-2 py-1 text-[11px] text-primary hover:underline">{source.title || new URL(source.url).hostname}</a>)}</div> : null}
+                <div className={`mt-1 flex items-center justify-between gap-3 text-[11px] ${own ? "text-primary-foreground/65" : "text-muted-foreground"}`}><span>{fmtDateTime(message.created_at)}</span>{!own ? <span className="flex gap-2"><button type="button" onClick={() => setReplyTo(message)} className="hover:underline">Reply</button><button type="button" onClick={() => setForwarded(message)} className="hover:underline">Forward</button></span> : null}</div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {forwarded ? <div className="border-t border-border bg-muted/40 p-3"><div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row"><div className="min-w-0 flex-1 rounded-lg border-l-4 border-primary bg-background px-3 py-2 text-xs"><b>Tasdiqlanadigan amal — Forward:</b> <span className="line-clamp-1">{forwarded.text}</span></div><RecipientPicker value={recipient} onChange={setRecipient} disabled={forward.isPending}/><Button loading={forward.isPending} disabled={!recipient} onClick={() => forward.mutate()}>Aniq shu xodimga yuborish</Button><Button variant="ghost" onClick={() => setForwarded(null)}>Bekor qilish</Button></div></div> : null}
+
+      {scenarioOpen ? <div className="border-t border-border bg-muted/40 p-3"><div className="mx-auto max-w-3xl space-y-3"><div><b className="text-sm">Qaror laboratoriyasi</b><p className="text-xs text-muted-foreground">Joriy ko‘rsatkich va ikki variantning taxminiy o‘zgarishini kiriting. “Hech narsa qilmaslik” avtomatik qo‘shiladi.</p></div><Input type="number" value={baseline} onChange={(event) => setBaseline(event.target.value)} placeholder="Joriy ko‘rsatkich" />{scenarioOptions.map((option, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_130px_130px]"><Input value={option.name} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} placeholder={`${index + 1}-variant nomi`} /><Input type="number" value={option.expected_delta} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expected_delta: event.target.value } : item))} placeholder="Kutilgan o‘zgarish"/><Input type="number" min="0" max="100" value={option.confidence} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, confidence: event.target.value } : item))} placeholder="Ishonch %"/></div>)}<div className="flex gap-2"><Button loading={compare.isPending} disabled={scenarioOptions.some((option) => !option.name.trim())} onClick={() => compare.mutate()}>Hisoblash va chatga saqlash</Button><Button variant="ghost" onClick={() => setScenarioOpen(false)}>Bekor qilish</Button></div></div></div> : null}
+
+      <div className="border-t border-border p-3">
+        <div className="mx-auto max-w-3xl">
+          {replyTo ? <div className="mb-2 flex items-start justify-between rounded-lg border-l-4 border-primary bg-muted/50 px-3 py-2 text-xs"><div><b>{AGENTS.find((agent) => agent.key === replyTo.sender_key)?.name || "Xabar"}ga reply</b><p className="line-clamp-1 text-muted-foreground">{replyTo.text}</p></div><button type="button" onClick={() => setReplyTo(null)} aria-label="Replyni bekor qilish">×</button></div> : null}
+          <div className="flex items-end gap-2 rounded-2xl border border-border bg-muted/35 p-2">
+            <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted" title="Fayl biriktirish"><MSIcon name="attach_file" className="h-5 w-5"/><input type="file" className="sr-only" onChange={(event) => setFile(event.target.files?.[0] ?? null)}/></label>
+            <Textarea value={text} onChange={(event) => setText(event.target.value)} rows={2} className="min-h-10 resize-none border-0 bg-transparent shadow-none" placeholder="Agentlarga yozing yoki xabarga reply qiling…" />
+            <VoiceComposer onTranscript={setText}/>
+            <Button size="icon" loading={send.isPending} disabled={!text.trim() && !file} onClick={() => send.mutate()} aria-label="Xabar yuborish"><MSIcon name="send" className="h-4 w-4"/></Button>
+          </div>
+          {file ? <p className="mt-1 text-xs text-primary"><MSIcon name="description" className="mr-1 inline h-3.5 w-3.5"/>{file.name}</p> : null}
+          {items.length ? <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-xs text-primary">
+            <button type="button" className="hover:underline" onClick={() => setScenarioOpen(true)}>Variantlarni solishtirish</button>
+            <button type="button" className="hover:underline" onClick={() => setText("Tanlangan yo‘lni amalga oshirish uchun mas’ul, muddat, nazorat mezoni va birinchi qadamdan iborat aniq amal rejasini tuzing.")}>Amal rejasini tuzish</button>
+            <button type="button" className="hover:underline" onClick={() => setText("Boshqa ma’lumot yo‘q, bori shu. Mavjud ma’lumot va ochiq taxminlar asosida aniq xulosa va keyingi qadamni bering.")}>Boshqa ma’lumot yo‘q — bori shu</button>
+          </div> : null}
+          {error ? <p role="alert" className="mt-2 text-xs text-destructive">{error}</p> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function EvidencePanel({
   caseId,
   evidence,
@@ -1307,7 +1456,7 @@ export function AiCommandCenterWorkspace() {
   };
 
   return (
-    <div className="grid min-h-[calc(100dvh-3.5rem)] grid-rows-[auto_1fr] bg-background md:grid-cols-[300px_minmax(0,1fr)] md:grid-rows-1">
+    <div className="grid h-[calc(100dvh-3.5rem)] min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-background md:grid-cols-[300px_minmax(0,1fr)] md:grid-rows-1">
       <CaseRail
         cases={cases.data ?? []}
         selectedId={selectedId}
@@ -1315,7 +1464,7 @@ export function AiCommandCenterWorkspace() {
         onNew={() => setNewOpen(true)}
       />
 
-      <main className="min-w-0 p-3 sm:p-5">
+      <main className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
         {cases.isLoading ? (
           <div className="space-y-4">
             <Skeleton className="h-20 w-full" />
@@ -1368,15 +1517,7 @@ export function AiCommandCenterWorkspace() {
               </div>
             </header>
 
-            <CouncilPanel
-              key={selectedId}
-              caseId={selectedId}
-              claims={claims.data ?? []}
-              onUpdate={refresh}
-            />
-            <ScenarioPanel caseId={selectedId} />
-            <ActionAndMission caseId={selectedId} />
-            <CaseTimeline caseId={selectedId} detailStatus={detail.data.status} />
+            <CouncilChatPanel key={selectedId} caseId={selectedId} onUpdate={refresh} />
           </div>
         )}
 

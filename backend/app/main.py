@@ -108,6 +108,7 @@ app.add_middleware(
 api_router = APIRouter(prefix="/v1")
 api_router.include_router(ai.router)
 api_router.include_router(ai_command_center.router)
+api_router.include_router(ai_command_center.reply_router)
 api_router.include_router(voice.router)
 api_router.include_router(auth.router)
 api_router.include_router(tasks.router)
