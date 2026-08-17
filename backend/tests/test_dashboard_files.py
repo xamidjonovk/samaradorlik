@@ -1303,6 +1303,209 @@ async def test_prompt_rows_reject_wrong_ai_table_and_use_exact_excel_fallback(mo
     assert [row["name"] for row in dash.compute(spec, parsed)["tables"][0]["rows"]] == ["Chirchiq", "Bekobod"]
 
 
+async def test_banner_total_row_satisfies_prompt_evidence_without_forcing_table(monkeypatch):
+    """``JAMI`` bannerning qator tanlovi; u alohida mini jadval talabi emas."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hisobot",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Fakt", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "JAMI", "Fakt": 30},
+            {"Hudud": "Chirchiq", "Fakt": 20},
+            {"Hudud": "Bekobod", "Fakt": 10},
+        ],
+    }
+    raw = {"banners": [{
+        "title": "Umumiy natija",
+        "sheet": "Hisobot",
+        "total_row_column": "Hudud",
+        "total_row_value": "JAMI",
+        "fact_column": "Fakt",
+        "columns": [{
+            "key": "fact", "label": "Amalda", "source": "excel",
+            "sheet": "Hisobot", "row_column": "Hudud", "row_value": "JAMI",
+            "column": "Fakt", "calculation": "source",
+        }],
+        "sectors": [],
+        "mini_table": None,
+    }]}
+    calls = 0
+
+    def _answer(_system, _message):
+        nonlocal calls
+        calls += 1
+        return raw
+
+    monkeypatch.setattr(dash, "_call_openai", _answer)
+
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="JAMI qatoridan davr banneri chiqar",
+        parsed=parsed,
+    )
+
+    assert error is None
+    assert calls == 1
+    assert spec["banners"][0]["total_row_value"] == "JAMI"
+    assert spec["tables"] == []
+
+
+def test_prompt_evidence_is_limited_to_the_mentioned_sheet():
+    """Bir xil ``JAMI``/``Fakt`` boshqa varaqlardan soxta talab yaratmasin."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheets": [
+            {
+                "sheet_name": "Yanvar",
+                "columns": [
+                    {"name": "Hudud", "type": "text"},
+                    {"name": "Fakt", "type": "number"},
+                ],
+                "rows": [{"Hudud": "JAMI", "Fakt": 10}],
+            },
+            {
+                "sheet_name": "Fevral",
+                "columns": [
+                    {"name": "Hudud", "type": "text"},
+                    {"name": "Fakt", "type": "number"},
+                ],
+                "rows": [{"Hudud": "JAMI", "Fakt": 20}],
+            },
+        ]
+    }
+
+    evidence = dash._prompt_evidence(
+        "Yanvar varagidagi JAMI qatoridan Fakt ustunini ol",
+        parsed,
+    )
+
+    assert evidence["sheets"] == ["Yanvar"]
+    assert evidence["columns"] == {"Yanvar": ["Fakt"]}
+    assert evidence["rows"] == {
+        "Yanvar": {"column": "Hudud", "values": ["JAMI"]}
+    }
+
+
+async def test_banner_nested_mini_table_counts_as_requested_table(monkeypatch):
+    """Banner ``mini_table``si bor javob ``tables bo'sh`` deb rad etilmasin."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hisobot",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Fakt", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "JAMI", "Fakt": 30},
+            {"Hudud": "Chirchiq", "Fakt": 20},
+            {"Hudud": "Bekobod", "Fakt": 10},
+        ],
+    }
+    raw = {"banners": [{
+        "title": "Umumiy natija",
+        "sheet": "Hisobot",
+        "total_row_column": "Hudud",
+        "total_row_value": "JAMI",
+        "fact_column": "Fakt",
+        "columns": [{
+            "key": "fact", "label": "Amalda", "source": "excel",
+            "sheet": "Hisobot", "row_column": "Hudud", "row_value": "JAMI",
+            "column": "Fakt", "calculation": "source",
+        }],
+        "sectors": [],
+        "mini_table": {
+            "title": "Hududlar",
+            "sheet": "Hisobot",
+            "columns": [{"column": "Hudud"}, {"column": "Fakt"}],
+            "sort_by": "Fakt",
+            "direction": "best",
+            "aggregate": "sum",
+            "limit": 2,
+        },
+    }]}
+    calls = 0
+
+    def _answer(_system, _message):
+        nonlocal calls
+        calls += 1
+        return raw
+
+    monkeypatch.setattr(dash, "_call_openai", _answer)
+
+    spec, error = await dash.generate_spec(
+        title="T",
+        admin_prompt="JAMI qatoridan davr banneri va mini jadval ko'rinishida chiqar",
+        parsed=parsed,
+    )
+
+    assert error is None
+    assert calls == 1
+    assert spec["banners"][0]["mini_table"] is not None
+    assert spec["tables"] == []
+
+
+def test_prompt_row_fallback_preserves_existing_table_and_kpi_selection():
+    """Faqat unutilgan qator qo'shilsin; to'g'ri KPI/jadval yo'qolmasin."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    parsed = {
+        "sheet_name": "Hisobot",
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": "Fakt", "type": "number"},
+        ],
+        "rows": [
+            {"Hudud": "Chirchiq", "Fakt": 20},
+            {"Hudud": "Bekobod", "Fakt": 10},
+            {"Hudud": "Angren", "Fakt": 5},
+        ],
+    }
+    existing_table = {
+        "title": "Mavjud filtrlangan jadval",
+        "sheet": "Hisobot",
+        "columns": [{"column": "Hudud"}, {"column": "Fakt"}],
+        "include_rows": ["Chirchiq"],
+        "filters": [{"column": "Fakt", "operator": "gt", "value": 15}],
+    }
+    spec = {
+        "banners": [],
+        "kpis": [{
+            "label": "Bekobod",
+            "sheet": "Hisobot",
+            "column": "Fakt",
+            "aggregate": "first",
+            "row_column": "Hudud",
+            "row_value": "Bekobod",
+        }],
+        "highlights": [],
+        "charts": [],
+        "notes": [],
+        "tables": [existing_table],
+    }
+    evidence = {
+        "sheets": ["Hisobot"],
+        "columns": {"Hisobot": ["Fakt"]},
+        "rows": {
+            "Hisobot": {
+                "column": "Hudud",
+                "values": ["Chirchiq", "Bekobod", "Angren"],
+            }
+        },
+    }
+
+    result = dash._with_prompt_evidence_fallback(spec, parsed, evidence)
+
+    assert result["tables"][0]["include_rows"] == ["Angren"]
+    assert result["tables"][1] is existing_table
+    assert result["tables"][1]["filters"] == existing_table["filters"]
+
+
 def test_mini_table_calculates_filters_and_sorts_by_difference():
     from app.domains.dashboard_files import dashboard as dash
 
