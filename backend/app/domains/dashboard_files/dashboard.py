@@ -3683,8 +3683,17 @@ async def generate_spec(
     if best is not None:
         if wants_banners and not best.get("banners"):
             best = {**best, "banners": fallback["banners"]}
-        return _with_prompt_evidence_fallback(best, parsed, prompt_evidence), error
-    return _with_prompt_evidence_fallback(fallback, parsed, prompt_evidence), error
+        result = _with_prompt_evidence_fallback(best, parsed, prompt_evidence)
+    else:
+        result = _with_prompt_evidence_fallback(fallback, parsed, prompt_evidence)
+
+    # AI javobi yuqorida validate_spec()dan o'tadi, ammo deterministik
+    # fallback va prompt-evidence repair keyinroq qo'shiladi. Ular ham aynan
+    # shu yakuniy normalizatsiyadan o'tmasdan API schema'siga chiqmasin.
+    # Masalan, Excelning 60 belgidan uzun ustun nomi fallback banner labeliga
+    # ko'chsa, shu yerda xavfsiz qisqartiriladi va preview 500 bermaydi.
+    result, _ = validate_spec(result, parsed, trusted=False)
+    return result, error
 
 
 #: Blok turlarining o'zbekcha nomi — bitta blokni qayta yozdirishda modelga

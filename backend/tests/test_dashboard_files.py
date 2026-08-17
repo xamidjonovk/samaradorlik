@@ -2900,6 +2900,36 @@ async def test_slow_ai_returns_requested_banner_in_fallback(monkeypatch):
     }
 
 
+async def test_generated_fallback_banner_is_finally_schema_normalized(monkeypatch):
+    """Fallback AI spec kabi validate_spec()ni chetlab o'tmasligi kerak."""
+    from app.domains.dashboard_files import dashboard as dash
+    from app.domains.dashboard_files.schemas import ReportDashboardSpec
+
+    long_column = (
+        "шундан, ер фонди тоифалари бўйича ажратилган ер майдонлари · "
+        "майдони"
+    )
+    parsed = {
+        "sheet_name": "Hisobot",
+        "row_count": 1,
+        "columns": [
+            {"name": "Hudud", "type": "text"},
+            {"name": long_column, "type": "number"},
+        ],
+        "rows": [{"Hudud": "JAMI", long_column: 42}],
+    }
+    monkeypatch.setattr(dash, "_call_openai", lambda _system, _message: {})
+
+    spec, _ = await dash.generate_spec(
+        title="T",
+        admin_prompt="Davr banneri kerak",
+        parsed=parsed,
+    )
+
+    ReportDashboardSpec.model_validate(spec)
+    assert spec["banners"][0]["columns"][0]["label"] == long_column[:60]
+
+
 async def test_openai_timeout_returns_banner_fallback_without_raw_error(monkeypatch):
     from app.domains.dashboard_files import dashboard as dash
     from app.shared.openai_client import OpenAIAPIError
