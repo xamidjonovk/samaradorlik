@@ -365,7 +365,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
      "sort_by": "qaysi ustun bo'yicha tartiblanadi (yoki \"\" — jadvaldagi tartib)",
      "filters": [{"column": "filtr ustuni", "operator": "gt|gte|lt|lte|eq|ne|contains", "value": 100}],
      "include_rows": ["Exceldagi qator nomi", "..."],
-     "direction": "best|worst",
+     "direction": "best|worst|ascending_green|descending_red",
      "limit": 5,
      "drilldown": null yoki {
        "title": "ochiladigan bo'lim nomi",
@@ -380,7 +380,7 @@ FAQAT JSON qaytar, boshqa hech narsa yozma. Format:
          {"column": "shu guruhning amalda ustuni", "label": "Amalda"},
          {"column": "shu guruhning foiz ustuni", "label": "Foizda"}]}],
        "sort_by": "yoki bo'sh satr", "aggregate": "sum|avg|max|min|count|first|last",
-       "direction": "best|worst", "limit": 20,
+       "direction": "best|worst|ascending_green|descending_red", "limit": 20,
        "row_from": null, "row_to": null, "skip_totals": true},
      "row_from": null, "row_to": null, "skip_totals": true}
   ]
@@ -519,7 +519,10 @@ MAJBURIY qoidalar:
    ustuni bo'lishi shart — u ham oddiy ustun sifatida `columns` ga yoziladi.
    Jadvalda bo'lmagan ustunni («bajarilish %») o'zingdan qo'shma.
 11d. `sort_by` — `columns` dagi RAQAMLI ustunlardan biri, `direction` esa
-   yo'nalish (best — kattadan kichikka, yashil; worst — teskarisiga, qizil).
+   tartib va rangning AYNAN kombinatsiyasi: `best` — kattadan kichikka,
+   yashil; `worst` — kichikdan kattaga, qizil; `ascending_green` — kichikdan
+   kattaga, yashil; `descending_red` — kattadan kichikka, qizil. Foydalanuvchi
+   tartib va rangni birga aytsa, aynan shu kombinatsiyaga mos qiymatni tanla.
    Tartib kerak bo'lmasa `sort_by` ni "" qoldir — jadvaldagi tartib qoladi.
    «Eng yaxshi va eng yomon N ta» so'ralsa IKKITA blok ber (best + worst),
    `limit` esa so'ralgan son (aytilmasa 5).

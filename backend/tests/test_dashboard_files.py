@@ -2640,6 +2640,15 @@ def test_mini_table_sorts_by_a_chosen_column_or_keeps_sheet_order():
         assert [r["name"] for r in rows] == ["Chirchiq", "Angren", "Bekobod"]
 
 
+def test_ai_prompt_exposes_every_mini_table_order_and_color_combination():
+    """AI `kattadan kichikka (qizil)`ni eski `worst`ga aylantirmasin."""
+    from app.domains.dashboard_files import dashboard as dash
+
+    assert "`worst` — kichikdan kattaga, qizil" in dash._SYSTEM
+    assert "`ascending_green` — kichikdan" in dash._SYSTEM
+    assert "`descending_red` — kattadan kichikka, qizil" in dash._SYSTEM
+
+
 def test_mini_table_is_a_plain_column_list_and_computes_nothing():
     """Jadvalning har bir katagi — Excel katagi; ustunlar oddiy ro'yxat."""
     from app.domains.dashboard_files import dashboard as dash
