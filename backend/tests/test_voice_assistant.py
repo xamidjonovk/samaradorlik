@@ -234,6 +234,13 @@ def test_uzbek_day_without_year_uses_current_tashkent_year():
     )
 
 
+def test_uzbek_day_with_case_suffix_is_used_as_a_task_deadline():
+    current_year = datetime.now(timezone(timedelta(hours=5))).year
+    assert voice_service._extract_deadline(
+        "14-avgustdagi muddati bor topshiriqlarni ko'rsat"
+    ) == f"{current_year}-08-14"
+
+
 def test_single_named_recipient_is_never_treated_as_everyone():
     assert voice_service._explicit_all_recipients(
         "Sun'iy intellekt bo'yicha maslahatchi Komiljonga xabar jo'nat"
@@ -513,6 +520,37 @@ async def test_task_request_uses_resolved_filters_and_db_answer():
     assert "1 ta topshiriq topildi" in result["answer"]
     assert "VC_KECHIKKAN hisobot" in result["answer"]
     assert "Model taxmini" not in result["answer"]
+
+
+async def test_dated_task_request_overrides_an_incorrect_dashboard_screen():
+    current_year = datetime.now(timezone(timedelta(hours=5))).year
+    raw = json.dumps({
+        "answer": "Model taxmini ishlatilmasligi kerak.",
+        "screen": {"kind": "dashboard", "dashboard_id": "wrong"},
+        "message": {"recipient": {"mode": "none"}},
+    })
+    resolved = {
+        "deadline_from": f"{current_year}-08-14",
+        "deadline_to": f"{current_year}-08-14",
+    }
+    task = SimpleNamespace(title="VC_14_AVGUST hisobot")
+    with patch.object(voice_service, "build_context", new=AsyncMock(return_value="context")), \
+            patch.object(voice_service, "_dashboard_context", new=AsyncMock(return_value=("", {}))), \
+            patch.object(voice_service, "_organization_context", new=AsyncMock(return_value="directory")), \
+            patch.object(voice_service, "_resolve_task_filters", new=AsyncMock(return_value=resolved)), \
+            patch.object(voice_service, "_filtered_tasks", new=AsyncMock(return_value=(1, [task]))), \
+            patch.object(yandex, "llm", new=AsyncMock(return_value=raw)):
+        result = await voice_service.answer_question(
+            MagicMock(),
+            user=MagicMock(),
+            question="14-avgustdagi muddati bor topshiriqlarni ko'rsat",
+        )
+
+    assert result["navigation"]["url"] == (
+        f"/tasks?scope=auto&deadline_from={current_year}-08-14T00%3A00%3A00"
+        f"&deadline_to={current_year}-08-14T23%3A59%3A59"
+    )
+    assert "VC_14_AVGUST hisobot" in result["answer"]
 
 
 async def test_ask_rejects_too_short_audio(scenario):

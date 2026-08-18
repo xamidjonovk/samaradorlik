@@ -26,6 +26,7 @@ from sqlalchemy.orm import selectinload
 
 from app.domains.ai import service as ai_service
 from app.domains.dashboard_files import service as dashboard_service
+from app.domains.dashboard_files.models import DashboardItemCategory
 from app.domains.departments.models import Department
 from app.domains.task_sources.models import TaskSource
 from app.domains.tasks.models import Task, TaskAssignee, TaskPriority, TaskStatus
@@ -139,7 +140,14 @@ def _extract_deadline(question: str) -> str | None:
         except ValueError:
             return None
     for month_name, month in _UZ_MONTHS.items():
-        match = re.search(rf"\b([0-2]?\d|3[01])\s+{month_name}(?:\s+(20\d{{2}}))?\b", text)
+        # ``14-avgustdagi``, ``14 avgustdan`` kabi qo'shimchalar
+        # normallashtirilganda bitta so'z bo'lib qoladi. Ularni ham sana deb
+        # tanimasak, quyidagi task-filtr majburiy ishlamay qolib bo'sh umumiy
+        # ro'yxat ochiladi.
+        match = re.search(
+            rf"\b([0-2]?\d|3[01])\s+{month_name}(?:dagi|da|dan|gacha|ning)?(?:\s+(20\d{{2}}))?\b",
+            text,
+        )
         if not match:
             continue
         year = int(match.group(2) or datetime.now(timezone(timedelta(hours=5))).year)
@@ -433,27 +441,38 @@ def _json_from_llm(raw: str) -> dict | None:
 
 
 async def _dashboard_context(db: AsyncSession, *, user: User) -> tuple[str, dict[str, dict]]:
+    """Dashboardlarni avval kategoriya, keyin uning ichidagi karta bilan beradi."""
     rows = await dashboard_service.approved_tickets(
         db,
         uncategorized=False,
         limit=100,
         assignee_ids=await dashboard_service.visible_assignee_ids(db, user),
     )
-    items: list[str] = []
+    category_rows = (await db.execute(select(DashboardItemCategory))).scalars().all()
+    category_names = {str(category.id): category.name for category in category_rows}
+    items_by_category: dict[str, list[str]] = {}
     lookup: dict[str, dict] = {}
     for submission, item in rows:
         sid = str(submission.id)
         cards_context = _dashboard_cards_context(submission.dashboard) or "yo'q"
+        category_id = str(item.category_id) if item.category_id else "kategoriyasiz"
+        category_name = category_names.get(category_id, "Kategoriyasiz")
         lookup[sid] = {
-            "category_id": str(item.category_id) if item.category_id else "kategoriyasiz",
+            "category_id": category_id,
+            "category_name": category_name,
             "title": submission.title,
         }
-        items.append(
-            f"id={sid}; nomi={submission.title}; kategoriya={item.category_id or 'kategoriyasiz'}; "
+        items_by_category.setdefault(category_id, []).append(
+            f"id={sid}; nomi={submission.title}; "
             f"EKRANDAGI KARTA QIYMATLARI={cards_context}; "
             f"xulosa={(submission.summary_text or '')[:700]}"
         )
-    return "\n".join(items) or "Tasdiqlangan hisobot yo'q.", lookup
+    items = [
+        f"KATEGORIYA id={category_id}; nomi={category_names.get(category_id, 'Kategoriyasiz')}\n"
+        + "\n".join(dashboards)
+        for category_id, dashboards in items_by_category.items()
+    ]
+    return "\n\n".join(items) or "Tasdiqlangan hisobot yo'q.", lookup
 
 
 async def _organization_context(db: AsyncSession, question: str) -> str:
@@ -717,6 +736,7 @@ async def answer_question(db: AsyncSession, *, user: User, question: str) -> dic
         "screen": {
             "kind": "tasks|dashboard|page|none",
             "page": "ILOVA SAHIFALARI kaliti yoki bo'sh",
+            "dashboard_category": "kategoriya id yoki nomi, dashboard bo'lsa majburiy",
             "dashboard_id": "id yoki bo'sh",
             "assignee": "ism yoki bo'sh",
             "creator": "ism/lavozim yoki bo'sh",
@@ -750,8 +770,10 @@ Javobni FAQAT quyidagi JSON ko'rinishida yozing:
 {json.dumps(schema_example, ensure_ascii=False)}
 Yilsiz sana aytilsa hozirgi {datetime.now(timezone(timedelta(hours=5))).year}-yil deb oling.
 "14-avgustdagi" kabi bitta kun uchun deadline_from va deadline_to bir xil bo'lsin.
-Dashboard savolida mos dashboard_idni yozing. Aniq topshiriqlar so'ralganda
-barcha filtrlarni screen ichida saqlang. Xabar jo'natish so'rovida message
+Dashboard savolida AVVAL TASDIQLANGAN DASHBOARDLAR ichidan kategoriya tanlang,
+so'ng faqat o'sha kategoriya ichidagi dashboard_idni yozing; dashboard_category
+va dashboard_id ikkalasi ham majburiy. Aniq topshiriqlar so'ralganda barcha
+filtrlarni screen ichida saqlang. Xabar jo'natish so'rovida message
 maydonini to'ldiring, lekin xabar yuborilgan deb aytmang. Boshqa savolda
 message recipient.mode="none" bo'lsin."""
     raw = await yandex.llm(system, question, max_tokens=600)
@@ -787,6 +809,9 @@ message recipient.mode="none" bo'lsin."""
     task_filters: dict = {}
     if screen.get("kind") == "dashboard" and str(screen.get("dashboard_id")) in dashboard_lookup:
         dashboard = dashboard_lookup[str(screen["dashboard_id"])]
+        # Model kategoriya va karta juftligini noto'g'ri bog'lab yuborsa,
+        # kartaning haqiqiy kategoriyasi yo'ldan ustun: noto'g'ri kategoriya
+        # sahifasiga emas, tanlangan kartaning o'z joyiga o'tiladi.
         navigation = {
             "url": f"/dashboard-summaries/{dashboard['category_id']}#ticket-{screen['dashboard_id']}",
             "label": dashboard["title"],

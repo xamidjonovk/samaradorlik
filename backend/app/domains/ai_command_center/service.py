@@ -25,7 +25,7 @@ from app.shared.ai_command import register_problem_handoff
 
 COUNCIL_AGENTS = {"operations", "finance", "legal", "critic", "strategist", "district"}
 ACTION_REQUIRED_FIELDS = {"create_task": ("title", "assignee_id"), "send_message": ("recipient_id", "text"), "schedule_meeting": ("title", "starts_at"), "request_information": ("recipient_id", "question"), "escalate_case": ("target_user_id",)}
-CASE_TRANSITIONS = {"draft": {"intake", "council_review", "closed"}, "intake": {"council_review", "closed"}, "council_review": {"mission_active", "closed"}, "mission_active": {"closed"}, "closed": set()}
+CASE_TRANSITIONS = {"draft": {"intake", "council_review", "closed"}, "intake": {"council_review", "closed"}, "council_review": {"council_review", "mission_active", "closed"}, "mission_active": {"closed"}, "closed": set()}
 
 
 def utcnow() -> datetime:
@@ -199,8 +199,8 @@ async def provider_council_output(*, question: str, agent_keys: list[str], evide
     can only name EvidenceRef IDs included below and returns final claims.
     """
     refs = [{"id": str(item.id), "kind": item.kind, "label": item.label, "excerpt": (item.excerpt or "")[:1200]} for item in evidence]
-    prompt = json.dumps({"question": question, "agents": agent_keys, "conversation": conversation or [], "evidence_refs": refs, "required_schema": {"findings": [{"agent": "one supplied agent", "statement": "short Uzbek final finding", "evidence_ids": ["only supplied IDs"], "sources": [{"title": "source title", "url": "public URL"}], "open_questions": ["only if decision-critical"]}], "synthesis": {"statement": "clear actionable Uzbek synthesis", "open_questions": ["only if decision-critical"]}}, "rules": ["Do not invent evidence IDs or URLs.", "Use evidence IDs and web sources when available.", "The legal agent must prefer official lex.uz sources and cite the exact URL.", "If the user says this is all available information, make explicitly labelled reasonable assumptions and give the best answer instead of repeatedly requesting evidence.", "Ask only questions that can materially change the decision.", "Return JSON only; no analysis or chain of thought."]}, ensure_ascii=False)
-    system = "Siz audit qilinadigan hokimlik AI kengashisiz. Har bir agent o‘z mutaxassisligi bo‘yicha mustaqil, amaliy fikr beradi. Faqat yakuniy, qisqa, manbali JSON qaytaring; yashirin mulohaza yozmang."
+    prompt = json.dumps({"question": question, "agents": agent_keys, "agent_mandates": {"operations": "aniq birinchi qadam, mas’ul turi va muddat", "finance": "resurs/vaqt trade-offi va eng tejamkor variant", "legal": "tekshirilishi shart bo‘lgan norma yoki vakolat", "critic": "eng katta muvaffaqiyatsizlik xavfi va uning oldini olish", "strategist": "oldingi fikrlardan ish beradigan yakuniy qaror rejasi"}, "conversation": conversation or [], "evidence_refs": refs, "required_schema": {"findings": [{"agent": "one supplied agent", "statement": "2-4 jumlalik, savolga bevosita javob va amaliy tavsiya", "evidence_ids": ["only supplied IDs"], "sources": [{"title": "source title", "url": "public URL"}], "open_questions": ["only if decision-critical"]}], "synthesis": {"statement": "mas’ul, muddat, birinchi qadam va natija mezoni bilan aniq qaror", "open_questions": ["only if decision-critical"]}}, "rules": ["Do not invent evidence IDs or URLs.", "Use evidence IDs and web sources when available.", "Each agent must add a distinct conclusion; never repeat another agent or restate the question.", "Give a workable answer even when evidence is incomplete: label assumptions and specify a reversible first step instead of generic advice.", "The legal agent must prefer official lex.uz sources and cite the exact URL.", "Ask only questions that can materially change the decision.", "Return JSON only; no analysis or chain of thought."]}, ensure_ascii=False)
+    system = "Siz audit qilinadigan hokimlik AI kengashisiz. Har bir agent o‘z mutaxassisligi bo‘yicha mustaqil, qat’iy va amaliy fikr beradi. Shablon gaplar, savolni qaytarish va umumiy nasihat taqiqlanadi. Faqat yakuniy, qisqa, manbali JSON qaytaring; yashirin mulohaza yozmang."
     external_sources: list[dict[str, str]] = []
     files = await asyncio.to_thread(provider_evidence_files, evidence)
     if web_search_enabled:
@@ -335,11 +335,11 @@ async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agen
     for index, agent in enumerate(valid):
         supplied = supplied_findings[index] if index < len(supplied_findings) and supplied_findings[index].get("agent") == agent else None
         active_question = (question_override or case.question).strip()
-        if agent == "operations": statement, claim_type = f"Amaliy yondashuv: “{active_question[:240]}” bo‘yicha mas’ul, birinchi qadam va tekshirish muddatini aniq belgilang.", "hypothesis"
-        elif agent == "finance": statement, claim_type = "Resurs agenti: variantlarni vaqt, mavjud quvvat va kutiladigan foyda bo‘yicha solishtirib, eng kam qaytarilmas xarajatli qadamdan boshlashni tavsiya qiladi.", "hypothesis"
-        elif agent == "legal": statement, claim_type = "Yurist agent: qarordan oldin vakolat va tartibning amaldagi huquqiy asosini lex.uz manbasi bilan tekshirish, topilmagan normani esa fakt sifatida ko‘rsatmaslik kerak.", "hypothesis"
-        elif agent == "critic": statement, claim_type = "Tanqidchi agent: eng xavfli taxminni kichik, qaytariladigan sinov bilan tekshiring; ma’lumot boshqa bo‘lmasa, mavjud holat asosida qaror chegaralarini ochiq yozing.", "risk"
-        elif not evidence: statement, claim_type = "Strateg agent: mavjud ma’lumotni yakuniy kirish deb qabul qilib, qaytariladigan birinchi qadam, mezon va qayta ko‘rish nuqtasi bilan ishchi qaror qabul qilish mumkin.", "hypothesis"
+        if agent == "operations": statement, claim_type = f"“{active_question[:240]}” bo‘yicha bugun bajariladigan birinchi ishni belgilang, unga bitta mas’ul tayinlang va 24 soat ichida tekshiruv nuqtasini qo‘ying.", "hypothesis"
+        elif agent == "finance": statement, claim_type = f"“{active_question[:180]}” uchun avval qo‘shimcha xarajatsiz yoki qaytariladigan variantni sinang; natija bermasa keyingi resurs qarorini aniq vaqt va foyda mezoni bilan oling.", "hypothesis"
+        elif agent == "legal": statement, claim_type = f"“{active_question[:180]}” yuzasidan ijrodan oldin vakolat, buyruq berish tartibi va talab qilinadigan rasmiy asosni tekshiring; tasdiqlanmagan normani qaror dalili sifatida ishlatmang.", "hypothesis"
+        elif agent == "critic": statement, claim_type = f"Asosiy xavf — “{active_question[:160]}” bo‘yicha yechim sababi tekshirilmasdan bajarilishi. Kichik sinov o‘tkazing, natijani o‘lchang va faqat undan keyin kengaytiring.", "risk"
+        elif not evidence: statement, claim_type = f"Ishchi yechim: “{active_question[:180]}” uchun mas’ul, birinchi qadam, 24 soatlik nazorat va muvaffaqiyat mezonini bir qarorda yozing; bu ma’lumotlar keyingi qarorni yangilash uchun yetarli boshlang‘ich nuqta bo‘ladi.", "hypothesis"
         else: statement, claim_type = f"{agent} tahlili: {len(evidence)} ta dalil ishchi xulosani qo‘llab-quvvatlaydi; qaror oldidan manbalar tasdiqlansin.", "supported"
         if supplied:
             statement = str(supplied.get("statement") or statement)[:4000]
@@ -375,12 +375,12 @@ async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agen
 async def council_chat_messages(db: AsyncSession, case_id: UUID) -> list[dict]:
     runs = (await db.execute(select(CouncilRun).where(CouncilRun.case_id == case_id).order_by(CouncilRun.created_at))).scalars().all()
     scenarios = (await db.execute(select(ScenarioRun).where(ScenarioRun.case_id == case_id).order_by(ScenarioRun.created_at))).scalars().all()
-    events = (await db.execute(select(CaseEvent).where(CaseEvent.case_id == case_id, CaseEvent.event_type.in_(["chat.user", "chat.forwarded", "chat.employee"])).order_by(CaseEvent.created_at))).scalars().all()
+    events = (await db.execute(select(CaseEvent).where(CaseEvent.case_id == case_id, CaseEvent.event_type.in_(["chat.user", "chat.forwarded", "chat.employee", "council.run_failed"])).order_by(CaseEvent.created_at))).scalars().all()
     messages: list[dict] = []
     for event in events:
         payload = event.payload or {}
-        kind = "user" if event.event_type == "chat.user" else "employee" if event.event_type == "chat.employee" else "forwarded"
-        messages.append({"id": str(event.id), "kind": kind, "sender_key": "employee" if kind == "employee" else "user", "sender_name": payload.get("employee_name"), "text": str(payload.get("text") or ""), "reply_to_id": payload.get("reply_to_id"), "evidence_ids": payload.get("evidence_ids", []), "recipient_name": payload.get("recipient_name"), "created_at": event.created_at})
+        kind = "user" if event.event_type == "chat.user" else "employee" if event.event_type == "chat.employee" else "system" if event.event_type == "council.run_failed" else "forwarded"
+        messages.append({"id": str(event.id), "kind": kind, "sender_key": "employee" if kind == "employee" else "system" if kind == "system" else "user", "sender_name": payload.get("employee_name"), "text": str(payload.get("text") or "Kengash tahlilini yakunlay olmadi. Qaytadan yuboring."), "reply_to_id": payload.get("reply_to_id"), "evidence_ids": payload.get("evidence_ids", []), "recipient_name": payload.get("recipient_name"), "created_at": event.created_at})
     for run in runs:
         result = run.result or {}
         reply_to = (run.prompt_metadata or {}).get("reply_to_id")

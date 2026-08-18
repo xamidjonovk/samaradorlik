@@ -105,6 +105,12 @@ def test_case_state_machine_blocks_reopening_closed_case():
         require_case_transition(case, "council_review")
 
 
+def test_case_state_machine_allows_follow_up_council_review():
+    case = SimpleNamespace(status="council_review")
+    require_case_transition(case, "council_review")
+    assert "council_review" in CASE_TRANSITIONS["council_review"]
+
+
 def test_state_machine_documented_closure_path():
     assert "closed" in CASE_TRANSITIONS["mission_active"]
 

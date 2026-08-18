@@ -1,4 +1,6 @@
 from __future__ import annotations
+import asyncio
+import logging
 import hashlib
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -10,6 +12,7 @@ from app.domains.auth.deps import get_current_user, require_ai_level_access, req
 from app.domains.users.models import User
 from app.shared.core.rbac import Permission
 from app.shared.db.session import get_db
+from app.shared.db.session import AsyncSessionLocal
 from app.shared.storage import MAX_UPLOAD_BYTES, delete_object, get_object_stream, put_object
 from . import service
 from .models import ActionProposal, CaseClaim, CaseEvent, CaseEvidence, DecisionCase, Mission
@@ -21,11 +24,53 @@ router=APIRouter(
     dependencies=[Depends(require_ai_level_access())],
 )
 reply_router=APIRouter(prefix='/ai-command-replies',tags=['ai-command-replies'])
+logger = logging.getLogger(__name__)
 
 async def _case(db, case_id, user):
     row=await db.get(DecisionCase,case_id)
     if not row or not service.can_access_case(row,user): raise HTTPException(404,'Case not found')
     return row
+
+
+async def _run_council_in_background(
+    *,
+    case_id: UUID,
+    actor_id: UUID,
+    agent_keys: list[str],
+    provider_enabled: bool,
+    question: str,
+    conversation: list[dict],
+    reply_to_id: str,
+) -> None:
+    """Chatni bloklamasdan Kengash tahlilini alohida sessiyada yakunlaydi."""
+    async with AsyncSessionLocal() as background_db:
+        row = await background_db.get(DecisionCase, case_id)
+        if not row or row.status == "deleted":
+            return
+        try:
+            await service.run_council(
+                background_db,
+                row,
+                actor_id,
+                agent_keys,
+                provider_enabled,
+                question_override=question,
+                conversation=conversation,
+                reply_to_id=reply_to_id,
+            )
+            await background_db.commit()
+        except Exception as exc:
+            await background_db.rollback()
+            logger.exception("AI Kengash fon tahlili muvaffaqiyatsiz tugadi: case=%s", case_id)
+            await service.append_event(
+                background_db,
+                case_id=case_id,
+                actor_id=actor_id,
+                event_type="council.run_failed",
+                payload={"error": type(exc).__name__, "reply_to_id": reply_to_id},
+                rationale="Kengash tahlilini qayta ishga tushirish mumkin.",
+            )
+            await background_db.commit()
 
 @router.post('/cases',response_model=CaseOut,status_code=201)
 async def create_case(body:CaseCreate, db:AsyncSession=Depends(get_db), current_user:User=Depends(require_permission(Permission.AI_COMMAND_CREATE_CASE))):
@@ -68,9 +113,17 @@ async def council_message(case_id:UUID,body:CouncilMessageIn,db:AsyncSession=Dep
     event=await service.append_event(db,case_id=case_id,actor_id=current_user.id,event_type='chat.user',payload={'text':body.text,'reply_to_id':body.reply_to_id,'reply_to_agent':body.reply_to_agent,'evidence_ids':[str(item) for item in body.evidence_ids],'use_current_data':body.use_current_data})
     history=await service.council_chat_messages(db,case_id)
     conversation=[{'sender':item.get('sender_key'),'text':item.get('text'),'reply_to_id':item.get('reply_to_id')} for item in history[-30:]]
-    result=await service.run_council(db,row,current_user.id,body.agent_keys,body.provider_enabled,question_override=body.text,conversation=conversation,reply_to_id=str(event.id))
     await db.commit()
-    return result
+    asyncio.create_task(_run_council_in_background(
+        case_id=case_id,
+        actor_id=current_user.id,
+        agent_keys=body.agent_keys,
+        provider_enabled=body.provider_enabled,
+        question=body.text,
+        conversation=conversation,
+        reply_to_id=str(event.id),
+    ))
+    return {"status": "queued", "message_id": str(event.id)}
 
 @router.post('/cases/{case_id}/forward')
 async def council_forward(case_id:UUID,body:CouncilForwardIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_APPROVE_ACTION))):

@@ -63,6 +63,8 @@ type AgentDef = {
   tone: string;
   badge: string;
   accent: string;
+  focus: string;
+  deliverable: string;
 };
 
 const AGENTS: readonly AgentDef[] = [
@@ -74,6 +76,8 @@ const AGENTS: readonly AgentDef[] = [
     tone: "#3B82F6",
     badge: "Joriy ehtiyoj",
     accent: "from-blue-500/20 to-cyan-500/5",
+    focus: "Topshiriq oqimi, muddat va ijrochi yuklamasi",
+    deliverable: "Birinchi qadam va nazorat nuqtasi",
   },
   {
     key: "finance",
@@ -83,6 +87,8 @@ const AGENTS: readonly AgentDef[] = [
     tone: "#F59E0B",
     badge: "Iqtisodiy ta’sir",
     accent: "from-amber-500/20 to-yellow-500/5",
+    focus: "Vaqt, resurs va kutiladigan foyda muvozanati",
+    deliverable: "Eng tejamkor bajariladigan variant",
   },
   {
     key: "legal",
@@ -92,6 +98,8 @@ const AGENTS: readonly AgentDef[] = [
     tone: "#8B5CF6",
     badge: "Huquqiy nuqta",
     accent: "from-violet-500/25 to-fuchsia-500/5",
+    focus: "Vakolat, tartib va rasmiy huquqiy asos",
+    deliverable: "Majburiy tekshiruvlar ro‘yxati",
   },
   {
     key: "critic",
@@ -101,6 +109,8 @@ const AGENTS: readonly AgentDef[] = [
     tone: "#EF4444",
     badge: "Xavf indikator",
     accent: "from-rose-500/25 to-red-500/5",
+    focus: "Zaif taxminlar, to‘siqlar va noxush oqibatlar",
+    deliverable: "Xavfni kamaytiruvchi sinov",
   },
   {
     key: "strategist",
@@ -110,6 +120,8 @@ const AGENTS: readonly AgentDef[] = [
     tone: "#14B8A6",
     badge: "Chora rejasi",
     accent: "from-emerald-500/25 to-teal-500/5",
+    focus: "Dalillarni yakuniy qaror va amaliy rejaga bog‘lash",
+    deliverable: "Mas’ul, muddat va o‘lchanadigan natija",
   },
 ] as const;
 
@@ -198,6 +210,43 @@ const humanTimelineLabel = (value: string) =>
   TIMELINE_EVENT_LABELS[value] ?? value.replaceAll("_", " ");
 
 const humanClaimType = (value: string) => CLAIM_TYPE_LABELS[value] ?? value;
+
+function AgentRoster() {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/35 px-4 py-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Kengash tarkibi</p>
+          <h2 className="mt-0.5 text-lg font-bold text-foreground">5 mustaqil AI mutaxassisi</h2>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Savolga tayyor
+        </span>
+      </div>
+      <div className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
+        {AGENTS.map((agent, index) => (
+          <article key={agent.key} className="relative min-w-0 bg-card p-3.5">
+            <div className={`pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-br ${agent.accent}`} />
+            <div className="relative flex items-start gap-2.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold text-white shadow-lg" style={{ backgroundColor: agent.tone }}>
+                {avatarOf(agent.name)}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-foreground">{agent.name}</p>
+                <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{agent.role}</p>
+              </div>
+            </div>
+            <div className="relative mt-3 space-y-2 border-t border-border/70 pt-2.5 text-xs leading-5">
+              <p className="text-foreground/80"><span className="font-semibold text-foreground">Ko‘radi:</span> {agent.focus}</p>
+              <p className="text-primary"><span className="font-semibold">Natija:</span> {agent.deliverable}</p>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground"><span className="text-primary">0{index + 1}</span> navbatdagi pozitsiya</span>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 function RecipientPicker({
   value,
@@ -771,6 +820,8 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
   const [forwarded, setForwarded] = useState<CouncilChatMessage | null>(null);
   const [recipient, setRecipient] = useState("");
   const [scenarioOpen, setScenarioOpen] = useState(false);
+  const [pendingReplyId, setPendingReplyId] = useState<string | null>(null);
+  const [revealedReplyCount, setRevealedReplyCount] = useState(0);
   const [baseline, setBaseline] = useState("0");
   const [scenarioOptions, setScenarioOptions] = useState([
     { name: "", expected_delta: "0", confidence: "60" },
@@ -781,7 +832,7 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
   const messages = useQuery({
     queryKey: ["ai-council-messages", caseId],
     queryFn: () => aiCommandCenterApi.messages(caseId).then((response) => response.data as CouncilChatMessage[]),
-    refetchInterval: 10_000,
+    refetchInterval: pendingReplyId ? 1_000 : 10_000,
   });
   const refreshChat = () => {
     qc.invalidateQueries({ queryKey: ["ai-council-messages", caseId] });
@@ -810,8 +861,11 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
         provider_enabled: true,
       });
     },
-    onSuccess: () => {
-      setText(""); setFile(null); setReplyTo(null); setError(null); refreshChat();
+    onSuccess: (response) => {
+      setText(""); setFile(null); setReplyTo(null); setError(null);
+      setPendingReplyId(String(response.data?.message_id ?? ""));
+      setRevealedReplyCount(0);
+      refreshChat();
     },
     onError: (cause) => setError(errorText(cause)),
   });
@@ -840,6 +894,34 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
   });
   const items = messages.data ?? [];
   const byId = new Map(items.map((message) => [message.id, message]));
+  const sequentialReplies = pendingReplyId
+    ? items.filter((message) => message.reply_to_id === pendingReplyId && (message.kind === "agent" || message.kind === "synthesis"))
+    : [];
+  const failedReply = pendingReplyId
+    ? items.find((message) => message.kind === "system" && message.reply_to_id === pendingReplyId)
+    : undefined;
+
+  useEffect(() => {
+    if (failedReply) {
+      setPendingReplyId(null);
+      setError(failedReply.text);
+    }
+  }, [failedReply]);
+
+  useEffect(() => {
+    if (!pendingReplyId || !sequentialReplies.length) return;
+    const timer = window.setInterval(() => {
+      setRevealedReplyCount((current) => Math.min(current + 1, sequentialReplies.length));
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [pendingReplyId, sequentialReplies.length]);
+
+  useEffect(() => {
+    if (sequentialReplies.length && revealedReplyCount >= sequentialReplies.length) {
+      const timer = window.setTimeout(() => setPendingReplyId(null), 800);
+      return () => window.clearTimeout(timer);
+    }
+  }, [revealedReplyCount, sequentialReplies.length]);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
@@ -853,7 +935,7 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
         </div>
       </header>
 
-      <div className="min-h-80 space-y-3 bg-muted/20 p-3 sm:p-5 md:max-h-[62dvh] md:overflow-y-auto">
+      <div className="min-h-[56dvh] space-y-3 bg-muted/20 p-3 sm:p-5 lg:min-h-[calc(100dvh-20rem)] lg:max-h-[calc(100dvh-20rem)] lg:overflow-y-auto">
         {messages.isLoading ? <div className="space-y-3"><Skeleton className="h-24 w-4/5"/><Skeleton className="ml-auto h-16 w-2/3"/></div> : null}
         {!messages.isLoading && !items.length ? (
           <div className="flex min-h-72 flex-col items-center justify-center text-center">
@@ -864,15 +946,18 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
           </div>
         ) : null}
         {items.map((message) => {
+          const sequentialIndex = sequentialReplies.findIndex((item) => item.id === message.id);
+          if (sequentialIndex >= revealedReplyCount && sequentialIndex !== -1) return null;
           const own = message.kind === "user" || message.kind === "forwarded";
           const employee = message.kind === "employee";
           const agent = AGENTS.find((item) => item.key === message.sender_key) ?? AGENTS[4];
+          const system = message.kind === "system";
           const replied = message.reply_to_id ? byId.get(message.reply_to_id) : undefined;
           return (
             <article key={message.id} className={`flex items-end gap-2 ${own ? "justify-end" : "justify-start"}`}>
               {!own ? <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white" style={{ backgroundColor: employee ? "#64748B" : agent.tone }}>{employee ? avatarOf(message.sender_name || "Xodim") : avatarOf(agent.name)}</span> : null}
-              <div className={`max-w-[88%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[76%] ${own ? "rounded-br-sm bg-primary text-primary-foreground" : message.kind === "synthesis" ? "border border-emerald-300/50 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-50" : "rounded-bl-sm border border-border bg-card text-foreground"}`}>
-                <p className={`text-xs font-semibold ${own ? "text-primary-foreground/75" : "text-primary"}`}>{message.kind === "forwarded" ? `${message.recipient_name}ga yuborildi` : own ? "Siz" : employee ? message.sender_name || "Xodim javobi" : message.kind === "scenario" ? "Qaror laboratoriyasi" : message.kind === "synthesis" ? "Kengash xulosasi" : agent.name}</p>
+              <div className={`max-w-[88%] rounded-2xl px-3 py-2 shadow-sm sm:max-w-[76%] ${own ? "rounded-br-sm bg-primary text-primary-foreground" : system ? "border border-destructive/30 bg-destructive/5 text-foreground" : message.kind === "synthesis" ? "border border-emerald-300/50 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-50" : "rounded-bl-sm border border-border bg-card text-foreground"}`}>
+                <p className={`text-xs font-semibold ${own ? "text-primary-foreground/75" : system ? "text-destructive" : "text-primary"}`}>{message.kind === "forwarded" ? `${message.recipient_name}ga yuborildi` : own ? "Siz" : system ? "Kengash tizimi" : employee ? message.sender_name || "Xodim javobi" : message.kind === "scenario" ? "Qaror laboratoriyasi" : message.kind === "synthesis" ? "Kengash xulosasi" : agent.name}</p>
                 {replied ? <div className={`mt-1 border-l-2 pl-2 text-xs ${own ? "border-primary-foreground/50 text-primary-foreground/75" : "border-primary/40 text-muted-foreground"}`}><span className="line-clamp-2">{replied.text}</span></div> : null}
                 <p className="mt-1 whitespace-pre-wrap text-sm leading-6">{message.text}</p>
                 {message.scenario_results?.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2">{message.scenario_results.map((option) => <div key={option.name} className="rounded-lg border border-border bg-background/70 p-2 text-xs"><b>{option.name}</b><p className="mt-1">Natija: {option.projected_value ?? "—"} · Ishonch: {option.confidence}%</p>{option.projected_interval ? <p className="text-muted-foreground">Oraliq: {option.projected_interval[0]}–{option.projected_interval[1]}</p> : null}</div>)}</div> : null}
@@ -883,14 +968,22 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
             </article>
           );
         })}
+        {pendingReplyId && !sequentialReplies.length ? (
+          <div className="flex items-end gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">AI</span>
+            <div className="rounded-2xl rounded-bl-sm border border-border bg-card px-3 py-2 text-sm text-muted-foreground shadow-sm">
+              Kengash savolni tahlil qilmoqda<span className="animate-pulse">…</span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      {forwarded ? <div className="border-t border-border bg-muted/40 p-3"><div className="mx-auto flex max-w-3xl flex-col gap-2 sm:flex-row"><div className="min-w-0 flex-1 rounded-lg border-l-4 border-primary bg-background px-3 py-2 text-xs"><b>Tasdiqlanadigan amal — Forward:</b> <span className="line-clamp-1">{forwarded.text}</span></div><RecipientPicker value={recipient} onChange={setRecipient} disabled={forward.isPending}/><Button loading={forward.isPending} disabled={!recipient} onClick={() => forward.mutate()}>Aniq shu xodimga yuborish</Button><Button variant="ghost" onClick={() => setForwarded(null)}>Bekor qilish</Button></div></div> : null}
+      {forwarded ? <div className="border-t border-border bg-muted/40 p-3"><div className="flex flex-col gap-2 sm:flex-row"><div className="min-w-0 flex-1 rounded-lg border-l-4 border-primary bg-background px-3 py-2 text-xs"><b>Tasdiqlanadigan amal — Forward:</b> <span className="line-clamp-1">{forwarded.text}</span></div><RecipientPicker value={recipient} onChange={setRecipient} disabled={forward.isPending}/><Button loading={forward.isPending} disabled={!recipient} onClick={() => forward.mutate()}>Aniq shu xodimga yuborish</Button><Button variant="ghost" onClick={() => setForwarded(null)}>Bekor qilish</Button></div></div> : null}
 
       {scenarioOpen ? <div className="border-t border-border bg-muted/40 p-3"><div className="mx-auto max-w-3xl space-y-3"><div><b className="text-sm">Qaror laboratoriyasi</b><p className="text-xs text-muted-foreground">Joriy ko‘rsatkich va ikki variantning taxminiy o‘zgarishini kiriting. “Hech narsa qilmaslik” avtomatik qo‘shiladi.</p></div><Input type="number" value={baseline} onChange={(event) => setBaseline(event.target.value)} placeholder="Joriy ko‘rsatkich" />{scenarioOptions.map((option, index) => <div key={index} className="grid gap-2 sm:grid-cols-[1fr_130px_130px]"><Input value={option.name} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))} placeholder={`${index + 1}-variant nomi`} /><Input type="number" value={option.expected_delta} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, expected_delta: event.target.value } : item))} placeholder="Kutilgan o‘zgarish"/><Input type="number" min="0" max="100" value={option.confidence} onChange={(event) => setScenarioOptions((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, confidence: event.target.value } : item))} placeholder="Ishonch %"/></div>)}<div className="flex gap-2"><Button loading={compare.isPending} disabled={scenarioOptions.some((option) => !option.name.trim())} onClick={() => compare.mutate()}>Hisoblash va chatga saqlash</Button><Button variant="ghost" onClick={() => setScenarioOpen(false)}>Bekor qilish</Button></div></div></div> : null}
 
-      <div className="border-t border-border p-3">
-        <div className="mx-auto max-w-3xl">
+      <div className="border-t border-border bg-card p-3">
+        <div>
           {replyTo ? <div className="mb-2 flex items-start justify-between rounded-lg border-l-4 border-primary bg-muted/50 px-3 py-2 text-xs"><div><b>{AGENTS.find((agent) => agent.key === replyTo.sender_key)?.name || "Xabar"}ga reply</b><p className="line-clamp-1 text-muted-foreground">{replyTo.text}</p></div><button type="button" onClick={() => setReplyTo(null)} aria-label="Replyni bekor qilish">×</button></div> : null}
           <div className="flex items-end gap-2 rounded-2xl border border-border bg-muted/35 p-2">
             <label className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted" title="Fayl biriktirish"><MSIcon name="attach_file" className="h-5 w-5"/><input type="file" className="sr-only" onChange={(event) => setFile(event.target.files?.[0] ?? null)}/></label>
@@ -1488,7 +1581,7 @@ export function AiCommandCenterWorkspace() {
             Ishni ochib bo‘lmadi yoki sizda ruxsat yo‘q.
           </p>
         ) : (
-          <div className="mx-auto max-w-6xl space-y-4">
+          <div className="mx-auto max-w-7xl space-y-4">
             <header className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
@@ -1517,6 +1610,7 @@ export function AiCommandCenterWorkspace() {
               </div>
             </header>
 
+            <AgentRoster />
             <CouncilChatPanel key={selectedId} caseId={selectedId} onUpdate={refresh} />
           </div>
         )}
