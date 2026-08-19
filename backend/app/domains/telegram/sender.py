@@ -211,12 +211,19 @@ async def _post_attachment(
     filename: str,
     mime_type: str,
     force_document: bool = False,
+    caption: str = "",
+    reply_markup: dict | None = None,
 ) -> int:
     """Rasmni preview bilan, boshqa faylni document sifatida yuboradi."""
     is_image = mime_type.startswith("image/") and not force_document
     field = "photo" if is_image else "document"
     method = "sendPhoto" if is_image else "sendDocument"
     data = {"chat_id": str(chat_id)}
+    if caption:
+        data["caption"] = caption[:1024]
+        data["parse_mode"] = "HTML"
+    if reply_markup is not None:
+        data["reply_markup"] = json.dumps(reply_markup)
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/{method}",
@@ -352,13 +359,61 @@ async def send_attachment_to_user(
     return {"skipped": False, "sent": True, "message_id": message_id}
 
 
-async def _send_task_attachments(
+async def send_attachments_as_documents_to_user(
     db: AsyncSession,
     *,
     user_id: uuid.UUID,
+    attachments: list[tuple[bytes, str, str]],
+    caption: str = "",
+    reply_markup: dict | None = None,
+) -> dict:
+    """Ilovalarni preview qilmasdan document yoki document-albom yuboradi."""
+    if not attachments:
+        return {"skipped": False, "sent": True, "message_ids": []}
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return {"skipped": True, "reason": "telegram_not_configured"}
+    chat_id = await _chat_id_for(db, user_id)
+    if chat_id is None:
+        return {"skipped": True, "reason": "not_linked"}
+
+    message_ids: list[int] = []
+    try:
+        for offset in range(0, len(attachments), 10):
+            batch = attachments[offset : offset + 10]
+            if len(batch) == 1:
+                content, filename, mime_type = batch[0]
+                message_ids.append(
+                    await _post_attachment(
+                        chat_id,
+                        content,
+                        filename=filename,
+                        mime_type=mime_type,
+                        force_document=True,
+                        caption=caption if offset == 0 else "",
+                        reply_markup=reply_markup if offset == 0 else None,
+                    )
+                )
+            else:
+                message_ids.extend(
+                    await _post_document_group(
+                        chat_id,
+                        batch,
+                        caption=caption if offset == 0 else "",
+                        reply_markup=reply_markup if offset == 0 else None,
+                    )
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("telegram document attachments failed user=%s: %s", user_id, exc)
+        return {"skipped": False, "sent": False, "error": str(exc)}
+    return {"skipped": False, "sent": True, "message_ids": message_ids}
+
+
+async def _load_task_attachments(
+    db: AsyncSession,
+    *,
     task_id: uuid.UUID,
-) -> None:
-    """Initial task.assignment kartasidan keyin mavjud fayllarni yuboradi."""
+) -> list[tuple[bytes, str, str]]:
+    """Task fayllarini Telegram multipart jo'natish uchun xotiraga oladi."""
     from app.domains.tasks.models import TaskFile
     from app.shared.storage import get_object_stream
 
@@ -369,6 +424,7 @@ async def _send_task_attachments(
             .order_by(TaskFile.created_at.asc(), TaskFile.id.asc())
         )
     ).scalars().all()
+    attachments: list[tuple[bytes, str, str]] = []
     for task_file in files:
         stream = get_object_stream(task_file.minio_key)
         try:
@@ -376,20 +432,15 @@ async def _send_task_attachments(
         finally:
             stream.close()
             stream.release_conn()
-        result = await send_attachment_to_user(
-            db,
-            user_id=user_id,
-            content=content,
-            filename=task_file.filename,
-            mime_type=task_file.content_type or "application/octet-stream",
-        )
-        if result.get("sent") is False:
-            logger.warning(
-                "telegram task attachment was not delivered task=%s file=%s user=%s",
-                task_id,
-                task_file.id,
-                user_id,
+        attachments.append(
+            (
+                content,
+                task_file.filename,
+                task_file.content_type or "application/octet-stream",
             )
+        )
+
+    return attachments
 
 
 async def edit_audio_caption_for_user(
@@ -507,20 +558,54 @@ async def send_to_user(
     text = fmt.notification_card(
         event_type=event_type, title=title, body=body, task=task
     )
-    try:
-        await _post_message(chat_id, text, reply_markup)
-    except Exception as exc:  # noqa: BLE001 — delivery must not break callers
-        logger.warning(
-            "telegram send failed user=%s event=%s: %s", user_id, event_type, exc
-        )
-        return {"skipped": False, "sent": False, "error": str(exc)}
-
+    attachments: list[tuple[bytes, str, str]] = []
     if event_type == "task.assigned" and task is not None:
-        await _send_task_attachments(
+        try:
+            attachments = await _load_task_attachments(db, task_id=task.id)
+        except Exception as exc:  # noqa: BLE001
+            # Storage vaqtincha ishlamasa ham asosiy topshiriq xabari yo'qolmasin.
+            logger.warning(
+                "telegram task attachments could not be loaded task=%s: %s",
+                task.id,
+                exc,
+            )
+    if attachments:
+        media_result = await send_attachments_as_documents_to_user(
             db,
             user_id=user_id,
-            task_id=task.id,
+            attachments=attachments,
+            caption=text,
+            reply_markup=reply_markup,
         )
+        if media_result.get("sent") is not True:
+            # Media aniq rad etilganida hech bo'lmasa topshiriq kartasi
+            # yetib borsin. (Timeout noaniqligi Telegram Bot API'da
+            # idempotency kaliti bo'lmagani sabab to'liq bartaraf etilmaydi.)
+            logger.warning(
+                "telegram task media failed; falling back to text task=%s user=%s",
+                task.id,
+                user_id,
+            )
+            try:
+                await _post_message(chat_id, text, reply_markup)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "telegram task media and text fallback failed user=%s: %s",
+                    user_id,
+                    exc,
+                )
+                return media_result
+    else:
+        try:
+            await _post_message(chat_id, text, reply_markup)
+        except Exception as exc:  # noqa: BLE001 — delivery must not break callers
+            logger.warning(
+                "telegram send failed user=%s event=%s: %s",
+                user_id,
+                event_type,
+                exc,
+            )
+            return {"skipped": False, "sent": False, "error": str(exc)}
 
     # Bu hisoblagich faqat Task bilan bog'langan va Telegram API qabul qilgan
     # xabarlardan oshadi. Shuning uchun dashboarddagi son "jo'natishga

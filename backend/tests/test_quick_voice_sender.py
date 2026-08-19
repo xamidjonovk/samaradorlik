@@ -1,4 +1,5 @@
 """Tezkor ovozli topshiriq Telegram transportining DBsiz unit testlari."""
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
 
@@ -207,6 +208,168 @@ async def test_image_attachment_is_sent_as_telegram_attachment(monkeypatch):
         mime_type="image/jpeg",
         force_document=False,
     )
+
+
+async def test_multiple_attachments_are_grouped_as_documents(monkeypatch):
+    user_id = uuid.uuid4()
+    post = AsyncMock(return_value=[9101, 9102])
+    monkeypatch.setattr(sender.settings, "TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(sender, "_chat_id_for", AsyncMock(return_value=500122))
+    monkeypatch.setattr(sender, "_post_document_group", post)
+
+    attachments = [
+        (b"first", "birinchi.png", "image/png"),
+        (b"second", "ikkinchi.jpg", "image/jpeg"),
+    ]
+    result = await sender.send_attachments_as_documents_to_user(
+        AsyncMock(),
+        user_id=user_id,
+        attachments=attachments,
+    )
+
+    assert result == {
+        "skipped": False,
+        "sent": True,
+        "message_ids": [9101, 9102],
+    }
+    post.assert_awaited_once_with(
+        500122,
+        attachments,
+        caption="",
+        reply_markup=None,
+    )
+
+
+async def test_single_image_attachment_is_forced_to_document(monkeypatch):
+    user_id = uuid.uuid4()
+    post = AsyncMock(return_value=9201)
+    monkeypatch.setattr(sender.settings, "TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(sender, "_chat_id_for", AsyncMock(return_value=500123))
+    monkeypatch.setattr(sender, "_post_attachment", post)
+
+    result = await sender.send_attachments_as_documents_to_user(
+        AsyncMock(),
+        user_id=user_id,
+        attachments=[(b"image", "dalil.jpg", "image/jpeg")],
+    )
+
+    assert result == {
+        "skipped": False,
+        "sent": True,
+        "message_ids": [9201],
+    }
+    post.assert_awaited_once_with(
+        500123,
+        b"image",
+        filename="dalil.jpg",
+        mime_type="image/jpeg",
+        force_document=True,
+        caption="",
+        reply_markup=None,
+    )
+
+
+async def test_task_assignment_with_files_uses_one_media_message(monkeypatch):
+    user_id = uuid.uuid4()
+    task = SimpleNamespace(id=uuid.uuid4())
+    db = AsyncMock()
+    attachments = [(b"image", "dalil.jpg", "image/jpeg")]
+    send_documents = AsyncMock(
+        return_value={"skipped": False, "sent": True, "message_ids": [9301]}
+    )
+    post_message = AsyncMock()
+
+    monkeypatch.setattr(sender.settings, "TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        sender,
+        "load_policy",
+        AsyncMock(return_value=SimpleNamespace(enabled=True)),
+    )
+    monkeypatch.setattr(sender, "load_user_prefs", AsyncMock(return_value=None))
+    monkeypatch.setattr(sender, "collect_quiet_delays", lambda *_args: [])
+    monkeypatch.setattr(sender, "_chat_id_for", AsyncMock(return_value=500124))
+    monkeypatch.setattr(
+        sender,
+        "_load_task_attachments",
+        AsyncMock(return_value=attachments),
+    )
+    monkeypatch.setattr(
+        sender,
+        "send_attachments_as_documents_to_user",
+        send_documents,
+    )
+    monkeypatch.setattr(sender, "_post_message", post_message)
+    monkeypatch.setattr(sender, "_increment_task_delivery", AsyncMock())
+    monkeypatch.setattr(sender.fmt, "notification_card", lambda **_kwargs: "TOPSHIRIQ")
+
+    result = await sender.send_to_user(
+        db,
+        user_id=user_id,
+        event_type="task.assigned",
+        title="Yangi topshiriq",
+        body="Matn",
+        reply_markup={"inline_keyboard": []},
+        task=task,
+    )
+
+    assert result == {"skipped": False, "sent": True}
+    post_message.assert_not_awaited()
+    send_documents.assert_awaited_once_with(
+        db,
+        user_id=user_id,
+        attachments=attachments,
+        caption="TOPSHIRIQ",
+        reply_markup={"inline_keyboard": []},
+    )
+
+
+async def test_task_assignment_media_failure_falls_back_to_text(monkeypatch):
+    user_id = uuid.uuid4()
+    task = SimpleNamespace(id=uuid.uuid4())
+    db = AsyncMock()
+    post_message = AsyncMock()
+    increment = AsyncMock()
+
+    monkeypatch.setattr(sender.settings, "TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr(
+        sender,
+        "load_policy",
+        AsyncMock(return_value=SimpleNamespace(enabled=True)),
+    )
+    monkeypatch.setattr(sender, "load_user_prefs", AsyncMock(return_value=None))
+    monkeypatch.setattr(sender, "collect_quiet_delays", lambda *_args: [])
+    monkeypatch.setattr(sender, "_chat_id_for", AsyncMock(return_value=500125))
+    monkeypatch.setattr(
+        sender,
+        "_load_task_attachments",
+        AsyncMock(return_value=[(b"image", "dalil.jpg", "image/jpeg")]),
+    )
+    monkeypatch.setattr(
+        sender,
+        "send_attachments_as_documents_to_user",
+        AsyncMock(return_value={"skipped": False, "sent": False, "error": "media"}),
+    )
+    monkeypatch.setattr(sender, "_post_message", post_message)
+    monkeypatch.setattr(sender, "_increment_task_delivery", increment)
+    monkeypatch.setattr(sender.fmt, "notification_card", lambda **_kwargs: "TOPSHIRIQ")
+
+    result = await sender.send_to_user(
+        db,
+        user_id=user_id,
+        event_type="task.assigned",
+        title="Yangi topshiriq",
+        body="Matn",
+        reply_markup={"inline_keyboard": []},
+        task=task,
+    )
+
+    assert result == {"skipped": False, "sent": True}
+    post_message.assert_awaited_once_with(
+        500125,
+        "TOPSHIRIQ",
+        {"inline_keyboard": []},
+    )
+    increment.assert_awaited_once_with(db, task)
 
 
 async def test_voice_caption_separates_note_from_generic_attachment_label():
