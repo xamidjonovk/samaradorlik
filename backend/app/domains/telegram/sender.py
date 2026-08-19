@@ -131,15 +131,89 @@ async def _post_audio(
         return int(response.json()["result"]["message_id"])
 
 
+async def _post_document_group(
+    chat_id: int,
+    documents: list[tuple[bytes, str, str]],
+    *,
+    caption: str,
+    reply_markup: dict | None,
+) -> list[int]:
+    """Audio va ilovalarni bitta Telegram document-albomida yuboradi.
+
+    Telegram photo va audio turlarini bitta media group ichida aralashtirishga
+    ruxsat bermaydi. Ikkalasini ham document qilib yuborish esa asl fayl nomi
+    va baytlarini saqlagan holda ularni bitta vizual xabar guruhiga birlashtiradi.
+    """
+    if not 2 <= len(documents) <= 10:
+        raise ValueError("Telegram document group must contain 2 to 10 files")
+
+    media: list[dict[str, str]] = []
+    upload_files: dict[str, tuple[str, bytes, str]] = {}
+    for index, (content, filename, mime_type) in enumerate(documents):
+        attach_name = f"document_{index}"
+        item = {
+            "type": "document",
+            "media": f"attach://{attach_name}",
+        }
+        if index == 0:
+            item["caption"] = caption[:1024]
+            item["parse_mode"] = "HTML"
+        media.append(item)
+        upload_files[attach_name] = (filename, content, mime_type)
+
+    url = f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/sendMediaGroup"
+    async with httpx.AsyncClient(timeout=60) as client:
+        response = await client.post(
+            url,
+            data={"chat_id": str(chat_id), "media": json.dumps(media)},
+            files=upload_files,
+        )
+        response.raise_for_status()
+        message_ids = [
+            int(message["message_id"])
+            for message in response.json()["result"]
+        ]
+
+        # sendMediaGroup reply_markup qabul qilmaydi. Albom yetkazilgandan
+        # keyin birinchi documentga action tugmalarini biriktiramiz. Tugma
+        # xatosi muvaffaqiyatli yuborilgan fayllarni qayta jo'natishga sabab
+        # bo'lmasligi kerak, shuning uchun bu best-effort.
+        if reply_markup is not None and message_ids:
+            try:
+                markup_response = await client.post(
+                    f"{API_BASE}/bot{settings.TELEGRAM_BOT_TOKEN}/editMessageReplyMarkup",
+                    json={
+                        "chat_id": chat_id,
+                        "message_id": message_ids[0],
+                        "reply_markup": reply_markup,
+                    },
+                )
+                if markup_response.is_error:
+                    logger.warning(
+                        "telegram document group markup failed chat=%s status=%s",
+                        chat_id,
+                        markup_response.status_code,
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "telegram document group markup failed chat=%s: %s",
+                    chat_id,
+                    exc,
+                )
+
+    return message_ids
+
+
 async def _post_attachment(
     chat_id: int,
     content: bytes,
     *,
     filename: str,
     mime_type: str,
+    force_document: bool = False,
 ) -> int:
     """Rasmni preview bilan, boshqa faylni document sifatida yuboradi."""
-    is_image = mime_type.startswith("image/")
+    is_image = mime_type.startswith("image/") and not force_document
     field = "photo" if is_image else "document"
     method = "sendPhoto" if is_image else "sendDocument"
     data = {"chat_id": str(chat_id)}
@@ -194,6 +268,61 @@ async def send_audio_to_user(
     return {"skipped": False, "sent": True, "message_id": message_id}
 
 
+async def send_audio_with_attachments_to_user(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    audio: bytes,
+    audio_filename: str,
+    audio_mime_type: str,
+    attachments: list[tuple[bytes, str, str]],
+    caption: str,
+    reply_markup: dict | None = None,
+    task=None,
+) -> dict:
+    """Audio va ilovalarni bir xil document-albom sifatida yuboradi."""
+    if not attachments:
+        return await send_audio_to_user(
+            db,
+            user_id=user_id,
+            audio=audio,
+            filename=audio_filename,
+            mime_type=audio_mime_type,
+            caption=caption,
+            reply_markup=reply_markup,
+            task=task,
+        )
+    if len(attachments) > 9:
+        raise ValueError("Audio bilan bir guruhga ko'pi bilan 9 ta fayl sig'adi")
+    if not settings.TELEGRAM_BOT_TOKEN:
+        return {"skipped": True, "reason": "telegram_not_configured"}
+    chat_id = await _chat_id_for(db, user_id)
+    if chat_id is None:
+        return {"skipped": True, "reason": "not_linked"}
+
+    documents = [
+        (audio, audio_filename, audio_mime_type),
+        *attachments,
+    ]
+    try:
+        message_ids = await _post_document_group(
+            chat_id,
+            documents,
+            caption=caption,
+            reply_markup=reply_markup,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("telegram audio document group failed user=%s: %s", user_id, exc)
+        return {"skipped": False, "sent": False, "error": str(exc)}
+    await _increment_task_delivery(db, task)
+    return {
+        "skipped": False,
+        "sent": True,
+        "message_id": message_ids[0],
+        "message_ids": message_ids,
+    }
+
+
 async def send_attachment_to_user(
     db: AsyncSession,
     *,
@@ -201,6 +330,7 @@ async def send_attachment_to_user(
     content: bytes,
     filename: str,
     mime_type: str,
+    force_document: bool = False,
 ) -> dict:
     """Topshiriq faylini bog'langan Telegram foydalanuvchisiga yuboradi."""
     if not settings.TELEGRAM_BOT_TOKEN:
@@ -214,6 +344,7 @@ async def send_attachment_to_user(
             content,
             filename=filename,
             mime_type=mime_type,
+            force_document=force_document,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("telegram attachment send failed user=%s: %s", user_id, exc)

@@ -22,9 +22,7 @@ def _caption_details(description: str | None, attachment_names: list[str]) -> st
     if typed_note:
         details += f"\n\n📝 {html.escape(typed_note[:300])}"
     if attachment_names:
-        shown = ", ".join(html.escape(name) for name in attachment_names[:3])
-        more = f" (+{len(attachment_names) - 3})" if len(attachment_names) > 3 else ""
-        details += f"\n📎 {shown}{more}"
+        details += "\n\n📎 Biriktirilgan fayllar"
     return details
 
 
@@ -182,17 +180,47 @@ async def _process(
         )
         for uid in recipients:
             audio_marker = f"quick_voice_audio:{uid}"
+            unsent_attachments = [
+                (attachment, content)
+                for attachment, content in attachment_payloads
+                if f"quick_voice_file:{uid}:{attachment.id}" not in markers
+            ]
+            # Telegram albomi ko'pi bilan 10 ta document oladi: audio + 9 ta
+            # ilova. Qolgan (amalda faqat 10-ilova bo'lishi mumkin) quyidagi
+            # mavjud per-file oqimda alohida yuboriladi.
+            grouped_attachments = unsent_attachments[:9]
             if delivery_owned and audio_marker not in markers:
-                result = await sender.send_audio_to_user(
-                    db,
-                    user_id=uid,
-                    audio=audio,
-                    filename=audio_file.filename,
-                    mime_type=audio_file.content_type or "audio/webm",
-                    caption=caption,
-                    reply_markup=markup,
-                    task=task,
-                )
+                if grouped_attachments:
+                    result = await sender.send_audio_with_attachments_to_user(
+                        db,
+                        user_id=uid,
+                        audio=audio,
+                        audio_filename=audio_file.filename,
+                        audio_mime_type=audio_file.content_type or "audio/webm",
+                        attachments=[
+                            (
+                                content,
+                                attachment.filename,
+                                attachment.content_type
+                                or "application/octet-stream",
+                            )
+                            for attachment, content in grouped_attachments
+                        ],
+                        caption=caption,
+                        reply_markup=markup,
+                        task=task,
+                    )
+                else:
+                    result = await sender.send_audio_to_user(
+                        db,
+                        user_id=uid,
+                        audio=audio,
+                        filename=audio_file.filename,
+                        mime_type=audio_file.content_type or "audio/webm",
+                        caption=caption,
+                        reply_markup=markup,
+                        task=task,
+                    )
                 if result.get("sent") is False:
                     raise RuntimeError(
                         f"Telegram audio delivery failed for {uid}: {result.get('error')}"
@@ -202,6 +230,8 @@ async def _process(
                 markers.add(audio_marker)
                 if message_id := result.get("message_id"):
                     markers.add(f"quick_voice_message:{uid}:{message_id}")
+                for attachment, _content in grouped_attachments:
+                    markers.add(f"quick_voice_file:{uid}:{attachment.id}")
                 task.tags = list(markers)
                 await db.commit()
 
@@ -221,6 +251,7 @@ async def _process(
                         mime_type=(
                             attachment.content_type or "application/octet-stream"
                         ),
+                        force_document=True,
                     )
                     if result.get("sent") is False:
                         raise RuntimeError(

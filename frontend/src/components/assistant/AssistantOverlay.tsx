@@ -36,6 +36,7 @@ import type { AssistantMode } from "./AssistantDock";
 
 const DRAFT_KEY = "assistant.compose.draft";
 const MAX_FILES = 10;
+const MAX_FILES_WITH_AUDIO = 9;
 const MAX_FILE_MB = 25;
 // Edge proxy accepts 30M per request, so the whole submission (audio + files)
 // is capped just under it — the server enforces the same number.
@@ -221,6 +222,10 @@ export default function AssistantOverlay({
   const startRecording = useCallback(async () => {
     if (recorderRef.current) return; // ikkita yozuv bir vaqtda — hech qachon
     setError(null);
+    if (files.length > MAX_FILES_WITH_AUDIO) {
+      setError(S.fileTooMany(MAX_FILES_WITH_AUDIO));
+      return;
+    }
     // `getUserMedia` faqat xavfsiz kontekstda mavjud (HTTPS yoki localhost).
     // HTTP orqali ochilganda `navigator.mediaDevices` butunlay `undefined`
     // bo'ladi — bu ruxsat rad etilishi emas, shuning uchun matni ham boshqa.
@@ -240,7 +245,7 @@ export default function AssistantOverlay({
       releaseMic();
       setError(S.micDenied);
     }
-  }, [releaseMic]);
+  }, [files.length, releaseMic]);
 
   /**
    * To'xtatadi va yozilgan blobni QAYTARADI. Qaytarish shart: `doSend`
@@ -337,9 +342,10 @@ export default function AssistantOverlay({
       if (!picked || picked.length === 0) return;
       setError(null);
       const next = [...files];
+      const maxFiles = audio || recording ? MAX_FILES_WITH_AUDIO : MAX_FILES;
       for (const f of Array.from(picked)) {
-        if (next.length >= MAX_FILES) {
-          setError(S.fileTooMany(MAX_FILES));
+        if (next.length >= maxFiles) {
+          setError(S.fileTooMany(maxFiles));
           break;
         }
         if (f.size > MAX_FILE_MB * 1024 * 1024) {
@@ -350,7 +356,7 @@ export default function AssistantOverlay({
       }
       setFiles(next);
     },
-    [files],
+    [audio, files, recording],
   );
 
   const removeFile = useCallback((idx: number) => {
@@ -364,6 +370,10 @@ export default function AssistantOverlay({
     const outgoingAudio = recording ? await stopRecording() : audio;
     if (!outgoingAudio && !text.trim() && files.length === 0) {
       setError(S.emptyBody);
+      return;
+    }
+    if (outgoingAudio && files.length > MAX_FILES_WITH_AUDIO) {
+      setError(S.fileTooMany(MAX_FILES_WITH_AUDIO));
       return;
     }
     const totalBytes =
@@ -414,6 +424,11 @@ export default function AssistantOverlay({
     const outgoingAudio = recording ? await stopRecording() : audio;
     if (!outgoingAudio && !text.trim() && files.length === 0) {
       setError(S.emptyBody);
+      setQuickSending(false);
+      return;
+    }
+    if (outgoingAudio && files.length > MAX_FILES_WITH_AUDIO) {
+      setError(S.fileTooMany(MAX_FILES_WITH_AUDIO));
       setQuickSending(false);
       return;
     }
@@ -683,6 +698,7 @@ function ComposeView({
   onSourceChange: (sourceId: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const maxFiles = audio || recording ? MAX_FILES_WITH_AUDIO : MAX_FILES;
 
   return (
     <div className={`${styles.stageEnter} space-y-4`}>
@@ -809,7 +825,7 @@ function ComposeView({
           <MSIcon name="attach_file" aria-hidden="true" className="h-4 w-4 text-[#154273]" />
           <span className="text-[13px] font-semibold text-[#1c1c1c]">{S.fileSection}</span>
           <span className="ml-auto text-[11px] text-[#5f5f5f]">
-            {S.fileHint(MAX_FILE_MB, MAX_FILES)}
+            {S.fileHint(MAX_FILE_MB, maxFiles)}
           </span>
         </div>
 

@@ -118,6 +118,7 @@ from app.domains.virtual_office import gemini as vo_gemini
 
 TASK_ASSIGNED_EVENT = "task.assigned"
 _QUICK_MAX_FILES = 10
+_QUICK_MAX_FILES_WITH_AUDIO = 9
 _QUICK_MAX_TOTAL_BYTES = 28 * 1024 * 1024
 _QUICK_TYPED_NOTE_PREFIX = "Yozma izoh:\n"
 _QUICK_FALLBACK_IN_PROGRESS = "quick_voice_delivery_fallback_in_progress"
@@ -1292,10 +1293,13 @@ async def create_quick_voice_task(
             raise HTTPException(status_code=413, detail="Ovoz yozuvi hajmi juda katta")
 
     uploads: list[tuple[UploadFile, bytes]] = []
-    if len(files) > _QUICK_MAX_FILES:
+    quick_file_limit = (
+        _QUICK_MAX_FILES_WITH_AUDIO if audio is not None else _QUICK_MAX_FILES
+    )
+    if len(files) > quick_file_limit:
         raise HTTPException(
             status_code=400,
-            detail=f"Ko'pi bilan {_QUICK_MAX_FILES} ta fayl biriktirish mumkin",
+            detail=f"Ko'pi bilan {quick_file_limit} ta fayl biriktirish mumkin",
         )
     for attachment in files:
         data = await attachment.read()

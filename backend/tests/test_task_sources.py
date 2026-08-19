@@ -533,6 +533,28 @@ async def test_quick_text_and_file_create_task_with_source(actors, monkeypatch):
         _release()
 
 
+async def test_quick_audio_rejects_tenth_attachment(actors):
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.post(
+            "/v1/tasks/quick-voice",
+            data={"assignee_ids": str(actors["xodim"])},
+            files=[
+                ("file", ("voice.webm", b"voice", "audio/webm")),
+                *[
+                    ("files", (f"dalil-{index}.txt", b"x", "text/plain"))
+                    for index in range(10)
+                ],
+            ],
+        )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == "Ko'pi bilan 9 ta fayl biriktirish mumkin"
+    finally:
+        await client.aclose()
+        _release()
+
+
 async def test_task_files_are_hidden_outside_visible_scope(actors):
     task_id = uuid.uuid4()
     file_id = uuid.uuid4()
@@ -883,11 +905,23 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
 
     publish_event = AsyncMock(return_value=None)
     send_audio = AsyncMock(return_value={"sent": True, "message_id": 777})
+    send_bundle = AsyncMock(
+        return_value={
+            "sent": True,
+            "message_id": 777,
+            "message_ids": [777, 778],
+        }
+    )
     send_attachment = AsyncMock(return_value={"sent": True, "message_id": 778})
     publish_notification = AsyncMock(return_value=None)
     monkeypatch.setattr(storage, "get_object_stream", lambda _key: AudioStream())
     monkeypatch.setattr(task_events, "publish_task_created", publish_event)
     monkeypatch.setattr(telegram_sender, "send_audio_to_user", send_audio)
+    monkeypatch.setattr(
+        telegram_sender,
+        "send_audio_with_attachments_to_user",
+        send_bundle,
+    )
     monkeypatch.setattr(
         telegram_sender,
         "send_attachment_to_user",
@@ -914,10 +948,12 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
 
     assert {result["status"] for result in results} == {"audio_only", "duplicate"}
     publish_event.assert_awaited_once()
-    send_audio.assert_awaited_once()
-    send_attachment.assert_awaited_once()
-    assert send_attachment.await_args.kwargs["filename"] == "evidence.jpg"
-    assert send_attachment.await_args.kwargs["mime_type"] == "image/jpeg"
+    send_audio.assert_not_awaited()
+    send_bundle.assert_awaited_once()
+    assert send_bundle.await_args.kwargs["attachments"] == [
+        (b"voice", "evidence.jpg", "image/jpeg")
+    ]
+    send_attachment.assert_not_awaited()
     publish_notification.assert_awaited_once()
 
 
