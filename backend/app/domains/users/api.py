@@ -132,6 +132,7 @@ async def update_my_profile(
     db: AsyncSession = Depends(get_db),
 ):
     from app.domains.districts.models import District
+    from app.domains.task_sources import service as source_svc
 
     payload = body.model_dump(exclude_unset=True)
 
@@ -164,6 +165,12 @@ async def update_my_profile(
         )
         if not exists:
             raise HTTPException(status_code=400, detail="Unknown district")
+
+    # An explicit null clears the preference.  A supplied UUID must refer to
+    # an existing source, otherwise the composer would receive a dead default.
+    if payload.get("default_task_source_id") is not None:
+        if await source_svc.get_source(db, payload["default_task_source_id"]) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
 
     for field, value in payload.items():
         setattr(current_user, field, value)

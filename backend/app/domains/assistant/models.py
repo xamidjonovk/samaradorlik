@@ -81,6 +81,11 @@ class AssistantSubmission(Base):
     creator_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
     )
+    # Kept on the immutable submission so every routed draft task inherits the
+    # origin selected by the sender.
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_sources.id", ondelete="SET NULL"), index=True
+    )
 
     modality: Mapped[str] = mapped_column(String(16), nullable=False)
 

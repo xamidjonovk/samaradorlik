@@ -5,10 +5,13 @@ Run inside api container:
 """
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import Depends
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
@@ -17,11 +20,11 @@ from app.domains.auth.deps import get_current_user
 from app.domains.notifications.models import Notification, NotificationSendLog
 from app.domains.task_sources.models import TaskSource
 from app.domains.tasks import api as tasks_api
-from app.domains.tasks.models import Task, TaskApproval, TaskAssignee, TaskStatus
+from app.domains.tasks.models import Task, TaskApproval, TaskAssignee, TaskFile, TaskStatus
 from app.domains.users.models import User
 from app.main import app
 from app.shared.core.rbac import Role
-from app.shared.db.session import AsyncSessionLocal
+from app.shared.db.session import AsyncSessionLocal, get_db
 
 pytestmark = pytest.mark.asyncio
 
@@ -33,6 +36,7 @@ async def actors(monkeypatch):
 
     admin_id = uuid.uuid4()
     xodim_id = uuid.uuid4()
+    extra_user_ids: list[uuid.UUID] = []
     source_ids: list[uuid.UUID] = []
     task_ids: list[uuid.UUID] = []
 
@@ -64,10 +68,11 @@ async def actors(monkeypatch):
         "xodim": xodim_id,
         "sources": source_ids,
         "tasks": task_ids,
+        "extra_users": extra_user_ids,
     }
 
     async with AsyncSessionLocal() as db:
-        ids = [admin_id, xodim_id]
+        ids = [admin_id, xodim_id, *extra_user_ids]
         await db.execute(delete(NotificationSendLog).where(
             NotificationSendLog.recipient_user_id.in_(ids)
         ))
@@ -84,9 +89,10 @@ async def actors(monkeypatch):
 
 
 async def _client_for(user_id: uuid.UUID) -> AsyncClient:
-    async with AsyncSessionLocal() as db:
-        user = await db.get(User, user_id)
-    app.dependency_overrides[get_current_user] = lambda: user
+    async def _current_user(db=Depends(get_db)):
+        return await db.get(User, user_id)
+
+    app.dependency_overrides[get_current_user] = _current_user
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
@@ -281,6 +287,486 @@ async def test_create_task_rejects_unknown_source(actors):
     finally:
         await client.aclose()
         _release()
+
+
+async def test_profile_default_source_roundtrip_and_clear(actors):
+    """A user can choose a live source as their composer default and clear it."""
+    source_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(TaskSource(id=source_id, name=f"Profil manbasi {source_id.hex[:6]}"))
+        await db.commit()
+    actors["sources"].append(source_id)
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.patch(
+            "/v1/users/me/profile",
+            json={"default_task_source_id": str(source_id)},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["default_task_source_id"] == str(source_id)
+
+        response = await client.patch(
+            "/v1/users/me/profile",
+            json={"default_task_source_id": None},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["default_task_source_id"] is None
+
+        response = await client.patch(
+            "/v1/users/me/profile",
+            json={"default_task_source_id": str(uuid.uuid4())},
+        )
+        assert response.status_code == 400, response.text
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_task_list_orders_newest_created_first(actors):
+    older_id = uuid.uuid4()
+    newer_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    async with AsyncSessionLocal() as db:
+        db.add_all([
+            Task(
+                id=older_id,
+                title="Oldin yaratilgan",
+                creator_id=actors["admin"],
+                status=TaskStatus.CREATED,
+                created_at=now - timedelta(minutes=5),
+            ),
+            Task(
+                id=newer_id,
+                title="Keyin yaratilgan",
+                creator_id=actors["admin"],
+                status=TaskStatus.CREATED,
+                created_at=now,
+            ),
+        ])
+        await db.commit()
+    actors["tasks"].extend([older_id, newer_id])
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.get(
+            "/v1/tasks",
+            params={"creator_id": str(actors["admin"]), "page_size": 100},
+        )
+        assert response.status_code == 200, response.text
+        ids = [item["id"] for item in response.json()["items"]]
+        assert ids.index(str(newer_id)) < ids.index(str(older_id))
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_quick_text_and_file_create_task_with_source(actors, monkeypatch):
+    """Quick send accepts non-audio content and persists its task attachments."""
+    source_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(TaskSource(id=source_id, name=f"Tezkor manba {source_id.hex[:6]}"))
+        await db.commit()
+    actors["sources"].append(source_id)
+
+    monkeypatch.setattr(tasks_api, "put_object", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tasks_api, "publish_task_created", AsyncMock(return_value=None))
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.post(
+            "/v1/tasks/quick-voice",
+            data={
+                "assignee_ids": str(actors["xodim"]),
+                "text": "Tezkor yozma topshiriq",
+                "source_id": str(source_id),
+            },
+            files=[("files", ("dalil.txt", b"tasdiq", "text/plain"))],
+        )
+        assert response.status_code == 202, response.text
+        body = response.json()
+        assert body["analysis_status"] == "not_required"
+        task_id = uuid.UUID(body["id"])
+        actors["tasks"].append(task_id)
+
+        task_response = await client.get(f"/v1/tasks/{task_id}")
+        assert task_response.status_code == 200, task_response.text
+        assert task_response.json()["source_id"] == str(source_id)
+        assert task_response.json()["description"] == "Tezkor yozma topshiriq"
+
+        files_response = await client.get(f"/v1/tasks/{task_id}/files")
+        assert files_response.status_code == 200, files_response.text
+        assert [item["filename"] for item in files_response.json()] == ["dalil.txt"]
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_task_files_are_hidden_outside_visible_scope(actors):
+    task_id = uuid.uuid4()
+    file_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(
+            Task(
+                id=task_id,
+                title="Faqat yaratuvchiga ko'rinadi",
+                creator_id=actors["admin"],
+                status=TaskStatus.CREATED,
+            )
+        )
+        await db.flush()
+        db.add(
+            TaskFile(
+                id=file_id,
+                task_id=task_id,
+                user_id=actors["admin"],
+                minio_key=f"tasks/{task_id}/{file_id}/maxfiy.txt",
+                filename="maxfiy.txt",
+                size_bytes=6,
+                content_type="text/plain",
+            )
+        )
+        await db.commit()
+    actors["tasks"].append(task_id)
+
+    client = await _client_for(actors["xodim"])
+    try:
+        detail = await client.get(f"/v1/tasks/{task_id}")
+        assert detail.status_code == 404, detail.text
+
+        listed = await client.get(f"/v1/tasks/{task_id}/files")
+        assert listed.status_code == 404, listed.text
+
+        downloaded = await client.get(f"/v1/tasks/{task_id}/files/{file_id}")
+        assert downloaded.status_code == 404, downloaded.text
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_quick_upload_cleans_partial_minio_writes(actors, monkeypatch):
+    written: list[str] = []
+    deleted: list[str] = []
+
+    def fail_second_upload(key, *_args, **_kwargs):
+        if written:
+            raise RuntimeError("storage interrupted")
+        written.append(key)
+
+    monkeypatch.setattr(tasks_api, "put_object", fail_second_upload)
+    monkeypatch.setattr(tasks_api, "delete_object", deleted.append)
+
+    client = await _client_for(actors["admin"])
+    try:
+        with pytest.raises(RuntimeError, match="storage interrupted"):
+            await client.post(
+                "/v1/tasks/quick-voice",
+                data={
+                    "assignee_ids": str(actors["xodim"]),
+                    "text": "Yarim upload rollback",
+                },
+                files=[
+                    ("files", ("bir.txt", b"bir", "text/plain")),
+                    ("files", ("ikki.txt", b"ikki", "text/plain")),
+                ],
+            )
+        assert len(written) == 1
+        assert deleted == written
+
+        async with AsyncSessionLocal() as db:
+            task = await db.scalar(
+                select(Task).where(Task.title == "Yarim upload rollback")
+            )
+            assert task is None
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_quick_audio_broker_failure_uses_notification_fallback(actors, monkeypatch):
+    from app.celery.tasks import quick_voice_task
+    from app.domains.assistant import service as assistant_service
+    from app.domains.tasks import events as task_events
+    from app.domains.telegram import keyboards, sender as telegram_sender
+    from app.shared import storage
+
+    def fail_enqueue(*_args, **_kwargs):
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(tasks_api, "put_object", lambda *args, **kwargs: None)
+    published = AsyncMock(side_effect=RuntimeError("kafka down"))
+    monkeypatch.setattr(tasks_api, "publish_task_created", published)
+    monkeypatch.setattr(
+        quick_voice_task.process_quick_voice_task,
+        "delay",
+        fail_enqueue,
+    )
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.post(
+            "/v1/tasks/quick-voice",
+            data={
+                "assignee_ids": str(actors["xodim"]),
+                "text": "Audio yonidagi yozma izoh",
+            },
+            files=[("file", ("voice.webm", b"voice", "audio/webm"))],
+        )
+        assert response.status_code == 202, response.text
+        body = response.json()
+        assert body["analysis_status"] == "queue_failed"
+        task_id = uuid.UUID(body["id"])
+        actors["tasks"].append(task_id)
+        published.assert_awaited_once()
+        tasks_api.notifier.publish.assert_awaited()
+
+        task_response = await client.get(f"/v1/tasks/{task_id}")
+        assert "Audio yonidagi yozma izoh" in task_response.json()["description"]
+        assert "quick_voice_delivery_fallback" in task_response.json()["tags"]
+        assert "quick_voice_event_published" not in task_response.json()["tags"]
+
+        # The event failure does not suppress the immediate fallback notifier.
+        # If the ambiguous broker publish did reach a worker, that worker
+        # repairs only the missing event and does not duplicate Telegram.
+        async with AsyncSessionLocal() as db:
+            audio_file_id = await db.scalar(
+                select(TaskFile.id).where(TaskFile.task_id == task_id)
+            )
+
+        class AudioStream:
+            def read(self):
+                return b"voice"
+
+            def close(self):
+                return None
+
+            def release_conn(self):
+                return None
+
+        repaired_event = AsyncMock(return_value=None)
+        send_audio = AsyncMock(return_value={"sent": True, "message_id": 999})
+        monkeypatch.setattr(task_events, "publish_task_created", repaired_event)
+        monkeypatch.setattr(storage, "get_object_stream", lambda _key: AudioStream())
+        monkeypatch.setattr(telegram_sender, "send_audio_to_user", send_audio)
+        monkeypatch.setattr(keyboards, "build_task_keyboard", lambda _task: None)
+        monkeypatch.setattr(
+            assistant_service,
+            "transcribe_audio",
+            AsyncMock(return_value=""),
+        )
+        result = await quick_voice_task._process(
+            str(task_id),
+            str(audio_file_id),
+            str(actors["admin"]),
+            [str(actors["xodim"])],
+            delivery_attempt="ambiguous-worker:0",
+        )
+
+        assert result["status"] == "audio_only"
+        repaired_event.assert_awaited_once()
+        send_audio.assert_not_awaited()
+        tasks_api.notifier.publish.assert_awaited_once()
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_quick_voice_worker_repairs_partial_fallback_fanout(actors, monkeypatch):
+    from app.celery.tasks import quick_voice_task
+    from app.domains.assistant import service as assistant_service
+    from app.domains.tasks import events as task_events
+    from app.domains.telegram import keyboards, sender as telegram_sender
+    from app.shared import storage
+    from app.shared.notifications import publisher
+
+    second_id = uuid.uuid4()
+    actors["extra_users"].append(second_id)
+    async with AsyncSessionLocal() as db:
+        db.add(
+            User(
+                id=second_id,
+                username=f"ts_xod_{second_id.hex[:6]}",
+                email=f"ts_xod_{second_id.hex[:6]}@t.test",
+                full_name="TS Ikkinchi xodim",
+                hashed_password="x",
+                role=Role.XODIM,
+                score=0,
+            )
+        )
+        await db.commit()
+
+    monkeypatch.setattr(tasks_api, "put_object", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        tasks_api,
+        "publish_task_created",
+        AsyncMock(return_value=None),
+    )
+
+    def fail_enqueue(*_args, **_kwargs):
+        raise RuntimeError("ambiguous broker failure")
+
+    monkeypatch.setattr(
+        quick_voice_task.process_quick_voice_task,
+        "delay",
+        fail_enqueue,
+    )
+    fallback_calls: list[uuid.UUID] = []
+
+    async def partial_fallback(_db, _task, recipient_ids, _sender):
+        uid = recipient_ids[0]
+        fallback_calls.append(uid)
+        if uid == second_id:
+            raise RuntimeError("second recipient transport failed")
+
+    monkeypatch.setattr(tasks_api, "_notify_task_assigned", partial_fallback)
+
+    client = await _client_for(actors["admin"])
+    try:
+        response = await client.post(
+            "/v1/tasks/quick-voice",
+            data={
+                "assignee_ids": [str(actors["xodim"]), str(second_id)],
+            },
+            files=[("file", ("voice.webm", b"voice", "audio/webm"))],
+        )
+        assert response.status_code == 202, response.text
+        task_id = uuid.UUID(response.json()["id"])
+        actors["tasks"].append(task_id)
+        assert fallback_calls == [actors["xodim"], second_id]
+
+        async with AsyncSessionLocal() as db:
+            task = await db.get(Task, task_id)
+            audio_file_id = await db.scalar(
+                select(TaskFile.id).where(TaskFile.task_id == task_id)
+            )
+            markers = set(task.tags or [])
+        assert f"quick_voice_audio:{actors['xodim']}" in markers
+        assert f"quick_voice_audio:{second_id}" not in markers
+        assert "quick_voice_delivery_fallback_complete" in markers
+
+        class AudioStream:
+            def read(self):
+                return b"voice"
+
+            def close(self):
+                return None
+
+            def release_conn(self):
+                return None
+
+        send_audio = AsyncMock(return_value={"sent": True, "message_id": 1001})
+        repaired_notification = AsyncMock(return_value=None)
+        monkeypatch.setattr(storage, "get_object_stream", lambda _key: AudioStream())
+        monkeypatch.setattr(task_events, "publish_task_created", AsyncMock())
+        monkeypatch.setattr(telegram_sender, "send_audio_to_user", send_audio)
+        monkeypatch.setattr(publisher, "publish", repaired_notification)
+        monkeypatch.setattr(keyboards, "build_task_keyboard", lambda _task: None)
+        monkeypatch.setattr(
+            assistant_service,
+            "transcribe_audio",
+            AsyncMock(return_value=""),
+        )
+
+        result = await quick_voice_task._process(
+            str(task_id),
+            str(audio_file_id),
+            str(actors["admin"]),
+            [str(actors["xodim"]), str(second_id)],
+            delivery_attempt="partial-repair:0",
+        )
+
+        assert result["status"] == "audio_only"
+        send_audio.assert_awaited_once()
+        assert send_audio.await_args.kwargs["user_id"] == second_id
+        repaired_notification.assert_awaited_once()
+        assert repaired_notification.await_args.args[1].user_id == second_id
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, monkeypatch):
+    """Concurrent redelivery of one Celery attempt cannot duplicate fan-out."""
+    from app.celery.tasks import quick_voice_task
+    from app.domains.assistant import service as assistant_service
+    from app.domains.tasks import events as task_events
+    from app.domains.telegram import keyboards, sender as telegram_sender
+    from app.shared import storage
+    from app.shared.notifications import publisher
+
+    task_id = uuid.uuid4()
+    file_id = uuid.uuid4()
+    actors["tasks"].append(task_id)
+    async with AsyncSessionLocal() as db:
+        db.add(
+            Task(
+                id=task_id,
+                title="Takrorlanmaydigan audio",
+                description="Ovoz tahlil qilinmoqda…",
+                creator_id=actors["admin"],
+                status=TaskStatus.ASSIGNED,
+            )
+        )
+        db.add(
+            TaskAssignee(
+                task_id=task_id,
+                user_id=actors["xodim"],
+                is_responsible=True,
+                status=TaskStatus.ASSIGNED,
+            )
+        )
+        db.add(
+            TaskFile(
+                id=file_id,
+                task_id=task_id,
+                user_id=actors["admin"],
+                minio_key=f"tasks/{task_id}/voice.webm",
+                filename="voice.webm",
+                size_bytes=5,
+                content_type="audio/webm",
+            )
+        )
+        await db.commit()
+
+    class AudioStream:
+        def read(self):
+            return b"voice"
+
+        def close(self):
+            return None
+
+        def release_conn(self):
+            return None
+
+    publish_event = AsyncMock(return_value=None)
+    send_audio = AsyncMock(return_value={"sent": True, "message_id": 777})
+    publish_notification = AsyncMock(return_value=None)
+    monkeypatch.setattr(storage, "get_object_stream", lambda _key: AudioStream())
+    monkeypatch.setattr(task_events, "publish_task_created", publish_event)
+    monkeypatch.setattr(telegram_sender, "send_audio_to_user", send_audio)
+    monkeypatch.setattr(publisher, "publish", publish_notification)
+    monkeypatch.setattr(keyboards, "build_task_keyboard", lambda _task: None)
+    monkeypatch.setattr(
+        assistant_service,
+        "transcribe_audio",
+        AsyncMock(return_value=""),
+    )
+
+    args = (
+        str(task_id),
+        str(file_id),
+        str(actors["admin"]),
+        [str(actors["xodim"])],
+    )
+    results = await asyncio.gather(
+        quick_voice_task._process(*args, delivery_attempt="celery-id:0"),
+        quick_voice_task._process(*args, delivery_attempt="celery-id:0"),
+    )
+
+    assert {result["status"] for result in results} == {"audio_only", "duplicate"}
+    publish_event.assert_awaited_once()
+    send_audio.assert_awaited_once()
+    publish_notification.assert_awaited_once()
 
 
 async def test_source_stats_separates_review_from_in_progress(actors):

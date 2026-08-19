@@ -116,6 +116,11 @@ from app.domains.virtual_office import gemini as vo_gemini
 
 
 TASK_ASSIGNED_EVENT = "task.assigned"
+_QUICK_MAX_FILES = 10
+_QUICK_MAX_TOTAL_BYTES = 28 * 1024 * 1024
+_QUICK_TYPED_NOTE_PREFIX = "Yozma izoh:\n"
+_QUICK_FALLBACK_IN_PROGRESS = "quick_voice_delivery_fallback_in_progress"
+_QUICK_FALLBACK_COMPLETE = "quick_voice_delivery_fallback_complete"
 
 # NotificationType.value mirrors — kept inline so tasks.api stays free of
 # app.domains.notifications imports (drained per projects-w7c).
@@ -514,6 +519,21 @@ def _effective_scope(current_user: User) -> str:
     if current_user.role == Role.BOLIM_BOSHLIGHI:
         return "department"
     return "mine"
+
+
+async def _require_task_view_access(
+    db: AsyncSession, current_user: User, task_id: UUID
+) -> Task:
+    """Load a task only when it belongs to the caller's normal visible scope."""
+    scope_filter = _visibility_filter(current_user, _effective_scope(current_user))
+    stmt = select(Task).where(Task.id == task_id)
+    if scope_filter is not None:
+        stmt = stmt.where(scope_filter)
+    task = (await db.execute(stmt)).scalar_one_or_none()
+    if task is None:
+        # Do not reveal whether a task outside the caller's scope exists.
+        raise HTTPException(status_code=404)
+    return task
 
 
 async def _dashboard_visibility_filter(db: AsyncSession, current_user: User):
@@ -999,7 +1019,10 @@ async def list_tasks(
     total = count_result.scalar()
 
     result = await db.execute(
-        q.where(*filters).order_by(Task.deadline.asc().nullslast()).offset((page - 1) * page_size).limit(page_size)
+        q.where(*filters)
+        .order_by(Task.created_at.desc(), Task.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     tasks = result.scalars().all()
 
@@ -1206,16 +1229,19 @@ async def voice_draft(
 
 @router.post("/quick-voice", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
 async def create_quick_voice_task(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
     assignee_ids: List[UUID] = Form(...),
+    text: str | None = Form(None),
+    files: List[UploadFile] = File(default_factory=list),
+    source_id: UUID | None = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
 ):
-    """Audio va ijrochilar bilan topshiriqni AI ni kutmasdan yaratadi.
+    """Quick task with an optional voice note, text and/or attachments.
 
-    Request faqat faylni durable storage'ga yozish va Task yaratishni kutadi.
-    Telegram audio/xabar hamda transkripsiya Celery'da bajariladi; transkript
-    tayyor bo'lgach shu topshiriqning title/description maydonlari yangilanadi.
+    Audio keeps the established asynchronous transcription/Telegram flow.  A
+    text/file-only task is created and notified through the ordinary task
+    assignment path immediately.
     """
     # Takroriy id bir xodimga ikki marta xabar yubormasin.
     assignee_ids = list(dict.fromkeys(assignee_ids))
@@ -1230,14 +1256,58 @@ async def create_quick_voice_task(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await _reject_locked_assignees(db, assignee_ids)
 
-    audio = await file.read()
-    mime = file.content_type or "audio/webm"
-    if not audio:
-        raise HTTPException(status_code=400, detail="Ovoz yozilmadi")
-    if not mime.startswith("audio/"):
-        raise HTTPException(status_code=415, detail="Ovoz fayli formati noto'g'ri")
-    if len(audio) > settings.VOICE_UPLOAD_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="Ovoz yozuvi hajmi juda katta")
+    text_value = (text or "").strip() or None
+    audio: bytes | None = None
+    mime: str | None = None
+    if file is not None:
+        audio = await file.read()
+        mime = file.content_type or "audio/webm"
+        if not audio:
+            audio = None
+        elif not mime.startswith("audio/"):
+            raise HTTPException(
+                status_code=415, detail="Ovoz fayli formati noto'g'ri"
+            )
+        elif len(audio) > settings.VOICE_UPLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Ovoz yozuvi hajmi juda katta")
+
+    uploads: list[tuple[UploadFile, bytes]] = []
+    if len(files) > _QUICK_MAX_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ko'pi bilan {_QUICK_MAX_FILES} ta fayl biriktirish mumkin",
+        )
+    for attachment in files:
+        data = await attachment.read()
+        if not data:
+            continue
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Fayl hajmi ruxsat etilgan chegaradan oshdi",
+            )
+        uploads.append((attachment, data))
+
+    if not (audio or text_value or uploads):
+        raise HTTPException(
+            status_code=400, detail="Yuborish uchun ovoz, matn yoki fayl kerak"
+        )
+
+    total_bytes = (len(audio) if audio else 0) + sum(len(data) for _, data in uploads)
+    if total_bytes > _QUICK_MAX_TOTAL_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Yuborish hajmi {_QUICK_MAX_TOTAL_BYTES // (1024 * 1024)} MB "
+                "dan oshmasligi kerak"
+            ),
+        )
+
+    if source_id is not None:
+        from app.domains.task_sources import service as source_svc
+
+        if await source_svc.get_source(db, source_id) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
 
     from app.domains.calendar.service import business_deadline_default
 
@@ -1248,15 +1318,25 @@ async def create_quick_voice_task(
         department_id=current_user.department_id,
     )
     task = Task(
-        title="Ovozli tezkor topshiriq",
-        description="Ovozli topshiriq tahlil qilinmoqda…",
+        title=(
+            "Ovozli tezkor topshiriq"
+            if audio
+            else (text_value or "Fayl biriktirilgan tezkor topshiriq")[:500]
+        ),
+        description=(
+            "Ovozli topshiriq tahlil qilinmoqda…"
+            + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+            if audio
+            else text_value
+        ),
         type=TaskType.TEAM if len(assignee_ids) > 1 else TaskType.SIMPLE,
         priority=TaskPriority.MEDIUM,
         creator_id=current_user.id,
         department_id=current_user.department_id,
+        source_id=source_id,
         deadline=deadline,
         status=TaskStatus.ASSIGNED,
-        tags=["voice", "quick"],
+        tags=(["voice", "quick"] if audio else ["quick"]),
     )
     db.add(task)
     await db.flush()
@@ -1271,47 +1351,77 @@ async def create_quick_voice_task(
             )
         )
 
-    file_id = uuid.uuid4()
-    extension = "ogg" if "ogg" in mime else "webm"
-    filename = f"ovozli-topshiriq.{extension}"
-    key = f"tasks/{task.id}/{file_id}/{filename}"
-    put_object(key, audio, mime)
-    db.add(
-        TaskFile(
-            id=file_id,
-            task_id=task.id,
-            user_id=current_user.id,
-            minio_key=key,
-            filename=filename,
-            size_bytes=len(audio),
-            content_type=mime,
-        )
-    )
-    db.add(
-        AuditLog(
-            entity_type="task",
-            entity_id=str(task.id),
-            action="quick_voice_created",
-            new_data={
-                "assignees": [str(i) for i in assignee_ids],
-                "audio_file_id": str(file_id),
-            },
-            user_id=current_user.id,
-            user_email=current_user.email,
-        )
-    )
+    file_id: uuid.UUID | None = None
+    uploaded_keys: list[str] = []
     try:
+        if audio:
+            file_id = uuid.uuid4()
+            extension = "ogg" if "ogg" in (mime or "") else "webm"
+            filename = f"ovozli-topshiriq.{extension}"
+            key = f"tasks/{task.id}/{file_id}/{filename}"
+            put_object(key, audio, mime or "audio/webm")
+            uploaded_keys.append(key)
+            db.add(
+                TaskFile(
+                    id=file_id, task_id=task.id, user_id=current_user.id,
+                    minio_key=key, filename=filename, size_bytes=len(audio), content_type=mime,
+                )
+            )
+        for attachment, data in uploads:
+            attachment_id = uuid.uuid4()
+            filename = (attachment.filename or "fayl").replace("/", "_").replace("\\", "_")[:255]
+            key = f"tasks/{task.id}/{attachment_id}/{filename}"
+            put_object(key, data, attachment.content_type or "application/octet-stream")
+            uploaded_keys.append(key)
+            db.add(
+                TaskFile(
+                    id=attachment_id, task_id=task.id, user_id=current_user.id,
+                    minio_key=key, filename=filename, size_bytes=len(data),
+                    content_type=attachment.content_type or "application/octet-stream",
+                )
+            )
+        db.add(
+            AuditLog(
+                entity_type="task",
+                entity_id=str(task.id),
+                action="quick_voice_created",
+                new_data={
+                    "assignees": [str(i) for i in assignee_ids],
+                    "audio_file_id": str(file_id) if file_id else None,
+                    "files": len(uploads),
+                    "source_id": str(source_id) if source_id else None,
+                },
+                user_id=current_user.id,
+                user_email=current_user.email,
+            )
+        )
         await db.commit()
     except Exception:
-        # MinIO yozuvi DB transactionidan tashqarida; commit yiqilsa orphan
-        # audio qoldirmaymiz.
-        try:
-            delete_object(key)
-        except Exception:  # noqa: BLE001 — asl DB xatosini saqlab qolish muhim
-            logger.exception("quick-voice: orphan audio cleanup failed key=%s", key)
+        # MinIO writes are outside the DB transaction. Compensate every object
+        # already written when any later upload or the final commit fails.
+        await db.rollback()
+        for uploaded_key in uploaded_keys:
+            try:
+                delete_object(uploaded_key)
+            except Exception:  # noqa: BLE001 — preserve the original failure
+                logger.exception(
+                    "quick-voice: orphan upload cleanup failed key=%s", uploaded_key
+                )
         raise
 
     # Brokerga topshirish millisekundlik; STT/AI/Telegram request ichida emas.
+    # Voice worker itself sends Telegram audio, so do not also publish the
+    # normal assignment notification for that branch.
+    if not audio:
+        await publish_task_created(
+            task_id=str(task.id), creator_id=str(current_user.id),
+            dept_id=str(task.department_id) if task.department_id else None,
+            assignee_ids=[str(i) for i in assignee_ids],
+        )
+        await _notify_task_assigned(db, task, assignee_ids, current_user)
+        await db.commit()
+        return {"id": str(task.id), "status": "created", "analysis_status": "not_required"}
+
     from app.celery.tasks.quick_voice_task import process_quick_voice_task
 
     job_args = (
@@ -1324,12 +1434,138 @@ async def create_quick_voice_task(
     try:
         process_quick_voice_task.delay(*job_args)
     except Exception:
-        # Publish natijasi noaniq bo'lganda ikkinchi local worker ishga
-        # tushirilmaydi — bu Telegram audioni ikki marta yuborishi mumkin.
+        # Broker publish can be ambiguous: a worker may already be running even
+        # though `.delay()` raised. Compete for one row-locked delivery claim so
+        # exactly one side sends the assignment message.
         logger.exception("quick-voice: celery enqueue failed")
         analysis_status = "queue_failed"
-        task.description = "Audio saqlandi, lekin background tahlil navbatiga yuborilmadi."
-        await db.commit()
+        try:
+            claimed_task = (
+                await db.execute(
+                    select(Task)
+                    .where(Task.id == task.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+            delivery_markers = set(claimed_task.tags or [])
+            worker_has_claim = any(
+                marker == "quick_voice_delivery_worker"
+                or marker.startswith("quick_voice_delivery_worker:")
+                for marker in delivery_markers
+            )
+            if worker_has_claim:
+                # The allegedly failed publish did reach a worker; it owns
+                # Telegram/event delivery and will also perform STT.
+                analysis_status = "queued"
+                await db.rollback()
+            else:
+                claimed_task.description = (
+                    "Audio saqlandi, lekin background tahlil navbatiga yuborilmadi."
+                    + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+                )
+                # While fallback fan-out is active, an ambiguously enqueued
+                # worker retries instead of racing the Telegram consumer. Each
+                # recipient is marked only after its own notifier call returns.
+                delivery_markers.add(_QUICK_FALLBACK_IN_PROGRESS)
+                claimed_task.tags = list(delivery_markers)
+                await db.commit()
+
+                try:
+                    await publish_task_created(
+                        task_id=str(claimed_task.id),
+                        creator_id=str(current_user.id),
+                        dept_id=(
+                            str(claimed_task.department_id)
+                            if claimed_task.department_id
+                            else None
+                        ),
+                        assignee_ids=[str(i) for i in assignee_ids],
+                    )
+                except Exception:  # noqa: BLE001 — Telegram must still be attempted
+                    logger.exception("quick-voice: fallback task event publish failed")
+                else:
+                    delivery_markers.add("quick_voice_event_published")
+                    claimed_task.tags = list(delivery_markers)
+                    await db.commit()
+
+                for uid in assignee_ids:
+                    try:
+                        await _notify_task_assigned(
+                            db, claimed_task, [uid], current_user
+                        )
+                    except Exception:  # noqa: BLE001 — repair missing uid in worker
+                        await db.rollback()
+                        logger.exception(
+                            "quick-voice: fallback notification failed user=%s", uid
+                        )
+                        claimed_task = (
+                            await db.execute(
+                                select(Task)
+                                .where(Task.id == task.id)
+                                .with_for_update()
+                                .execution_options(populate_existing=True)
+                            )
+                        ).scalar_one()
+                        delivery_markers = set(claimed_task.tags or [])
+                        continue
+                    delivery_markers.add(f"quick_voice_audio:{uid}")
+                    delivery_markers.add(f"quick_voice_notification:{uid}")
+                    claimed_task.tags = list(delivery_markers)
+                    await db.commit()
+
+                claimed_task = (
+                    await db.execute(
+                        select(Task)
+                        .where(Task.id == task.id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one()
+                delivery_markers = set(claimed_task.tags or [])
+                delivery_markers.discard(_QUICK_FALLBACK_IN_PROGRESS)
+                delivery_markers.add(_QUICK_FALLBACK_COMPLETE)
+                delivery_markers.add("quick_voice_delivery_fallback")
+                claimed_task.tags = list(delivery_markers)
+                await db.commit()
+        except Exception:  # noqa: BLE001 — task durability wins over fallback delivery
+            await db.rollback()
+            logger.exception("quick-voice: fallback assignment notification failed")
+            # Keep an honest durable state when neither broker nor the fallback
+            # could deliver. Do not claim delivery; a later worker retry may
+            # still acquire the worker claim and send the audio.
+            failed_task = (
+                await db.execute(
+                    select(Task)
+                    .where(Task.id == task.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+            failed_markers = set(failed_task.tags or [])
+            worker_has_claim = any(
+                marker == "quick_voice_delivery_worker"
+                or marker.startswith("quick_voice_delivery_worker:")
+                for marker in failed_markers
+            )
+            if worker_has_claim:
+                analysis_status = "queued"
+                await db.rollback()
+            elif _QUICK_FALLBACK_IN_PROGRESS in failed_markers:
+                # Release an interrupted fan-out so a confirmed worker retry
+                # can repair every recipient without a completion marker.
+                failed_markers.discard(_QUICK_FALLBACK_IN_PROGRESS)
+                failed_markers.add(_QUICK_FALLBACK_COMPLETE)
+                failed_markers.add("quick_voice_delivery_fallback")
+                failed_task.tags = list(failed_markers)
+                await db.commit()
+            else:
+                failed_task.description = (
+                    "Audio saqlandi, lekin background tahlil va xabar navbatiga "
+                    "yuborilmadi."
+                    + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+                )
+                await db.commit()
     return {
         "id": str(task.id),
         "status": "created",
@@ -1343,6 +1579,7 @@ async def get_task(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _require_task_view_access(db, current_user, task_id)
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one_or_none()
     if not task:
@@ -2240,11 +2477,9 @@ async def upload_task_file(
 async def list_task_files(
     task_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+    current_user: User = Depends(get_current_user),
 ):
-    task = await db.get(Task, task_id)
-    if not task:
-        raise HTTPException(status_code=404)
+    await _require_task_view_access(db, current_user, task_id)
     rows = await db.execute(
         select(TaskFile)
         .where(TaskFile.task_id == task_id)
@@ -2258,13 +2493,14 @@ async def download_task_file(
     task_id: UUID,
     file_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+    current_user: User = Depends(get_current_user),
 ):
     """projects-4q04: stream the file bytes through the API instead of
     returning a presigned MinIO URL. Internal `minio:9000` is unreachable
     from browsers/mobile, and routing through the API keeps every download
     behind the existing Bearer-token auth.
     """
+    await _require_task_view_access(db, current_user, task_id)
     row = await db.get(TaskFile, file_id)
     if not row or row.task_id != task_id:
         raise HTTPException(status_code=404)

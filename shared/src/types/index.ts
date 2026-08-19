@@ -104,6 +104,8 @@ export interface User {
   // the user); `role_description_self` is user-owned and admin-editable.
   role_description?: string | null;
   role_description_self?: string | null;
+  // Optional default origin preselected whenever this user creates a task.
+  default_task_source_id?: string | null;
   // Lavozim nomi — admin-set job position, display only. Deliberately NOT part
   // of any AI prompt or matching query, unlike the role descriptions above.
   job_title?: string | null;
@@ -325,6 +327,7 @@ export interface ProfileSelfUpdate {
   address_district_id?: string | null;
   address_line?: string | null;
   role_description_self?: string | null;
+  default_task_source_id?: string | null;
 }
 
 export interface Department {

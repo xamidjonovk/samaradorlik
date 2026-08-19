@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
-import { districtsApi, usersApi } from "@hokimiyat/shared/api";
-import type { District, Gender, User } from "@hokimiyat/shared/types";
+import { districtsApi, taskSourcesApi, usersApi } from "@hokimiyat/shared/api";
+import type { District, Gender, TaskSource, User } from "@hokimiyat/shared/types";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,6 +64,10 @@ export default function ProfilePage() {
     queryKey: ["districts"],
     queryFn: async () => (await districtsApi.list()).data,
   });
+  const { data: taskSources } = useQuery<TaskSource[]>({
+    queryKey: ["task-sources"],
+    queryFn: () => taskSourcesApi.list().then((response) => response.data as TaskSource[]),
+  });
 
   // Editable form state — seeded once the profile loads.
   const [fullName, setFullName] = useState("");
@@ -76,6 +80,7 @@ export default function ProfilePage() {
   const [addressLine, setAddressLine] = useState("");
   // User-owned role description. The admin-owned one is display-only.
   const [roleDescriptionSelf, setRoleDescriptionSelf] = useState("");
+  const [defaultTaskSourceId, setDefaultTaskSourceId] = useState("");
 
   useEffect(() => {
     if (!me) return;
@@ -88,6 +93,7 @@ export default function ProfilePage() {
     setDistrictId(me.address_district_id ?? "");
     setAddressLine(me.address_line ?? "");
     setRoleDescriptionSelf(me.role_description_self ?? "");
+    setDefaultTaskSourceId(me.default_task_source_id ?? "");
   }, [me]);
 
   const age = useMemo(() => {
@@ -113,6 +119,7 @@ export default function ProfilePage() {
         address_district_id: districtId || null,
         address_line: addressLine.trim() || null,
         role_description_self: roleDescriptionSelf.trim() || null,
+        default_task_source_id: defaultTaskSourceId || null,
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["users", "me"] });
@@ -370,6 +377,22 @@ export default function ProfilePage() {
                 onChange={(e) => setAddressLine(e.target.value)}
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Yaratiladigan topshiriqlar uchun standart manbaa</Label>
+            <Select value={defaultTaskSourceId || "none"} onValueChange={(value) => setDefaultTaskSourceId(value === "none" ? "" : value)}>
+              <SelectTrigger>
+                <SelectValue placeholder="Manbaa tanlanmagan" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">Tanlanmagan</SelectItem>
+                {(taskSources ?? []).map((source) => (
+                  <SelectItem key={source.id} value={source.id}>{source.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-muted-foreground text-xs">Yangi topshiriqda bu manbaa oldindan tanlanadi.</p>
           </div>
 
           <div className="space-y-2">

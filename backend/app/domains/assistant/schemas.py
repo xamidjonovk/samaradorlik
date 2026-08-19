@@ -29,6 +29,7 @@ class SubmissionOut(BaseModel):
     id: uuid.UUID
     creator_id: uuid.UUID
     creator_name: Optional[str] = None
+    source_id: Optional[uuid.UUID] = None
     modality: str
     text_input: Optional[str] = None
     transcript: Optional[str] = None

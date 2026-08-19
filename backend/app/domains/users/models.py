@@ -63,6 +63,13 @@ class User(Base):
         UUID(as_uuid=True), ForeignKey("districts.id", ondelete="SET NULL"), index=True
     )
     address_line: Mapped[str | None] = mapped_column(String(255))
+    # Optional default preselected by the quick task composer.  It is only a
+    # preference: a source can be retired without deleting the user's profile.
+    default_task_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("task_sources.id", ondelete="SET NULL"),
+        index=True,
+    )
 
     # Role descriptions — what this person is responsible for. Fed to the AI
     # executor-selection paths (VO Gemini prompt + _resolve_assignees).
@@ -132,6 +139,7 @@ class User(Base):
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     department: Mapped["Department"] = relationship("Department", back_populates="members", foreign_keys=[department_id])
+    default_task_source: Mapped["TaskSource | None"] = relationship("TaskSource")
     assigned_tasks: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="user")
     created_tasks: Mapped[list["Task"]] = relationship("Task", back_populates="creator", foreign_keys="Task.creator_id")
     notifications: Mapped[list["Notification"]] = relationship("Notification", back_populates="user")

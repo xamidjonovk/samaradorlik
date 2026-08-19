@@ -17,9 +17,12 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 import { MSIcon } from "@/components/ui/ms-icon";
 import { RecorderService } from "@/vo/lib/recorder";
+import { taskSourcesApi, usersApi } from "@hokimiyat/shared/api";
+import type { TaskSource, User } from "@hokimiyat/shared/types";
 import {
   submitAssistantWithProgress,
   submitQuickVoiceTask,
@@ -87,6 +90,22 @@ export default function AssistantOverlay({
   const [quickSending, setQuickSending] = useState(false);
   const [quickTaskId, setQuickTaskId] = useState<string | null>(null);
   const [quickQueueFailed, setQuickQueueFailed] = useState(false);
+  const [sourceId, setSourceId] = useState("");
+
+  const { data: me } = useQuery<User>({
+    queryKey: ["users", "me"],
+    queryFn: () => usersApi.me().then((response) => response.data as User),
+    enabled: open,
+  });
+  const { data: taskSources } = useQuery<TaskSource[]>({
+    queryKey: ["task-sources"],
+    queryFn: () => taskSourcesApi.list().then((response) => response.data as TaskSource[]),
+    enabled: open,
+  });
+
+  useEffect(() => {
+    if (open) setSourceId(me?.default_task_source_id ?? "");
+  }, [open, me?.default_task_source_id]);
 
   // Yozuv ketayotgan bo'lsa ham mazmun bor: "Jo'natish" avval yozuvni
   // to'xtatadi, keyin yuboradi.
@@ -362,6 +381,7 @@ export default function AssistantOverlay({
           text: text.trim() || undefined,
           audio: outgoingAudio,
           files,
+          sourceId: sourceId || null,
         },
         setProgress,
       );
@@ -392,8 +412,8 @@ export default function AssistantOverlay({
     if (quickSending) return;
     setQuickSending(true);
     const outgoingAudio = recording ? await stopRecording() : audio;
-    if (!outgoingAudio) {
-      setError("Tezkor topshiriq uchun avval ovoz yozing.");
+    if (!outgoingAudio && !text.trim() && files.length === 0) {
+      setError(S.emptyBody);
       setQuickSending(false);
       return;
     }
@@ -402,9 +422,24 @@ export default function AssistantOverlay({
       setQuickSending(false);
       return;
     }
+    const totalBytes =
+      (outgoingAudio?.size ?? 0) + files.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > MAX_TOTAL_MB * 1024 * 1024) {
+      setError(S.totalTooBig(MAX_TOTAL_MB));
+      setQuickSending(false);
+      return;
+    }
     setError(null);
     try {
-      const created = await submitQuickVoiceTask(outgoingAudio, quickAssigneeIds);
+      const created = await submitQuickVoiceTask(
+        {
+          text: text.trim() || undefined,
+          audio: outgoingAudio,
+          files,
+          sourceId: sourceId || null,
+        },
+        quickAssigneeIds,
+      );
       setQuickTaskId(created.id);
       setQuickQueueFailed(created.analysis_status === "queue_failed");
       setStage("success");
@@ -419,7 +454,7 @@ export default function AssistantOverlay({
       setQuickSending(false);
       releaseMic();
     }
-  }, [quickSending, recording, stopRecording, audio, quickAssigneeIds, releaseMic]);
+  }, [quickSending, recording, stopRecording, audio, text, files, sourceId, quickAssigneeIds, releaseMic]);
 
   const doReset = useCallback(() => {
     releaseMic();
@@ -434,12 +469,13 @@ export default function AssistantOverlay({
     setQuickAssignees([]);
     setQuickTaskId(null);
     setQuickQueueFailed(false);
+    setSourceId(me?.default_task_source_id ?? "");
     try {
       window.localStorage.removeItem(DRAFT_KEY);
     } catch {
       /* xotira yopiq */
     }
-  }, [releaseMic]);
+  }, [releaseMic, me?.default_task_source_id]);
 
   const announce = useMemo(() => {
     if (stage === "sending") return S.sending;
@@ -517,6 +553,8 @@ export default function AssistantOverlay({
               quickAssigneeIds={quickAssigneeIds}
               quickAssignees={quickAssignees}
               quickSending={quickSending}
+              sourceId={sourceId}
+              taskSources={taskSources ?? []}
               onStart={startRecording}
               onStop={stopRecording}
               onDropAudio={() => setAudio(null)}
@@ -527,7 +565,7 @@ export default function AssistantOverlay({
                 setQuickAssigneeIds(ids);
                 setQuickAssignees(picked);
               }}
-              onQuickSend={doQuickSend}
+              onSourceChange={setSourceId}
             />
           )}
         </div>
@@ -537,12 +575,12 @@ export default function AssistantOverlay({
           <div className="flex items-center gap-2 border-t border-[#154273]/10 px-5 py-3">
             <button
               type="button"
-              onClick={doSend}
-              disabled={!hasContent || stage === "sending" || quickSending}
-              className={`${styles.focusable} inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#154273] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#123a65] disabled:opacity-50`}
+              onClick={doQuickSend}
+              disabled={!hasContent || quickAssigneeIds.length === 0 || stage === "sending" || quickSending}
+              className={`${styles.focusable} inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#15603a] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#104d2e] disabled:opacity-50`}
             >
-              <MSIcon name="send" aria-hidden="true" className="h-4 w-4" />
-              {S.send}
+              <MSIcon name={quickSending ? "hourglass_top" : "send"} aria-hidden="true" className="h-4 w-4" />
+              {quickSending ? "Yuborilmoqda…" : "Tezkor jo'natish"}
             </button>
             <button
               type="button"
@@ -555,10 +593,12 @@ export default function AssistantOverlay({
             </button>
             <button
               type="button"
-              onClick={requestClose}
-              className={`${styles.focusable} ml-auto inline-flex h-10 items-center justify-center rounded-[10px] px-3 text-[13px] font-semibold text-[#5c5c5c] transition-colors hover:bg-black/5`}
+              onClick={doSend}
+              disabled={!hasContent || stage === "sending" || quickSending}
+              className={`${styles.focusable} ml-auto inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#154273] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#123a65] disabled:opacity-50`}
             >
-              {S.exit}
+              <MSIcon name="send" aria-hidden="true" className="h-4 w-4" />
+              Ko'rib chiqishga
             </button>
           </div>
         )}
@@ -605,6 +645,8 @@ function ComposeView({
   quickAssigneeIds,
   quickAssignees,
   quickSending,
+  sourceId,
+  taskSources,
   onStart,
   onStop,
   onDropAudio,
@@ -612,7 +654,7 @@ function ComposeView({
   onFiles,
   onRemoveFile,
   onQuickAssignees,
-  onQuickSend,
+  onSourceChange,
 }: {
   level: number;
   silentTooLong: boolean;
@@ -629,6 +671,8 @@ function ComposeView({
   quickAssigneeIds: string[];
   quickAssignees: PickedUser[];
   quickSending: boolean;
+  sourceId: string;
+  taskSources: TaskSource[];
   onStart: () => void;
   onStop: () => void;
   onDropAudio: () => void;
@@ -636,7 +680,7 @@ function ComposeView({
   onFiles: (f: FileList | null) => void;
   onRemoveFile: (i: number) => void;
   onQuickAssignees: (ids: string[], picked: PickedUser[]) => void;
-  onQuickSend: () => void;
+  onSourceChange: (sourceId: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -708,8 +752,8 @@ function ComposeView({
         </div>
       </section>
 
-      {/* AI ni kutmay audio topshiriq yaratish uchun ijrochi tanlash. */}
-        <section className={`${styles.card} relative z-30 px-3.5 py-3`} aria-label="Ijrochi">
+      {/* Tezkor yuborish yoki ko'rib chiqishga jo'natish uchun ijrochi tanlash. */}
+      <section className={`${styles.card} relative z-30 px-3.5 py-3`} aria-label="Ijrochi">
         <div className="mb-2 flex items-center gap-2">
           <MSIcon name="group_add" aria-hidden="true" className="h-4 w-4 text-[#154273]" />
           <span className="text-[13px] font-semibold text-[#1c1c1c]">Ijrochi</span>
@@ -722,17 +766,25 @@ function ComposeView({
           emptyHint="Tezkor jo'natish uchun ijrochi tanlang"
           onChange={onQuickAssignees}
         />
-        {quickAssigneeIds.length > 0 && (audio || recording) && (
-          <button
-            type="button"
-            onClick={onQuickSend}
-            disabled={quickSending}
-            className={`${styles.focusable} mt-3 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[#15603a] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#104d2e] disabled:opacity-50`}
-          >
-            <MSIcon name={quickSending ? "hourglass_top" : "send"} aria-hidden="true" className="h-4 w-4" />
-            {quickSending ? "Yuborilmoqda…" : "Tezkor jo'natish"}
-          </button>
-        )}
+      </section>
+
+      <section className={`${styles.card} px-3.5 py-3`} aria-label="Manbaa">
+        <label htmlFor="assistant-task-source" className="flex items-center gap-2 text-[13px] font-semibold text-[#1c1c1c]">
+          <MSIcon name="source" aria-hidden="true" className="h-4 w-4 text-[#154273]" />
+          Manbaa
+        </label>
+        <select
+          id="assistant-task-source"
+          value={sourceId}
+          disabled={uploading || quickSending}
+          onChange={(event) => onSourceChange(event.target.value)}
+          className={`${styles.focusable} mt-2 h-9 w-full rounded-[10px] border border-[#d9d9d9] bg-white/80 px-3 text-[13px] text-[#1c1c1c] outline-none focus:border-[#154273] disabled:opacity-50`}
+        >
+          <option value="">Tanlanmagan</option>
+          {taskSources.map((source) => (
+            <option key={source.id} value={source.id}>{source.name}</option>
+          ))}
+        </select>
       </section>
 
       {/* Matn */}
@@ -986,7 +1038,7 @@ function SuccessView({
         <p className="text-[13px] font-medium leading-[1.55] text-[#4a4a4a]">
           {quickQueueFailed
             ? "Topshiriq va audio saqlandi, ammo tahlil navbati vaqtincha ishlamayapti. Topshiriqni qayta yaratmang."
-            : "Audio ijrochilarga yuborilmoqda. Matn backgroundda aniqlanib, topshiriqqa avtomatik qo'shiladi."}
+            : "Topshiriq ijrochilarga Telegram orqali yuborilmoqda. Ovoz bo'lsa, matn backgroundda aniqlanib topshiriqqa qo'shiladi."}
         </p>
         <a
           href="/tasks"

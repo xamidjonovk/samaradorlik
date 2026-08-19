@@ -3,10 +3,29 @@ from __future__ import annotations
 
 import html
 import logging
+import uuid
 
 from celery import shared_task
 
 logger = logging.getLogger(__name__)
+_TYPED_NOTE_PREFIX = "Yozma izoh:\n"
+_WORKER_CLAIM_PREFIX = "quick_voice_delivery_worker:"
+_FALLBACK_IN_PROGRESS = "quick_voice_delivery_fallback_in_progress"
+
+
+def _caption_details(description: str | None, attachment_names: list[str]) -> str:
+    """Telegram-safe summary of typed context accompanying a voice note."""
+    typed_note = ""
+    if _TYPED_NOTE_PREFIX in (description or ""):
+        typed_note = (description or "").split(_TYPED_NOTE_PREFIX, 1)[1].strip()
+    details = ""
+    if typed_note:
+        details += f"\n\n📝 {html.escape(typed_note[:300])}"
+    if attachment_names:
+        shown = ", ".join(html.escape(name) for name in attachment_names[:3])
+        more = f" (+{len(attachment_names) - 3})" if len(attachment_names) > 3 else ""
+        details += f"\n📎 {shown}{more}"
+    return details
 
 
 @shared_task(
@@ -23,8 +42,23 @@ def process_quick_voice_task(
 ):
     from app.shared.celery.loop import run_async
 
+    # Celery keeps the request id across `self.retry()` and increments the
+    # retry counter.  The pair therefore distinguishes a genuine retry (which
+    # may resume missing per-recipient actions) from a concurrent/redelivered
+    # copy of the same attempt (which must not send Telegram twice).
+    request_id = getattr(self.request, "id", None) or uuid.uuid4().hex
+    retry_number = getattr(self.request, "retries", 0)
+    delivery_attempt = f"{request_id}:{retry_number}"
     try:
-        return run_async(_process(task_id, file_id, sender_id, assignee_ids))
+        return run_async(
+            _process(
+                task_id,
+                file_id,
+                sender_id,
+                assignee_ids,
+                delivery_attempt=delivery_attempt,
+            )
+        )
     except Exception as exc:  # noqa: BLE001
         logger.exception("quick voice processing failed task=%s", task_id)
         raise self.retry(exc=exc, countdown=20)
@@ -35,9 +69,9 @@ async def _process(
     file_id: str,
     sender_id: str,
     assignee_ids: list[str],
+    *,
+    delivery_attempt: str,
 ) -> dict:
-    import uuid
-
     from sqlalchemy import select
     from sqlalchemy.orm import selectinload
 
@@ -65,6 +99,7 @@ async def _process(
             select(Task)
             .options(selectinload(Task.assignees))
             .where(Task.id == tid)
+            .with_for_update()
         )
         task = row.scalar_one_or_none()
         audio_file = await db.get(TaskFile, fid)
@@ -73,6 +108,23 @@ async def _process(
             logger.warning("quick voice durable rows missing task=%s file=%s", tid, fid)
             return {"status": "missing"}
 
+        markers = set(task.tags or [])
+        worker_claim = f"{_WORKER_CLAIM_PREFIX}{delivery_attempt}"
+        if _FALLBACK_IN_PROGRESS in markers:
+            # The HTTP request is currently notifying recipients one by one.
+            # Retrying later avoids racing its Telegram send; the completed
+            # per-recipient markers then let this worker repair only misses.
+            raise RuntimeError("quick voice fallback delivery is still in progress")
+        if worker_claim in markers:
+            # The same Celery attempt is already active or completed. A later
+            # retry has a different retry number and can resume missing actions.
+            await db.rollback()
+            return {"status": "duplicate", "task_id": str(tid)}
+        markers.add(worker_claim)
+        task.tags = list(markers)
+        await db.commit()
+        delivery_owned = True
+
         stream = get_object_stream(audio_file.minio_key)
         try:
             audio = stream.read()
@@ -80,8 +132,10 @@ async def _process(
             stream.close()
             stream.release_conn()
 
-        markers = set(task.tags or [])
         event_marker = "quick_voice_event_published"
+        # Event publication is independent from Telegram ownership. If the
+        # HTTP fallback claimed user delivery but its Kafka publication failed,
+        # a subsequently confirmed worker can still repair this missing event.
         if event_marker not in markers:
             await publish_task_created(
                 task_id=str(task.id),
@@ -94,14 +148,29 @@ async def _process(
             task.tags = list(markers)
             await db.commit()
 
+        typed_note_prefix = _TYPED_NOTE_PREFIX
+        typed_note = ""
+        if typed_note_prefix in (task.description or ""):
+            typed_note = (task.description or "").split(typed_note_prefix, 1)[1].strip()
+        attachment_names = (
+            await db.execute(
+                select(TaskFile.filename).where(
+                    TaskFile.task_id == task.id,
+                    TaskFile.id != audio_file.id,
+                )
+            )
+        ).scalars().all()
+
         markup = keyboards.build_task_keyboard(task)
+        caption_details = _caption_details(task.description, list(attachment_names))
         caption = (
             "🎙 <b>Tezkor ovozli topshiriq</b>\n"
             f"Kimdan: <b>{html.escape(creator.full_name)}</b>"
+            f"{caption_details}"
         )
         for uid in recipients:
             audio_marker = f"quick_voice_audio:{uid}"
-            if audio_marker not in markers:
+            if delivery_owned and audio_marker not in markers:
                 result = await sender.send_audio_to_user(
                     db,
                     user_id=uid,
@@ -125,7 +194,7 @@ async def _process(
                 await db.commit()
 
             notification_marker = f"quick_voice_notification:{uid}"
-            if notification_marker not in markers:
+            if delivery_owned and notification_marker not in markers:
                 await notifier.publish(
                     db,
                     NotificationEvent(
@@ -148,14 +217,22 @@ async def _process(
 
         transcribed_marker = "quick_voice_transcribed"
         transcript_prefix = "Ovozli topshiriq matni:\n"
+        # Mixed submissions may contain a short typed instruction alongside
+        # the recording.  Keep it when the AI replaces the temporary
+        # description with its transcription/extraction.
         if transcribed_marker in markers and transcript_prefix in (task.description or ""):
             transcript = (task.description or "").split(transcript_prefix, 1)[1].strip()
+            if f"\n\n{typed_note_prefix}" in transcript:
+                transcript = transcript.split(f"\n\n{typed_note_prefix}", 1)[0].strip()
         else:
             transcript = await assistant_svc.transcribe_audio(
                 audio, audio_file.content_type or "audio/webm"
             )
             if not transcript.strip():
-                task.description = "Ovoz topshiriqqa biriktirildi. Nutq matnga aylantirilmadi."
+                task.description = (
+                    "Ovoz topshiriqqa biriktirildi. Nutq matnga aylantirilmadi."
+                    + (f"\n\n{typed_note_prefix}{typed_note}" if typed_note else "")
+                )
                 markers.add("quick_voice_audio_only")
                 task.tags = list(markers)
                 await db.commit()
@@ -168,6 +245,7 @@ async def _process(
             task.description = (
                 (f"{description}\n\n" if description else "")
                 + f"{transcript_prefix}{transcript.strip()}"
+                + (f"\n\n{typed_note_prefix}{typed_note}" if typed_note else "")
             )
             markers.add(transcribed_marker)
             task.tags = list(markers)
@@ -188,7 +266,8 @@ async def _process(
             "🎙 <b>Tezkor ovozli topshiriq</b>\n"
             f"Kimdan: <b>{html.escape(creator.full_name)}</b>\n\n"
             f"<b>{html.escape(task.title[:180])}</b>\n"
-            f"{html.escape(transcript.strip()[:700])}"
+            f"{html.escape(transcript.strip()[:450])}"
+            f"{caption_details}"
         )
         for uid in recipients:
             caption_marker = f"quick_voice_caption_updated:{uid}"

@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from app.domains.telegram import sender
+from app.celery.tasks.quick_voice_task import _caption_details
 
 pytestmark = pytest.mark.asyncio
 
@@ -50,3 +51,13 @@ async def test_audio_is_skipped_for_unlinked_user(monkeypatch):
     )
 
     assert result == {"skipped": True, "reason": "not_linked"}
+
+
+async def test_voice_caption_preserves_typed_note_and_attachment_names():
+    details = _caption_details(
+        "Ovoz tahlil qilinmoqda…\n\nYozma izoh:\n<b>Shoshilinch</b>",
+        ["dalil.jpg", "hisobot.pdf"],
+    )
+
+    assert "&lt;b&gt;Shoshilinch&lt;/b&gt;" in details
+    assert "dalil.jpg, hisobot.pdf" in details

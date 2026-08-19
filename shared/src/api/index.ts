@@ -563,6 +563,7 @@ export const createUsersApi = (api: AxiosInstance) => ({
     address_district_id?: string | null;
     address_line?: string | null;
     role_description_self?: string | null;
+    default_task_source_id?: string | null;
   }) => api.patch("/users/me/profile", data),
   uploadAvatar: (formData: FormData) =>
     api.post("/users/me/avatar", formData, {

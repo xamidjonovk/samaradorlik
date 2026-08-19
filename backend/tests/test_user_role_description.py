@@ -6,6 +6,8 @@ booting the app. See docs/superpowers/specs/2026-07-30-user-role-description-des
 """
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from pydantic import ValidationError
 
@@ -85,3 +87,12 @@ def test_self_update_may_clear_self_column():
 def test_self_update_rejects_over_2000_chars():
     with pytest.raises(ValidationError):
         ProfileSelfUpdate(role_description_self="x" * 2001)
+
+
+def test_self_update_preserves_default_task_source_and_allows_clear():
+    source_id = uuid.uuid4()
+    set_body = ProfileSelfUpdate(default_task_source_id=source_id)
+    assert set_body.model_dump(exclude_unset=True)["default_task_source_id"] == source_id
+
+    clear_body = ProfileSelfUpdate(default_task_source_id=None)
+    assert clear_body.model_dump(exclude_unset=True)["default_task_source_id"] is None

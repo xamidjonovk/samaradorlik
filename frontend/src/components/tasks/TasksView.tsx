@@ -183,8 +183,10 @@ export function TasksView({ mode }: { mode: TasksMode }) {
   const search = useDebounce(searchRaw, 250);
 
   const [page, setPage] = useState(1);
-  const [sortKey, setSortKey] = useState<SortKey>("deadline");
-  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  // API yangi yaratilgan topshiriqlarni avval qaytaradi. Shu tartib ro'yxatda
+  // saqlansin; deadline bo'yicha saralash faqat foydalanuvchi so'raganda.
+  const [sortKey, setSortKey] = useState<SortKey>("created_at");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const { hasUnread, markSeen } = useCommentSeen();
@@ -397,7 +399,13 @@ export function TasksView({ mode }: { mode: TasksMode }) {
           </SelectContent>
         </Select>
 
-        <Select value={priority} onValueChange={setPriority}>
+        <Select
+          value={priority}
+          onValueChange={(v) => {
+            setPriority(v);
+            setPage(1);
+          }}
+        >
           <SelectTrigger className="w-auto min-w-[120px] h-9 text-sm">
             <SelectValue placeholder="Ustunlik" />
           </SelectTrigger>
@@ -493,7 +501,10 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               <DropdownMenuLabel className="p-0 text-xs font-medium">Teg</DropdownMenuLabel>
               <Input
                 value={tag}
-                onChange={(e) => setTag(e.target.value)}
+                onChange={(e) => {
+                  setTag(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Masalan: hujjat"
                 className="h-9 text-sm"
               />
@@ -504,7 +515,10 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               <Input
                 type="date"
                 value={deadlineFrom}
-                onChange={(e) => setDeadlineFrom(e.target.value)}
+                onChange={(e) => {
+                  setDeadlineFrom(e.target.value);
+                  setPage(1);
+                }}
                 className="h-9 text-sm"
               />
             </div>
@@ -513,7 +527,10 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               <Input
                 type="date"
                 value={deadlineTo}
-                onChange={(e) => setDeadlineTo(e.target.value)}
+                onChange={(e) => {
+                  setDeadlineTo(e.target.value);
+                  setPage(1);
+                }}
                 className="h-9 text-sm"
               />
             </div>

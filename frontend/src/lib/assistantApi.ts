@@ -99,21 +99,25 @@ export interface SubmitInput {
   transcript?: string;
   audio?: Blob | null;
   files?: File[];
+  sourceId?: string | null;
 }
 
 export interface QuickVoiceTaskResult {
   id: string;
   status: "created";
-  analysis_status: "queued" | "queue_failed";
+  analysis_status: "queued" | "queue_failed" | "not_required";
 }
 
-/** Audio va tanlangan ijrochilar bilan AI natijasini kutmay topshiriq yaratadi. */
+/** Tanlangan mazmun va ijrochilar bilan AI natijasini kutmay topshiriq yaratadi. */
 export async function submitQuickVoiceTask(
-  audio: Blob,
+  input: SubmitInput,
   assigneeIds: string[],
 ): Promise<QuickVoiceTaskResult> {
   const form = new FormData();
-  form.append("file", audio, "ovozli-topshiriq.webm");
+  if (input.audio) form.append("file", input.audio, "ovozli-topshiriq.webm");
+  if (input.text) form.append("text", input.text);
+  for (const file of input.files ?? []) form.append("files", file, file.name);
+  if (input.sourceId) form.append("source_id", input.sourceId);
   for (const id of assigneeIds) form.append("assignee_ids", id);
   const res = await apiFetch("/api/v1/tasks/quick-voice", {
     method: "POST",
@@ -131,6 +135,7 @@ export async function submitAssistant(input: SubmitInput): Promise<Draft> {
   if (input.transcript) form.append("transcript", input.transcript);
   if (input.audio) form.append("audio", input.audio, "ovoz.webm");
   for (const f of input.files ?? []) form.append("files", f, f.name);
+  if (input.sourceId) form.append("source_id", input.sourceId);
 
   // Content-Type qo'yilmaydi — brauzer boundary bilan o'zi qo'yadi.
   const res = await apiFetch(`${BASE}/submissions`, { method: "POST", body: form });
@@ -164,6 +169,7 @@ export function submitAssistantWithProgress(
   if (input.transcript) form.append("transcript", input.transcript);
   if (input.audio) form.append("audio", input.audio, "ovoz.webm");
   for (const f of input.files ?? []) form.append("files", f, f.name);
+  if (input.sourceId) form.append("source_id", input.sourceId);
 
   return new Promise<Draft>((resolve, reject) => {
     const xhr = new XMLHttpRequest();

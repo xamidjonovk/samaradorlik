@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { tasksApi, calendarApi, taskFlowApi } from "@hokimiyat/shared/api";
@@ -11,6 +11,7 @@ import type {
   TaskApproval,
   TaskCascadePreviewItem,
   TaskDescendant,
+  TaskFile,
   TaskFlagType,
   TaskPriority,
   TaskResponse,
@@ -45,6 +46,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { STATUS_TRANSITIONS } from "@/lib/taskTransitions";
 import {
@@ -147,6 +154,8 @@ type Prompt =
   | { kind: "removal" }
   | null;
 
+const EMPTY_TASK_FILES: TaskFile[] = [];
+
 function RosterEditor({ task, users, search, onSearch, pending, onSave }: {
   task: Task;
   users: User[];
@@ -171,6 +180,20 @@ function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isImageFile(file: TaskFile): boolean {
+  return (
+    file.content_type?.startsWith("image/") === true ||
+    /\.(avif|gif|jpe?g|png|svg|webp)$/i.test(file.filename)
+  );
+}
+
+function isAudioFile(file: TaskFile): boolean {
+  return (
+    file.content_type?.startsWith("audio/") === true ||
+    /\.(aac|m4a|mp3|oga|ogg|opus|wav|weba|webm)$/i.test(file.filename)
+  );
 }
 
 export function TaskDrawer({
@@ -216,11 +239,64 @@ export function TaskDrawer({
   >({});
   const [fieldErrors, setFieldErrors] = useState<string | null>(null);
   const fieldFileInputRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
+  const [fileUrls, setFileUrls] = useState<Record<string, string>>({});
+  const [previewFile, setPreviewFile] = useState<TaskFile | null>(null);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
   });
+  const { data: taskFiles = EMPTY_TASK_FILES } = useQuery({
+    queryKey: ["task", taskId, "files"],
+    queryFn: () => tasksApi.listFiles(taskId).then((r) => r.data as TaskFile[]),
+    enabled: !!task,
+  });
+
+  // File endpoints require bearer auth, so native <img>/<audio> URLs cannot
+  // be used. Stream each previewable file through the authenticated API and
+  // release every Blob URL on replacement/unmount.
+  useEffect(() => {
+    let disposed = false;
+    const urls: string[] = [];
+
+    async function loadPreviewUrls() {
+      const previewable = taskFiles.filter(
+        (file) => isImageFile(file) || isAudioFile(file),
+      );
+      if (previewable.length === 0) {
+        setFileUrls({});
+        return;
+      }
+      const entries = await Promise.all(
+        previewable.map(async (file) => {
+          const response = await tasksApi.downloadFile(taskId, file.id);
+          const url = URL.createObjectURL(response.data as Blob);
+          if (disposed) {
+            URL.revokeObjectURL(url);
+            return null;
+          }
+          urls.push(url);
+          return [file.id, url] as const;
+        }),
+      );
+      if (disposed) return;
+      setFileUrls(
+        Object.fromEntries(
+          entries.filter(
+            (entry): entry is readonly [string, string] => entry !== null,
+          ),
+        ),
+      );
+    }
+
+    loadPreviewUrls().catch(() => {
+      if (!disposed) setFileUrls({});
+    });
+    return () => {
+      disposed = true;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [taskFiles, taskId]);
   const { data: assignableUsers } = useQuery({
     queryKey: ["assignable-users"],
     queryFn: () => taskFlowApi.assignableUsers().then((response) => response.data as User[]),
@@ -340,6 +416,51 @@ export function TaskDrawer({
       (err as { response?: { data?: { detail?: string } } })?.response?.data
         ?.detail ?? "Xatolik"
     );
+  }
+
+  async function downloadAttachedFile(file: TaskFile) {
+    try {
+      const response = await tasksApi.downloadFile(taskId, file.id);
+      const url = URL.createObjectURL(response.data as Blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.filename;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Let the browser start consuming the URL before releasing it.
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (err) {
+      setMutationError(asDetail(err));
+    }
+  }
+
+  async function openAttachedFile(file: TaskFile) {
+    const cachedUrl = fileUrls[file.id];
+    if (cachedUrl) {
+      window.open(cachedUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // Open synchronously from the click gesture; waiting for the authenticated
+    // download first would make browsers treat the new tab as a blocked popup.
+    const opened = window.open("about:blank", "_blank");
+    if (!opened) {
+      setMutationError("Brauzer yangi oynani blokladi. Popup ruxsatini yoqing.");
+      return;
+    }
+    opened.opener = null;
+    try {
+      const url = URL.createObjectURL(
+        (await tasksApi.downloadFile(taskId, file.id)).data as Blob,
+      );
+      opened.location.replace(url);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      opened.close();
+      setMutationError(asDetail(err));
+    }
   }
 
   const statusMutation = useMutation({
@@ -822,6 +943,85 @@ export function TaskDrawer({
                   </section>
                 )}
 
+                {taskFiles.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="attach_file" className="h-3.5 w-3.5" />
+                      Biriktirilgan fayllar ({taskFiles.length})
+                    </h3>
+                    {taskFiles.some(isImageFile) && (
+                      <div className="flex flex-wrap gap-2">
+                        {taskFiles.filter(isImageFile).map((file) => (
+                          <button
+                            key={file.id}
+                            type="button"
+                            className="h-20 w-20 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            title={`${file.filename} — katta ko'rish`}
+                            onClick={() => setPreviewFile(file)}
+                          >
+                            {fileUrls[file.id] ? (
+                              <img
+                                src={fileUrls[file.id]}
+                                alt={file.filename}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-full items-center justify-center text-muted-foreground">
+                                <MSIcon name="image" className="h-5 w-5" />
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <ul className="space-y-1">
+                      {taskFiles.map((file) => (
+                        <li
+                          key={file.id}
+                          className="rounded-md border px-2.5 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <MSIcon
+                              name={isAudioFile(file) ? "music_note" : isImageFile(file) ? "image" : "attach_file"}
+                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                            />
+                            <span className="min-w-0 flex-1 truncate" title={file.filename}>
+                              {file.filename}
+                            </span>
+                            <span className="shrink-0 text-muted-foreground">
+                              {formatBytes(file.size_bytes)}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => openAttachedFile(file)}
+                            >
+                              Ochish
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => downloadAttachedFile(file)}
+                            >
+                              Yuklash
+                            </Button>
+                          </div>
+                          {isAudioFile(file) && fileUrls[file.id] && (
+                            <audio controls preload="metadata" className="mt-2 h-8 w-full">
+                              <source src={fileUrls[file.id]} type={file.content_type ?? undefined} />
+                              Brauzeringiz audio tinglashni qo'llab-quvvatlamaydi.
+                            </audio>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
                 <section className="grid grid-cols-2 gap-3">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
@@ -1107,26 +1307,6 @@ export function TaskDrawer({
                         ),
                       )}
                     </ul>
-                  </section>
-                )}
-
-                {task.tags.length > 0 && (
-                  <section>
-                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                      <MSIcon name="sell" className="h-3.5 w-3.5" />
-                      Teglar
-                    </h3>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {task.tags.map((tag) => (
-                        <Badge
-                          key={tag}
-                          variant="secondary"
-                          className="font-normal"
-                        >
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
                   </section>
                 )}
 
@@ -1944,6 +2124,29 @@ export function TaskDrawer({
           deadline={task.deadline}
         />
       )}
+      <Dialog
+        open={previewFile !== null}
+        onOpenChange={(open) => !open && setPreviewFile(null)}
+      >
+        <DialogContent className="max-h-[92dvh] max-w-[96vw] overflow-auto p-4 sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="pr-7 text-sm break-all">
+              {previewFile?.filename}
+            </DialogTitle>
+          </DialogHeader>
+          {previewFile && fileUrls[previewFile.id] ? (
+            <img
+              src={fileUrls[previewFile.id]}
+              alt={previewFile.filename}
+              className="mx-auto max-h-[75dvh] w-auto max-w-full object-contain"
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Rasm yuklanmoqda…
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

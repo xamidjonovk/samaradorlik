@@ -132,6 +132,8 @@ class ProfileSelfUpdate(BaseModel):
     # deliberately absent — this whitelist IS the enforcement, same as for
     # role/level/department_id above.
     role_description_self: Optional[str] = Field(default=None, max_length=2000)
+    # Nullable by design: an explicit null clears the quick-task preference.
+    default_task_source_id: Optional[UUID] = None
 
 
 class UserOut(BaseModel):
@@ -171,6 +173,7 @@ class UserOut(BaseModel):
     role_description_self: Optional[str] = None
     # Display-only job position. Never reaches the LLM (see models.User).
     job_title: Optional[str] = None
+    default_task_source_id: Optional[UUID] = None
 
     # Derived from users.telegram_user_id — whether the account is bound to a
     # Telegram account. Distinct from the legacy free-text `telegram` profile

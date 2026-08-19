@@ -249,6 +249,7 @@ async def create_submission(
     transcript: Optional[str] = Form(None),
     audio: Optional[UploadFile] = File(None),
     files: List[UploadFile] = File(default_factory=list),
+    source_id: Optional[uuid.UUID] = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(_SUBMIT),
 ):
@@ -260,6 +261,11 @@ async def create_submission(
     """
     text_value = (text or "").strip() or None
     transcript_value = (transcript or "").strip() or None
+
+    if source_id is not None:
+        from app.domains.task_sources import service as source_svc
+        if await source_svc.get_source(db, source_id) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
 
     audio_bytes: bytes | None = None
     audio_mime: str | None = None
@@ -305,6 +311,7 @@ async def create_submission(
 
     sub = AssistantSubmission(
         creator_id=current_user.id,
+        source_id=source_id,
         modality=modality,
         text_input=text_value,
         transcript=transcript_value,
@@ -521,6 +528,7 @@ async def route_draft(
         priority=TaskPriority(priority),
         creator_id=current_user.id,
         department_id=body.department_id,
+        source_id=await _draft_source_id(db, draft),
         deadline=body.deadline or draft.deadline,
         status=TaskStatus.CREATED,
     )
@@ -857,6 +865,7 @@ async def _mint_task(
     deadline: datetime | None,
     assignee_ids: list[uuid.UUID],
     department_id: uuid.UUID | None,
+    source_id: uuid.UUID | None = None,
 ):
     """Create a real Task — the same path `route_draft` has always used."""
     from app.domains.taskflow import service as flow_service
@@ -874,6 +883,7 @@ async def _mint_task(
         priority=TaskPriority((priority or "medium").lower()),
         creator_id=actor.id,
         department_id=department_id,
+        source_id=source_id,
         deadline=deadline,
         status=TaskStatus.CREATED,
     )
@@ -891,6 +901,13 @@ async def _mint_task(
         )
     task.status = TaskStatus.ASSIGNED
     return task
+
+
+async def _draft_source_id(db: AsyncSession, draft: AssistantDraft) -> uuid.UUID | None:
+    """Return the submission's immutable source, including legacy nulls."""
+    return await db.scalar(
+        select(AssistantSubmission.source_id).where(AssistantSubmission.id == draft.submission_id)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1252,6 +1269,7 @@ async def route_draft_task(
         deadline=row.deadline,
         assignee_ids=list(body.assignee_ids),
         department_id=body.department_id,
+        source_id=await _draft_source_id(db, draft),
     )
 
     row.state = DraftTaskState.ROUTED.value
@@ -1348,6 +1366,7 @@ async def route_all_draft_tasks(
                 deadline=row.deadline,
                 assignee_ids=list(item.assignee_ids),
                 department_id=body.department_id,
+                source_id=await _draft_source_id(db, draft),
             )
             row.state = DraftTaskState.ROUTED.value
             row.routed_task_id = task.id
