@@ -38,6 +38,7 @@ from app.domains.tasks.models import (
     TaskComment,
     TaskDependency,
     TaskFile,
+    TaskFlag,
     TaskFlagType,
     TaskFormField,
     TaskFormFieldValue,
@@ -950,6 +951,10 @@ async def list_tasks(
         None,
         description="Dashboard source-table bucket — same definition as /tasks/source-stats.",
     ),
+    delayed: Literal["all", "exclude", "pending", "done"] | None = Query(
+        None,
+        description="Filter by the active delayed flag for paginated task pages.",
+    ),
     scope: Literal["mine", "department", "all", "auto", "dashboard"] = Query(
         "mine",
         description=(
@@ -1014,6 +1019,21 @@ async def list_tasks(
         bucket_filter = _bucket_filter(bucket)
         if bucket_filter is not None:
             filters.append(bucket_filter)
+    if delayed:
+        delayed_task_ids = select(TaskFlag.task_id).where(
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+        if delayed == "exclude":
+            filters.append(Task.id.not_in(delayed_task_ids))
+        else:
+            filters.append(Task.id.in_(delayed_task_ids))
+            if delayed != "all":
+                filters.append(
+                    Task.status.in_(_DONE_STATUSES)
+                    if delayed == "done"
+                    else Task.status.notin_(_DONE_STATUSES)
+                )
 
     count_result = await db.execute(select(func.count()).select_from(Task).where(*filters))
     total = count_result.scalar()
@@ -1510,6 +1530,7 @@ async def create_quick_voice_task(
                         delivery_markers = set(claimed_task.tags or [])
                         continue
                     delivery_markers.add(f"quick_voice_audio:{uid}")
+                    delivery_markers.add(f"quick_voice_files:{uid}")
                     delivery_markers.add(f"quick_voice_notification:{uid}")
                     claimed_task.tags = list(delivery_markers)
                     await db.commit()

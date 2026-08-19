@@ -116,10 +116,6 @@ const PRIORITY_ORDER: Record<TaskPriority, number> = { high: 0, medium: 1, low: 
 // qo'yadi, tozalamaydi: app/domains/tasks/flags.py), shuning uchun topshiriq
 // bajarilgandan keyin ham kechikkanlar orasida qoladi — faqat «Bajarilmagan»
 // sahifasidan «Bajarilgan» sahifasiga o'tadi.
-function isDelayedTask(task: Task): boolean {
-  return (task.active_flags ?? []).includes("delayed");
-}
-
 // "Bajarilgan" = yakunlangan yoki arxivlangan. Bekor qilingani bajarilgan emas,
 // shuning uchun u "Bajarilmagan" tomonda qoladi.
 function isDoneTask(task: Task): boolean {
@@ -138,7 +134,10 @@ type SortKey = "title" | "status" | "priority" | "deadline" | "created_at";
 type SortDir = "asc" | "desc";
 
 const ALL = "__all__";
-const PAGE_SIZE = 50;
+const DELAYED_ALL = "__delayed_all__";
+const DELAYED_ONLY = "delayed";
+const NOT_DELAYED = "not_delayed";
+const PAGE_SIZE = 10;
 
 // Ro'yxat «menga topshirilgan» va «men yaratgan» topshiriqlarni birga
 // ko'rsatadi (serverdagi `_mine_filter` ikkalasini ham oladi). Bu chalkashlik
@@ -172,6 +171,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
   const me = useAuthStore((s) => s.user);
   const searchParams = useSearchParams();
   const [status, setStatus] = useState<string>(ALL);
+  const [delayedFilter, setDelayedFilter] = useState<string>(DELAYED_ALL);
   const [priority, setPriority] = useState<string>(ALL);
   const [department, setDepartment] = useState<string>(ALL);
   const [assignee, setAssignee] = useState<string>(ALL);
@@ -221,6 +221,10 @@ export function TasksView({ mode }: { mode: TasksMode }) {
 
   const serverParams = useMemo(() => {
     const p: Record<string, unknown> = { page, page_size: PAGE_SIZE };
+    if (mode === "delayed_done") p.delayed = "done";
+    else if (mode === "delayed_pending") p.delayed = "pending";
+    else if (delayedFilter === DELAYED_ONLY) p.delayed = "all";
+    else if (delayedFilter === NOT_DELAYED) p.delayed = "exclude";
     if (status !== ALL) p.status = status;
     if (priority !== ALL) p.priority = priority;
     if (department !== ALL) p.department_id = department;
@@ -233,11 +237,14 @@ export function TasksView({ mode }: { mode: TasksMode }) {
     if (sourceId) p.source_id = sourceId;
     const creatorId = searchParams.get("creator_id");
     if (creatorId) p.creator_id = creatorId;
-    const scope = searchParams.get("scope");
-    if (scope) p.scope = scope;
+    // Asosiy ro'yxat foydalanuvchining roli ruxsat bergan eng keng qamrovni
+    // ko'rsatadi: SUPER_ADMIN/RAHBAR — barcha, BO'LIM BOSHLIG'I — bo'lim,
+    // oddiy xodim — o'zi qatnashgan topshiriqlar. Dashboard drill-down aniq
+    // scope yuborsa, o'sha qiymat ustun turadi.
+    p.scope = searchParams.get("scope") ?? "auto";
     if (search.trim()) p.search = search.trim();
     return p;
-  }, [page, status, priority, department, assignee, deadlineFrom, deadlineTo, search, searchParams]);
+  }, [page, status, delayedFilter, priority, department, assignee, deadlineFrom, deadlineTo, search, searchParams, mode]);
 
   // Kechikkan (bajarilmagan) topshiriqlar — serverdan, sidebar belgisi bilan
   // bitta so'rovdan.
@@ -299,18 +306,25 @@ export function TasksView({ mode }: { mode: TasksMode }) {
     });
   }, [data, priority, role, me?.id, tag, deadlineFrom, deadlineTo, sortKey, sortDir]);
 
-  // Rejimni yo'l belgilaydi: oddiy ro'yxatda kechikkanlar ko'rinmaydi, ular
-  // o'z sahifalarida turadi.
-  const visibleTasks = useMemo(() => {
-    if (mode === "all") return filteredSorted.filter((t) => !isDelayedTask(t));
-    const delayed = filteredSorted.filter(isDelayedTask);
-    return mode === "delayed_done"
-      ? delayed.filter(isDoneTask)
-      : delayed.filter((t) => !isDoneTask(t));
-  }, [filteredSorted, mode]);
+  // Rejim filtri serverda paginationdan OLDIN qo'llanadi. Aks holda sahifa
+  // 10 ta satr olib, keyin delayed satrlarni yashirganda bo'sh/qisqa chiqardi.
+  const visibleTasks = filteredSorted;
 
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const paginationPages = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, index) => index + 1);
+    }
+    const values = new Set([1, totalPages, page - 1, page, page + 1]);
+    return [...values]
+      .filter((value) => value >= 1 && value <= totalPages)
+      .sort((a, b) => a - b);
+  }, [page, totalPages]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -323,6 +337,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
 
   function resetFilters() {
     setStatus(ALL);
+    setDelayedFilter(DELAYED_ALL);
     setPriority(ALL);
     setDepartment(ALL);
     setAssignee(ALL);
@@ -336,6 +351,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
 
   const activeFilters =
     (status !== ALL ? 1 : 0) +
+    (mode === "all" && delayedFilter !== DELAYED_ALL ? 1 : 0) +
     (priority !== ALL ? 1 : 0) +
     (department !== ALL ? 1 : 0) +
     (assignee !== ALL ? 1 : 0) +
@@ -398,6 +414,25 @@ export function TasksView({ mode }: { mode: TasksMode }) {
             ))}
           </SelectContent>
         </Select>
+
+        {mode === "all" && (
+          <Select
+            value={delayedFilter}
+            onValueChange={(value) => {
+              setDelayedFilter(value);
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="w-auto min-w-[150px] h-9 text-sm">
+              <SelectValue placeholder="Muddat holati" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={DELAYED_ALL}>Barcha muddatlar</SelectItem>
+              <SelectItem value={DELAYED_ONLY}>Kechikkan</SelectItem>
+              <SelectItem value={NOT_DELAYED}>Kechikmagan</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
 
         <Select
           value={priority}
@@ -549,6 +584,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[90px]">№</TableHead>
               <SortableHeader sortKey="title" label="Sarlavha" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <SortableHeader sortKey="status" label="Holat" active={sortKey} dir={sortDir} onClick={toggleSort} />
               <SortableHeader sortKey="priority" label="Ustunlik" active={sortKey} dir={sortDir} onClick={toggleSort} />
@@ -566,7 +602,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
             {isLoading ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: 11 }).map((__, j) => (
+                  {Array.from({ length: 12 }).map((__, j) => (
                     <TableCell key={j}>
                       <Skeleton className="h-4 w-full" />
                     </TableCell>
@@ -575,7 +611,7 @@ export function TasksView({ mode }: { mode: TasksMode }) {
               ))
             ) : visibleTasks.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={11} className="text-center text-sm text-muted-foreground py-10">
+                <TableCell colSpan={12} className="text-center text-sm text-muted-foreground py-10">
                   {MODE_EMPTY[mode]}
                 </TableCell>
               </TableRow>
@@ -617,30 +653,59 @@ export function TasksView({ mode }: { mode: TasksMode }) {
       </div>
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <nav
+          aria-label="Topshiriqlar sahifalari"
+          className="flex items-center justify-between gap-3"
+        >
           <p className="text-xs text-muted-foreground">
             Sahifa {page} / {totalPages}
             {isFetching && " · yuklanmoqda..."}
           </p>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-1">
             <Button
               variant="outline"
+              size="sm"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="min-h-11"
+              aria-label="Oldingi sahifa"
+              className="min-h-10"
             >
-              Oldingi
+              <MSIcon name="chevron_left" className="h-4 w-4" />
+              <span className="hidden sm:inline">Oldingi</span>
             </Button>
+            {paginationPages.map((pageNumber, index) => {
+              const previous = paginationPages[index - 1];
+              return (
+                <div key={pageNumber} className="contents">
+                  {previous && pageNumber - previous > 1 && (
+                    <span className="px-1 text-sm text-muted-foreground">…</span>
+                  )}
+                  <Button
+                    variant={pageNumber === page ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setPage(pageNumber)}
+                    aria-current={pageNumber === page ? "page" : undefined}
+                    aria-label={`${pageNumber}-sahifa`}
+                    className="min-h-10 min-w-10 px-2"
+                  >
+                    {pageNumber}
+                  </Button>
+                </div>
+              );
+            })}
             <Button
               variant="outline"
+              size="sm"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="min-h-11"
+              aria-label="Keyingi sahifa"
+              className="min-h-10"
             >
-              Keyingi
+              <span className="hidden sm:inline">Keyingi</span>
+              <MSIcon name="chevron_right" className="h-4 w-4" />
             </Button>
           </div>
-        </div>
+        </nav>
       )}
 
       {showCreate && <CreateTaskForm open={showCreate} onClose={() => setShowCreate(false)} />}
@@ -736,6 +801,11 @@ function TaskRow({
       onClick={() => onOpen(task)}
       className={cn("cursor-pointer", isOverdue && "bg-destructive/5")}
     >
+      <TableCell className="w-[90px] font-mono text-xs font-medium text-muted-foreground">
+        <span title={`UUID: ${task.id}`}>
+          #{task.number}
+        </span>
+      </TableCell>
       <TableCell className="font-medium max-w-[320px]">
         <div className="flex items-start gap-1.5">
           <DirectionBadge direction={taskDirection(task, meId)} />
@@ -835,6 +905,12 @@ function TaskMobileCard({
         isOverdue && "border-destructive/40 bg-destructive/5"
       )}
     >
+      <p
+        className="mb-1 font-mono text-[10px] text-muted-foreground"
+        title={`UUID: ${task.id}`}
+      >
+        № {task.number}
+      </p>
       <p className="font-medium text-sm leading-snug mb-2 line-clamp-2 flex items-start gap-1.5">
         <DirectionBadge direction={taskDirection(task, meId)} />
         <span>{task.title}</span>

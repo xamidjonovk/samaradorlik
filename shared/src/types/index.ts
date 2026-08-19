@@ -1029,6 +1029,8 @@ export interface CalendarOverlapSummary {
 
 export interface Task {
   id: string;
+  /** Odam o'qishi uchun global ketma-ket topshiriq raqami. */
+  number: number;
   title: string;
   description?: string;
   type: TaskType;

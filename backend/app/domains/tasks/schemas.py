@@ -479,6 +479,7 @@ class LastRejectionOut(BaseModel):
 
 class TaskOut(BaseModel):
     id: UUID
+    number: int
     title: str
     description: Optional[str] = None
     type: TaskType

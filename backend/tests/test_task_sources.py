@@ -20,7 +20,15 @@ from app.domains.auth.deps import get_current_user
 from app.domains.notifications.models import Notification, NotificationSendLog
 from app.domains.task_sources.models import TaskSource
 from app.domains.tasks import api as tasks_api
-from app.domains.tasks.models import Task, TaskApproval, TaskAssignee, TaskFile, TaskStatus
+from app.domains.tasks.models import (
+    Task,
+    TaskApproval,
+    TaskAssignee,
+    TaskFile,
+    TaskFlag,
+    TaskFlagType,
+    TaskStatus,
+)
 from app.domains.users.models import User
 from app.main import app
 from app.shared.core.rbac import Role
@@ -289,6 +297,38 @@ async def test_create_task_rejects_unknown_source(actors):
         _release()
 
 
+async def test_new_tasks_receive_increasing_human_numbers(actors):
+    client = await _client_for(actors["admin"])
+    try:
+        first = await client.post(
+            "/v1/tasks",
+            json={
+                "title": "Ketma-ket raqam birinchi",
+                "assignee_ids": [str(actors["xodim"])],
+            },
+        )
+        second = await client.post(
+            "/v1/tasks",
+            json={
+                "title": "Ketma-ket raqam ikkinchi",
+                "assignee_ids": [str(actors["xodim"])],
+            },
+        )
+
+        assert first.status_code == 201, first.text
+        assert second.status_code == 201, second.text
+        first_body = first.json()
+        second_body = second.json()
+        actors["tasks"].extend(
+            [uuid.UUID(first_body["id"]), uuid.UUID(second_body["id"])]
+        )
+        assert isinstance(first_body["number"], int)
+        assert second_body["number"] > first_body["number"]
+    finally:
+        await client.aclose()
+        _release()
+
+
 async def test_profile_default_source_roundtrip_and_clear(actors):
     """A user can choose a live source as their composer default and clear it."""
     source_id = uuid.uuid4()
@@ -356,6 +396,97 @@ async def test_task_list_orders_newest_created_first(actors):
         assert response.status_code == 200, response.text
         ids = [item["id"] for item in response.json()["items"]]
         assert ids.index(str(newer_id)) < ids.index(str(older_id))
+    finally:
+        await client.aclose()
+        _release()
+
+
+async def test_task_list_paginates_after_delayed_mode_filter(actors):
+    regular_ids = [uuid.uuid4() for _ in range(11)]
+    delayed_pending_id = uuid.uuid4()
+    delayed_done_id = uuid.uuid4()
+    actors["tasks"].extend([*regular_ids, delayed_pending_id, delayed_done_id])
+
+    async with AsyncSessionLocal() as db:
+        db.add_all(
+            [
+                Task(
+                    id=task_id,
+                    title=f"Oddiy pagination {index}",
+                    creator_id=actors["admin"],
+                    status=TaskStatus.CREATED,
+                )
+                for index, task_id in enumerate(regular_ids)
+            ]
+            + [
+                Task(
+                    id=delayed_pending_id,
+                    title="Kechikkan bajarilmagan",
+                    creator_id=actors["admin"],
+                    status=TaskStatus.ASSIGNED,
+                ),
+                Task(
+                    id=delayed_done_id,
+                    title="Kechikkan bajarilgan",
+                    creator_id=actors["admin"],
+                    status=TaskStatus.COMPLETED,
+                ),
+            ]
+        )
+        await db.flush()
+        db.add_all(
+            [
+                TaskFlag(
+                    task_id=delayed_pending_id,
+                    flag_type=TaskFlagType.DELAYED,
+                ),
+                TaskFlag(
+                    task_id=delayed_done_id,
+                    flag_type=TaskFlagType.DELAYED,
+                ),
+            ]
+        )
+        await db.commit()
+
+    client = await _client_for(actors["admin"])
+    try:
+        first = await client.get(
+            "/v1/tasks",
+            params={"delayed": "exclude", "page": 1, "page_size": 10},
+        )
+        second = await client.get(
+            "/v1/tasks",
+            params={"delayed": "exclude", "page": 2, "page_size": 10},
+        )
+        pending = await client.get(
+            "/v1/tasks",
+            params={"delayed": "pending", "page_size": 10},
+        )
+        done = await client.get(
+            "/v1/tasks",
+            params={"delayed": "done", "page_size": 10},
+        )
+        all_delayed = await client.get(
+            "/v1/tasks",
+            params={"delayed": "all", "page_size": 10},
+        )
+
+        assert first.status_code == 200, first.text
+        assert first.json()["total"] == 11
+        assert len(first.json()["items"]) == 10
+        assert second.json()["total"] == 11
+        assert len(second.json()["items"]) == 1
+        assert [item["id"] for item in pending.json()["items"]] == [
+            str(delayed_pending_id)
+        ]
+        assert [item["id"] for item in done.json()["items"]] == [
+            str(delayed_done_id)
+        ]
+        assert all_delayed.json()["total"] == 2
+        assert {item["id"] for item in all_delayed.json()["items"]} == {
+            str(delayed_pending_id),
+            str(delayed_done_id),
+        }
     finally:
         await client.aclose()
         _release()
@@ -696,6 +827,7 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
 
     task_id = uuid.uuid4()
     file_id = uuid.uuid4()
+    attachment_id = uuid.uuid4()
     actors["tasks"].append(task_id)
     async with AsyncSessionLocal() as db:
         db.add(
@@ -726,6 +858,17 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
                 content_type="audio/webm",
             )
         )
+        db.add(
+            TaskFile(
+                id=attachment_id,
+                task_id=task_id,
+                user_id=actors["admin"],
+                minio_key=f"tasks/{task_id}/evidence.jpg",
+                filename="evidence.jpg",
+                size_bytes=5,
+                content_type="image/jpeg",
+            )
+        )
         await db.commit()
 
     class AudioStream:
@@ -740,10 +883,16 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
 
     publish_event = AsyncMock(return_value=None)
     send_audio = AsyncMock(return_value={"sent": True, "message_id": 777})
+    send_attachment = AsyncMock(return_value={"sent": True, "message_id": 778})
     publish_notification = AsyncMock(return_value=None)
     monkeypatch.setattr(storage, "get_object_stream", lambda _key: AudioStream())
     monkeypatch.setattr(task_events, "publish_task_created", publish_event)
     monkeypatch.setattr(telegram_sender, "send_audio_to_user", send_audio)
+    monkeypatch.setattr(
+        telegram_sender,
+        "send_attachment_to_user",
+        send_attachment,
+    )
     monkeypatch.setattr(publisher, "publish", publish_notification)
     monkeypatch.setattr(keyboards, "build_task_keyboard", lambda _task: None)
     monkeypatch.setattr(
@@ -766,6 +915,9 @@ async def test_duplicate_quick_voice_worker_attempt_delivers_only_once(actors, m
     assert {result["status"] for result in results} == {"audio_only", "duplicate"}
     publish_event.assert_awaited_once()
     send_audio.assert_awaited_once()
+    send_attachment.assert_awaited_once()
+    assert send_attachment.await_args.kwargs["filename"] == "evidence.jpg"
+    assert send_attachment.await_args.kwargs["mime_type"] == "image/jpeg"
     publish_notification.assert_awaited_once()
 
 

@@ -152,17 +152,29 @@ async def _process(
         typed_note = ""
         if typed_note_prefix in (task.description or ""):
             typed_note = (task.description or "").split(typed_note_prefix, 1)[1].strip()
-        attachment_names = (
+        attachment_files = (
             await db.execute(
-                select(TaskFile.filename).where(
-                    TaskFile.task_id == task.id,
-                    TaskFile.id != audio_file.id,
+                select(TaskFile)
+                .where(
+                    TaskFile.task_id == task.id, TaskFile.id != audio_file.id
                 )
+                .order_by(TaskFile.created_at.asc(), TaskFile.id.asc())
             )
         ).scalars().all()
+        attachment_payloads: list[tuple[TaskFile, bytes]] = []
+        for attachment in attachment_files:
+            attachment_stream = get_object_stream(attachment.minio_key)
+            try:
+                attachment_content = attachment_stream.read()
+            finally:
+                attachment_stream.close()
+                attachment_stream.release_conn()
+            attachment_payloads.append((attachment, attachment_content))
 
         markup = keyboards.build_task_keyboard(task)
-        caption_details = _caption_details(task.description, list(attachment_names))
+        caption_details = _caption_details(
+            task.description, [item.filename for item in attachment_files]
+        )
         caption = (
             "🎙 <b>Tezkor ovozli topshiriq</b>\n"
             f"Kimdan: <b>{html.escape(creator.full_name)}</b>"
@@ -190,6 +202,35 @@ async def _process(
                 markers.add(audio_marker)
                 if message_id := result.get("message_id"):
                     markers.add(f"quick_voice_message:{uid}:{message_id}")
+                task.tags = list(markers)
+                await db.commit()
+
+            attachments_marker = f"quick_voice_files:{uid}"
+            if delivery_owned and attachments_marker not in markers:
+                for attachment, content in attachment_payloads:
+                    attachment_marker = (
+                        f"quick_voice_file:{uid}:{attachment.id}"
+                    )
+                    if attachment_marker in markers:
+                        continue
+                    result = await sender.send_attachment_to_user(
+                        db,
+                        user_id=uid,
+                        content=content,
+                        filename=attachment.filename,
+                        mime_type=(
+                            attachment.content_type or "application/octet-stream"
+                        ),
+                    )
+                    if result.get("sent") is False:
+                        raise RuntimeError(
+                            "Telegram attachment delivery failed "
+                            f"for {uid}/{attachment.id}: {result.get('error')}"
+                        )
+                    markers.add(attachment_marker)
+                    task.tags = list(markers)
+                    await db.commit()
+                markers.add(attachments_marker)
                 task.tags = list(markers)
                 await db.commit()
 
