@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import pathlib
+import random
 import re
 import subprocess
 import tempfile
@@ -239,7 +240,7 @@ def _run_finalize_sync(session_id: str, template_context: dict | None = None) ->
         from app.domains.audio.gemini_client import transcribe_meeting
         transcription: MeetingTranscription = transcribe_meeting(
             session_webm,
-            languages=["uz", "ru"],
+            languages=[_settings.STT_LANGUAGE or "uz"],
             mime_type="audio/webm",
             template_context=template_context,
         )
@@ -305,6 +306,7 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
         mark_run_failed,
         mark_run_started,
         get_step_result,
+        MAX_AUTO_RETRIES,
         PipelineStep,
     )
     from sqlalchemy import select
@@ -421,9 +423,29 @@ async def finalize_session(session_id: str, user_id: str = "") -> None:
                 )
                 raise
             except _TransientSTTError as exc:
-                # Will be retried on Kafka redeliver
-                await mark_run_failed(db, run, error_reason=str(exc)[:512], retrying=True)
+                attempt_number = (run.retry_count or 0) + 1
+                if attempt_number >= MAX_AUTO_RETRIES:
+                    reason = "stt_retry_exhausted"
+                    await mark_run_failed(
+                        db, run, error_reason=reason, retrying=False
+                    )
+                    await db.commit()
+                    await _mark_session_status(
+                        session_id,
+                        AudioSessionStatus.ERROR,
+                        error_reason=reason,
+                    )
+                    raise _PermanentSTTError(
+                        f"{reason}: {attempt_number} attempts failed: {exc}"
+                    ) from exc
+
+                await mark_run_failed(
+                    db, run, error_reason=str(exc)[:512], retrying=True
+                )
                 await db.commit()
+                # Persistent retry_count drives exponential backoff across
+                # worker restarts; jitter prevents synchronized retry storms.
+                exc.retry_after_seconds = min(2 ** attempt_number, 30) + random.uniform(0, 1)
                 raise
 
             # Checkpoint: strip large utterances list from stored result to keep

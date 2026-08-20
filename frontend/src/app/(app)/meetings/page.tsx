@@ -400,7 +400,7 @@ function MeetingTranscriptPanel({ sessionId }: { sessionId: string }) {
           // Long meetings can legitimately take well over two minutes. Keep
           // polling while the backend explicitly reports PROCESSING, with a
           // capped backoff to avoid hammering the API.
-          schedule(load, Math.min(4000 + processingAttempts * 1000, 15_000));
+          schedule(load, Math.min(1500 + processingAttempts * 500, 5_000));
           return;
         }
 

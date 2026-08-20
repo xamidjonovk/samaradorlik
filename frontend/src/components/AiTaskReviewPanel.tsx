@@ -371,22 +371,24 @@ export function AiTaskReviewPanel({ sessionId, className }: AiTaskReviewPanelPro
       } catch (err) {
         if (cancelled) return;
         if (err instanceof TranscriptError && err.status === 425) {
-          timer = window.setTimeout(poll, 6000);
+          timer = window.setTimeout(poll, 2500);
           return;
         }
         if (!(err instanceof TranscriptError) || err.status >= 500) {
-          timer = window.setTimeout(poll, 6000);
+          timer = window.setTimeout(poll, 2500);
           return;
         }
         setPolling(false);
         return;
       }
 
-      if (readyAttempts >= 30) {
+      // Keep the original two-minute analysis window after shortening the
+      // polling cadence from 4s to 2s for faster perceived completion.
+      if (readyAttempts >= 60) {
         setPolling(false);
         return;
       }
-      timer = window.setTimeout(poll, 4000);
+      timer = window.setTimeout(poll, 2000);
     };
 
     void poll();

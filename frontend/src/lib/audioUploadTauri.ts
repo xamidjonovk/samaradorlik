@@ -25,9 +25,6 @@ import {
 } from "@/lib/audioChunkQueueAdapter";
 import { refreshAccessToken } from "@/lib/apiClient";
 
-// Upload endpoint — matches the SW's POST target
-const UPLOAD_URL = "/api/audio/chunk";
-
 // How often to poll for pending chunks (ms)
 const POLL_INTERVAL_MS = 5_000;
 
@@ -58,6 +55,18 @@ export type UploadEvent = UploadProgressEvent | UploadErrorEvent;
 
 type UploadEventHandler = (event: UploadEvent) => void;
 const handlers = new Set<UploadEventHandler>();
+
+function chunkUploadUrl(sessionId: string): string {
+  return `/api/v1/audio/sessions/${sessionId}/chunks`;
+}
+
+function buildChunkForm(chunk: Awaited<ReturnType<typeof getPending>>[number]): FormData {
+  const form = new FormData();
+  form.append("sequence", String(chunk.sequence));
+  form.append("checksum", chunk.checksum);
+  form.append("chunk", chunk.blob, `chunk-${chunk.sequence}.webm`);
+  return form;
+}
 
 // ─── public API ───────────────────────────────────────────────────────────────
 
@@ -138,13 +147,9 @@ async function runUploadPass(): Promise<void> {
       try {
         await updateStatus(chunk.chunk_id, "uploading");
 
-        const form = new FormData();
-        form.append("session_id", chunk.session_id);
-        form.append("sequence", String(chunk.sequence));
-        form.append("checksum", chunk.checksum);
-        form.append("file", chunk.blob, `chunk_${chunk.sequence}.webm`);
+        const form = buildChunkForm(chunk);
 
-        let res = await fetch(UPLOAD_URL, {
+        let res = await fetch(chunkUploadUrl(chunk.session_id), {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
           body: form,
@@ -161,12 +166,8 @@ async function runUploadPass(): Promise<void> {
             break;
           }
           // Re-read the form body (FormData is consumed, must rebuild)
-          const retryForm = new FormData();
-          retryForm.append("session_id", chunk.session_id);
-          retryForm.append("sequence", String(chunk.sequence));
-          retryForm.append("checksum", chunk.checksum);
-          retryForm.append("file", chunk.blob, `chunk_${chunk.sequence}.webm`);
-          res = await fetch(UPLOAD_URL, {
+          const retryForm = buildChunkForm(chunk);
+          res = await fetch(chunkUploadUrl(chunk.session_id), {
             method: "POST",
             headers: { Authorization: `Bearer ${freshToken}` },
             body: retryForm,
@@ -175,7 +176,21 @@ async function runUploadPass(): Promise<void> {
           token = freshToken;
         }
 
-        if (!res.ok) {
+        if ([400, 404, 409, 410].includes(res.status)) {
+          const detail = await res.text().catch(() => res.statusText);
+          await markAcked(chunk.chunk_id);
+          handlers.forEach((h) =>
+            h({
+              type: "UPLOAD_ERROR",
+              chunkId: chunk.chunk_id,
+              sessionId: chunk.session_id,
+              error: `Permanent error ${res.status}: ${detail}`,
+            })
+          );
+          continue;
+        }
+
+        if (res.status !== 201) {
           throw new Error(`HTTP ${res.status} ${res.statusText}`);
         }
 

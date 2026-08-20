@@ -3,7 +3,7 @@
  *
  * Flow:
  *  1. User clicks Start → POST /api/v1/audio/sessions → server returns id
- *  2. getDisplayMedia + getUserMedia → MediaRecorder produces 2s Opus chunks
+ *  2. getDisplayMedia + getUserMedia → MediaRecorder produces 10s Opus chunks
  *  3. Each chunk → IndexedDB queue → SW triggered → POST /chunks/{id}
  *  4. Stop → PATCH /sessions/{id}/end → server fires AI analysis
  *
@@ -35,7 +35,7 @@ import { isTauri } from "@/lib/tauriEnv";
 // the session is finalised even if some chunks are still pending — they will
 // have been dropped by the SW (404/409/410) and will not corrupt the recording
 // since the server already has every successfully uploaded chunk.
-const DRAIN_TIMEOUT_MS = 30_000;
+const DRAIN_TIMEOUT_MS = 60_000;
 // Poll cadence for the upload queue. 200ms keeps the wait responsive without
 // hammering IDB.
 const DRAIN_POLL_MS = 200;

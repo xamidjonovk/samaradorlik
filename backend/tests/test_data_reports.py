@@ -130,12 +130,46 @@ def test_openai_client_uses_specialized_transcription_model(monkeypatch):
     assert result == {"text": "Salom dunyo"}
     assert captured["url"].endswith("/v1/audio/transcriptions")
     assert captured["data"]["model"] == "gpt-transcribe"
-    assert captured["data"]["language"] == "uz"
+    # OpenAI rejects `language=uz` with HTTP 400. Uzbek is carried in the
+    # prompt instead, while supported provider language codes remain explicit.
+    assert "language" not in captured["data"]
     assert captured["files"]["file"] == (
         "audio.webm",
         b"webm-audio",
         "audio/webm",
     )
+
+
+def test_openai_client_keeps_supported_transcription_language(monkeypatch):
+    captured: dict = {}
+
+    class Response:
+        text = ""
+        status_code = 200
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+        @staticmethod
+        def json():
+            return {"text": "Hello"}
+
+    def fake_post(_url, **kwargs):
+        captured.update(kwargs)
+        return Response()
+
+    monkeypatch.setattr(openai_client.settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai_client.httpx, "post", fake_post)
+
+    openai_client.transcribe_audio(
+        b"audio",
+        filename="audio.webm",
+        mime_type="audio/webm",
+        language="en",
+    )
+
+    assert captured["data"]["language"] == "en"
 
 
 def test_all_excel_ai_wrappers_use_openai(monkeypatch):

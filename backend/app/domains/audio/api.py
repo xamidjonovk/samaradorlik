@@ -1152,6 +1152,7 @@ async def retry_finalize(
     from app.shared.core.rbac import Role
     from app.shared.kafka.producer import get_producer, Topics
     from app.shared.core.config import settings as _settings
+    from app.domains.audio.pipeline_run import reset_retry_budget
 
     REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
 
@@ -1171,7 +1172,10 @@ async def retry_finalize(
             detail=f"Session is {session.status.value} — retry only allowed for ERROR sessions",
         )
 
+    previous_error_reason = session.error_reason
     session.status = AudioSessionStatus.PROCESSING
+    session.error_reason = None
+    await reset_retry_budget(db, session_id)
     await db.commit()
     await db.refresh(session)
 
@@ -1200,6 +1204,7 @@ async def retry_finalize(
         logger.error("Kafka retry-finalize publish failed session=%s: %s", session_id, exc)
         # Revert status so user knows to try again
         session.status = AudioSessionStatus.ERROR
+        session.error_reason = previous_error_reason
         await db.commit()
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

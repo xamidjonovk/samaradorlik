@@ -138,6 +138,10 @@ class Settings(BaseSettings):
     # accept audio input. Both use the same OPENAI_API_KEY.
     OPENAI_STT_MODEL: str = "gpt-transcribe"
     OPENAI_DIARIZATION_MODEL: str = "gpt-4o-transcribe-diarize"
+    # A meeting STT request must fail fast enough for Kafka retry/recovery to
+    # work. The previous 300s transport timeout made a 20s clip appear frozen.
+    OPENAI_STT_TIMEOUT_SECONDS: float = 90.0
+    OPENAI_STT_MAX_ATTEMPTS: int = 2
 
     # Batch meeting STT (projects-lvbo / projects-shcy)
     # When True the PATCH /sessions/{id}/end endpoint publishes to

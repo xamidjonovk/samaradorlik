@@ -308,6 +308,8 @@ def _inject_stubs() -> None:
             OPENAI_STT_MODEL = "gpt-transcribe"
             OPENAI_DIARIZATION_MODEL = "gpt-4o-transcribe-diarize"
             MEETING_GRACE_SECONDS = 120
+            STT_LANGUAGE = "uz"
+            OPENAI_STT_MAX_ATTEMPTS = 2
             MINIO_ENDPOINT = "localhost:9000"
             MINIO_ACCESS_KEY = "minio"
             MINIO_SECRET_KEY = "minio123"
@@ -500,6 +502,7 @@ def _inject_stubs() -> None:
             return {}
 
         pipeline_run_mod.PipelineStep = _PipelineStep
+        pipeline_run_mod.MAX_AUTO_RETRIES = 5
         pipeline_run_mod.get_or_create_run = _get_or_create_run
         pipeline_run_mod.step_needed = _step_needed
         pipeline_run_mod.mark_step_done = _mark_step_done
@@ -838,6 +841,7 @@ def test_meeting_transcription_passes_uzbek_language_hint(
     assert transport.call_args.kwargs["language"] == "uz"
     assert not transport.call_args.kwargs.get("diarize", False)
     assert "rasmiy yig'ilish" in transport.call_args.kwargs["prompt"]
+    assert "turkcha deb talqin qilmang" in transport.call_args.kwargs["prompt"]
     assert result.model_name == "gpt-transcribe"
     assert result.utterances[0].language == "uz"
 
@@ -872,6 +876,26 @@ def test_meeting_transcription_uses_whisper_without_openai_key(
     local.assert_called_once_with(audio_path, language="uz")
     remote.assert_not_called()
     assert result.model_name == "faster-whisper-small"
+
+
+def test_meeting_transcription_does_not_hide_permanent_provider_error(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    provider_error = _gemini_mod.OpenAIAPIError("invalid language")
+    monkeypatch.setattr(
+        _gemini_mod,
+        "transcribe_audio",
+        MagicMock(side_effect=provider_error),
+    )
+    local = MagicMock()
+    monkeypatch.setattr(_gemini_mod, "_transcribe_with_whisper", local)
+
+    with pytest.raises(_gemini_mod._PermanentSTTError, match="invalid language"):
+        _gemini_mod.transcribe_meeting(audio_path, languages=["uz"])
+
+    local.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

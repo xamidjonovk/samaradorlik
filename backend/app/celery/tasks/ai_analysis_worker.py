@@ -86,10 +86,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _SYSTEM_PROMPT = """\
-You are a government task extraction and meeting analysis assistant. \
-Given a meeting transcript, extract all actionable tasks, report requests, \
-and sentiment/urgency signals. \
-Respond ONLY with a valid JSON object — no markdown, no commentary. \
+Siz hokimlik yig'ilishlaridan topshiriqlarni ajratuvchi tahlilchisiz. \
+O'zbekcha transkriptni turkcha deb talqin qilmang va tarjima qilmang. \
+Faqat yig'ilishda aniq aytilgan topshiriq, mas'ul, muddat va hisobot talablarini \
+ajrating; taxminiy yoki o'ylab topilgan topshiriq qo'shmang. \
+Javobni faqat valid JSON obyektida qaytaring — markdown va izohsiz. \
 The JSON must conform to this schema:
 {
   "tasks": [
@@ -149,6 +150,11 @@ This name will be matched against the user database — use the exact full name 
 """
 
 
+def _extraction_token_budget(user_msg: str) -> int:
+    """Scale output cost to transcript size without starving long meetings."""
+    return max(1200, min(4096, len(user_msg) // 3))
+
+
 # ---------------------------------------------------------------------------
 # Provider: Claude (Anthropic SDK)
 # ---------------------------------------------------------------------------
@@ -192,7 +198,7 @@ def _call_openai_msg(user_msg: str) -> tuple[dict[str, Any], str]:
     raw_text = complete(
         system=_SYSTEM_PROMPT,
         user=user_msg,
-        max_output_tokens=4096,
+        max_output_tokens=_extraction_token_budget(user_msg),
         json_mode=True,
     )
     logger.debug("OpenAI raw response (first 400 chars): %r", raw_text[:400])

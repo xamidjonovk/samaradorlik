@@ -24,6 +24,12 @@ _SUPPORTED_AUDIO_MIMES = {
     "audio/webm",
 }
 
+# The transcription API does not accept every ISO-639 language code supported
+# by local Whisper. In particular, sending ``uz`` currently returns HTTP 400.
+# Keep the language in the prompt, but omit the provider parameter so OpenAI can
+# identify Uzbek speech without forcing the slow local-fallback path.
+_UNSUPPORTED_TRANSCRIPTION_LANGUAGE_PARAMS = {"uz", "uz-uz"}
+
 
 class OpenAIAPIError(RuntimeError):
     def __init__(
@@ -272,7 +278,8 @@ def transcribe_audio(
         raise OpenAIAPIError(f"{setting} sozlanmagan")
 
     form: dict[str, str] = {"model": model}
-    if language:
+    normalized_language = (language or "").strip().lower()
+    if language and normalized_language not in _UNSUPPORTED_TRANSCRIPTION_LANGUAGE_PARAMS:
         form["language"] = language
     if diarize:
         form.update(
@@ -288,7 +295,10 @@ def transcribe_audio(
             headers=_auth_headers(),
             data=form,
             files={"file": (filename, audio, mime_type)},
-            timeout=300.0,
+            timeout=max(
+                1.0,
+                float(getattr(settings, "OPENAI_STT_TIMEOUT_SECONDS", 90.0)),
+            ),
         )
         response.raise_for_status()
         data = response.json()

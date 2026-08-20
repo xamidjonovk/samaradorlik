@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 class _TransientSTTError(Exception):
     """Transient OpenAI failure; do not commit the Kafka offset."""
 
+    retry_after_seconds: float | None = None
+
 
 class _PermanentSTTError(Exception):
     """Permanent OpenAI or response-validation failure."""
@@ -45,20 +47,28 @@ class MeetingTranscription(BaseModel):
     )
 
 
+# Explicit rebuilding also supports the isolated module loader used by the
+# audio pipeline tests; normal application imports are already fully resolved.
+Utterance.model_rebuild(_types_namespace=globals())
+MeetingTranscription.model_rebuild(_types_namespace=globals())
+
+
 def _build_prompt(
     languages: list[str],
     template_context: dict | None = None,
 ) -> str:
     """Give the same Uzbek accuracy guidance used by the main AI microphone."""
 
-    language_text = ", ".join(languages) if languages else "uz, ru"
+    language_text = ", ".join(languages) if languages else "uz"
     context = template_context or {}
     meeting_name = context.get("name")
     meeting_hint = f"Yig'ilish nomi: {meeting_name}. " if meeting_name else ""
     return (
-        f"{meeting_hint}Bu {language_text} tillaridagi rasmiy yig'ilish audiosi. "
-        "Faqat aytilgan matnni aniq qaytaring. Ismlar, tashkilotlar, sonlar, "
-        "sanalar va topshiriqlarni o'zgartirmang."
+        f"{meeting_hint}Bu asosan o'zbek tilidagi ({language_text}) rasmiy "
+        "yig'ilish audiosi. O'zbek nutqini turkcha deb talqin qilmang va "
+        "turkchaga tarjima qilmang; o'zbek lotin yozuvida so'zma-so'z yozing. "
+        "Faqat audioda boshqa til aniq ishlatilgan joyni o'sha tilda qoldiring. "
+        "Ismlar, tashkilotlar, sonlar, sanalar va topshiriqlarni o'zgartirmang."
     )
 
 
@@ -166,8 +176,9 @@ def transcribe_meeting(
     except OSError as exc:
         raise _PermanentSTTError(f"Meeting audio could not be read: {path}") from exc
 
-    delay = 2.0
-    for attempt in range(5):
+    max_attempts = max(1, int(getattr(settings, "OPENAI_STT_MAX_ATTEMPTS", 2)))
+    delay = 1.0
+    for attempt in range(max_attempts):
         try:
             data = transcribe_audio(
                 audio,
@@ -187,22 +198,17 @@ def transcribe_meeting(
                 gemini_file_uri=None,
             )
         except OpenAIAPIError as exc:
-            if exc.retryable and attempt < 4:
+            if exc.retryable and attempt < max_attempts - 1:
                 logger.warning(
-                    "OpenAI meeting transcription attempt %d/5 failed; retrying in %.1fs: %s",
-                    attempt + 1,
+                    "OpenAI meeting transcription attempt %d/%d failed; retrying in %.1fs: %s",
+                    attempt + 1, max_attempts,
                     delay,
                     exc,
                 )
                 time.sleep(delay)
-                delay = min(delay * 2, 30.0)
+                delay = min(delay * 2, 8.0)
                 continue
-            logger.warning(
-                "OpenAI meeting transcription unavailable after %d attempt(s); "
-                "falling back to local faster-whisper: %s",
-                attempt + 1,
-                exc,
-            )
-            return _transcribe_with_whisper(path, language=language)
+            error_type = _TransientSTTError if exc.retryable else _PermanentSTTError
+            raise error_type(str(exc)) from exc
 
     raise _TransientSTTError("OpenAI transcription retries exhausted")

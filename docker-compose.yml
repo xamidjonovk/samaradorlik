@@ -199,7 +199,7 @@ services:
       # api process, so the key/model must be present here (workers also get it).
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.0-flash}
-      STT_PROVIDER: ${STT_PROVIDER:-gemini}
+      STT_PROVIDER: ${STT_PROVIDER:-openai}
       LLM_PROVIDER: ${LLM_PROVIDER:-claude}
       # Yandex Cloud — dashboarddagi "AI tahlil" ovozli yordamchisi
       # (SpeechKit STT/TTS + YandexGPT). Kalit bo'lmasa UI tugmani yashiradi.
@@ -279,9 +279,12 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_secret}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_BATCH_MODEL: ${GEMINI_BATCH_MODEL:-gemini-2.5-pro}
-      GEMINI_BATCH_ENABLED: ${GEMINI_BATCH_ENABLED:-true}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_STT_MODEL: ${OPENAI_STT_MODEL:-gpt-transcribe}
+      STT_PROVIDER: ${STT_PROVIDER:-openai}
+      STT_LANGUAGE: ${STT_LANGUAGE:-uz}
+      OPENAI_STT_TIMEOUT_SECONDS: ${OPENAI_STT_TIMEOUT_SECONDS:-90}
+      OPENAI_STT_MAX_ATTEMPTS: ${OPENAI_STT_MAX_ATTEMPTS:-2}
       MEETING_GRACE_SECONDS: ${MEETING_GRACE_SECONDS:-120}
     volumes:
       - ./backend:/app

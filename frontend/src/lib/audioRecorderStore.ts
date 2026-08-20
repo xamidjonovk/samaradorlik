@@ -3,7 +3,10 @@
 import type { AudioChunkRecord } from "@/lib/audioChunkQueue";
 import { needsDisplayMediaForSystemAudio } from "@/lib/tauriEnv";
 
-const CHUNK_INTERVAL_MS = 2_000;
+// Two-second chunks made a 20-second clip pay for 10 HTTP + DB + MinIO + Kafka
+// round-trips. Ten seconds cuts that overhead by 5x while keeping the maximum
+// unpersisted crash-loss window bounded to ten seconds.
+const CHUNK_INTERVAL_MS = 10_000;
 const PREFERRED_MIME =
   typeof MediaRecorder !== "undefined" &&
   MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
