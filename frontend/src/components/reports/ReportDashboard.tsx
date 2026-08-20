@@ -66,6 +66,43 @@ const SERIES_COLORS = ["#4F6BED", "#10B981", "#F59E0B", "#F43F5E", "#06B6D4", "#
 
 const CARD = "rounded-[20px] border border-border/50 bg-card p-4 sm:p-5";
 
+function bannerSoumUnit(unit?: string | null) {
+  const parsed = parseUnitScale(unit);
+  const currency = parsed.rest
+    .toLocaleLowerCase()
+    .replace(/[.'‘’ʻʼ`\s]/gu, "");
+  if (!["som", "сум", "сўм", "сом"].includes(currency)) return null;
+  return { factor: parsed.factor };
+}
+
+function bannerSoumScale(factor: number): string {
+  return factor === 1e12
+    ? "TRLN"
+    : factor === 1e9
+      ? "MLRD"
+      : factor === 1e6
+        ? "MLN"
+        : factor === 1e3
+          ? "MING"
+          : "";
+}
+
+function largestBannerSoumFactor(value: number, sourceFactor: number): number {
+  const absolute = Math.abs(value * sourceFactor);
+  return [1e12, 1e9, 1e6, 1e3].find((factor) => absolute >= factor) ?? 1;
+}
+
+function formatBannerNumber(value: number, decimalPlaces?: number | null): string {
+  const maximumFractionDigits = decimalPlaces == null
+    ? (Math.abs(value) < 10 ? 2 : 1)
+    : Math.max(0, Math.min(6, Math.trunc(decimalPlaces)));
+  return new Intl.NumberFormat("uz-UZ", {
+    useGrouping: false,
+    minimumFractionDigits: 0,
+    maximumFractionDigits,
+  }).format(value);
+}
+
 function tone(value: string | undefined): ReportKpiTone {
   return (value && value in TONE_CARD ? value : "primary") as ReportKpiTone;
 }
@@ -152,8 +189,37 @@ function BannerBlock({ block }: { block: ReportBanner }) {
     return row;
   });
   const columnsPerRow = Math.max(...columnRows.map((row) => row.length));
+  const columnSoumUnits = new Map(
+    columns.map((column) => [column.key, bannerSoumUnit(column.unit ?? block.unit)]),
+  );
+  const metricValue = (column: ReportBannerColumnSpec) =>
+    block.values?.[column.key]
+      ?? block.totals[column.key as "plan" | "fact" | "percent" | "difference"]
+      ?? null;
+  const commonSoumFactor = columns
+    .map((column) => {
+      const unit = columnSoumUnits.get(column.key);
+      const value = metricValue(column);
+      return unit && value !== null ? largestBannerSoumFactor(value, unit.factor) : null;
+    })
+    .filter((factor): factor is number => factor !== null)
+    .reduce<number | null>(
+      (smallest, factor) => smallest === null || factor < smallest ? factor : smallest,
+      null,
+    );
+  const titleUnit = commonSoumFactor !== null
+    ? [bannerSoumScale(commonSoumFactor), "so'm"].filter(Boolean).join(" ")
+    : "";
   const amount = (value: number | null, column: ReportBannerColumnSpec) => {
     if (value === null) return "—";
+    const soumUnit = columnSoumUnits.get(column.key);
+    if (soumUnit && commonSoumFactor !== null) {
+      const converted = value * soumUnit.factor / commonSoumFactor;
+      const formatted = formatBannerNumber(converted, column.decimal_places);
+      return (column.calculation === "difference" || column.key === "difference") && value > 0
+        ? `+${formatted}`
+        : formatted;
+    }
     const formatted = formatUzValue(
       value,
       column.unit ?? block.unit ?? "",
@@ -203,7 +269,7 @@ function BannerBlock({ block }: { block: ReportBanner }) {
           </span>
           <div className="min-w-0 flex-1">
             <h3 className="break-words text-[15px] font-extrabold text-[#343C6A] dark:text-foreground sm:text-[17px]">
-              {block.title}
+              {block.title}{titleUnit && !block.title.toLocaleLowerCase().includes(titleUnit.toLocaleLowerCase()) ? ` (${titleUnit})` : ""}
             </h3>
             {(block.sheets?.length || block.sheet) && <p className="text-[11px] text-muted-foreground">
               {block.sheets?.length ? block.sheets.join(" + ") : block.sheet} varag‘i

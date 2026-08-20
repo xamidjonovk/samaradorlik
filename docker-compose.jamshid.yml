@@ -1,18 +1,20 @@
 # =============================================================================
-# docker-compose.asliddin.yml — self-contained, working prod-style stack.
+# docker-compose.jamshid.yml — self-contained, working prod-style stack.
+# (docker-compose.asliddin.yml nusxasi: o'z project nomi, o'z container/image/
+#  volume/network namespace'i va band bo'lmagan host portlari bilan.)
 #
 # Run:
-#   docker compose -f docker-compose.asliddin.yml up -d --build
+#   docker compose -f docker-compose.jamshid.yml up -d --build
 # Logs:
-#   docker compose -f docker-compose.asliddin.yml logs -f nginx api next-app
+#   docker compose -f docker-compose.jamshid.yml logs -f nginx api next-app
 # Tear down (keep data):
-#   docker compose -f docker-compose.asliddin.yml down
+#   docker compose -f docker-compose.jamshid.yml down
 # Tear down (wipe data):
-#   docker compose -f docker-compose.asliddin.yml down -v
+#   docker compose -f docker-compose.jamshid.yml down -v
 #
-# App:            http://localhost:8081
-# MinIO console:  http://localhost:9001
-# Postgres:       localhost:55433
+# App:            http://localhost:8082
+# MinIO console:  http://localhost:9011
+# Postgres:       localhost:55434
 #
 # -----------------------------------------------------------------------------
 # What was broken in docker-compose.prod.yml / docker-compose.yml and fixed here
@@ -30,7 +32,7 @@
 #                             explicit subnet, not external, no static IPs.
 # 3. container_name: hokimiyat_* is identical in the dev and prod files, so the
 #                             two stacks collide ("container name already in use").
-#                             FIX: asliddin_* names + own project name + own
+#                             FIX: jamshid_* names + own project name + own
 #                             volume namespace + own image tags.
 # 4. nginx mounted ./nginx over /etc/nginx (whole directory, read-only). That
 #    wipes the image's mime.types / fastcgi_params / conf.d and loads the DEV
@@ -54,12 +56,12 @@
 # 8. MINIO_DEFAULT_BUCKETS is a Bitnami variable — minio/minio ignores it, so the
 #    kotibiyat-files / backups buckets never existed.
 #                             FIX: minio-init one-shot runs `mc mb`.
-# 9. Host port 8000 is already taken on this machine (company_profile_system-api),
-#    and dev published 5432/6379/3000.
-#                             FIX: only 8081 / 9000 / 9001 / 55433 are published.
+# 9. Host ports 8000/8080/8081, 9000/9001, 5432, 6379, 3000 and 55433 are already
+#    taken on this machine by the other stacks (incl. docker-compose.asliddin.yml).
+#                             FIX: only 8082 / 9010 / 9011 / 55434 are published.
 # =============================================================================
 
-name: asliddin
+name: jamshid
 
 x-backend-env: &backend-env
   env_file: .env
@@ -68,7 +70,7 @@ services:
   # ---------------------------------------------------------------- datastores
   postgres:
     image: postgres:16-alpine
-    container_name: asliddin_postgres
+    container_name: jamshid_postgres
     restart: unless-stopped
     env_file: .env
     environment:
@@ -79,7 +81,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "55433:5432"
+      - "55434:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -90,7 +92,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: asliddin_redis
+    container_name: jamshid_redis
     restart: unless-stopped
     env_file: .env
     command: redis-server --requirepass ${REDIS_PASSWORD} --maxmemory 512mb --maxmemory-policy allkeys-lru
@@ -106,7 +108,7 @@ services:
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.5.0
-    container_name: asliddin_zookeeper
+    container_name: jamshid_zookeeper
     restart: unless-stopped
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
@@ -124,7 +126,7 @@ services:
 
   kafka:
     image: confluentinc/cp-kafka:7.5.0
-    container_name: asliddin_kafka
+    container_name: jamshid_kafka
     restart: unless-stopped
     depends_on:
       zookeeper:
@@ -164,7 +166,7 @@ services:
   # wurstmeister variable and is silently ignored by the confluentinc image).
   kafka-init:
     image: confluentinc/cp-kafka:7.5.0
-    container_name: asliddin_kafka_init
+    container_name: jamshid_kafka_init
     restart: "no"
     depends_on:
       kafka:
@@ -187,7 +189,7 @@ services:
 
   minio:
     image: minio/minio:latest
-    container_name: asliddin_minio
+    container_name: jamshid_minio
     restart: unless-stopped
     env_file: .env
     environment:
@@ -197,8 +199,8 @@ services:
     volumes:
       - minio_data:/data
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9010:9000"
+      - "9011:9001"
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
       interval: 15s
@@ -212,7 +214,7 @@ services:
   # failed with NoSuchBucket.
   minio-init:
     image: minio/mc:latest
-    container_name: asliddin_minio_init
+    container_name: jamshid_minio_init
     restart: "no"
     env_file: .env
     depends_on:
@@ -236,8 +238,8 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    image: asliddin_backend:latest
-    container_name: asliddin_db_init
+    image: jamshid_backend:latest
+    container_name: jamshid_db_init
     restart: "no"
     env_file: .env
     depends_on:
@@ -247,8 +249,8 @@ services:
     networks: [appnet]
 
   api:
-    image: asliddin_backend:latest
-    container_name: asliddin_api
+    image: jamshid_backend:latest
+    container_name: jamshid_api
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -274,8 +276,8 @@ services:
     networks: [appnet]
 
   celery-worker:
-    image: asliddin_backend:latest
-    container_name: asliddin_celery_worker
+    image: jamshid_backend:latest
+    container_name: jamshid_celery_worker
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -285,8 +287,8 @@ services:
     networks: [appnet]
 
   celery-beat:
-    image: asliddin_backend:latest
-    container_name: asliddin_celery_beat
+    image: jamshid_backend:latest
+    container_name: jamshid_celery_beat
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -296,8 +298,8 @@ services:
     networks: [appnet]
 
   finalize-worker:
-    image: asliddin_backend:latest
-    container_name: asliddin_finalize_worker
+    image: jamshid_backend:latest
+    container_name: jamshid_finalize_worker
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -309,8 +311,8 @@ services:
     networks: [appnet]
 
   ai-analysis-worker:
-    image: asliddin_backend:latest
-    container_name: asliddin_ai_analysis_worker
+    image: jamshid_backend:latest
+    container_name: jamshid_ai_analysis_worker
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -320,8 +322,8 @@ services:
     networks: [appnet]
 
   ai-task-agent-worker:
-    image: asliddin_backend:latest
-    container_name: asliddin_ai_task_agent_worker
+    image: jamshid_backend:latest
+    container_name: jamshid_ai_task_agent_worker
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -333,8 +335,8 @@ services:
   # Long-poll getUpdates worker for Telegram account linking. Dials out only —
   # no inbound port, no nginx route. Exits if TELEGRAM_BOT_TOKEN is unset.
   telegram-bot:
-    image: asliddin_backend:latest
-    container_name: asliddin_telegram_bot
+    image: jamshid_backend:latest
+    container_name: jamshid_telegram_bot
     restart: unless-stopped
     env_file: .env
     depends_on:
@@ -352,8 +354,8 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
         NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
-    image: asliddin_frontend:latest
-    container_name: asliddin_frontend
+    image: jamshid_frontend:latest
+    container_name: jamshid_frontend
     restart: unless-stopped
     env_file: .env
     environment:
@@ -386,7 +388,7 @@ services:
   # --------------------------------------------------------------------- edge
   nginx:
     image: nginx:alpine
-    container_name: asliddin_nginx
+    container_name: jamshid_nginx
     restart: unless-stopped
     depends_on:
       api:
@@ -394,7 +396,7 @@ services:
       next-app:
         condition: service_healthy
     ports:
-      - "8081:80"
+      - "8082:80"
     # Bind the single config FILE, not the whole ./nginx directory. Mounting the
     # directory over /etc/nginx removes mime.types, fastcgi_params and conf.d
     # from the image and loads the dev config by accident.
@@ -417,12 +419,12 @@ volumes:
   minio_data:
 
 # One compose-managed bridge network. Not external, so nothing has to exist
-# beforehand. Explicit subnet keeps it off 172.17-172.21, which the other
-# stacks on this host already use.
+# beforehand. Explicit subnet keeps it off 172.17-172.21 (other stacks) and off
+# 172.31.240.0/24 (asliddin).
 networks:
   appnet:
-    name: asliddin_network
+    name: jamshid_network
     driver: bridge
     ipam:
       config:
-        - subnet: 172.31.240.0/24
+        - subnet: 172.31.241.0/24
