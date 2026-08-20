@@ -35,7 +35,7 @@ RUN pnpm -C frontend build
 
 # Production runtime: just the standalone bundle + static + public
 FROM node:22-alpine AS production
-RUN apk add --no-cache libc6-compat
+RUN apk add --no-cache libc6-compat curl
 ENV NODE_ENV=production
 WORKDIR /app
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs

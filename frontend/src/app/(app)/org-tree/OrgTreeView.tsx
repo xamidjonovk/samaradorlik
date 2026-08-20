@@ -176,6 +176,7 @@ export function OrgTreeView({ data }: { data: OrgTreeResponse }) {
     });
     return { w: maxX + CANVAS_PAD, h: maxY + CANVAS_PAD };
   }, [placed, offsets, heights, width, height]);
+  const safeCanvas = canvas ?? { w: 1, h: 1 };
 
   // Qaror funksional updater ichida — tez ketma-ket toggle'lar bir-birini
   // o'chirmasin (eng so'nggi state'ga qarab hisoblanadi).
@@ -339,16 +340,16 @@ export function OrgTreeView({ data }: { data: OrgTreeResponse }) {
           <div
             style={{
               position: "relative",
-              width: canvas.w,
-              height: canvas.h,
+              width: safeCanvas.w,
+              height: safeCanvas.h,
               transform: `scale(${zoom})`,
               transformOrigin: "top left",
             }}
           >
             {/* Bog'lovchilar — surilgan o'rinlarni kuzatadi */}
             <svg
-              width={canvas.w}
-              height={canvas.h}
+              width={safeCanvas.w}
+              height={safeCanvas.h}
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
             >
