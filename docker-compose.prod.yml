@@ -197,6 +197,17 @@ services:
       - kafka
     command: python scripts/run_ai_task_agent_worker.py
 
+  ai-council-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_ai_council_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+    command: python scripts/run_ai_council_worker.py
+
   celery-beat:
     image: hokimiyat_backend:prod
     container_name: hokimiyat_celery_beat

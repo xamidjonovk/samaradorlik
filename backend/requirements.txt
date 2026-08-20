@@ -58,6 +58,9 @@ reportlab==4.2.5  # PDF
 # HTTP client (SMS gateway, webhooks)
 httpx==0.28.1
 
+# Durable, stateful orchestration for the AI Council
+langgraph==1.0.8
+
 # Region analytics — narxtahlil.uz TLS bundle (region_analytics/narx.py)
 certifi>=2024.2.2
 

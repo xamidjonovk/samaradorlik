@@ -147,6 +147,11 @@ const TIMELINE_EVENT_LABELS: Record<string, string> = {
   council_run_failed: "Kengashda xatolik",
   council_completed: "Kengash yakunlandi",
   council_queued: "Kengash navbati",
+  "run.queued": "Kengash navbati",
+  "run.preparing": "Dalillar tayyorlanmoqda",
+  "node.started": "Agentlar tahlil boshladi",
+  "run.completed": "Kengash yakunlandi",
+  "run.failed": "Kengashda xatolik",
   proposal_created: "Taklif tayyorlandi",
   action_confirm_requested: "Tasdiq so‘ralmoqda",
   action_confirmed: "Tasdiqlandi",
@@ -637,15 +642,38 @@ function CouncilPanel({
 }) {
   const [result, setResult] = useState<CouncilResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [graphRunId, setGraphRunId] = useState<string | null>(null);
+
+  const graphRun = useQuery({
+    queryKey: ["ai-council-run", graphRunId],
+    enabled: Boolean(graphRunId),
+    queryFn: () => aiCommandCenterApi.councilRun(graphRunId!).then((response) => response.data as { status: string; result?: { findings?: Array<{ agent_key: string; position: string; claims?: Array<{ evidence_ids?: string[]; confidence?: string }> }>; synthesis?: CouncilResult["synthesis"] } }),
+    refetchInterval: (query) => ["queued", "preparing", "analyzing", "critiquing", "synthesizing"].includes(query.state.data?.status ?? "") ? 1_000 : false,
+  });
+
+  useEffect(() => {
+    const data = graphRun.data;
+    if (!data?.result) return;
+    const findings = (data.result.findings ?? []).map((item) => ({
+      agent: item.agent_key,
+      statement: item.position,
+      evidence_ids: item.claims?.flatMap((claim) => claim.evidence_ids ?? []) ?? [],
+      confidence: item.claims?.some((claim) => claim.confidence === "high") ? 80 : item.claims?.some((claim) => claim.confidence === "medium") ? 60 : 35,
+      open_questions: [],
+    }));
+    setResult({ findings, synthesis: data.result.synthesis ?? { statement: "", confidence: 0 } } as CouncilResult);
+    if (data.status === "failed") setErr("Kengash tahlili yakunlanmadi. Qayta urinib ko‘ring.");
+  }, [graphRun.data]);
 
   const council = useMutation({
     mutationFn: () =>
-      aiCommandCenterApi.runCouncil(caseId, {
+      aiCommandCenterApi.createCouncilRun(caseId, {
         agent_keys: AGENTS.map((item) => item.key),
-        provider_enabled: true,
       }),
     onSuccess: (r) => {
-      setResult(r.data as CouncilResult);
+      setGraphRunId(String(r.data.run_id));
+      setResult(null);
+      setErr(null);
       onUpdate();
     },
     onError: (error) => setErr(errorText(error)),
@@ -673,7 +701,7 @@ function CouncilPanel({
           </p>
         </div>
         <Button
-          loading={council.isPending}
+          loading={council.isPending || ["queued", "preparing", "analyzing", "critiquing", "synthesizing"].includes(graphRun.data?.status ?? "")}
           onClick={() => council.mutate()}
           className="shrink-0 border-primary/40 bg-primary/10 text-primary"
         >
@@ -683,12 +711,13 @@ function CouncilPanel({
       </div>
 
       {err ? <p className="mt-3 text-sm text-destructive">{err}</p> : null}
+      {graphRun.data && !result ? <p className="mt-3 text-sm text-muted-foreground" role="status">Kengashning real tahlili: {graphRun.data.status}</p> : null}
 
       <div className="mt-4 grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {AGENTS.map((agent) => {
           const finding = findings.find((item) => item.agent === agent.key);
           const claim = claims.find((item) => item.statement === finding?.statement);
-          const isLoading = council.isPending;
+          const isLoading = council.isPending || ["queued", "preparing", "analyzing", "critiquing", "synthesizing"].includes(graphRun.data?.status ?? "");
           const confidence = finding ? finding.confidence ?? 0 : 0;
           const openQuestions = (finding as CouncilFinding | undefined)?.open_questions ?? [];
           const hasFinding = Boolean(finding);
@@ -821,6 +850,7 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
   const [recipient, setRecipient] = useState("");
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [pendingReplyId, setPendingReplyId] = useState<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [revealedReplyCount, setRevealedReplyCount] = useState(0);
   const [baseline, setBaseline] = useState("0");
   const [scenarioOptions, setScenarioOptions] = useState([
@@ -832,15 +862,21 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
   const messages = useQuery({
     queryKey: ["ai-council-messages", caseId],
     queryFn: () => aiCommandCenterApi.messages(caseId).then((response) => response.data as CouncilChatMessage[]),
-    refetchInterval: pendingReplyId ? 1_000 : 10_000,
+    refetchInterval: pendingReplyId || activeRunId ? 1_000 : 10_000,
+  });
+  const activeRun = useQuery({
+    queryKey: ["ai-council-chat-run", activeRunId],
+    enabled: Boolean(activeRunId),
+    queryFn: () => aiCommandCenterApi.councilRun(activeRunId!).then((response) => response.data as { status: string }),
+    refetchInterval: (query) => ["queued", "preparing", "analyzing", "critiquing", "synthesizing"].includes(query.state.data?.status ?? "") ? 1_000 : false,
   });
   const refreshChat = () => {
     qc.invalidateQueries({ queryKey: ["ai-council-messages", caseId] });
     onUpdate();
   };
   const start = useMutation({
-    mutationFn: () => aiCommandCenterApi.runCouncil(caseId, { agent_keys: AGENTS.map((agent) => agent.key), provider_enabled: true }),
-    onSuccess: refreshChat,
+    mutationFn: () => aiCommandCenterApi.createCouncilRun(caseId, { agent_keys: AGENTS.map((agent) => agent.key) }),
+    onSuccess: (response) => { setActiveRunId(String(response.data.run_id)); refreshChat(); },
     onError: (cause) => setError(errorText(cause)),
   });
   const send = useMutation({
@@ -864,6 +900,7 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
     onSuccess: (response) => {
       setText(""); setFile(null); setReplyTo(null); setError(null);
       setPendingReplyId(String(response.data?.message_id ?? ""));
+      setActiveRunId(response.data?.run_id ? String(response.data.run_id) : null);
       setRevealedReplyCount(0);
       refreshChat();
     },
@@ -923,6 +960,13 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
     }
   }, [revealedReplyCount, sequentialReplies.length]);
 
+  useEffect(() => {
+    if (activeRun.data?.status === "failed") {
+      setError("Kengash tahlili yakunlanmadi. Qayta urinib ko‘ring.");
+      setActiveRunId(null);
+    } else if (activeRun.data && !["queued", "preparing", "analyzing", "critiquing", "synthesizing"].includes(activeRun.data.status)) setActiveRunId(null);
+  }, [activeRun.data]);
+
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/45 px-4 py-3">
@@ -941,8 +985,9 @@ function CouncilChatPanel({ caseId, onUpdate }: { caseId: string; onUpdate: () =
           <div className="flex min-h-72 flex-col items-center justify-center text-center">
             <MSIcon name="forum" className="h-11 w-11 text-primary" />
             <p className="mt-3 font-semibold">Agentlar tahlilni boshlashga tayyor</p>
-            <p className="mt-1 max-w-md text-sm text-muted-foreground">Har bir agent ketma-ket fikrini yozadi. Keyin istalgan xabarga reply qilishingiz mumkin.</p>
-            <Button className="mt-4" loading={start.isPending} onClick={() => start.mutate()}><MSIcon name="auto_awesome" className="mr-1 h-4 w-4"/>Kengashni ishga tushirish</Button>
+            <p className="mt-1 max-w-md text-sm text-muted-foreground">Agentlar mustaqil tahlil qiladi, critic dalillarni tekshiradi va yakuniy sintez tayyorlanadi.</p>
+            <Button className="mt-4" loading={start.isPending} disabled={Boolean(activeRunId)} onClick={() => start.mutate()}><MSIcon name="auto_awesome" className="mr-1 h-4 w-4"/>Kengashni ishga tushirish</Button>
+            {activeRun.data ? <p className="mt-3 text-sm text-muted-foreground" role="status">Kengash holati: {activeRun.data.status}</p> : null}
           </div>
         ) : null}
         {items.map((message) => {

@@ -94,6 +94,27 @@ def council_chat_sort_key(item: dict) -> tuple[float, str]:
         created = created.replace(tzinfo=timezone.utc)
     return created.timestamp(), item["id"]
 
+
+def human_readable_council_text(value: object) -> str:
+    """Never expose a provider JSON/dict representation as a council message."""
+    if isinstance(value, str):
+        return value.strip()[:4000]
+    if not isinstance(value, dict):
+        return "Kengash xulosasini o‘qiladigan shaklda tayyorlab bo‘lmadi."
+    main = str(value.get("position") or value.get("statement") or "").strip()
+    options = value.get("options")
+    if not isinstance(options, list):
+        return main[:4000] or "Kengash xulosasini o‘qiladigan shaklda tayyorlab bo‘lmadi."
+    readable_options = []
+    for index, option in enumerate(options[:3], start=1):
+        if not isinstance(option, dict):
+            continue
+        title = str(option.get("option") or f"{index}-variant").strip()
+        owner = str(option.get("owner") or "Mas’ul aniqlanadi").strip()
+        deadline = str(option.get("deadline") or "Muddat belgilanadi").strip()
+        readable_options.append(f"{title}: mas’ul — {owner}; muddat — {deadline}.")
+    return "\n\n".join([item for item in [main, *readable_options] if item])[:4000] or "Kengash xulosasini o‘qiladigan shaklda tayyorlab bo‘lmadi."
+
 def provider_evidence_files(evidence: list[CaseEvidence]) -> list[tuple[str, str, bytes]]:
     files: list[tuple[str, str, bytes]] = []
     total_file_bytes = 0
@@ -332,8 +353,9 @@ async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agen
         except Exception as exc:  # Provider failure must never block public-sector workflow.
             provider, provider_error = "deterministic_fallback", type(exc).__name__
     supplied_findings = provided.get("findings", []) if provided else []
+    supplied_by_agent = {str(item.get("agent")): item for item in supplied_findings if isinstance(item, dict) and item.get("agent") in valid}
     for index, agent in enumerate(valid):
-        supplied = supplied_findings[index] if index < len(supplied_findings) and supplied_findings[index].get("agent") == agent else None
+        supplied = supplied_by_agent.get(agent)
         active_question = (question_override or case.question).strip()
         if agent == "operations": statement, claim_type = f"“{active_question[:240]}” bo‘yicha bugun bajariladigan birinchi ishni belgilang, unga bitta mas’ul tayinlang va 24 soat ichida tekshiruv nuqtasini qo‘ying.", "hypothesis"
         elif agent == "finance": statement, claim_type = f"“{active_question[:180]}” uchun avval qo‘shimcha xarajatsiz yoki qaytariladigan variantni sinang; natija bermasa keyingi resurs qarorini aniq vaqt va foyda mezoni bilan oling.", "hypothesis"
@@ -361,7 +383,9 @@ async def run_council(db: AsyncSession, case: DecisionCase, actor_id: UUID, agen
     default_synthesis = "Mavjud ma’lumotlar asosida eng xavfsiz yo‘l: aniq mas’ul va muddatli, qaytariladigan birinchi qadamni boshlash; natijani belgilangan mezon bo‘yicha qayta ko‘rib chiqish."
     provider_synthesis = provided.get("synthesis", {}) if provided else {}
     external_sources = provided.get("external_sources", []) if provided else []
-    synthesis = {"statement": str(provider_synthesis.get("statement") or default_synthesis)[:4000], "evidence_fingerprint": evidence_fingerprint(evidence), "confidence": confidence(evidence_count=len(evidence), direct_count=len(evidence), contested_count="critic" in valid), "open_questions": provider_synthesis.get("open_questions", []) if provided else [], "sources": trusted_finding_sources("strategist", external_sources, external_sources)}
+    raw_questions = provider_synthesis.get("open_questions", []) if provided else []
+    material_questions = [str(question)[:500] for question in raw_questions if isinstance(question, str) and len(question.strip()) >= 8][:2]
+    synthesis = {"statement": human_readable_council_text(provider_synthesis.get("statement") or provider_synthesis or default_synthesis), "evidence_fingerprint": evidence_fingerprint(evidence), "confidence": confidence(evidence_count=len(evidence), direct_count=len(evidence), contested_count="critic" in valid), "open_questions": material_questions, "sources": trusted_finding_sources("strategist", external_sources, external_sources)}
     require_case_transition(case, "council_review")
     case.status, case.summary, case.confidence = "council_review", synthesis["statement"], synthesis["confidence"]
     result = {"provider": provider, "provider_error": provider_error, "findings": findings, "synthesis": synthesis, "confidence": case.confidence, "requires_human_confirmation": True}
@@ -385,7 +409,19 @@ async def council_chat_messages(db: AsyncSession, case_id: UUID) -> list[dict]:
         result = run.result or {}
         reply_to = (run.prompt_metadata or {}).get("reply_to_id")
         for index, finding in enumerate(result.get("findings", [])):
-            messages.append({"id": f"run:{run.id}:{index}", "kind": "agent", "sender_key": finding.get("agent"), "text": finding.get("statement", ""), "reply_to_id": reply_to, "evidence_ids": finding.get("evidence_ids", []), "sources": finding.get("sources", []), "open_questions": finding.get("open_questions", []), "confidence": finding.get("confidence"), "created_at": run.created_at})
+            # Legacy CouncilRun results use agent/statement; LangGraph positions use
+            # agent_key/position. Normalize at the read boundary so both histories
+            # remain visible during the migration.
+            claims = finding.get("claims", []) if isinstance(finding, dict) else []
+            evidence_ids = finding.get("evidence_ids", []) or [eid for claim in claims if isinstance(claim, dict) for eid in claim.get("evidence_ids", [])]
+            messages.append({"id": f"run:{run.id}:{index}", "kind": "agent", "sender_key": finding.get("agent") or finding.get("agent_key"), "text": finding.get("statement") or finding.get("position", ""), "reply_to_id": reply_to, "evidence_ids": evidence_ids, "sources": finding.get("sources", []), "open_questions": finding.get("open_questions", []), "confidence": finding.get("confidence"), "created_at": run.created_at})
+        critic = result.get("critic") or {}
+        if critic:
+            rejected = len(critic.get("rejected_claims", [])) if isinstance(critic, dict) else 0
+            conflicts = len(critic.get("conflicts", [])) if isinstance(critic, dict) else 0
+            accepted = len(critic.get("accepted_claims", [])) if isinstance(critic, dict) else 0
+            text = f"Tekshiruv natijasi: {accepted} ta dalilli da’vo qabul qilindi, {rejected} ta da’vo rad etildi, {conflicts} ta ziddiyat aniqlandi."
+            messages.append({"id": f"run:{run.id}:critic", "kind": "agent", "sender_key": "critic", "text": text, "reply_to_id": reply_to, "evidence_ids": [], "sources": [], "open_questions": [], "confidence": None, "created_at": run.created_at})
         synthesis = result.get("synthesis") or {}
         if synthesis.get("statement"):
             messages.append({"id": f"run:{run.id}:synthesis", "kind": "synthesis", "sender_key": "strategist", "text": synthesis.get("statement"), "reply_to_id": reply_to, "sources": synthesis.get("sources", []), "open_questions": synthesis.get("open_questions", []), "confidence": synthesis.get("confidence"), "created_at": run.created_at})

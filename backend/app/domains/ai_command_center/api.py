@@ -15,8 +15,9 @@ from app.shared.db.session import get_db
 from app.shared.db.session import AsyncSessionLocal
 from app.shared.storage import MAX_UPLOAD_BYTES, delete_object, get_object_stream, put_object
 from . import service
-from .models import ActionProposal, CaseClaim, CaseEvent, CaseEvidence, DecisionCase, Mission
-from .schemas import ActionEditIn, ActionOut, ActionProposalIn, ActionRejectIn, CaseCreate, CaseOut, CaseUpdate, ClaimChallengeIn, ConfirmActionIn, CouncilEmployeeReplyIn, CouncilForwardIn, CouncilMessageIn, CouncilRunIn, EvidenceIn, IdOut, MissionCreate, ScenarioCompareIn, SnapshotIn
+from .models import ActionProposal, CaseClaim, CaseEvent, CaseEvidence, CouncilRun, CouncilRunEvent, DecisionCase, Mission
+from .schemas import ActionEditIn, ActionOut, ActionProposalIn, ActionRejectIn, CaseCreate, CaseOut, CaseUpdate, ClaimChallengeIn, ConfirmActionIn, CouncilEmployeeReplyIn, CouncilForwardIn, CouncilGraphRunIn, CouncilGraphRunOut, CouncilMessageIn, CouncilRunIn, EvidenceIn, IdOut, MissionCreate, ScenarioCompareIn, SnapshotIn
+from app.shared.kafka.producer import Topics, get_producer
 
 router=APIRouter(
     prefix='/ai-command-center',
@@ -30,6 +31,24 @@ async def _case(db, case_id, user):
     row=await db.get(DecisionCase,case_id)
     if not row or not service.can_access_case(row,user): raise HTTPException(404,'Case not found')
     return row
+
+
+async def _enqueue_council_run(db: AsyncSession, *, case: DecisionCase, actor_id: UUID, body: CouncilGraphRunIn) -> CouncilRun:
+    """Persist before publishing so a worker never observes a non-existent run."""
+    active = (await db.execute(select(CouncilRun).where(CouncilRun.case_id == case.id, CouncilRun.status.in_(["queued", "preparing", "analyzing", "critiquing", "synthesizing"])).order_by(CouncilRun.created_at.desc()))).scalar_one_or_none()
+    if active:
+        return active
+    run = CouncilRun(case_id=case.id, requested_by_id=actor_id, status="queued", provider="pending", evidence_version=case.evidence_version, prompt_metadata={"agent_keys": body.agent_keys, "question": body.question, "graph_version": "langgraph-council-v1"}, visible_rationale="Agentlar alohida dalilli pozitsiya beradi; critic ularni tekshiradi.", result={"requires_human_confirmation": True})
+    db.add(run)
+    await db.flush()
+    db.add(CouncilRunEvent(council_run_id=run.id, event_type="run.queued", payload={"case_id": str(case.id)}))
+    await db.flush()
+    return run
+
+
+async def _publish_council_run(run_id: UUID) -> None:
+    producer = await get_producer()
+    await producer.send_and_wait(Topics.AI_COUNCIL_COMMANDS, value={"run_id": str(run_id)}, key=str(run_id))
 
 
 async def _run_council_in_background(
@@ -102,6 +121,38 @@ async def case_detail(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:
 async def council(case_id:UUID,body:CouncilRunIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_RUN_COUNCIL))):
     row=await _case(db,case_id,current_user); result=await service.run_council(db,row,current_user.id,body.agent_keys,body.provider_enabled); await db.commit(); return result
 
+
+@router.post('/cases/{case_id}/council-runs', response_model=CouncilGraphRunOut, status_code=202)
+async def create_council_graph_run(case_id: UUID, body: CouncilGraphRunIn, db: AsyncSession = Depends(get_db), current_user: User = Depends(require_permission(Permission.AI_COMMAND_RUN_COUNCIL))):
+    row = await _case(db, case_id, current_user)
+    run = await _enqueue_council_run(db, case=row, actor_id=current_user.id, body=body)
+    await db.commit()
+    try:
+        await _publish_council_run(run.id)
+    except Exception as exc:
+        logger.exception("AI Kengash run queue publish failed: run=%s", run.id)
+        raise HTTPException(503, "AI Kengash navbati vaqtincha mavjud emas") from exc
+    return CouncilGraphRunOut(run_id=run.id, status=run.status)
+
+
+@router.get('/council-runs/{run_id}')
+async def council_graph_run(run_id: UUID, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    run = await db.get(CouncilRun, run_id)
+    if not run:
+        raise HTTPException(404, 'Kengash run topilmadi')
+    await _case(db, run.case_id, current_user)
+    return {"run_id": str(run.id), "case_id": str(run.case_id), "status": run.status, "result": run.result, "created_at": run.created_at}
+
+
+@router.get('/council-runs/{run_id}/events')
+async def council_graph_events(run_id: UUID, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    run = await db.get(CouncilRun, run_id)
+    if not run:
+        raise HTTPException(404, 'Kengash run topilmadi')
+    await _case(db, run.case_id, current_user)
+    events = (await db.execute(select(CouncilRunEvent).where(CouncilRunEvent.council_run_id == run_id).order_by(CouncilRunEvent.created_at.asc()))).scalars().all()
+    return [{"id": str(item.id), "type": item.event_type, "payload": item.payload, "created_at": item.created_at} for item in events]
+
 @router.get('/cases/{case_id}/messages')
 async def council_messages(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:User=Depends(get_current_user)):
     await _case(db,case_id,current_user)
@@ -113,17 +164,14 @@ async def council_message(case_id:UUID,body:CouncilMessageIn,db:AsyncSession=Dep
     event=await service.append_event(db,case_id=case_id,actor_id=current_user.id,event_type='chat.user',payload={'text':body.text,'reply_to_id':body.reply_to_id,'reply_to_agent':body.reply_to_agent,'evidence_ids':[str(item) for item in body.evidence_ids],'use_current_data':body.use_current_data})
     history=await service.council_chat_messages(db,case_id)
     conversation=[{'sender':item.get('sender_key'),'text':item.get('text'),'reply_to_id':item.get('reply_to_id')} for item in history[-30:]]
+    run = await _enqueue_council_run(db, case=row, actor_id=current_user.id, body=CouncilGraphRunIn(question=body.text, agent_keys=body.agent_keys))
+    run.prompt_metadata = {**run.prompt_metadata, "reply_to_id": str(event.id), "conversation": conversation[-30:]}
     await db.commit()
-    asyncio.create_task(_run_council_in_background(
-        case_id=case_id,
-        actor_id=current_user.id,
-        agent_keys=body.agent_keys,
-        provider_enabled=body.provider_enabled,
-        question=body.text,
-        conversation=conversation,
-        reply_to_id=str(event.id),
-    ))
-    return {"status": "queued", "message_id": str(event.id)}
+    try:
+        await _publish_council_run(run.id)
+    except Exception:
+        logger.exception("AI Kengash chat run queue publish failed: run=%s", run.id)
+    return {"status": "queued", "message_id": str(event.id), "run_id": str(run.id)}
 
 @router.post('/cases/{case_id}/forward')
 async def council_forward(case_id:UUID,body:CouncilForwardIn,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_APPROVE_ACTION))):
@@ -163,9 +211,14 @@ async def reply_forwarded_message(action_id:UUID,body:CouncilEmployeeReplyIn,db:
     event=await service.append_event(db,case_id=case.id,actor_id=current_user.id,event_type='chat.employee',payload={'text':body.text,'reply_to_id':(proposal.payload or {}).get('reply_to_id'),'employee_name':current_user.full_name,'action_id':str(proposal.id)})
     history=await service.council_chat_messages(db,case.id)
     conversation=[{'sender':item.get('sender_key'),'text':item.get('text'),'reply_to_id':item.get('reply_to_id')} for item in history[-30:]]
-    await service.run_council(db,case,current_user.id,['operations','finance','legal','critic','strategist'],True,question_override=body.text,conversation=conversation,reply_to_id=str(event.id))
+    run = await _enqueue_council_run(db, case=case, actor_id=current_user.id, body=CouncilGraphRunIn(question=body.text, agent_keys=['operations','finance','legal','critic','strategist']))
+    run.prompt_metadata = {**run.prompt_metadata, "reply_to_id": str(event.id), "conversation": conversation[-30:]}
     await db.commit()
-    return {'status':'answered','case_id':str(case.id)}
+    try:
+        await _publish_council_run(run.id)
+    except Exception:
+        logger.exception("AI Kengash employee reply queue publish failed: run=%s", run.id)
+    return {'status':'answered','case_id':str(case.id), 'run_id':str(run.id)}
 
 @router.get('/cases/{case_id}/graph')
 async def graph(case_id:UUID,db:AsyncSession=Depends(get_db),current_user:User=Depends(require_permission(Permission.AI_COMMAND_VIEW_EVIDENCE))):

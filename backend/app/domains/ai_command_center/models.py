@@ -99,6 +99,35 @@ class CouncilRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
 
 
+class AgentRun(Base):
+    """One durable, observable LangGraph node execution."""
+    __tablename__ = "ai_agent_runs"
+    __table_args__ = (Index("ix_ai_agent_run_council_created", "council_run_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    council_run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("ai_council_runs.id", ondelete="CASCADE"), index=True)
+    agent_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued")
+    model: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False, default="v1")
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    output: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CouncilRunEvent(Base):
+    """Append-only public execution events used by SSE and the workspace."""
+    __tablename__ = "ai_council_run_events"
+    __table_args__ = (Index("ix_ai_council_event_run_created", "council_run_id", "created_at"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    council_run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("ai_council_runs.id", ondelete="CASCADE"), index=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+
 class ScenarioRun(Base):
     __tablename__ = "ai_scenario_runs"
     __table_args__ = (Index("ix_ai_scenario_case_created", "case_id", "created_at"),)

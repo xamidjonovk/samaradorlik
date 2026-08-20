@@ -30,6 +30,14 @@ class CouncilRunIn(BaseModel):
     agent_keys: list[str] = Field(default_factory=lambda: ['operations','finance','legal','critic','strategist'], max_length=8)
     provider_enabled: bool = False
 
+class CouncilGraphRunIn(BaseModel):
+    question: str | None = Field(None, min_length=3, max_length=10000)
+    agent_keys: list[str] = Field(default_factory=lambda: ['operations','finance','legal','critic','strategist'], max_length=6)
+
+class CouncilGraphRunOut(BaseModel):
+    run_id: UUID
+    status: str
+
 class CouncilMessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=10000)
     reply_to_id: str | None = Field(None, max_length=160)
