@@ -653,6 +653,7 @@ async def create_submission(
     item_id: uuid.UUID,
     file: UploadFile = File(...),
     title: str = Form(...),
+    prompt_text: Optional[str] = Form(None),
     user_prompt: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -670,13 +671,24 @@ async def create_submission(
     if not title:
         raise HTTPException(status_code=400, detail="Sarlavha kiritilishi shart")
 
+    # Old clients omit `prompt_text` and keep using the admin-created prompt.
+    # When the employee edits the visible prompt before uploading, that value
+    # becomes the recurring item's new base instruction as well as the prompt
+    # used for this analysis.
+    effective_prompt = (
+        prompt_text.strip() if prompt_text is not None else item.prompt_text
+    )
+    if not effective_prompt:
+        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
+    prompt_changed = effective_prompt != item.prompt_text
+
     data, sheets, parsed, workbook = await _read_excel(file)
 
     summary: str | None = None
     ai_error: str | None = None
     try:
         summary = await summarize(
-            admin_prompt=item.prompt_text,
+            admin_prompt=effective_prompt,
             user_prompt=(user_prompt or "").strip() or None,
             workbook=workbook,
         )
@@ -695,12 +707,12 @@ async def create_submission(
     extra_prompt = (user_prompt or "").strip() or None
     effective_spec, computed, dash_error, generated = await dash.build(
         title=item.title,
-        admin_prompt=item.prompt_text,
+        admin_prompt=effective_prompt,
         user_prompt=extra_prompt,
         summary_text=summary,
         parsed=sheets,
         spec=item.dashboard_spec,
-        regenerate=bool(extra_prompt),
+        regenerate=bool(extra_prompt or prompt_changed),
     )
     # Yangi tuzilgan ta'rif topshiriqqa yozib qo'yiladi — keyingi safar xodim
     # hech qanday promt bermay fayl yuklasa ham dashboard AYNAN shu tarkibda
@@ -734,6 +746,7 @@ async def create_submission(
         raise HTTPException(
             status_code=403, detail="Bu topshiriq sizga biriktirilmagan"
         )
+    item.prompt_text = effective_prompt
     # `populate_existing` on the locking read intentionally refreshed the row;
     # reapply the newly generated mapping before committing the submission.
     if generated_item_spec is not None:

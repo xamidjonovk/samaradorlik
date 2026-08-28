@@ -155,20 +155,24 @@ function ItemCard({ item }: { item: DashboardItem }) {
           <>
             {/* Topshiriq promti — dashboard AYNAN shundan quriladi, shuning
                 uchun u tahrirlagichdan oldin, alohida ramkada turadi. */}
-            <div className="rounded-md border bg-muted/25 p-3">
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                Topshiriq ko&apos;rsatmasi (promt)
-              </p>
-              <p className="whitespace-pre-wrap text-xs">{item.prompt_text}</p>
-              {draft?.user_prompt && (
-                <>
-                  <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
-                  </p>
-                  <p className="whitespace-pre-wrap text-xs">{draft.user_prompt}</p>
-                </>
-              )}
-            </div>
+            {!formOpen && (
+              <div className="rounded-md border bg-muted/25 p-3">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Topshiriq ko&apos;rsatmasi (prompt)
+                </p>
+                <p className="whitespace-pre-wrap text-xs">{item.prompt_text}</p>
+                {draft?.user_prompt && (
+                  <>
+                    <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
+                    </p>
+                    <p className="whitespace-pre-wrap text-xs">
+                      {draft.user_prompt}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Oxirgi yuklangan fayl — «yangi fayl yuklash» tugmasi yonida
                 turadi, shunda qaysi fayl ustida ishlanayotgani ko'rinadi. */}
@@ -352,6 +356,7 @@ function SubmitForm({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(draft?.title ?? "");
+  const [promptText, setPromptText] = useState(item.prompt_text);
   const [userPrompt, setUserPrompt] = useState(draft?.user_prompt ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [summary, setSummary] = useState(draft?.summary_text ?? "");
@@ -362,6 +367,7 @@ function SubmitForm({
       const fd = new FormData();
       fd.append("file", file!);
       fd.append("title", title.trim());
+      fd.append("prompt_text", promptText.trim());
       if (userPrompt.trim()) fd.append("user_prompt", userPrompt.trim());
       return dashboardFilesApi
         .analyse(item.id, fd)
@@ -402,6 +408,22 @@ function SubmitForm({
   return (
     <div className="space-y-3 border-t pt-3">
       <div className="space-y-1.5">
+        <Label htmlFor={`base-p-${item.id}`}>
+          Topshiriq ko&apos;rsatmasi (prompt)
+        </Label>
+        <Textarea
+          id={`base-p-${item.id}`}
+          rows={6}
+          value={promptText}
+          onChange={(e) => setPromptText(e.target.value)}
+          placeholder="Dashboard qanday tuzilishini yozing"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          O&apos;zgartirilgan ko&apos;rsatma ushbu va keyingi yuklashlarda ishlatiladi.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
         <Label htmlFor={`t-${item.id}`}>Sarlavha</Label>
         <Input
           id={`t-${item.id}`}
@@ -436,7 +458,9 @@ function SubmitForm({
       <div className="flex gap-2 flex-wrap">
         <Button
           size="sm"
-          disabled={!file || !title.trim() || analyse.isPending}
+          disabled={
+            !file || !title.trim() || !promptText.trim() || analyse.isPending
+          }
           onClick={() => analyse.mutate()}
         >
           <MSIcon name="auto_awesome" className="h-4 w-4 mr-1" />
