@@ -154,3 +154,5 @@ Web only. Mobile (Kotlin profile edit + read display) is tracked separately.
 - [[Task Flow — Assignment Rules]]
 - [[Virtual Office — Async Flow & STT Optimization]]
 - [[Audio System — Human Review Gate]]
+- [[Auth — Admin Impersonation]] — gated on `Role.SUPER_ADMIN`, deliberately not
+  on `Permission.ADMIN_USERS` (which `rahbar` also holds)
