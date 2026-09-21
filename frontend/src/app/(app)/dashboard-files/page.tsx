@@ -93,6 +93,10 @@ function ItemCard({ item }: { item: DashboardItem }) {
   // Collapsed by default — the card is a one-line row until asked to open,
   // matching how the dashboard summaries expand.
   const [expanded, setExpanded] = useState(false);
+  // Prompt matni juda uzun bo'lishi mumkin (o'nlab qator ko'rsatkichlar) va
+  // kartaning qolgan qismini — fayl, xulosa, tugmalarni — pastga surib
+  // yuboradi. Shuning uchun yopiq holatda ochiladi, ustidagi tugma bilan.
+  const [promptOpen, setPromptOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   // Submission being worked on: the current cycle's one, or whatever this
   // session just produced.
@@ -157,19 +161,43 @@ function ItemCard({ item }: { item: DashboardItem }) {
                 uchun u tahrirlagichdan oldin, alohida ramkada turadi. */}
             {!formOpen && (
               <div className="rounded-md border bg-muted/25 p-3">
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Topshiriq ko&apos;rsatmasi (prompt)
-                </p>
-                <p className="whitespace-pre-wrap text-xs">{item.prompt_text}</p>
-                {draft?.user_prompt && (
+                <button
+                  type="button"
+                  onClick={() => setPromptOpen((v) => !v)}
+                  aria-expanded={promptOpen}
+                  className="flex w-full items-center gap-1.5 text-left"
+                >
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Topshiriq ko&apos;rsatmasi (prompt)
+                  </span>
+                  <MSIcon
+                    name={promptOpen ? "expand_less" : "expand_more"}
+                    className="h-4 w-4 shrink-0 text-muted-foreground"
+                  />
+                </button>
+
+                {promptOpen ? (
                   <>
-                    <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
+                    <p className="mt-1 whitespace-pre-wrap text-xs">
+                      {item.prompt_text}
                     </p>
-                    <p className="whitespace-pre-wrap text-xs">
-                      {draft.user_prompt}
-                    </p>
+                    {draft?.user_prompt && (
+                      <>
+                        <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
+                        </p>
+                        <p className="whitespace-pre-wrap text-xs">
+                          {draft.user_prompt}
+                        </p>
+                      </>
+                    )}
                   </>
+                ) : (
+                  // Yopiq holatda bir qatorlik ko'rinish: promt borligini va
+                  // taxminan nima haqida ekanini bildiradi, lekin joy egallamaydi.
+                  <p className="mt-1 truncate text-xs text-muted-foreground">
+                    {item.prompt_text}
+                  </p>
                 )}
               </div>
             )}
