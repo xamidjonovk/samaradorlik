@@ -34,6 +34,7 @@ from app.domains.users.schemas import (
     ScoreHistoryItem,
     LeaderboardEntryOut,
     UserOut,
+    ImpersonatorOut,
     UserProfileOut,
     UserRoleUpdate,
     UserUpdate,
@@ -43,7 +44,7 @@ from app.domains.users.service import revoke_all_sessions
 from app.shared.audit import publisher as audit_publisher
 from app.shared.audit.events import AuditEvent
 from app.shared.core.rbac import Permission, Role
-from app.shared.core.security import hash_password
+from app.shared.core.security import get_impersonator_id, hash_password
 from app.shared.db.session import get_db
 from app.shared.storage import (
     delete_object,
@@ -95,10 +96,24 @@ async def search_users(
 
 @router.get("/me", response_model=UserProfileOut)
 async def get_me(
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await _build_profile(current_user, db)
+    profile = await _build_profile(current_user, db)
+
+    # Re-derive the impersonation marker from the bearer token on every call so
+    # the banner survives a reload. get_current_user has already validated the
+    # token, so reading the claim here is safe.
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        imp_id = get_impersonator_id(auth_header.split(" ", 1)[1])
+        if imp_id:
+            res = await db.execute(select(User).where(User.id == imp_id))
+            admin = res.scalar_one_or_none()
+            if admin:
+                profile.impersonator = ImpersonatorOut.model_validate(admin)
+    return profile
 
 
 @router.get("/me/performance", response_model=PerformanceOut)

@@ -163,6 +163,22 @@ export const createAuthApi = (api: AxiosInstance) => ({
    */
   changeOwnPassword: (current_password: string, new_password: string) =>
     api.post("/auth/me/password", { current_password, new_password }),
+
+  /**
+   * Impersonatsiyani boshlash — faqat super_admin, faqat super_admin bo'lmagan
+   * foydalanuvchini. Javob oddiy TokenResponse, ustiga `impersonator` qo'shilgan.
+   * Chaqiruvchi admin seansini saqlab qo'yishi shart: `stopImpersonation` uni
+   * qaytarib tiklaydi.
+   */
+  impersonate: (user_id: string) => api.post("/auth/impersonate", { user_id }),
+
+  /**
+   * Impersonatsiyani tugatish. Impersonatsiya refresh tokeni bilan
+   * autentifikatsiya qilinadi (access token muddati tugagan bo'lsa ham
+   * ishlaydi), shuning uchun tokenni ochiq uzatamiz.
+   */
+  stopImpersonation: (refresh_token: string) =>
+    api.post("/auth/impersonate/stop", { refresh_token }),
 });
 
 export const createTasksApi = (api: AxiosInstance) => ({

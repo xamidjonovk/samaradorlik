@@ -227,11 +227,26 @@ class LeaderboardEntryOut(BaseModel):
     last_login_at: Optional[datetime] = None
 
 
+class ImpersonatorOut(BaseModel):
+    """Acting super_admin behind an impersonated session (mirrors
+    auth.schemas.ImpersonatorBrief). Surfaced on /users/me so a page reload
+    keeps the impersonation banner — cookies alone cannot be trusted for it."""
+
+    id: UUID
+    username: str
+    full_name: str
+
+    model_config = {"from_attributes": True}
+
+
 class UserProfileOut(UserOut):
     total_tasks_done: int = 0
     total_tasks_overdue: int = 0
     total_blockers_created: int = 0
     avg_completion_hours: float = 0.0
+    # Non-null only while this request is authenticated by an impersonation
+    # token. Derived per-request from the `imp` claim, never stored.
+    impersonator: Optional[ImpersonatorOut] = None
 
 
 class ScoreHistoryItem(BaseModel):

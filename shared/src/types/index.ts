@@ -115,6 +115,17 @@ export interface User {
   // first-login navigation to /link-telegram; GET /telegram/link/status stays
   // the source of truth for the link screen's own polling.
   telegram_linked?: boolean;
+  // Non-null only while the current session is an impersonation (super_admin
+  // acting as this user). Returned by /users/me and by the login/refresh
+  // token response; drives the impersonation banner and the terminate control.
+  impersonator?: Impersonator | null;
+}
+
+/** The real super_admin behind an impersonated session. */
+export interface Impersonator {
+  id: string;
+  username: string;
+  full_name: string;
 }
 
 export type Gender = "male" | "female";

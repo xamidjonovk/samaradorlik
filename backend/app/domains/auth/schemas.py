@@ -23,6 +23,10 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int  # seconds
     user: "UserBrief"
+    # Set only for an impersonation session (`imp` claim on the token): the
+    # super_admin actually driving it. The client uses its presence to render
+    # the impersonation banner and the "terminate" control in the profile menu.
+    impersonator: Optional["ImpersonatorBrief"] = None
 
 
 class RefreshRequest(BaseModel):
@@ -58,6 +62,24 @@ class UserBrief(BaseModel):
     @classmethod
     def _derive_telegram_linked(cls, data):
         return derive_telegram_linked(data)
+
+
+class ImpersonatorBrief(BaseModel):
+    """The real super_admin behind an impersonated session."""
+
+    id: UUID
+    username: str
+    full_name: str
+
+    model_config = {"from_attributes": True}
+
+
+class ImpersonateRequest(BaseModel):
+    """Body for POST /auth/impersonate. Mobile flag mirrors LoginRequest so an
+    impersonated mobile session gets the mobile refresh TTL."""
+
+    user_id: UUID
+    mobile: bool = False
 
 
 class Setup2FAResponse(BaseModel):

@@ -23,6 +23,7 @@ import TelegramLinkPanel from "@/components/TelegramLinkPanel";
 import ChangePasswordCard from "@/components/ChangePasswordCard";
 import PerformanceTab from "./PerformanceTab";
 import { InitiativeKpiWidget } from "./InitiativeKpiWidget";
+import { useImpersonation } from "@/hooks/use-impersonation";
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: "Super admin",
@@ -455,6 +456,8 @@ export default function ProfilePage() {
         {/* Parolni o'zgartirish — /link-telegram dagi bilan bitta komponent va
             bitta endpoint, faqat bu yerda har doim ochiq turadi. */}
         <TabsContent value="security" className="space-y-6">
+          <ImpersonationCard impersonator={me?.impersonator ?? null} />
+
           <Card>
             <CardHeader>
               <CardTitle>Parolni o&apos;zgartirish</CardTitle>
@@ -466,5 +469,40 @@ export default function ProfilePage() {
         </TabsContent>
       </Tabs>
     </div>
+  );
+}
+
+/**
+ * Impersonatsiya seansini tugatish — «Xavfsizlik» bo'limida.
+ * Oddiy seansda hech narsa ko'rsatmaydi.
+ */
+function ImpersonationCard({
+  impersonator,
+}: {
+  impersonator: { full_name: string; username: string } | null;
+}) {
+  const { isImpersonating, stop, stopping } = useImpersonation();
+  if (!impersonator || !isImpersonating) return null;
+
+  return (
+    <Card className="border-[#f5c518] bg-[#fff9e6]">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-[#5c4800]">
+          <MSIcon name="switch_account" className="h-5 w-5" />
+          Impersonatsiya seansi
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-sm text-[#5c4800]">
+          Bu seansni{" "}
+          <span className="font-semibold">{impersonator.full_name}</span> (
+          {impersonator.username}) boshqaryapti. Tugatganingizdan so&apos;ng
+          o&apos;z hisobingizga qaytasiz.
+        </p>
+        <Button onClick={stop} disabled={stopping}>
+          {stopping ? "Tugatilmoqda..." : "Impersonatsiyani tugatish"}
+        </Button>
+      </CardContent>
+    </Card>
   );
 }

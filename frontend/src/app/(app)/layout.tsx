@@ -13,6 +13,7 @@ import { clearTokens, isTelegramPromptDismissed } from "@/lib/auth";
 import { audioRecorder } from "@/lib/audioRecorderStore";
 import { useAuthStore } from "@/store/authStore";
 import { useVisibilityRefresh } from "@/hooks/use-visibility-refresh";
+import { useImpersonation } from "@/hooks/use-impersonation";
 import { useAuthSync } from "@/hooks/use-auth-sync";
 import { usePermissions } from "@/hooks/use-permissions";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
@@ -535,6 +536,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout, hydrate, setUser } = useAuthStore();
+  // Impersonatsiya holati: `user.impersonator` — serverdan (/users/me),
+  // `isImpersonating` — klientdagi saqlangan admin seansi. Ikkalasi ham
+  // tekshiriladi: birinchisi reloaddan keyin ishonchli, ikkinchisi esa
+  // qaytish uchun tokenlar borligini kafolatlaydi.
+  const { isImpersonating, stop: stopImpersonation, stopping } =
+    useImpersonation();
+  const impersonator = user?.impersonator ?? null;
+  const showImpersonationBar = !!impersonator && isImpersonating;
 
   // Proactively refresh the access token when returning to a backgrounded tab.
   useVisibilityRefresh();
@@ -695,6 +704,18 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <MSIcon name="menu" className="h-5 w-5" />
           </Button>
           <div className="flex items-center gap-2 md:gap-4 ml-auto">
+            {showImpersonationBar && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={stopImpersonation}
+                disabled={stopping}
+                className="hidden md:inline-flex h-8 gap-1.5 border-[#f5c518] bg-[#fff9e6] text-[#5c4800] hover:bg-[#fff3cc]"
+              >
+                <MSIcon name="switch_account" className="h-4 w-4" />
+                {stopping ? "Tugatilmoqda..." : "Impersonatsiyani tugatish"}
+              </Button>
+            )}
             <NotificationBell />
             {user && (
               <div className="flex items-center gap-2 md:gap-3 pl-2 md:pl-3 md:border-l border-[#e6e6e6]">
@@ -742,6 +763,30 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
+
+        {showImpersonationBar && (
+          <div
+            role="status"
+            className="flex items-center gap-2 border-b border-[#f5c518] bg-[#fff9e6] px-4 py-2 text-xs text-[#5c4800]"
+          >
+            <MSIcon name="warning" className="h-4 w-4 shrink-0" />
+            <p className="min-w-0 flex-1 truncate">
+              <span className="font-semibold">{user?.full_name}</span> hisobida
+              ishlayapsiz — impersonatsiya:{" "}
+              <span className="font-semibold">{impersonator?.full_name}</span>.
+              Har bir amal audit jurnaliga yoziladi.
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={stopImpersonation}
+              disabled={stopping}
+              className="h-7 shrink-0 px-2 text-[#5c4800] hover:bg-[#fff3cc] md:hidden"
+            >
+              {stopping ? "..." : "Tugatish"}
+            </Button>
+          </div>
+        )}
 
         <main className="flex-1 overflow-x-hidden overflow-y-auto scroll-thin">{children}</main>
       </div>

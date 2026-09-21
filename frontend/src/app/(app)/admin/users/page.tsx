@@ -39,6 +39,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useImpersonation } from "@/hooks/use-impersonation";
+import { useAuthStore } from "@/store/authStore";
 
 const ROLES: { value: Role; label: string }[] = [
   { value: "super_admin", label: "Super admin" },
@@ -144,7 +146,13 @@ export default function AdminUsersPage() {
   const [editTarget, setEditTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<User | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
+
+  // Impersonatsiya faqat super_admin uchun (backend ham shuni talab qiladi;
+  // bu yerda menyuni yashirish uchun).
+  const me = useAuthStore((st) => st.user);
+  const canImpersonate = me?.role === "super_admin";
 
   const toggleDept = (key: string) =>
     setCollapsedDepts((prev) => {
@@ -459,6 +467,14 @@ export default function AdminUsersPage() {
                             })
                           }
                           onResetPassword={() => setResetTarget(u)}
+                          onImpersonate={
+                            canImpersonate &&
+                            u.role !== "super_admin" &&
+                            u.id !== me?.id &&
+                            u.is_active !== false
+                              ? () => setImpersonateTarget(u)
+                              : undefined
+                          }
                           onDelete={() => setDeleteTarget(u)}
                         />
                       </div>
@@ -495,6 +511,12 @@ export default function AdminUsersPage() {
         user={resetTarget}
         onClose={() => setResetTarget(null)}
       />
+
+      <ImpersonateDialog
+        user={impersonateTarget}
+        admin={me}
+        onClose={() => setImpersonateTarget(null)}
+      />
     </div>
   );
 }
@@ -505,6 +527,7 @@ function UserRowMenu({
   onEdit,
   onToggleActive,
   onResetPassword,
+  onImpersonate,
   onDelete,
 }: {
   user: User;
@@ -512,6 +535,8 @@ function UserRowMenu({
   onEdit: () => void;
   onToggleActive: () => void;
   onResetPassword: () => void;
+  /** undefined — joriy admin bu foydalanuvchiga kira olmaydi (menyu yashiriladi). */
+  onImpersonate?: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -543,6 +568,12 @@ function UserRowMenu({
           <MSIcon name="key" className="h-4 w-4 mr-2" />
           Parolni tiklash
         </DropdownMenuItem>
+        {onImpersonate && (
+          <DropdownMenuItem onClick={onImpersonate}>
+            <MSIcon name="switch_account" className="h-4 w-4 mr-2" />
+            Hisobiga kirish
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={onDelete}
@@ -553,6 +584,72 @@ function UserRowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function ImpersonateDialog({
+  user,
+  admin,
+  onClose,
+}: {
+  user: User | null;
+  admin: User | null;
+  onClose: () => void;
+}) {
+  const { start, starting } = useImpersonation();
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm() {
+    if (!user || !admin) return;
+    setError(null);
+    try {
+      // Muvaffaqiyatli bo'lsa sahifa to'liq qayta yuklanadi — onClose kerak emas.
+      await start(user.id, admin);
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })
+        ?.response?.data?.detail;
+      setError(detail ?? "Hisobga kirib bo'lmadi. Qayta urinib ko'ring.");
+    }
+  }
+
+  return (
+    <Dialog open={!!user} onOpenChange={(v) => !v && !starting && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Foydalanuvchi hisobiga kirish</DialogTitle>
+          <DialogDescription>
+            Siz <span className="font-semibold">{user?.full_name}</span> (
+            {user?.username}) sifatida tizimdan foydalanasiz. Bu seansda
+            qilingan har bir amal audit jurnalida sizning nomingizga yoziladi.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="rounded-md border border-[#f5c518]/40 bg-[#fff9e6] p-3 text-sm text-[#5c4800]">
+          <div className="flex gap-2">
+            <MSIcon name="warning" className="h-4 w-4 shrink-0 mt-0.5" />
+            <p>
+              Sizning o&apos;z seansingiz saqlanadi. Qaytish uchun yuqoridagi
+              lentadan yoki profil menyusidan{" "}
+              <span className="font-semibold">
+                &laquo;Impersonatsiyani tugatish&raquo;
+              </span>{" "}
+              ni bosing.
+            </p>
+          </div>
+        </div>
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={starting}>
+            Bekor qilish
+          </Button>
+          <Button onClick={confirm} disabled={starting}>
+            {starting ? "Kirilmoqda..." : "Hisobiga kirish"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

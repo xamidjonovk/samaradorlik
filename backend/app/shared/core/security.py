@@ -26,7 +26,16 @@ def create_access_token(
     subject: Any,
     expires_delta: Optional[timedelta] = None,
     token_version: int = 0,
+    impersonator_id: Optional[Any] = None,
 ) -> str:
+    """Standard session access token.
+
+    `impersonator_id`, when given, marks the token as an impersonation session:
+    `sub` stays the *target* user (so every downstream permission check sees the
+    target), while `imp` records which super_admin is actually driving it. The
+    claim is what makes the audit trail honest and what the UI reads to show the
+    "impersonatsiya" banner + terminate control.
+    """
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
@@ -37,11 +46,16 @@ def create_access_token(
         "jti": str(uuid.uuid4()),
         "v": int(token_version),
     }
+    if impersonator_id is not None:
+        payload["imp"] = str(impersonator_id)
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
 def create_refresh_token(
-    subject: Any, mobile: bool = False, expires_days: Optional[int] = None
+    subject: Any,
+    mobile: bool = False,
+    expires_days: Optional[int] = None,
+    impersonator_id: Optional[Any] = None,
 ) -> tuple[str, datetime]:
     # expires_days, when given, overrides the env-constant default — callers
     # pass the admin-controlled TTL from the token_policy table.
@@ -51,6 +65,10 @@ def create_refresh_token(
         days = settings.MOBILE_REFRESH_TOKEN_EXPIRE_DAYS if mobile else settings.REFRESH_TOKEN_EXPIRE_DAYS
     expire = datetime.now(timezone.utc) + timedelta(days=days)
     payload = {"sub": str(subject), "exp": expire, "type": "refresh", "jti": str(uuid.uuid4())}
+    # Carried through rotation so a refreshed impersonation session stays
+    # marked as one instead of silently becoming a normal session.
+    if impersonator_id is not None:
+        payload["imp"] = str(impersonator_id)
     token = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return token, expire
 
@@ -114,6 +132,16 @@ def verify_access_token(token: str) -> Optional[tuple[str, int]]:
             return None
         # Legacy tokens issued before token_version existed default to v=0.
         return sub, int(payload.get("v", 0))
+    except JWTError:
+        return None
+
+
+def get_impersonator_id(token: str) -> Optional[str]:
+    """Return the `imp` claim (acting super_admin id) of an access/refresh
+    token, or None for an ordinary session. Does not re-validate the token —
+    callers verify it first."""
+    try:
+        return decode_token(token).get("imp")
     except JWTError:
         return None
 
