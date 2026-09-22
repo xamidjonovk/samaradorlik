@@ -7,12 +7,9 @@ import type {
   DashboardItem,
   DashboardDeadlineSchedule,
   DashboardPeriod,
-  ReportDashboardSpec,
   User,
 } from "@hokimiyat/shared/types";
-import DashboardSpecEditor, {
-  isSpecEmpty,
-} from "@/components/reports/DashboardSpecEditor";
+import { specIsEmpty } from "@/components/builder/slots";
 import CategoryPicker, { NO_CATEGORY } from "@/components/reports/CategoryPicker";
 import DeadlineScheduleFields, {
   DEFAULT_DEADLINE_SCHEDULE,
@@ -49,8 +46,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { type CellSpec, type GridWorkbook } from "@/shared/types/grid";
+import { SheetGrid } from "@/components/builder/SheetGrid";
+import { TemplateConfirm } from "@/components/builder/TemplateConfirm";
 
 const PERIODS: { value: DashboardPeriod; label: string }[] = [
   { value: "daily", label: "Har kuni" },
@@ -79,6 +78,7 @@ export default function DashboardItemsManagePage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<DashboardItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DashboardItem | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<DashboardItem | null>(null);
 
   const { data: items, isLoading } = useQuery({
     queryKey: ["dashboard-items", "admin"],
@@ -173,19 +173,30 @@ export default function DashboardItemsManagePage() {
                         Nofaol
                       </Badge>
                     )}
+                    {/* Until the admin has compared the rendered grid with the
+                        file, the item is NOT offered to its assignee — a
+                        misread sheet would anchor every range they drag to the
+                        wrong cells, and nothing downstream would look wrong. */}
+                    {item.has_template && !item.confirmed_at && (
+                      <Badge variant="destructive" className="text-[10px]">
+                        Tasdiqlanmagan
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground">
                     Mas&apos;ul: {item.assignee_name ?? "—"} · Topshirilgan:{" "}
                     {item.submission_count} ta
                     {item.latest?.status === "approved" && " · joriy davr tasdiqlangan"}
                   </p>
-                  <p className="text-xs text-muted-foreground line-clamp-2">
-                    {item.prompt_text}
-                  </p>
                 </div>
                 <RowMenu
                   onEdit={() => setEditTarget(item)}
                   onDelete={() => setDeleteTarget(item)}
+                  onConfirm={
+                    item.has_template && !item.confirmed_at
+                      ? () => setConfirmTarget(item)
+                      : undefined
+                  }
                 />
               </div>
             ))}
@@ -208,6 +219,14 @@ export default function DashboardItemsManagePage() {
           onSaved={refetch}
         />
       )}
+      {confirmTarget && (
+        <ConfirmTemplateDialog
+          key={confirmTarget.id}
+          item={confirmTarget}
+          onClose={() => setConfirmTarget(null)}
+          onConfirmed={refetch}
+        />
+      )}
       {deleteTarget && (
         <DeleteItemDialog
           key={deleteTarget.id}
@@ -222,9 +241,12 @@ export default function DashboardItemsManagePage() {
 
 function RowMenu({
   onEdit,
+  onConfirm,
   onDelete,
 }: {
   onEdit: () => void;
+  /** Absent once the item is confirmed — the action has nothing left to do. */
+  onConfirm?: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -235,6 +257,12 @@ function RowMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {onConfirm && (
+          <DropdownMenuItem onClick={onConfirm}>
+            <MSIcon name="fact_check" className="h-4 w-4 mr-2" />
+            Shablonni tekshirish
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onClick={onEdit}>
           <MSIcon name="edit" className="h-4 w-4 mr-2" />
           Tahrirlash
@@ -370,9 +398,13 @@ function CreateItemDialog({
   const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
     deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE),
   );
-  const [promptText, setPromptText] = useState("");
   const [template, setTemplate] = useState<File | null>(null);
-  const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
+  // The grid of the chosen template, drawn BEFORE the item exists — the admin
+  // compares it with the file and only then saves. /items/{id}/grid cannot
+  // serve this: there is no id yet.
+  const [preview, setPreview] = useState<GridWorkbook | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const reset = () => {
@@ -381,9 +413,10 @@ function CreateItemDialog({
     setAssigneeId("");
     setPeriod("monthly");
     setSchedule(deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE));
-    setPromptText("");
     setTemplate(null);
-    setSpec(null);
+    setPreview(null);
+    setPreviewing(false);
+    setPreviewError(null);
     setErr(null);
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -395,13 +428,8 @@ function CreateItemDialog({
       fd.append("assignee_id", assigneeId);
       fd.append("period", period);
       fd.append("deadline_schedule", JSON.stringify(schedule));
-      fd.append("prompt_text", promptText.trim());
       if (categoryId !== NO_CATEGORY) fd.append("category_id", categoryId);
       if (template) fd.append("template", template);
-      // Bo'sh ta'rif yuborilmaydi: u holda backend har yuklamada AI bilan
-      // o'zi tuzadi, saqlangan bo'sh ta'rif esa dashboardni umuman
-      // o'chirib qo'yardi.
-      if (!isSpecEmpty(spec)) fd.append("dashboard_spec", JSON.stringify(spec));
       return dashboardFilesApi.createItem(fd);
     },
     onSuccess: () => {
@@ -412,7 +440,9 @@ function CreateItemDialog({
     onError: (e: unknown) => setErr(errorDetail(e)),
   });
 
-  const valid = title.trim() && assigneeId && promptText.trim();
+  // No template, no topshiriq: the confirm step, the fingerprint check and
+  // every cell coordinate the employee later picks are all read out of it.
+  const valid = title.trim() && assigneeId && template && !previewError;
 
   return (
     <Dialog
@@ -478,41 +508,55 @@ function CreateItemDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="di-prompt">Prompt matni</Label>
-            <Textarea
-              id="di-prompt"
-              rows={4}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-              placeholder="AI xulosani qanday yozishi kerakligini yozing"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="di-template">Shablon Excel (ixtiyoriy)</Label>
+            <Label htmlFor="di-template">Shablon Excel</Label>
             <Input
               id="di-template"
               ref={fileRef}
               type="file"
               accept=".xlsx,.xls"
               onChange={(e) => {
-                setTemplate(e.target.files?.[0] ?? null);
-                // Yangi shablon — eski ta'rif boshqa ustunlarga tegishli
-                // bo'lishi mumkin, shuning uchun tozalanadi.
-                setSpec(null);
+                const picked = e.target.files?.[0] ?? null;
+                setTemplate(picked);
+                setPreview(null);
+                setPreviewError(null);
+                if (picked) {
+                  setPreviewing(true);
+                  dashboardFilesApi
+                    .gridPreview(picked)
+                    .then((r) => setPreview(r.data as GridWorkbook))
+                    .catch((err) => setPreviewError(errorDetail(err)))
+                    .finally(() => setPreviewing(false));
+                }
               }}
             />
           </div>
 
-          {/* Promt va shablon tayyor bo'lgach — dashboard shu yerda ko'rinadi
-              va tahrirlanadi, keyin topshiriq bilan birga saqlanadi. */}
-          <DashboardSpecEditor
-            file={template}
-            promptText={promptText}
-            title={title}
-            spec={spec}
-            onSpecChange={setSpec}
-          />
+          {/* The template, drawn exactly as it sits in the file. The admin
+              compares it with the file here — a misread sheet has to be caught
+              before anyone builds a layout on it, because every range the
+              employee later drags is anchored to a coordinate and nothing
+              downstream would look wrong. */}
+          {previewing && (
+            <p className="text-xs text-muted-foreground">Jadval o&apos;qilmoqda…</p>
+          )}
+          {previewError && (
+            <p className="text-xs text-destructive">{previewError}</p>
+          )}
+          {preview && (
+            <div className="space-y-1.5">
+              <Label>Shablon jadvali — fayl bilan solishtiring</Label>
+              {preview.note && (
+                <p className="rounded-[8px] bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  {preview.note}
+                </p>
+              )}
+              <SheetGrid workbook={preview} />
+              <p className="text-[11px] text-muted-foreground">
+                Saqlangandan so&apos;ng «Tasdiqlash» bosilsa, topshiriq xodimga
+                yuboriladi.
+              </p>
+            </div>
+          )}
 
           {err && <p className="text-xs text-destructive">{err}</p>}
         </div>
@@ -549,10 +593,9 @@ function EditItemDialog({
   const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
     deadlineSchedule(item.deadline_schedule),
   );
-  const [promptText, setPromptText] = useState(item.prompt_text);
   const [isActive, setIsActive] = useState(item.is_active);
-  const [spec, setSpec] = useState<ReportDashboardSpec | null>(
-    item.dashboard_spec ?? null,
+  const [spec, setSpec] = useState<CellSpec | null>(
+    (item.dashboard_spec ?? null) as CellSpec | null,
   );
   // Dashboard ustunlar bo'yicha quriladi, ustunlar esa faylda — shuning uchun
   // qayta sozlash uchun namuna fayl kerak. Saqlangan shablon serverda qoladi,
@@ -567,10 +610,10 @@ function EditItemDialog({
         assignee_id: assigneeId,
         period,
         deadline_schedule: schedule,
-        prompt_text: promptText.trim(),
         is_active: isActive,
-        // Bo'sh ta'rif — «yo'q» degani: keyingi yuklamada AI o'zi tuzadi.
-        dashboard_spec: isSpecEmpty(spec) ? null : spec,
+        // An empty definition means "none": the employee builds one from the
+        // cells of their own file on the next upload.
+        dashboard_spec: ((!spec || specIsEmpty(spec)) ? null : spec) as never,
       }),
     onSuccess: () => {
       onSaved();
@@ -636,16 +679,6 @@ function EditItemDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="di-edit-prompt">Prompt matni</Label>
-            <Textarea
-              id="di-edit-prompt"
-              rows={4}
-              value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
             <Label htmlFor="di-edit-sample">
               Dashboardni qayta sozlash uchun namuna Excel
             </Label>
@@ -660,14 +693,6 @@ function EditItemDialog({
               Tegilmasa, mavjud dashboard ta&apos;rifi o&apos;zgarishsiz qoladi.
             </p>
           </div>
-
-          <DashboardSpecEditor
-            file={sample}
-            promptText={promptText}
-            title={title}
-            spec={spec}
-            onSpecChange={setSpec}
-          />
 
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -686,10 +711,77 @@ function EditItemDialog({
             Bekor qilish
           </Button>
           <Button
-            disabled={!title.trim() || !promptText.trim() || save.isPending}
+            disabled={!title.trim() || save.isPending}
             onClick={() => save.mutate()}
           >
             {save.isPending ? "Saqlanmoqda..." : "Saqlash"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * The gate between creating a topshiriq and handing it to its assignee.
+ *
+ * It re-reads the grid from the STORED file rather than reusing what the
+ * create dialog previewed: the upload is what the employee's ranges will be
+ * anchored against, and a file that survived the round trip differently is
+ * exactly the failure this screen exists to catch.
+ */
+function ConfirmTemplateDialog({
+  item,
+  onClose,
+  onConfirmed,
+}: {
+  item: DashboardItem;
+  onClose: () => void;
+  onConfirmed: () => void;
+}) {
+  const [err, setErr] = useState<string | null>(null);
+  const grid = useQuery({
+    queryKey: ["dashboard-item-grid", item.id],
+    queryFn: () => dashboardFilesApi.grid(item.id).then((r) => r.data as GridWorkbook),
+  });
+  const confirm = useMutation({
+    mutationFn: () => dashboardFilesApi.confirm(item.id),
+    onSuccess: () => {
+      onConfirmed();
+      onClose();
+    },
+    onError: (e: unknown) => setErr(errorDetail(e)),
+  });
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-[96vw] sm:max-w-[92vw] lg:max-w-6xl h-[92vh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>{item.title}</DialogTitle>
+          <DialogDescription>
+            Shablon to&apos;g&apos;ri o&apos;qilganini tasdiqlang — shundan
+            keyin topshiriq xodimga yuboriladi
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="overflow-y-auto pr-1">
+          {grid.isLoading && <Skeleton className="h-64 w-full" />}
+          {grid.isError && (
+            <p className="text-xs text-destructive">{errorDetail(grid.error)}</p>
+          )}
+          {grid.data && (
+            <TemplateConfirm
+              workbook={grid.data}
+              confirmedAt={item.confirmed_at}
+              onConfirm={() => confirm.mutateAsync().then(() => undefined)}
+            />
+          )}
+          {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>
+            Yopish
           </Button>
         </DialogFooter>
       </DialogContent>

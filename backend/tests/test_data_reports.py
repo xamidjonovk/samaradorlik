@@ -173,8 +173,13 @@ def test_openai_client_keeps_supported_transcription_language(monkeypatch):
 
 
 def test_all_excel_ai_wrappers_use_openai(monkeypatch):
+    """Excel'ga tegadigan AI chaqiruvlari bitta mijoz orqali ketishini qo'riqlaydi.
+
+    Ilgari uchinchi bo'lib `dashboard_files.dashboard` ham tekshirilardi. U
+    modul endi LLM chaqirmaydi — dashboard kataklardan quriladi
+    (`dashboard_files/spec.py`), shuning uchun tekshiriladigan ikkita qoldi.
+    """
     from app.domains.dashboard_files import analysis as summary_mod
-    from app.domains.dashboard_files import dashboard as dashboard_mod
 
     calls: list[dict] = []
 
@@ -184,13 +189,11 @@ def test_all_excel_ai_wrappers_use_openai(monkeypatch):
 
     monkeypatch.setattr(analysis_mod, "complete", fake_complete)
     monkeypatch.setattr(summary_mod, "complete", fake_complete)
-    monkeypatch.setattr(dashboard_mod, "complete", fake_complete)
 
     assert summary_mod._call_openai("s", "u") == "Xulosa"
     assert analysis_mod._call_openai("s", "u") == {"charts": []}
-    assert dashboard_mod._call_openai("s", "u") == {"charts": []}
-    assert [call["max_output_tokens"] for call in calls] == [2000, 3000, 6000]
-    assert [call.get("json_mode", False) for call in calls] == [False, True, True]
+    assert [call["max_output_tokens"] for call in calls] == [4000, 3000]
+    assert [call.get("json_mode", False) for call in calls] == [False, True]
 
 
 @pytest.fixture

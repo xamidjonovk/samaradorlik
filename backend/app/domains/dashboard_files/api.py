@@ -1,6 +1,7 @@
 import logging
+import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -21,13 +22,13 @@ from app.domains.dashboard_files.models import (
     SubmissionStatus,
 )
 from app.domains.dashboard_files.schemas import (
+    GridOut,
     CategoryCreate,
     CategoryOut,
     DashboardDeadlineSchedule,
     DashboardItemOut,
     DashboardItemUpdate,
     DashboardPreviewOut,
-    ReportDashboardSpec,
     SheetOut,
     SubmissionDashboardUpdate,
     SubmissionOut,
@@ -36,7 +37,12 @@ from app.domains.dashboard_files.schemas import (
     TicketReorderIn,
     TicketCategoryOut,
 )
-from app.domains.dashboard_files import dashboard as dash
+from app.domains.dashboard_files.dashboard import skipped_note
+from app.domains.dashboard_files import compute as compute_mod
+from app.domains.dashboard_files import drift as drift_mod
+from app.domains.dashboard_files import fingerprint as fp_mod
+from app.domains.dashboard_files import grid as grid_mod
+from app.domains.dashboard_files import spec as spec_mod
 from app.domains.dashboard_files.excel_text import WorkbookTextError, workbook_to_text
 from app.domains.data_reports.excel import ExcelParseError, parse_excel, parse_workbook
 from app.domains.permissions import service as perm_service
@@ -140,7 +146,7 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
         assignee_name=await _user_name(db, item.assignee_id),
         period=item.period,
         deadline_schedule=svc.normalized_deadline_schedule(item.deadline_schedule),
-        prompt_text=item.prompt_text,
+        confirmed_at=item.confirmed_at,
         has_template=bool(item.template_minio_key),
         template_filename=item.template_filename,
         is_active=item.is_active,
@@ -246,23 +252,25 @@ def _distinct_values(sheet: dict) -> dict[str, list[str]]:
 
 
 def _parse_spec_field(raw: str | None) -> dict | None:
-    """Multipart formadagi `dashboard_spec` JSON matnini o'qiydi.
+    """The `dashboard_spec` JSON of a multipart form.
 
-    Bo'sh yoki bo'sh spec — «ta'rif yo'q» degani (NULL saqlanadi), shunda
-    keyingi yuklamada AI o'zi tuzadi. Shakli buzuq JSON esa jimgina yutilmaydi:
-    admin nimadir yuborgan bo'lsa va u qabul qilinmasa, buni bilishi kerak.
+    Shape-checked here, cell-checked later: validate_spec needs the grid to
+    know whether B4:B15 exists, and this runs before any file is read. Broken
+    JSON is NOT swallowed — if the client sent something and it was not
+    accepted, the user has to be told.
     """
     text = (raw or "").strip()
     if not text:
         return None
     try:
-        spec = ReportDashboardSpec.model_validate_json(text)
-    except Exception as exc:  # noqa: BLE001 — pydantic/JSON xatosi bir xil javob beradi
+        data = json.loads(text)
+    except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=400, detail=f"Dashboard ta'rifi noto'g'ri: {exc}"
         ) from exc
-    data = spec.model_dump()
-    return None if dash.is_empty(data) else data
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Dashboard ta'rifi noto'g'ri")
+    return None if spec_mod.is_empty(data) else data
 
 
 def _parse_deadline_schedule(raw: str | None) -> dict:
@@ -354,7 +362,6 @@ async def create_item(
     title: str = Form(...),
     assignee_id: uuid.UUID = Form(...),
     period: DashboardPeriod = Form(...),
-    prompt_text: str = Form(...),
     category_id: Optional[uuid.UUID] = Form(None),
     template: Optional[UploadFile] = File(None),
     dashboard_spec: Optional[str] = Form(
@@ -365,11 +372,8 @@ async def create_item(
     db: AsyncSession = Depends(get_db),
 ):
     title = title.strip()
-    prompt_text = prompt_text.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Nomi kiritilishi shart")
-    if not prompt_text:
-        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
 
     assignee = await db.scalar(select(User).where(User.id == assignee_id))
     if assignee is None:
@@ -377,13 +381,21 @@ async def create_item(
     if category_id is not None and await svc.get_category(db, category_id) is None:
         raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
 
+    # The template is not optional. Everything downstream is anchored to it:
+    # the fingerprint that says the employee uploaded the right file, the
+    # confirm step that makes the item usable at all, and the coordinates of
+    # every range they drag. An item created without one could never be
+    # confirmed, so its assignee would see the topshiriq and be refused on
+    # upload forever, with no way for the admin to attach a file afterwards.
+    if template is None or not template.filename:
+        raise HTTPException(status_code=400, detail="Shablon Excel fayli shart")
+
     schedule = _parse_deadline_schedule(deadline_schedule)
     item = DashboardItem(
         title=title,
         category_id=category_id,
         assignee_id=assignee_id,
         period=period,
-        prompt_text=prompt_text,
         dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
         deadline_schedule=schedule,
@@ -394,20 +406,20 @@ async def create_item(
     await db.flush()
     item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
-    if template is not None and template.filename:
-        data = await template.read()
-        if data:
-            if len(data) > MAX_EXCEL_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Shablon hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
-                )
-            name = _safe_name(template.filename, "shablon.xlsx")
-            key = f"dashboard-items/{item.id}/template/{name}"
-            put_object(key, data, template.content_type)
-            item.template_minio_key = key
-            item.template_filename = name
-            item.template_size_bytes = len(data)
+    data = await template.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Shablon fayli bo'sh")
+    if len(data) > MAX_EXCEL_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Shablon hajmi {MAX_EXCEL_BYTES // (1024 * 1024)} MB dan oshmasligi kerak",
+        )
+    name = _safe_name(template.filename, "shablon.xlsx")
+    key = f"dashboard-items/{item.id}/template/{name}"
+    put_object(key, data, template.content_type)
+    item.template_minio_key = key
+    item.template_filename = name
+    item.template_size_bytes = len(data)
 
     await db.commit()
 
@@ -421,53 +433,32 @@ async def create_item(
 async def create_own_item(
     title: str = Form(...),
     period: DashboardPeriod = Form(...),
-    prompt_text: str = Form(...),
     category_id: Optional[uuid.UUID] = Form(None),
-    template: Optional[UploadFile] = File(None),
-    dashboard_spec: Optional[str] = Form(
-        None, description="JSON: tahrirlangan dashboard ta'rifi (ixtiyoriy)"
-    ),
+    file: Optional[UploadFile] = File(None),
     deadline_schedule: Optional[str] = Form(None),
-    publish: bool = Form(
-        False,
-        description="Shablon faylni shu zahoti topshiriq ijrosi sifatida qabul qilib, dashboardga chiqarish",
-    ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Xodim o'ziga o'zi hisobot topshirig'ini yaratadi («Rahbar dashboardiga»).
+    """Xodim o'ziga o'zi topshiriq yaratadi («Rahbar dashboardiga»).
 
-    `POST /items` dan farqi ikkitasi:
-      • mas'ul har doim chaqiruvchining o'zi — biror xodimga ish biriktirib
-        bo'lmaydi, shuning uchun boshqaruv ruxsati talab qilinmaydi;
-      • `publish=true` bo'lsa yuklangan fayl ayni shu so'rovda ijro sifatida
-        qabul qilinadi va tasdiqlanadi — dashboardda darhol ko'rinadi.
+    Boshqaruv ruxsati kerak emas — mas'ul har doim chaqiruvchining o'zi. Fayl
+    yuklansa u ham shablon, ham birinchi hisobot bo'ladi, shuning uchun
+    topshiriq darhol tasdiqlangan holda yaratiladi: o'z fayliga o'zi qarab
+    turgan odamdan uni yana tasdiqlashni so'rash ortiqcha qadam.
 
-    Biriktirish xabari yuborilmaydi: odam o'ziga o'zi bergan ishdan xabardor.
+    Dashboard shu yerda tuzilmaydi — uni xodim yuklama tahrirlagichida
+    kataklarni tanlab yig'adi.
     """
     title = title.strip()
-    prompt_text = prompt_text.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Nomi kiritilishi shart")
-    if not prompt_text:
-        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
+    # Same reason as /items: the file is what confirms the item, and an
+    # unconfirmed item refuses every upload for good. Here it is stricter
+    # still — the file IS the first report.
+    if file is None or not file.filename:
+        raise HTTPException(status_code=400, detail="Excel fayl shart")
     if category_id is not None and await svc.get_category(db, category_id) is None:
         raise HTTPException(status_code=400, detail="Bunday kategoriya topilmadi")
-
-    data: bytes | None = None
-    if template is not None and template.filename:
-        data = await _upload_bytes(template)
-    if publish and not data:
-        raise HTTPException(
-            status_code=400, detail="Dashboardga chiqarish uchun Excel fayl kerak"
-        )
-    # Faylni saqlashdan OLDIN o'qiladi: buzuq Excel bo'lsa 400 qaytadi va
-    # MinIO'da hech qanday egasiz obyekt qolmaydi.
-    sheets: dict = {}
-    parsed: dict = {}
-    workbook: dict = {}
-    if publish and data:
-        sheets, parsed, workbook = _parse_excel_bytes(data)
 
     schedule = _parse_deadline_schedule(deadline_schedule)
     item = DashboardItem(
@@ -475,8 +466,6 @@ async def create_own_item(
         category_id=category_id,
         assignee_id=current_user.id,
         period=period,
-        prompt_text=prompt_text,
-        dashboard_spec=_parse_spec_field(dashboard_spec),
         created_by=current_user.id,
         deadline_schedule=schedule,
         cycle_due_at=svc.next_due_at(period, schedule=schedule),
@@ -486,69 +475,38 @@ async def create_own_item(
     await db.flush()
     item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
 
-    filename = _safe_name(template.filename if template else None, "shablon.xlsx")
-    if data:
-        key = f"dashboard-items/{item.id}/template/{filename}"
-        put_object(key, data, template.content_type if template else None)
-        item.template_minio_key = key
-        item.template_filename = filename
-        item.template_size_bytes = len(data)
+    data = await _upload_bytes(file)
+    try:
+        fingerprint = fp_mod.take(data)
+        parsed = parse_workbook(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
-    if publish and data:
-        summary: str | None = None
-        ai_error: str | None = None
-        try:
-            summary = await summarize(
-                admin_prompt=item.prompt_text, user_prompt=None, workbook=workbook
-            )
-        except Exception as exc:  # noqa: BLE001 — xatoni yuklovchi o'zi ko'radi
-            ai_error = str(exc)
+    name = _safe_name(file.filename, "shablon.xlsx")
+    key = f"dashboard-items/{item.id}/template/{name}"
+    put_object(key, data, file.content_type)
+    item.template_minio_key = key
+    item.template_filename = name
+    item.template_size_bytes = len(data)
+    item.template_fingerprint = fingerprint
+    item.confirmed_at = datetime.now(timezone.utc)
 
-        effective_spec, computed, dash_error, generated = await dash.build(
-            title=item.title,
-            admin_prompt=item.prompt_text,
-            summary_text=summary,
-            parsed=sheets,
-            spec=item.dashboard_spec,
-        )
-        if generated and dash_error is None and not dash.is_empty(effective_spec):
-            item.dashboard_spec = effective_spec
-        if dash_error and not ai_error:
-            ai_error = dash_error
-
-        submission = DashboardSubmission(
-            item_id=item.id,
-            author_id=current_user.id,
-            # Sarlavha topshiriq nomidan olinadi — xodim ikkinchi marta
-            # yozib o'tirmaydi, dashboardda ham topshiriq nomi turadi.
-            title=item.title,
-            minio_key="",
-            filename=filename,
-            size_bytes=len(data),
-            parsed=parsed,
-            summary_text=summary,
-            ai_error=ai_error,
-            dashboard=computed,
-            dashboard_spec=effective_spec,
-            status=SubmissionStatus.APPROVED,
-            approved_at=datetime.now(timezone.utc),
-        )
-        db.add(submission)
-        await db.flush()
-        submission.minio_key = (
-            f"dashboard-submissions/{submission.id}/{submission.filename}"
-        )
-        put_object(
-            submission.minio_key, data, template.content_type if template else None
-        )
-        # Joriy davr yopildi — keyingi ogohlantirish keyingi davrga.
-        item.cycle_due_at = svc.next_due_at(
-            period, schedule=item.deadline_schedule
-        )
-        item.next_notify_at = svc.first_notify_at(item.cycle_due_at)
+    submission = DashboardSubmission(
+        item_id=item.id,
+        author_id=current_user.id,
+        title=title,
+        minio_key="",
+        filename=_safe_name(file.filename, "hisobot.xlsx"),
+        size_bytes=len(data),
+        parsed=parsed,
+        status=SubmissionStatus.ANALYSED,
+    )
+    db.add(submission)
+    await db.flush()
+    submission.minio_key = f"dashboard-submissions/{submission.id}/{submission.filename}"
+    put_object(submission.minio_key, data, file.content_type)
 
     await db.commit()
-    await _notify_item_created(db, item, current_user.id)
     item = await svc.get_item(db, item.id)
     return await _item_out(db, item)
 
@@ -566,8 +524,6 @@ async def update_item(
 
     if body.title is not None:
         item.title = body.title.strip()
-    if body.prompt_text is not None:
-        item.prompt_text = body.prompt_text.strip()
     if body.assignee_id is not None:
         if await db.scalar(select(User.id).where(User.id == body.assignee_id)) is None:
             raise HTTPException(status_code=400, detail="Bunday xodim topilmadi")
@@ -591,8 +547,8 @@ async def update_item(
     # Aynan `category_id` kabi: aniq null — ta'rifni o'chirish, kalit umuman
     # bo'lmasa — tegilmaydi.
     if "dashboard_spec" in body.model_fields_set:
-        spec = body.dashboard_spec.model_dump() if body.dashboard_spec else None
-        item.dashboard_spec = None if (spec is None or dash.is_empty(spec)) else spec
+        spec = body.dashboard_spec
+        item.dashboard_spec = None if (not spec or spec_mod.is_empty(spec)) else spec
     # Explicit null clears the category; an absent key leaves it alone.
     if "category_id" in body.model_fields_set:
         if body.category_id is not None and await svc.get_category(db, body.category_id) is None:
@@ -653,12 +609,18 @@ async def create_submission(
     item_id: uuid.UUID,
     file: UploadFile = File(...),
     title: str = Form(...),
-    prompt_text: Optional[str] = Form(None),
+    # Steers the prose summary only — it can reach no figure on the dashboard.
     user_prompt: Optional[str] = Form(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload the filled sheet and ask the AI for a summary."""
+    """Upload the filled sheet.
+
+    No model is called for the dashboard. The file is checked against the
+    template's fingerprint, its shape is compared with the one the saved
+    layout was built against, and the numbers are recomputed. Building or
+    changing the layout happens in the editor, not here.
+    """
     item = await svc.get_item(db, item_id)
     if not item:
         raise HTTPException(status_code=404)
@@ -666,79 +628,67 @@ async def create_submission(
         raise HTTPException(
             status_code=403, detail="Bu topshiriq sizga biriktirilmagan"
         )
+    if item.confirmed_at is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Topshiriq hali tasdiqlanmagan — administrator shablonni tekshirishi kerak",
+        )
 
     title = title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Sarlavha kiritilishi shart")
 
-    # Old clients omit `prompt_text` and keep using the admin-created prompt.
-    # When the employee edits the visible prompt before uploading, that value
-    # becomes the recurring item's new base instruction as well as the prompt
-    # used for this analysis.
-    effective_prompt = (
-        prompt_text.strip() if prompt_text is not None else item.prompt_text
+    data = await _upload_bytes(file)
+    try:
+        uploaded_fp = fp_mod.take(data)
+        _sheets, parsed, workbook = _parse_excel_bytes(data)
+        grid = grid_mod.read_grid(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # Is this the right file? Named differences, never a bare "wrong file" —
+    # a wrong file, a renamed sheet and an edited header need three fixes.
+    problems = fp_mod.compare(item.template_fingerprint or {}, uploaded_fp)
+    if problems:
+        raise HTTPException(
+            status_code=400,
+            detail="Yuklangan fayl shablonga mos kelmaydi. " + " ".join(problems),
+        )
+
+    # Has it changed shape under the saved layout? Same shape recomputes
+    # silently; a different one is flagged and blocks approval until answered.
+    drift = drift_mod.check(
+        item.dashboard_spec or {}, item.template_fingerprint or {}, uploaded_fp
     )
-    if not effective_prompt:
-        raise HTTPException(status_code=400, detail="Prompt matni kiritilishi shart")
-    prompt_changed = effective_prompt != item.prompt_text
 
-    data, sheets, parsed, workbook = await _read_excel(file)
-
+    # The optional prose summary — the only LLM call left in the product, and
+    # it touches no figure. With no key it returns None and we carry on; a
+    # configured provider failing IS worth telling the uploader about.
     summary: str | None = None
-    ai_error: str | None = None
+    notes: list[str] = []
     try:
         summary = await summarize(
-            admin_prompt=effective_prompt,
+            admin_prompt=item.title,
             user_prompt=(user_prompt or "").strip() or None,
             workbook=workbook,
         )
-    except Exception as exc:  # noqa: BLE001 — surfaced to the uploader verbatim
-        ai_error = str(exc)
+    except Exception as exc:  # noqa: BLE001 — surfaced verbatim, upload still saved
+        notes.append(str(exc))
 
-    # Raqamli dashboard.
-    #
-    #   • Xodim qo'shimcha ko'rsatma yozgan bo'lsa — ta'rif qaytadan tuziladi:
-    #     admin promti + xodim ko'rsatmasi, mavjud ta'rif esa namuna sifatida
-    #     beriladi (adminning bloklari yo'qolmaydi). Ilgari bu ko'rsatma
-    #     dashboardga umuman ta'sir qilmasdi: saqlangan ta'rif bo'lsa AI
-    #     chaqirilmasdi.
-    #   • Ko'rsatma yo'q va ta'rif saqlangan bo'lsa — AI chaqirilmaydi, faqat
-    #     qayta hisoblanadi: dashboard tarkibi o'zgarmaydi, raqamlar yangilanadi.
-    extra_prompt = (user_prompt or "").strip() or None
-    effective_spec, computed, dash_error, generated = await dash.build(
-        title=item.title,
-        admin_prompt=effective_prompt,
-        user_prompt=extra_prompt,
-        summary_text=summary,
-        parsed=sheets,
-        spec=item.dashboard_spec,
-        regenerate=bool(extra_prompt or prompt_changed),
-    )
-    # Yangi tuzilgan ta'rif topshiriqqa yozib qo'yiladi — keyingi safar xodim
-    # hech qanday promt bermay fayl yuklasa ham dashboard AYNAN shu tarkibda
-    # qayta hisoblanadi. Xato bo'lsa (zaxira ta'rif ishlatilgan) saqlanmaydi:
-    # vaqtinchalik nosozlik doimiy ko'rinishga aylanib qolmasin.
-    generated_item_spec = (
-        effective_spec
-        if generated and dash_error is None and not dash.is_empty(effective_spec)
-        else None
-    )
-    if generated_item_spec is not None:
-        item.dashboard_spec = generated_item_spec
-    if dash_error and not ai_error:
-        # Matnli xulosa chiqqan bo'lsa, dashboard xatosi yuklashni buzmaydi —
-        # lekin xodim nega zaxira ko'rinish turganini bilishi kerak.
-        ai_error = dash_error
+    effective_spec: dict | None = None
+    computed: dict | None = None
+    if item.dashboard_spec:
+        effective_spec, rejects = spec_mod.validate_spec(item.dashboard_spec, grid)
+        computed = compute_mod.compute(effective_spec, grid)
+        notes.extend(rejects)
 
-    # O'qib bo'lmagan varaqlar — ular jimgina yo'qolsa, «falon varaqdan ol»
-    # degan ko'rsatma bajarilmagani sababsiz ko'rinadi.
-    skipped = dash.skipped_note(sheets).strip()
+    skipped = skipped_note(parsed).strip()
     if skipped:
-        ai_error = f"{ai_error}\n{skipped}" if ai_error else skipped
+        notes.append(skipped)
+    if drift["drifted"]:
+        notes.append(drift["message"])
 
-    # Serialize the occurrence hand-off with the 19:00/21:00 scheduler. The
-    # expensive Excel/AI work is already finished, so this lock is held only
-    # while the submission row is persisted.
+    # Serialize the occurrence hand-off with the 19:00/21:00 scheduler.
     item = await svc.get_item(db, item_id, for_update=True)
     if not item:
         raise HTTPException(status_code=404)
@@ -746,90 +696,118 @@ async def create_submission(
         raise HTTPException(
             status_code=403, detail="Bu topshiriq sizga biriktirilmagan"
         )
-    item.prompt_text = effective_prompt
-    # `populate_existing` on the locking read intentionally refreshed the row;
-    # reapply the newly generated mapping before committing the submission.
-    if generated_item_spec is not None:
-        item.dashboard_spec = generated_item_spec
 
     submission = DashboardSubmission(
         item_id=item.id,
         author_id=current_user.id,
         title=title,
-        minio_key="",  # set below, once the row has an id
+        minio_key="",
         filename=_safe_name(file.filename, "hisobot.xlsx"),
         size_bytes=len(data),
-        user_prompt=(user_prompt or "").strip() or None,
         parsed=parsed,
+        user_prompt=(user_prompt or "").strip() or None,
         summary_text=summary,
-        ai_error=ai_error,
+        ai_error="\n".join(notes) or None,
         dashboard=computed,
         dashboard_spec=effective_spec,
+        drift=drift if drift["drifted"] else None,
         status=SubmissionStatus.ANALYSED,
     )
     db.add(submission)
     await db.flush()
-
     submission.minio_key = f"dashboard-submissions/{submission.id}/{submission.filename}"
     put_object(submission.minio_key, data, file.content_type)
-    # An upload, even while it is still being reviewed, satisfies this
-    # occurrence for reminder purposes. Keep the deadline so the scheduler can
-    # advance it at 21:00 without sending a missing-file warning.
     await db.commit()
     await db.refresh(submission)
     return await _submission_out(db, submission)
 
 
-@router.post("/dashboard-preview", response_model=DashboardPreviewOut)
-async def dashboard_preview(
-    file: UploadFile = File(..., description="Shablon yoki namuna Excel"),
-    prompt_text: str = Form(""),
-    title: str = Form(""),
-    spec: Optional[str] = Form(
-        None, description="JSON: tahrirlangan ta'rif. Berilsa AI chaqirilmaydi."
-    ),
-    # Boshqaruv ruxsati talab qilinmaydi: xodim ham «Rahbar dashboardiga»
-    # bo'limida o'z faylini ko'rib, ta'rifni sozlaydi. Chaqiruvchi faqat
-    # o'zi yuborgan faylni ko'radi — fayl saqlanmaydi ham.
+@router.post("/grid-preview", response_model=GridOut)
+async def grid_preview(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+):
+    """The grid for a file that has not been saved yet.
+
+    The admin picks a template in the create dialog and must see the sheet
+    BEFORE the item exists — "upload the template and the same table renders
+    just below it" is the whole point of the step. /items/{id}/grid cannot
+    serve that: there is no id yet.
+
+    Nothing is stored. The file is read, drawn, and dropped.
+    """
+    data = await _upload_bytes(file)
+    try:
+        grid = grid_mod.read_grid(data)
+        note = skipped_note(parse_workbook(data)).strip()
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return GridOut(**grid, note=note or None)
+
+
+@router.get("/items/{item_id}/grid", response_model=GridOut)
+async def item_grid(
+    item_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Topshiriq yaratishdan OLDIN dashboardni ko'rish.
+    """The template sheet, exactly as it sits in the file.
 
-    Ikki holatda chaqiriladi:
-      1. `spec` berilmagan — shablon fayl va promt bo'yicha AI ta'rif tuzadi;
-      2. `spec` berilgan — admin tahrirlagan ta'rif shu faylga qo'llanadi va
-         faqat qayta hisoblanadi (AI chaqirilmaydi, javob bir zumda keladi).
-
-    Fayl saqlanmaydi: bu faqat ko'rish qadami. Saqlash `POST /items` da
-    `dashboard_spec` maydoni orqali bo'ladi.
+    What the admin compares against the file before confirming. Cells carry
+    their real A1 addresses, blank rows and merged ranges included — the
+    normalised parse would have tidied away precisely the things a person
+    checks for.
     """
-    _, sheets, _, _ = await _read_excel(file)
+    item = await svc.get_item(db, item_id)
+    if not item or not item.template_minio_key:
+        raise HTTPException(status_code=404, detail="Bu topshiriqda shablon yo'q")
+    try:
+        data = await run_in_threadpool(_read_stored_excel, item.template_minio_key)
+        grid = grid_mod.read_grid(data)
+        note = skipped_note(parse_workbook(data)).strip()
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 — MinIO nosozligi 500 emas
+        raise HTTPException(
+            status_code=503, detail=f"Saqlangan faylni o'qib bo'lmadi: {exc}"
+        )
+    return GridOut(**grid, note=note or None)
 
-    effective, computed, error, _ = await dash.build(
-        title=title.strip() or (file.filename or "Hisobot"),
-        admin_prompt=prompt_text.strip(),
-        parsed=sheets,
-        spec=_parse_spec_field(spec),
-    )
-    # Ustunlar varaq bo'yicha qaytadi: tahrirlash oynasida admin avval
-    # varaqni, keyin o'sha varaqning ustunini tanlaydi.
-    return DashboardPreviewOut(
-        spec=ReportDashboardSpec.model_validate(effective),
-        dashboard=computed,
-        sheets=[
-            SheetOut(
-                sheet_name=s["sheet_name"],
-                row_count=s.get("row_count") or 0,
-                columns=s.get("columns") or [],
-                values=_distinct_values(s),
-            )
-            for s in sheets.get("sheets") or []
-        ],
-        columns=(sheets.get("sheets") or [{}])[0].get("columns") or [],
-        row_count=sum(s.get("row_count") or 0 for s in sheets.get("sheets") or []),
-        ai_error=error,
-    )
+
+@router.post("/items/{item_id}/confirm", response_model=DashboardItemOut)
+async def confirm_item(
+    item_id: uuid.UUID,
+    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    db: AsyncSession = Depends(get_db),
+):
+    """The admin has compared the rendered grid with the template.
+
+    Takes the fingerprint — sheet names, column headers, data-row counts — and
+    makes the item usable. Until this happens it is not offered to its
+    assignee: a misread sheet has to be caught before anyone builds a layout
+    on top of it, because every range they drag would be anchored to the wrong
+    cells and nothing would look wrong.
+    """
+    item = await svc.get_item(db, item_id)
+    if not item:
+        raise HTTPException(status_code=404)
+    if not item.template_minio_key:
+        raise HTTPException(status_code=400, detail="Bu topshiriqda shablon yo'q")
+
+    try:
+        data = await run_in_threadpool(_read_stored_excel, item.template_minio_key)
+        item.template_fingerprint = fp_mod.take(data)
+    except ExcelParseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=503, detail=f"Saqlangan faylni o'qib bo'lmadi: {exc}"
+        )
+
+    item.confirmed_at = datetime.now(timezone.utc)
+    await db.commit()
+    item = await svc.get_item(db, item_id)
+    return await _item_out(db, item)
 
 
 @router.patch("/submissions/{submission_id}", response_model=SubmissionOut)
@@ -916,16 +894,16 @@ async def update_submission_dashboard(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Xodim (yoki admin) dashboardni o'z faylига moslab tahrirlaydi.
+    """Save the layout the user built by picking cells.
 
-    Admin topshiriq yaratishda ko'rinishni sozlab qo'yadi, lekin xodimning
-    jadvali har safar bir xil bo'lmaydi: ustun qo'shilishi, varaq nomi
-    o'zgarishi mumkin. Shuning uchun yuklagan odam ham AYNAN o'sha
-    tahrirlagichdan foydalanadi.
+    The endpoint the builder saves through. The spec arrives addressed by
+    cell, is validated against THIS file's grid, and is computed. No model is
+    involved at any point.
 
-    Natija ikki joyga yoziladi: shu yuklamaga (ko'rilgan holat) va
-    topshiriqning o'ziga (`dashboard_spec`) — keyingi safar xodim hech narsa
-    sozlamasdan fayl yuklasa ham dashboard shu ko'rinishda chiqadi.
+    The result is written in two places: to this submission (what is on
+    screen) and to the item itself, so the next upload of the same shape
+    recomputes into the same layout without anyone rebuilding it. That
+    persistence is the whole reason the layout is worth building carefully.
     """
     submission = await svc.get_submission(db, submission_id)
     if not submission:
@@ -937,145 +915,55 @@ async def update_submission_dashboard(
     )
     if submission.author_id != current_user.id and not is_manager:
         raise HTTPException(status_code=403, detail="Faqat muallif tahrirlay oladi")
+
     requested_title = (body.title or submission.title).strip()
     if not requested_title:
         raise HTTPException(status_code=400, detail="Sarlavha bo'sh bo'lishi mumkin emas")
-    # Tasdiqlangan yuklamaning KO'RINISHI tahrirlanadi, XULOSA MATNI esa yo'q
-    # (uni `update_submission` hamon qulflaydi). Sabab: rahbar dashboardida
-    # allaqachon chiqib turgan blokni to'g'rilash — eng ko'p so'raladigan ish,
-    # va uning yagona yo'li faylni qaytadan yuklash bo'lib qolgan edi.
 
     try:
         data = await run_in_threadpool(_read_stored_excel, submission.minio_key)
-        sheets = parse_workbook(data)
+        grid = grid_mod.read_grid(data)
     except ExcelParseError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001 — MinIO nosozligi 500 emas, aniq xabar
+    except Exception as exc:  # noqa: BLE001 — MinIO nosozligi 500 emas
         raise HTTPException(
             status_code=503, detail=f"Saqlangan faylni o'qib bo'lmadi: {exc}"
         )
 
-    spec = body.spec.model_dump()
-    effective, _rejects = dash.validate_spec(spec, sheets)
+    effective, rejects = spec_mod.validate_spec(body.spec, grid)
+    computed = compute_mod.compute(effective, grid)
 
-    # «Promtga qo'shimcha qo'shib yangi element qo'shdirish»: mavjud ta'rif
-    # AI'ga NAMUNA sifatida beriladi, ustiga so'ralgan blok qo'shiladi. Ta'rif
-    # noldan tuzilmaydi — aks holda bitta jumla butun ko'rinishni o'chirardi.
-    ai_error: str | None = None
-    ai_prompt = (body.ai_prompt or "").strip()
-    block_prompt = (body.block_prompt or "").strip()
+    submission.title = requested_title
+    submission.dashboard_spec = effective
+    submission.dashboard = computed
+    # Editing the layout answers the drift warning: the ranges have just been
+    # looked at by the person who built them.
+    submission.drift = None
+    if body.save_to_item:
+        item = await db.get(DashboardItem, submission.item_id)
+        if item is not None and not spec_mod.is_empty(effective):
+            item.dashboard_spec = effective
+    await db.commit()
+    await db.refresh(submission)
 
-    if block_prompt and body.block_kind:
-        # BITTA element promt bo'yicha qayta yoziladi. Qolgan bloklar shu
-        # yerda o'z joyida qoladi — almashtirish ro'yxatning aynan o'sha
-        # o'rnida bo'ladi, ya'ni element dashboardda sakramaydi ham.
-        item_for_prompt = await db.get(DashboardItem, submission.item_id)
-        kind = body.block_kind
-        blocks = list(effective.get(kind) or [])
-        at = body.block_index if body.block_index is not None else -1
-        current_block = blocks[at] if 0 <= at < len(blocks) else None
-        new_block, ai_error = await dash.edit_block(
-            kind=kind,
-            block=current_block,
-            instruction=block_prompt,
-            title=requested_title,
-            admin_prompt=(body.prompt_override or "").strip()
-            or (item_for_prompt.prompt_text if item_for_prompt else ""),
-            parsed=sheets,
-            summary_text=submission.summary_text,
+    sheets = [
+        SheetOut(
+            sheet_name=sheet["name"],
+            columns=[],
+            row_count=sheet.get("n_rows") or 0,
         )
-        if new_block and not ai_error:
-            if 0 <= at < len(blocks):
-                blocks[at] = new_block
-            else:
-                blocks.append(new_block)
-            # `edit_block` AI qiymatlarini allaqachon `trusted=False` bilan
-            # tozaladi va mavjud foydalanuvchi manual banner ustunlarini
-            # qayta qo'shdi. Ikkinchi tekshiruv ularni yana o'chirmasligi kerak.
-            effective, _ = dash.validate_spec(
-                {**effective, kind: blocks}, sheets, trusted=True
-            )
-    elif ai_prompt or body.regenerate:
-        item_for_prompt = await db.get(DashboardItem, submission.item_id)
-        # Tahrirlash rejimida promt hali saqlanmagan bo'lishi mumkin — admin
-        # uni avval SINAB ko'radi, keyin saqlaydi.
-        admin_prompt = (body.prompt_override or "").strip() or (
-            item_for_prompt.prompt_text if item_for_prompt else ""
-        )
-        generated, ai_error = await dash.generate_spec(
-            title=requested_title,
-            admin_prompt=admin_prompt,
-            user_prompt=ai_prompt or None,
-            summary_text=submission.summary_text,
-            parsed=sheets,
-            # `regenerate` — namuna berilmaydi, ya'ni natija mavjud ta'rif
-            # bilan BIRLASHTIRILMAYDI, uni butunlay almashtiradi.
-            base_spec=None if body.regenerate else effective,
-        )
-        # Zaxira ta'rif (AI ishlamadi) mavjud ko'rinishni yo'q qilib
-        # yubormasin — xato bo'lsa tahrirlangan ta'rif o'z holicha qoladi.
-        #
-        # Va natija ALMASHTIRILMAYDI, BIRLASHTIRILADI: model ba'zan ta'rifning
-        # bir qismini qaytarib qolganini tashlab ketardi, ya'ni bitta blok
-        # qo'shdirgan odam ikkitasini yo'qotardi.
-        if not dash.is_empty(generated) and ai_error is None:
-            if body.regenerate:
-                effective, _ = dash.validate_spec(generated, sheets)
-            else:
-                merged, _ = dash.validate_spec(
-                    dash.merge_specs(effective, generated), sheets
-                )
-                effective = merged
-
-    computed = dash.compute(effective, sheets)
-
-    # `persist=False` — tahrirlash rejimidagi oldindan ko'rish. Natija
-    # qaytariladi, lekin DB'ga tegilmaydi: boshqalar ko'radigan dashboard
-    # faqat «Saqlash» bosilganda (persist=True) o'zgaradi.
-    if body.persist:
-        if body.title is not None:
-            submission.title = requested_title
-        submission.dashboard_spec = effective
-        # Qo'lda tahrir qilingan matn/qiymatlar faqat HOZIRGI yuklamaga
-        # tegishli. `dashboard_spec` o'zgarmaydi, shuning uchun yangi Excel
-        # kelganda `compute()` yana fayldagi haqiqiy qiymatlarni chiqaradi.
-        submission.dashboard = body.manual_dashboard or computed
-        if body.save_to_item:
-            item = await db.get(DashboardItem, submission.item_id)
-            if item is not None:
-                if body.title is not None:
-                    item.title = requested_title
-                # AI bilan qo'shilgan yoki almashtirilgan blok faqat JSON
-                # ta'rifda emas, asosiy promptda ham qoladi. Aks holda yangi
-                # fayl yuklanganda eski prompt generatsiyani avvalgi holatga
-                # qaytarardi.
-                instruction = ai_prompt or block_prompt
-                if instruction and ai_error is None:
-                    item.prompt_text = dash.append_prompt_instruction(
-                        (body.prompt_override or item.prompt_text), instruction
-                    )
-                if not dash.is_empty(effective):
-                    item.dashboard_spec = effective
-        await db.commit()
-    else:
-        # Yuklanmagan o'zgarishlar sessiyada osilib qolmasin.
-        db.expunge_all()
-
+        for sheet in (grid.get("sheets") or [])
+    ]
     return DashboardPreviewOut(
-        spec=ReportDashboardSpec.model_validate(effective),
-        dashboard=body.manual_dashboard if body.persist and body.manual_dashboard else computed,
-        sheets=[
-            SheetOut(
-                sheet_name=s["sheet_name"],
-                row_count=s.get("row_count") or 0,
-                columns=s.get("columns") or [],
-                values=_distinct_values(s),
-            )
-            for s in sheets.get("sheets") or []
-        ],
-        columns=(sheets.get("sheets") or [{}])[0].get("columns") or [],
-        row_count=sum(s.get("row_count") or 0 for s in sheets.get("sheets") or []),
-        ai_error=ai_error,
+        spec=effective,
+        dashboard=computed,
+        sheets=sheets,
+        columns=[],
+        row_count=(grid.get("sheets") or [{}])[0].get("n_rows") or 0,
+        # The rejected blocks. A definition that stopped resolving must say so
+        # — a block that silently vanished looks like a figure that was never
+        # added.
+        ai_error="\n".join(rejects) or None,
     )
 
 
@@ -1091,8 +979,18 @@ async def approve_submission(
         raise HTTPException(status_code=404)
     if submission.author_id != current_user.id:
         raise HTTPException(status_code=403, detail="Faqat muallif tasdiqlay oladi")
-    if not (submission.summary_text or "").strip():
-        raise HTTPException(status_code=400, detail="Bo'sh xulosani tasdiqlab bo'lmaydi")
+    # The empty-summary guard is gone. It predates the prose summary being
+    # optional: with no OPENAI_API_KEY nothing could EVER be approved, which
+    # would make a key the product does not otherwise need mandatory.
+    if submission.drift:
+        # The file changed shape under the saved layout. Approving now would
+        # publish a dashboard whose ranges point at the old rows — complete on
+        # screen, quietly missing whatever was added. Editing the layout
+        # clears this, because that means someone looked at the ranges.
+        raise HTTPException(
+            status_code=400,
+            detail="Fayl tuzilishi o'zgargan — dashboard oraliqlarini tekshiring va saqlang",
+        )
 
     if submission.status is not SubmissionStatus.APPROVED:
         submission.status = SubmissionStatus.APPROVED
@@ -1209,7 +1107,6 @@ async def list_tickets(
             uploaded_at=submission.created_at,
             dashboard=submission.dashboard,
             dashboard_spec=submission.dashboard_spec,
-            prompt_text=item.prompt_text,
         )
         for submission, item in rows
     ]

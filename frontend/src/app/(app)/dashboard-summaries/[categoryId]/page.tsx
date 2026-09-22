@@ -22,7 +22,6 @@ import type {
   DashboardSummaryTicket,
   DashboardTicketCategory,
   ReportDashboardData,
-  ReportDashboardSpec,
   ReportSheet,
 } from "@hokimiyat/shared/types";
 
@@ -36,14 +35,11 @@ import { useHasPermission } from "@/hooks/use-permissions";
 import { useAuthStore } from "@/store/authStore";
 import { UNCATEGORIZED_SLUG } from "@/components/dashboard-files/SummaryTickets";
 import ReportDashboard, { isDashboardEmpty } from "@/components/reports/ReportDashboard";
-import DashboardSpecEditor, {
-  apiErrorMessage,
-  EMPTY_SPEC,
-  type SpecPreview,
-} from "@/components/reports/DashboardSpecEditor";
 import ManualDashboardEditor from "@/components/reports/ManualDashboardEditor";
 import { formatUzDate } from "@/lib/businessCalendar";
 import { cn } from "@/lib/utils";
+import { EMPTY_SPEC, type CellSpec } from "@/shared/types/grid";
+import SubmissionDashboardEditor from "@/components/reports/SubmissionDashboardEditor";
 
 /** Shisha sirt — dashboarddagi «Hisobotlar» bloki bilan bir xil retsept. */
 const GLASS = cn(
@@ -132,7 +128,7 @@ export default function CategorySummariesPage({
     // No max-width: the tickets span the full content area, edge to edge.
     <div className="max-w-full overflow-x-hidden p-4 sm:p-6 space-y-4 sm:space-y-5">
       <div className="flex min-w-0 items-center gap-3">
-        <Link href="/dashboard">
+        <Link href="/dashboard-files">
           <Button variant="ghost" size="icon" aria-label="Orqaga">
             <MSIcon name="arrow_back" className="h-4 w-4" />
           </Button>
@@ -345,19 +341,16 @@ function Ticket({
 }
 
 /**
- * Tahrirlash rejimi — bitta dashboardning to'liq tahriri.
+ * Edit mode — one dashboard, built by picking cells.
  *
- * Uch narsa bir joyda: topshiriq PROMTI, dashboard ELEMENTLARI (blok ostidagi
- * formalar, sudrab tartiblash, qo'lda qo'shish) va AI'ga qo'shimcha ko'rsatma.
- * Har bir qadam serverda hisoblanadi, lekin `persist=false` bilan — ya'ni
- * hech kim ko'radigan holat o'zgarmaydi. «Saqlash» esa ta'rifni ham shu
- * yuklamaga, ham TOPSHIRIQNING o'ziga yozadi: keyingi fayl ham shu ko'rinishda
- * hisoblanadi.
+ * Used to hold three things at once: the item's PROMPT, the element forms
+ * with their column pickers and aggregate dropdowns, and an extra instruction
+ * for the model. All three are gone. The layout is now assembled by clicking
+ * cells in a rendered copy of the uploaded sheet, and SubmissionDashboardEditor
+ * owns that whole interaction.
  */
 function TicketEditor({
   ticket,
-  categoryId,
-  canManage,
   onClose,
 }: {
   ticket: DashboardSummaryTicket;
@@ -366,343 +359,26 @@ function TicketEditor({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const savedSpec = ticket.dashboard_spec ?? EMPTY_SPEC;
-  const savedPrompt = ticket.prompt_text ?? "";
-
-  const [draftSpec, setDraftSpec] = useState<ReportDashboardSpec | null>(savedSpec);
-  const [title, setTitle] = useState(ticket.title);
-  const [prompt, setPrompt] = useState(savedPrompt);
-  const [saving, setSaving] = useState(false);
-  const [busyAi, setBusyAi] = useState(false);
-  const [manualMode, setManualMode] = useState(false);
-  const [manualDashboard, setManualDashboard] = useState<ReportDashboardData>(
-    ticket.dashboard ?? { banners: [], kpis: [], highlights: [], charts: [], tables: [], notes: [] },
-  );
-  const [err, setErr] = useState<string | null>(null);
-  // Qaytadan yaratilgan ko'rinish tahrirlagichga BOSHLANG'ICH holat sifatida
-  // uzatiladi — `key` bilan birga u tahrirlagichni yangi ta'rif bilan qayta
-  // quradi (aks holda eski preview ekranda qolib ketardi).
-  const [previewData, setPreviewData] = useState<SpecPreview | null>(null);
-
-  const { data: sheets } = useQuery({
-    queryKey: ["submission-sheets", ticket.id],
-    queryFn: () =>
-      dashboardFilesApi
-        .submissionSheets(ticket.id)
-        .then((r) => r.data as ReportSheet[]),
-    staleTime: 5 * 60_000,
-  });
-
-  const initialPreview = useMemo<SpecPreview | null>(
-    () =>
-      ticket.dashboard
-        ? { spec: savedSpec, dashboard: ticket.dashboard, sheets: [], ai_error: null }
-        : null,
-    [ticket.dashboard, savedSpec],
-  );
-
-  /** Oldindan ko'rish — natija qaytariladi, lekin saqlanmaydi.
-   *
-   *  Promt saqlanmagan bo'lsa ham AI shu yerdagi QORALAMA promtni oladi:
-   *  admin avval sinab ko'radi, keyin saqlaydi. */
-  const preview = useCallback(
-    async (
-      next: ReportDashboardSpec,
-      aiPrompt?: string,
-      regenerate = false,
-      block?: { kind: string; index: number; prompt: string },
-    ): Promise<SpecPreview> => {
-      const res = await dashboardFilesApi.updateSubmissionDashboard(
-        ticket.id,
-        next,
-        false,
-        aiPrompt,
-        false, // persist=false — bu faqat ko'rish
-        {
-          title: title.trim(),
-          regenerate,
-          // Oddiy recompute promtdan foydalanmaydi. Saqlangan uzun promtni
-          // bekorga yuborish request validation'ni yiqitmasin.
-          prompt_override: aiPrompt || regenerate || block ? prompt : undefined,
-          block,
-        },
-      );
-      return res.data as SpecPreview;
-    },
-    [ticket.id, prompt, title],
-  );
-
-  const recompute = useCallback(
-    (next: ReportDashboardSpec) => preview(next),
-    [preview],
-  );
-  const askAi = useCallback(
-    async (next: ReportDashboardSpec, aiPrompt: string) => {
-      const data = await preview(next, aiPrompt);
-      if (!data.ai_error) {
-        setPrompt((current) => appendDashboardInstruction(current, aiPrompt));
-      }
-      return data;
-    },
-    [preview],
-  );
-  /** Bitta elementni promt bilan qayta yozdirish — qolganlariga tegmaydi. */
-  const askBlockAi = useCallback(
-    async (
-      next: ReportDashboardSpec,
-      kind: string,
-      index: number,
-      blockPrompt: string,
-    ) => {
-      const data = await preview(next, undefined, false, {
-        kind,
-        index,
-        prompt: blockPrompt,
-      });
-      if (!data.ai_error) {
-        setPrompt((current) => appendDashboardInstruction(current, blockPrompt));
-      }
-      return data;
-    },
-    [preview],
-  );
-
-  const promptChanged = prompt.trim() !== savedPrompt.trim();
-
-  /** «Promt bo'yicha qaytadan yaratish» — ko'rinish NOLDAN tuziladi.
-   *  Mavjud bloklar namuna ham bo'lmaydi, shuning uchun tasdiq so'raladi. */
-  const regenerate = async () => {
-    if (
-      !window.confirm(
-        "Dashboard promt bo'yicha qaytadan tuziladi va hozirgi bloklar " +
-          "o'rnini yangilari egallaydi. Davom etilsinmi?",
-      )
-    )
-      return;
-    setBusyAi(true);
-    setErr(null);
-    try {
-      const data = await preview(draftSpec ?? EMPTY_SPEC, undefined, true);
-      setDraftSpec(data.spec);
-      setPreviewData(data);
-      setErr(data.ai_error ?? null);
-    } catch (e: unknown) {
-      setErr(apiErrorMessage(e, "AI qaytadan tuza olmadi."));
-    } finally {
-      setBusyAi(false);
-    }
-  };
-
-  const save = async () => {
-    setSaving(true);
-    setErr(null);
-    try {
-      // Promt topshiriqning o'ziga tegishli — u dashboard ta'rifidan alohida
-      // saqlanadi va keyingi yuklamalarda AI'ga shu matn boradi.
-      if (canManage && promptChanged && prompt.trim()) {
-        await dashboardFilesApi.updateItem(ticket.item_id, {
-          prompt_text: prompt.trim(),
-        });
-      }
-      await dashboardFilesApi.updateSubmissionDashboard(
-        ticket.id,
-        draftSpec ?? EMPTY_SPEC,
-        canManage, // xodim faqat o'z yuklamasini, admin esa shablonni ham yangilaydi
-        undefined,
-        true, // persist
-        { title: title.trim() },
-      );
-      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
-      onClose();
-    } catch (e: unknown) {
-      setErr(apiErrorMessage(e, "Saqlab bo'lmadi."));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveManualDashboard = async () => {
-    setSaving(true);
-    setErr(null);
-    try {
-      await dashboardFilesApi.updateSubmissionDashboard(
-        ticket.id,
-        draftSpec ?? EMPTY_SPEC,
-        false,
-        undefined,
-        true,
-        { title: title.trim(), manual_dashboard: manualDashboard },
-      );
-      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
-      onClose();
-    } catch (e: unknown) {
-      setErr(apiErrorMessage(e, "Qo'lda tahrirlarni saqlab bo'lmadi."));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const removeDashboard = async () => {
-    if (!window.confirm("Dashboard va unga bog'langan topshiriq butunlay o'chiriladi. Davom etilsinmi?")) return;
-    setSaving(true);
-    setErr(null);
-    try {
-      await dashboardFilesApi.removeItem(ticket.item_id);
-      await qc.invalidateQueries({ queryKey: ["dashboard-tickets", categoryId] });
-      onClose();
-    } catch (e: unknown) {
-      setErr(apiErrorMessage(e, "Dashboardni o'chirib bo'lmadi."));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
-    <div className="relative space-y-3 rounded-[20px] border border-[#4F6BED]/40 bg-[#4F6BED]/[0.05] p-4 backdrop-blur-sm">
-      <div className="flex items-center gap-2 flex-wrap">
-        <MSIcon name="tune" className="h-4 w-4 text-[#4F6BED]" />
-        <span className="text-sm font-bold text-[#4F6BED]">Tahrirlash rejimi</span>
-        <span className="text-[11px] text-muted-foreground">
-          o&apos;zgarishlar «Saqlash» bosilgunicha hech kimga ko&apos;rinmaydi
-        </span>
-        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-8 px-3 text-xs"
-            disabled={saving || busyAi}
-            onClick={() => void regenerate()}
-            title="Ko'rinish promt bo'yicha noldan tuziladi"
-          >
-            <MSIcon name="auto_awesome" className="mr-1 h-4 w-4" />
-            {busyAi ? "Yaratilmoqda..." : "Promt bo'yicha qaytadan yaratish"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-8 px-3 text-xs"
-            disabled={saving || !ticket.dashboard}
-            onClick={() => setManualMode((open) => !open)}
-          >
-            <MSIcon name="edit" className="mr-1 h-4 w-4" />
-            {manualMode ? "Oddiy tahrirlash" : "Manual tahrirlash"}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 px-3 text-xs"
-            disabled={saving}
-            onClick={onClose}
-          >
-            Bekor qilish
-          </Button>
-          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving || !title.trim()} onClick={save}>
-            <MSIcon name="save" className="mr-1 h-4 w-4" />
-            {saving ? "Saqlanmoqda..." : "Saqlash"}
-          </Button>
-          {canManage && <Button
-            size="sm"
-            variant="destructive"
-            className="h-8 px-3 text-xs"
-            disabled={saving}
-            onClick={() => void removeDashboard()}
-          >
-            <MSIcon name="delete" className="mr-1 h-4 w-4" />
-            Dashboardni o&apos;chirish
-          </Button>}
-        </div>
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" onClick={onClose}>
+          <MSIcon name="arrow_back" className="mr-1 h-4 w-4" />
+          Orqaga
+        </Button>
+        <div className="truncate text-sm font-medium">{ticket.title}</div>
       </div>
-
-      {err && <p className="text-xs text-destructive">{err}</p>}
-
-      <div className="space-y-1.5 rounded-[14px] border border-white/60 bg-white/50 p-3 dark:border-white/10 dark:bg-white/[.06]">
-        <label
-          htmlFor={`dashboard-title-${ticket.id}`}
-          className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"
-        >
-          <MSIcon name="title" className="h-3.5 w-3.5" />
-          Dashboard sarlavhasi
-          {title.trim() !== ticket.title.trim() && (
-            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-600">
-              o&apos;zgardi
-            </span>
-          )}
-        </label>
-        <Input
-          id={`dashboard-title-${ticket.id}`}
-          value={title}
-          maxLength={255}
-          aria-invalid={!title.trim()}
-          aria-describedby={!title.trim() ? `dashboard-title-error-${ticket.id}` : undefined}
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder="Dashboard sarlavhasini kiriting"
-        />
-        {!title.trim() && (
-          <p id={`dashboard-title-error-${ticket.id}`} className="text-[10px] text-destructive">
-            Sarlavha bo&apos;sh bo&apos;lishi mumkin emas.
-          </p>
-        )}
-      </div>
-
-      {/* Topshiriq promti — dashboard shu matndan tug'iladi, shuning uchun u
-          tahrirlagichning boshida turadi. */}
-      {canManage && <div className="space-y-1.5 rounded-[14px] border border-white/60 dark:border-white/10 bg-white/50 dark:bg-white/[.06] p-3">
-        <label
-          htmlFor={`prompt-${ticket.id}`}
-          className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"
-        >
-          <MSIcon name="edit_note" className="h-3.5 w-3.5" />
-          Topshiriq promti
-          {promptChanged && (
-            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-[10px] text-amber-600">
-              o&apos;zgardi
-            </span>
-          )}
-        </label>
-        <Textarea
-          id={`prompt-${ticket.id}`}
-          rows={3}
-          className="text-xs"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Masalan: hududlar kesimida reja va amalda ustunlari bo'yicha mini jadval"
-        />
-        <p className="text-[10px] text-muted-foreground">
-          Saqlanganda promt topshiriqqa yoziladi — keyingi yuklamalarda AI shu
-          ko&apos;rsatmaga amal qiladi.
-        </p>
-      </div>}
-
-      {manualMode ? (
-        <>
-          <ManualDashboardEditor value={manualDashboard} onChange={setManualDashboard} />
-          <Button size="sm" className="h-8 px-3 text-xs" disabled={saving || !title.trim()} onClick={saveManualDashboard}>
-            <MSIcon name="save" className="mr-1 h-4 w-4" />
-            {saving ? "Saqlanmoqda..." : "Manual tahrirlarni saqlash"}
-          </Button>
-        </>
-      ) : (
-      <DashboardSpecEditor
-        // Qaytadan yaratilganda tahrirlagich yangi ta'rif bilan qayta
-        // quriladi — ichki `preview` holati eskisida qolib ketmasin.
-        key={previewData ? "regenerated" : "initial"}
-        file={null}
-        promptText={prompt}
-        title={title}
-        spec={draftSpec}
-        onSpecChange={setDraftSpec}
-        recompute={recompute}
-        askAi={askAi}
-        askBlockAi={askBlockAi}
-        availableSheets={sheets}
-        initialPreview={previewData ?? initialPreview}
-        recomputeLabel="Qayta hisoblash"
-        // Blok qo'shilgan/o'chirilgan/sudralganda natija DARHOL qayta
-        // hisoblanadi. Bu xavfsiz, chunki tahrirlash rejimida hisoblash
-        // `persist=false` bilan ketadi — DB'ga hech narsa yozilmaydi.
-        autoApply
+      <SubmissionDashboardEditor
+        submissionId={ticket.id}
+        itemId={ticket.item_id}
+        initialSpec={(ticket.dashboard_spec as CellSpec | null) ?? EMPTY_SPEC}
+        onSaved={() => {
+          qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
+          qc.invalidateQueries({ queryKey: ["dashboard-ticket-categories"] });
+        }}
       />
-      )}
     </div>
   );
 }
+
+

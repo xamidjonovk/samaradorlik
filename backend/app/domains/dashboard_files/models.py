@@ -94,11 +94,21 @@ class DashboardItem(Base):
         nullable=False,
     )
     #: The instruction handed to the LLM on every submission for this item.
-    prompt_text: Mapped[str] = mapped_column(Text, nullable=False)
 
     template_minio_key: Mapped[str | None] = mapped_column(String(512))
     template_filename: Mapped[str | None] = mapped_column(String(255))
     template_size_bytes: Mapped[int | None] = mapped_column(Integer)
+
+    #: QO'LDA quriladigan dashboard uchun (`spec.py`, `version: 3`). Shablon
+    #: fayl SHAKLI — varaq nomlari, ustun sarlavhalari va har varaqdagi qator
+    #: soni — admin ko'rsatilgan katakchalar fayl bilan mos ekanini
+    #: tasdiqlaganda olinadi. Har yuklama shunga solishtiriladi
+    #: (`fingerprint.compare`). NULL — bu item eski, LLM yo'li bilan ishlaydi.
+    template_fingerprint: Mapped[dict | None] = mapped_column(JSONB)
+
+    #: Admin qurilgan katak to'rini fayl bilan solishtirib tasdiqlagan payt.
+    #: Faqat qo'lda quriladigan yo'l uchun; LLM yo'lida NULL bo'lib qolaveradi.
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     #: Dashboard TA'RIFI — qaysi ustundan qanday blok chiqadi (`dashboard.py`).
     #: Admin uni topshiriq yaratishda shablon bo'yicha ko'rib, tahrirlab
@@ -183,6 +193,12 @@ class DashboardSubmission(Base):
     #: Shu yuklamada aslida ishlatilgan spec (item'niki yoki AI tuzgani) —
     #: keyinchalik qayta hisoblash uchun saqlanadi.
     dashboard_spec: Mapped[dict | None] = mapped_column(JSONB)
+
+    #: Fayl shakli shablondan farq qilsa to'ldiriladi (`drift.check`) — masalan
+    #: qator soni o'zgargan. Saqlangan oraliqlar eski kataklarga qarab qoladi,
+    #: shuning uchun foydalanuvchi tekshirib chiqishi kerak. Faqat qo'lda
+    #: quriladigan yo'lda ishlatiladi.
+    drift: Mapped[dict | None] = mapped_column(JSONB)
 
     status: Mapped[SubmissionStatus] = mapped_column(
         SAEnum(

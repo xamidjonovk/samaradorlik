@@ -677,29 +677,29 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
       assignee_id?: string;
       period?: string;
       deadline_schedule?: DashboardDeadlineSchedule;
-      prompt_text?: string;
       is_active?: boolean;
-      // null — ta'rifni o'chirish (keyingi yuklamada AI qaytadan tuzadi).
-      dashboard_spec?: ReportDashboardSpec | null;
+      // null — ta'rifni o'chirish (xodim keyin kataklardan qaytadan yig'adi).
+      dashboard_spec?: Record<string, unknown> | null;
     },
   ) => api.patch(`/dashboard-files/items/${id}`, data),
   removeItem: (id: string) => api.delete(`/dashboard-files/items/${id}`),
 
-  /**
-   * Topshiriq saqlashdan OLDIN dashboardni ko'rish.
-   *
-   * `spec` bo'lmasa AI shablon fayl + promtdan ta'rif tuzadi (o'n soniyalar
-   * ketishi mumkin); `spec` berilsa faqat qayta hisoblanadi va darhol qaytadi.
-   * Fayl saqlanmaydi.
-   */
-  dashboardPreview: (formData: FormData) =>
-    api.post("/dashboard-files/dashboard-preview", formData, {
+  // --- Qo'lda quriladigan dashboard (katakcha tanlash yo'li) ---------------
+
+  /** Shablon varag'i — admin fayl bilan solishtirib tasdiqlaydigan to'r. */
+  grid: (itemId: string) => api.get(`/dashboard-files/items/${itemId}/grid`),
+  /** Hali saqlanmagan fayl uchun: yaratish oynasida item id yo'q. */
+  gridPreview: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post("/dashboard-files/grid-preview", form, {
       headers: { "Content-Type": "multipart/form-data" },
-      // Umumiy 30s LLM chaqiruvi uchun yetmaydi: ko'p varaqli faylda model
-      // javobi yarim daqiqadan oshadi va so'rov brauzer tomonida uzilib,
-      // «Dashboardni yaratib bo'lmadi» degan xato chiqardi.
-      timeout: LLM_TIMEOUT_MS,
-    }),
+    });
+  },
+  /** Admin to'rni shablon bilan solishtirib chiqdi — barmoq izi olinadi. */
+  confirm: (itemId: string) =>
+    api.post(`/dashboard-files/items/${itemId}/confirm`),
+
   // Blob responses — the caller turns them into a download.
   templateUrl: (id: string) => `/dashboard-files/items/${id}/template`,
   downloadTemplate: (id: string) =>
@@ -728,46 +728,17 @@ export const createDashboardFilesApi = (api: AxiosInstance) => ({
    */
   submissionSheets: (submissionId: string) =>
     api.get(`/dashboard-files/submissions/${submissionId}/sheets`),
+  /**
+   * Kataklardan qurilgan dashboardni saqlash.
+   *
+   * Ta'rif KATAK MANZILI bilan ketadi (`spec.py`, `version: 3`), server uni
+   * AYNAN shu faylning to'riga solishtirib tekshiradi va hisoblaydi. Model
+   * chaqirilmaydi, shuning uchun LLM taymauti ham kerak emas.
+   */
   updateSubmissionDashboard: (
     submissionId: string,
-    spec: ReportDashboardSpec,
-    save_to_item = true,
-    /** To'ldirilsa AI mavjud ta'rif USTIGA blok qo'shadi — o'n soniyalar
-     *  ketadi, shuning uchun so'rov LLM taymauti bilan ketadi. */
-    ai_prompt?: string,
-    /** `false` — natija faqat qaytariladi, hech qayerga yozilmaydi
-     *  (tahrirlash rejimidagi oldindan ko'rish). */
-    persist = true,
-    /** `regenerate` — ta'rifni NOLDAN tuzish (mavjud bloklar namuna ham
-     *  bo'lmaydi); `block` — FAQAT bitta elementni promt bo'yicha qayta
-     *  yozish (qolgan bloklarga tegilmaydi). */
-    opts?: {
-      title?: string;
-      regenerate?: boolean;
-      prompt_override?: string;
-      block?: { kind: string; index: number; prompt: string };
-      manual_dashboard?: ReportDashboardData;
-    },
-  ) =>
-    api.patch(
-      `/dashboard-files/submissions/${submissionId}/dashboard`,
-      {
-        spec,
-        title: opts?.title?.trim() || null,
-        save_to_item,
-        ai_prompt: ai_prompt || null,
-        persist,
-        regenerate: opts?.regenerate ?? false,
-        prompt_override: opts?.prompt_override || null,
-        block_kind: opts?.block?.kind ?? null,
-        block_index: opts?.block?.index ?? null,
-        block_prompt: opts?.block?.prompt ?? null,
-        manual_dashboard: opts?.manual_dashboard ?? null,
-      },
-      ai_prompt || opts?.regenerate || opts?.block
-        ? { timeout: LLM_TIMEOUT_MS }
-        : undefined,
-    ),
+    body: { spec: unknown; save_to_item?: boolean; title?: string; persist?: boolean },
+  ) => api.patch(`/dashboard-files/submissions/${submissionId}/dashboard`, body),
   approve: (submissionId: string) =>
     api.post(`/dashboard-files/submissions/${submissionId}/approve`),
 

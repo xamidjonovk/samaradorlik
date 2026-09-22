@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -407,7 +407,7 @@ class DashboardPreviewOut(BaseModel):
     tanlaydigan ustunlar ro'yxati.
     """
 
-    spec: ReportDashboardSpec
+    spec: dict
     dashboard: dict
     #: Fayldagi hamma varaq — admin blokni qaysi varaqdan olishini tanlaydi.
     sheets: List[SheetOut] = []
@@ -426,38 +426,16 @@ class SubmissionDashboardUpdate(BaseModel):
     shu ko'rinishda chiqishi kerak.
     """
 
-    spec: ReportDashboardSpec
+    spec: dict
     #: Dashboard kartochkasi tepasida ko'rinadigan hisobot nomi. Tahrirlash
     #: rejimida spec bilan birga saqlanadi; DB ustuni String(255).
     title: Optional[str] = Field(default=None, min_length=1, max_length=255)
     save_to_item: bool = True
-    #: To'ldirilsa — AI mavjud ta'rif USTIGA shu ko'rsatmani qo'shadi (blok
-    #: qo'shadi yoki so'ralganini to'g'rilaydi) va natija qayta hisoblanadi.
-    #: Bo'sh bo'lsa AI umuman chaqirilmaydi: oddiy tahrir tez va arzon qoladi.
-    ai_prompt: Optional[str] = Field(default=None, max_length=2000)
-    #: `False` — natija QAYTARILADI, lekin hech qayerga yozilmaydi. Tahrirlash
-    #: rejimi shu bilan ishlaydi: har bir qadam oldindan ko'rinadi, ammo
-    #: boshqalar ko'radigan dashboard faqat «Saqlash» bosilganda o'zgaradi.
+    #: `False` — the result is RETURNED but written nowhere. That is how the
+    #: builder previews each step while the dashboard other people see only
+    #: changes when Save is pressed.
     persist: bool = True
-    #: `True` — ta'rif NOLDAN tuziladi: yuborilgan `spec` namuna sifatida ham
-    #: ishlatilmaydi. «Promt bo'yicha qaytadan yaratish» aynan shu (blok
-    #: qo'shish emas, butun ko'rinishni almashtirish).
-    regenerate: bool = False
-    #: Generatsiyada ishlatiladigan promt. Bo'sh bo'lsa topshiriqda saqlangani
-    #: olinadi. Tahrirlash rejimida admin promtni SAQLAMASDAN sinab ko'radi.
-    # `DashboardItem.prompt_text` Text may already be longer than 4000 chars
-    # (AI block instructions are appended to it).  Reusing that saved prompt
-    # in edit mode must not make an otherwise valid recompute request fail.
-    prompt_override: Optional[str] = None
 
-    #: ── bitta elementni promt bilan qayta yozish ───────────────────────────
-    #: Uchalasi birga to'ldirilganda AI FAQAT o'sha blokni qayta yozadi;
-    #: dashboardning qolgan bloklari umuman tegilmaydi.
-    block_kind: Optional[
-        Literal["banners", "kpis", "highlights", "charts", "notes", "tables"]
-    ] = None
-    block_index: Optional[int] = Field(default=None, ge=0)
-    block_prompt: Optional[str] = Field(default=None, max_length=2000)
     #: Qo'lda tahrirlangan joriy ko'rinish. U faqat shu submissionga yoziladi;
     #: keyingi Excel yuklanganda qiymatlar `dashboard_spec` bilan qayta hisoblanadi.
     manual_dashboard: Optional[dict] = None
@@ -475,7 +453,11 @@ class SubmissionOut(BaseModel):
     #: Fayldan hisoblangan raqamli ko'rinish (`dashboard.compute`).
     dashboard: Optional[dict] = None
     #: Shu yuklamada ishlatilgan ta'rif — tahrirlagichni to'ldirish uchun.
-    dashboard_spec: Optional[ReportDashboardSpec] = None
+    #: The cell-addressed layout — see dashboard_files/spec.py, which
+    #: validates it against the grid. Typed as a plain dict here: the
+    #: old ReportDashboardSpec described column names, and whether
+    #: B4:B15 exists cannot be answered without the file.
+    dashboard_spec: Optional[dict] = None
     status: SubmissionStatus
     author_id: UUID
     author_name: Optional[str] = None
@@ -533,7 +515,7 @@ class DashboardItemOut(BaseModel):
     deadline_schedule: DashboardDeadlineSchedule = Field(
         default_factory=DashboardDeadlineSchedule
     )
-    prompt_text: str
+    confirmed_at: Optional[datetime] = None
     has_template: bool = False
     template_filename: Optional[str] = None
     is_active: bool = True
@@ -544,7 +526,11 @@ class DashboardItemOut(BaseModel):
     #: Newest submission for the current cycle — what the employee is working on.
     latest: Optional[SubmissionOut] = None
     #: Admin tasdiqlagan dashboard ta'rifi (bo'lmasligi mumkin).
-    dashboard_spec: Optional[ReportDashboardSpec] = None
+    #: The cell-addressed layout — see dashboard_files/spec.py, which
+    #: validates it against the grid. Typed as a plain dict here: the
+    #: old ReportDashboardSpec described column names, and whether
+    #: B4:B15 exists cannot be answered without the file.
+    dashboard_spec: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 
@@ -558,15 +544,22 @@ class DashboardItemUpdate(BaseModel):
     assignee_id: Optional[UUID] = None
     period: Optional[DashboardPeriod] = None
     deadline_schedule: Optional[DashboardDeadlineSchedule] = None
-    prompt_text: Optional[str] = Field(default=None, min_length=1)
     is_active: Optional[bool] = None
     # Dashboard ta'rifi. `category_id` kabi bu ham haqiqiy nullable: null
     # yuborilsa ta'rif o'chadi va keyingi yuklamada AI qaytadan tuzadi.
-    dashboard_spec: Optional[ReportDashboardSpec] = None
+    #: The cell-addressed layout — see dashboard_files/spec.py, which
+    #: validates it against the grid. Typed as a plain dict here: the
+    #: old ReportDashboardSpec described column names, and whether
+    #: B4:B15 exists cannot be answered without the file.
+    dashboard_spec: Optional[dict] = None
 
 
 class SubmissionUpdate(BaseModel):
-    summary_text: str = Field(min_length=1)
+    #: Empty is allowed: the prose summary is optional and, with no
+    #: OPENAI_API_KEY, always absent. Rejecting "" here made clearing a
+    #: generated summary impossible and turned an optional field into a
+    #: mandatory one at the API boundary.
+    summary_text: str = Field(default="", max_length=20000)
 
 
 class SummaryTicketOut(BaseModel):
@@ -595,9 +588,12 @@ class SummaryTicketOut(BaseModel):
     dashboard: Optional[dict] = None
     #: Shu ko'rinish qaysi ta'rifdan chiqqani — tahrirlash rejimi shundan
     #: boshlanadi (admin uchun; oddiy foydalanuvchi uni ishlatmaydi).
-    dashboard_spec: Optional[ReportDashboardSpec] = None
+    #: The cell-addressed layout — see dashboard_files/spec.py, which
+    #: validates it against the grid. Typed as a plain dict here: the
+    #: old ReportDashboardSpec described column names, and whether
+    #: B4:B15 exists cannot be answered without the file.
+    dashboard_spec: Optional[dict] = None
     #: Topshiriqning oxirgi promti — tahrirlash rejimida u ham o'zgartiriladi.
-    prompt_text: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -617,3 +613,33 @@ class TicketCategoryOut(BaseModel):
 class SummaryTicketPage(BaseModel):
     categories: List[CategoryOut] = []
     tickets: List[SummaryTicketOut] = []
+
+
+class GridSheetOut(BaseModel):
+    """One sheet as it sits in the file — see dashboard_files/grid.py."""
+
+    name: str
+    #: The TRUE size, so the UI can say what it is not showing rather than
+    #: presenting a capped sheet as the whole file.
+    n_rows: int = 0
+    n_cols: int = 0
+    #: What was actually returned, after the cap.
+    rows: int = 0
+    cols: int = 0
+    truncated: bool = False
+    #: Row-major. Numbers stay numbers; blanks are null.
+    values: List[List[Any]] = []
+    #: Sparse: only cells whose number_format is not "General". Presentation
+    #: is the client's job — a percent cell arrives as 0.927 with "0.0%".
+    formats: dict = {}
+    merges: List[str] = []
+    error: Optional[str] = None
+
+
+class GridOut(BaseModel):
+    sheets: List[GridSheetOut] = []
+    sheet_names: List[str] = []
+    truncated: bool = False
+    #: Sheets the normalised parser could not read. They would otherwise
+    #: vanish silently and an instruction naming one would look ignored.
+    note: Optional[str] = None

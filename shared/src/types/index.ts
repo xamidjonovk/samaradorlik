@@ -869,7 +869,12 @@ export interface DashboardSubmission {
   // Yuklangan fayldan hisoblangan dashboard (bo'lmasligi mumkin).
   dashboard?: ReportDashboardData | null;
   // Shu yuklamada ishlatilgan ta'rif — tahrirlagich shundan to'ladi.
-  dashboard_spec?: ReportDashboardSpec | null;
+  //
+  // IKKI SHAKL: LLM yo'lida `ReportDashboardSpec` (ustun nomlari), qo'lda
+  // yo'lda katak manzilli ta'rif (`version: 3`). Ajratish — `isCellSpec()`.
+  dashboard_spec?: ReportDashboardSpec | Record<string, unknown> | null;
+  // Fayl shakli shablondan farq qilsa to'ladi (`drift.check`).
+  drift?: Record<string, unknown> | null;
 }
 
 export interface DashboardItem {
@@ -881,7 +886,6 @@ export interface DashboardItem {
   assignee_name?: string | null;
   period: DashboardPeriod;
   deadline_schedule: DashboardDeadlineSchedule;
-  prompt_text: string;
   has_template: boolean;
   template_filename?: string | null;
   is_active: boolean;
@@ -893,7 +897,10 @@ export interface DashboardItem {
   latest?: DashboardSubmission | null;
   // Admin tasdiqlagan dashboard ta'rifi. Bo'sh bo'lsa har yuklamada AI o'zi
   // tuzadi; to'ldirilgan bo'lsa har davrda bir xil ko'rinish qaytariladi.
-  dashboard_spec?: ReportDashboardSpec | null;
+  dashboard_spec?: ReportDashboardSpec | Record<string, unknown> | null;
+  // To'ldirilgan bo'lsa — topshiriq QO'LDA quriladigan yo'lda (admin to'rni
+  // shablon bilan solishtirib tasdiqlagan).
+  confirmed_at?: string | null;
 }
 
 export interface DashboardSummaryTicket {
@@ -919,8 +926,6 @@ export interface DashboardSummaryTicket {
   // Ko'rinish qaysi ta'rifdan chiqqani — admin tahrirlash rejimi shundan
   // boshlanadi.
   dashboard_spec?: ReportDashboardSpec | null;
-  // Topshiriqning oxirgi promti — tahrirlash rejimida o'zgartiriladi.
-  prompt_text?: string | null;
 }
 
 // A dashboard tile. `id` is null for the uncategorised bucket.

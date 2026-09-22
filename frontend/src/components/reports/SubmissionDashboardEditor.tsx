@@ -1,123 +1,118 @@
 "use client";
 
 /**
- * Yuklangan hisobot dashboardini xodimning o'zi tahrirlashi.
+ * Edit a submission's dashboard.
  *
- * Admin topshiriq yaratishda ko'rinishni sozlaydi, lekin xodimning jadvali
- * har safar bir xil bo'lmaydi: ustun qo'shilishi, nomlar o'zgarishi, ortiqcha
- * diagramma kerak bo'lmasligi mumkin. Shuning uchun bu yerda AYNAN admin
- * ishlatadigan tahrirlagich turadi — farqi shundaki, hisoblash serverdagi
- * saqlangan fayl bo'yicha ketadi (`PATCH /submissions/{id}/dashboard`), ya'ni
- * faylni qayta yuklash shart emas.
+ * A thin wrapper now. It used to host DashboardSpecEditor — 2953 lines of
+ * sheet pickers, column selects, aggregate dropdowns and prompt boxes — and
+ * all of that is replaced by picking cells out of the sheet itself.
  *
- * «Saqlash» tugmasi ko'rinishni topshiriqqa ham yozadi: keyingi safar xodim
- * hech narsa sozlamasdan yangi fayl yuklasa, dashboard shu tarkibda chiqadi.
+ * What it still owns: loading the grid for this submission, holding the spec
+ * while it is edited, and saving. The spec is written to the submission AND
+ * to the item, which is what makes the layout survive into next period.
  */
-
-import { useCallback, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { MSIcon } from "@/components/ui/ms-icon";
+import { DashboardBuilder } from "@/components/builder/DashboardBuilder";
+import { DriftWarning, type DriftInfo } from "@/components/builder/DriftWarning";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
-import type {
-  DashboardSubmission,
-  ReportDashboardData,
-  ReportDashboardSpec,
-  ReportSheet,
-} from "@hokimiyat/shared/types";
+import { EMPTY_SPEC, type CellSpec, type GridWorkbook } from "@/shared/types/grid";
 
-import DashboardSpecEditor, {
-  EMPTY_SPEC,
-  type SpecPreview,
-} from "@/components/reports/DashboardSpecEditor";
-
-export default function SubmissionDashboardEditor({
-  submissionId,
-  dashboard,
-  spec,
-  onSaved,
-}: {
+type Props = {
   submissionId: string;
-  dashboard?: ReportDashboardData | null;
-  spec?: ReportDashboardSpec | null;
-  /** Saqlangandan keyin ota-komponentdagi qoralamaga qo'shiladigan
-   *  o'zgarishlar. To'liq obyekt EMAS — aks holda `id`, `status` va xulosa
-   *  matni yo'qolib, tasdiqlash tugmasi ishlamay qolardi. */
-  onSaved?: (patch: Partial<DashboardSubmission>) => void;
-}) {
-  const [draftSpec, setDraftSpec] = useState<ReportDashboardSpec | null>(
-    spec ?? EMPTY_SPEC,
-  );
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  itemId: string;
+  initialSpec?: CellSpec | null;
+  drift?: DriftInfo | null;
+  onSaved?: (dashboard: unknown) => void;
+  /**
+   * Whether the spec on screen differs from the one last saved. Approving
+   * publishes the SAVED computation, so a caller that offers an approve button
+   * has to be able to say that the two are not the same.
+   */
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
-  // Varaqlar/ustunlar ro'yxati — «Element qo'shish» tugmalari shusiz o'chiq
-  // turadi. Saqlangan fayl serverda qayta o'qiladi, shuning uchun bu so'rov
-  // hisoblashdan alohida va tahrirlagich ochilishi bilan ketadi.
-  const { data: availableSheets } = useQuery({
-    queryKey: ["submission-sheets", submissionId],
-    queryFn: () =>
-      dashboardFilesApi
-        .submissionSheets(submissionId)
-        .then((r) => r.data as ReportSheet[]),
-    staleTime: 5 * 60_000,
-  });
+export function SubmissionDashboardEditor({
+  submissionId, itemId, initialSpec, drift, onSaved, onDirtyChange,
+}: Props) {
+  const [workbook, setWorkbook] = useState<GridWorkbook | null>(null);
+  const [spec, setSpec] = useState<CellSpec>(initialSpec ?? EMPTY_SPEC);
+  const [savedSpec, setSavedSpec] = useState(() =>
+    JSON.stringify(initialSpec ?? EMPTY_SPEC));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // Birinchi renderda dashboard darhol ko'rinsin — u yuklashda allaqachon
-  // hisoblangan, qayta so'rash shart emas.
-  const initialPreview = useMemo<SpecPreview | null>(
-    () =>
-      dashboard
-        ? { spec: spec ?? EMPTY_SPEC, dashboard, sheets: [], ai_error: null }
-        : null,
-    [dashboard, spec],
-  );
+  const dirty = JSON.stringify(spec) !== savedSpec;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
-  const apply = useCallback(
-    async (next: ReportDashboardSpec, aiPrompt?: string): Promise<SpecPreview> => {
-      const res = await dashboardFilesApi.updateSubmissionDashboard(
-        submissionId,
-        next,
-        true,
-        aiPrompt,
-      );
-      const data = res.data as SpecPreview;
-      setSavedAt(new Date().toLocaleTimeString("uz-UZ", { hour: "2-digit", minute: "2-digit" }));
-      onSaved?.({ dashboard: data.dashboard, dashboard_spec: data.spec });
-      return data;
-    },
-    [submissionId, onSaved],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    dashboardFilesApi
+      .grid(itemId)
+      .then((r) => { if (!cancelled) setWorkbook(r.data as GridWorkbook); })
+      .catch((e) => {
+        if (!cancelled) {
+          setError((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+            ?? "Faylni o'qib bo'lmadi");
+        }
+      });
+    return () => { cancelled = true; };
+  }, [itemId]);
 
-  const recompute = useCallback(
-    (next: ReportDashboardSpec) => apply(next),
-    [apply],
-  );
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await dashboardFilesApi.updateSubmissionDashboard(submissionId, {
+        spec, save_to_item: true,
+      });
+      const data = res.data as { dashboard?: unknown; ai_error?: string | null };
+      // Blocks the definition could not resolve. A block that silently
+      // vanished looks like a figure nobody added.
+      if (data.ai_error) setError(data.ai_error);
+      // The server returns the CLEANED spec: blocks it refused are gone from
+      // it. Marking the on-screen spec as saved would then claim the two match
+      // when they do not, so what was sent is what counts as saved.
+      setSavedSpec(JSON.stringify(spec));
+      onSaved?.(data.dashboard);
+    } catch (e) {
+      setError((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+        ?? "Saqlab bo'lmadi");
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  // Qo'shimcha ko'rsatma AI'ga boradi va natija AYNAN shu yo'l bilan
-  // saqlanadi — «so'radim, chiqdi, lekin saqlanmadi» holati bo'lmasin.
-  const askAi = useCallback(
-    (next: ReportDashboardSpec, prompt: string) => apply(next, prompt),
-    [apply],
-  );
+  if (error && !workbook) {
+    return <div className="rounded-[12px] bg-destructive/10 p-3 text-sm text-destructive">{error}</div>;
+  }
+  if (!workbook) {
+    return <div className="p-6 text-center text-sm text-muted-foreground">Yuklanmoqda…</div>;
+  }
 
   return (
-    <div className="space-y-2">
-      <DashboardSpecEditor
-        file={null}
-        promptText=""
-        title=""
-        spec={draftSpec}
-        onSpecChange={setDraftSpec}
-        recompute={recompute}
-        askAi={askAi}
-        availableSheets={availableSheets}
-        initialPreview={initialPreview}
-        recomputeLabel="Saqlash va qayta hisoblash"
-        autoApply
-      />
-      <p className="text-[11px] text-muted-foreground">
-        {savedAt
-          ? `Saqlandi (${savedAt}). Keyingi safar yangi fayl yuklaganingizda dashboard shu ko'rinishda chiqadi.`
-          : "Blok qo'shish/o'chirish darhol saqlanadi. Nom yoki ustunni o'zgartirsangiz — «Saqlash va qayta hisoblash» tugmasini bosing."}
-      </p>
+    <div className="space-y-3">
+      {drift?.drifted && <DriftWarning drift={drift} onReview={() => { /* the grid is already below */ }} />}
+      {error && (
+        <div className="rounded-[8px] bg-amber-50 px-3 py-2 text-xs text-amber-900 whitespace-pre-line dark:bg-amber-950/40 dark:text-amber-200">
+          {error}
+        </div>
+      )}
+      <DashboardBuilder workbook={workbook} spec={spec} onChange={setSpec} />
+      <div className="flex items-center justify-end gap-2">
+        {dirty && (
+          <span className="text-[11px] text-amber-600 dark:text-amber-400">
+            Saqlanmagan o&apos;zgarishlar bor
+          </span>
+        )}
+        <Button type="button" onClick={save} disabled={busy}>
+          <MSIcon name="save" className="mr-1 h-4 w-4" />
+          {busy ? "Saqlanmoqda…" : "Saqlash"}
+        </Button>
+      </div>
     </div>
   );
 }
+
+export default SubmissionDashboardEditor;

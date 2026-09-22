@@ -1,4 +1,14 @@
-"""Sheet + prompts → text summary (OpenAI).
+"""Sheet + prompt → an optional prose summary (OpenAI).
+
+THE ONLY LLM CALL LEFT IN THIS PRODUCT. The dashboard is built by hand: the
+user picks cells, and compute() reads them. Nothing a model says reaches a
+figure. Do not assume from this file that the dashboard still involves one.
+
+OPTIONAL, deliberately. With OPENAI_API_KEY set the summary is written; with
+no key summarize() returns None and the submission proceeds normally. An
+absent optional summary is not a failure, and the approve path no longer
+refuses an empty one — a key the product does not otherwise need must not be
+what stands between an employee and submitting a report.
 
 Unlike data_reports, which asks the model for a JSON chart spec, this endpoint
 wants prose: one readable Uzbek summary an employee can edit before approving.
@@ -19,6 +29,7 @@ import asyncio
 import logging
 from typing import Any
 
+from app.shared.core.config import settings
 from app.shared.openai_client import complete
 
 logger = logging.getLogger(__name__)
@@ -118,9 +129,17 @@ async def summarize(
     admin_prompt: str,
     user_prompt: str | None,
     workbook: dict[str, Any],
-) -> str:
-    """Ask OpenAI for the summary. Raises RuntimeError with an Uzbek message
-    the router turns into a 502 — the upload itself is still persisted."""
+) -> str | None:
+    """The summary, or None when no key is configured.
+
+    Raises RuntimeError with an Uzbek message the router turns into a 502 when
+    a key IS set and the call fails — a configured provider going wrong is
+    worth reporting; an unconfigured one is not.
+    """
+    if not settings.OPENAI_API_KEY:
+        logger.info("dashboard_files: OPENAI_API_KEY yo'q — xulosa yozilmaydi")
+        return None
+
     user_msg = build_prompt(
         admin_prompt=admin_prompt,
         user_prompt=user_prompt,

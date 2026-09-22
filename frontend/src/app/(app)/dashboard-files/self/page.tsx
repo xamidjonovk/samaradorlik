@@ -25,12 +25,8 @@ import type {
   DashboardItem,
   DashboardDeadlineSchedule,
   DashboardPeriod,
-  ReportDashboardSpec,
 } from "@hokimiyat/shared/types";
 
-import DashboardSpecEditor, {
-  isSpecEmpty,
-} from "@/components/reports/DashboardSpecEditor";
 import CategoryPicker, {
   NO_CATEGORY,
 } from "@/components/reports/CategoryPicker";
@@ -50,7 +46,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 
 const PERIODS: { value: DashboardPeriod; label: string }[] = [
   { value: "daily", label: "Har kuni" },
@@ -77,38 +72,30 @@ export default function SelfDashboardItemPage() {
   const [schedule, setSchedule] = useState<DashboardDeadlineSchedule>(
     deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE),
   );
-  const [promptText, setPromptText] = useState("");
   const [file, setFile] = useState<File | null>(null);
-  const [spec, setSpec] = useState<ReportDashboardSpec | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
   const save = useMutation({
-    mutationFn: (publish: boolean) => {
+    mutationFn: () => {
       const fd = new FormData();
       fd.append("title", title.trim());
       fd.append("period", period);
       fd.append("deadline_schedule", JSON.stringify(schedule));
-      fd.append("prompt_text", promptText.trim());
       if (categoryId !== NO_CATEGORY) fd.append("category_id", categoryId);
-      if (file) fd.append("template", file);
-      // Bo'sh ta'rif yuborilmaydi: u holda backend AI bilan o'zi tuzadi.
-      if (!isSpecEmpty(spec)) fd.append("dashboard_spec", JSON.stringify(spec));
-      if (publish) fd.append("publish", "true");
+      // The field is "file", not "template": /items/self takes ONE upload that
+      // serves as both the template and the first report.
+      if (file) fd.append("file", file);
       return dashboardFilesApi
         .createOwnItem(fd)
-        .then((r) => ({ item: r.data as DashboardItem, publish }));
+        .then((r) => r.data as DashboardItem);
     },
-    onSuccess: ({ publish }) => {
+    onSuccess: () => {
       setErr(null);
       qc.invalidateQueries({ queryKey: ["dashboard-items"] });
-      if (publish) {
-        qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
-        qc.invalidateQueries({ queryKey: ["dashboard-ticket-categories"] });
-        setDone("Hisobot dashboardga chiqarildi.");
-      } else {
-        setDone("Topshiriq yaratildi — endi «Mening topshiriqlarim» da fayl yuklaysiz.");
-      }
+      setDone(
+        "Topshiriq yaratildi va fayl qabul qilindi — endi «Mening topshiriqlarim» da dashboardni yig'asiz.",
+      );
     },
     onError: (e: unknown) => {
       setDone(null);
@@ -116,7 +103,9 @@ export default function SelfDashboardItemPage() {
     },
   });
 
-  const valid = Boolean(title.trim() && promptText.trim());
+  // The file is mandatory: it is the template the item is confirmed against
+  // and the first report in one.
+  const valid = Boolean(title.trim()) && Boolean(file);
   const busy = save.isPending;
 
   const reset = () => {
@@ -124,9 +113,7 @@ export default function SelfDashboardItemPage() {
     setCategoryId(NO_CATEGORY);
     setPeriod("monthly");
     setSchedule(deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE));
-    setPromptText("");
     setFile(null);
-    setSpec(null);
     setDone(null);
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -142,8 +129,8 @@ export default function SelfDashboardItemPage() {
         <div className="flex-1 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold">Rahbar dashboardiga</h1>
           <p className="text-xs text-muted-foreground">
-            O&apos;zingizga hisobot topshirig&apos;ini yarating — Excel va prompt
-            bo&apos;yicha dashboard shakllanadi
+            O&apos;zingizga hisobot topshirig&apos;ini yarating — Excel faylni
+            yuklab, dashboardni kataklardan o&apos;zingiz yig&apos;asiz
           </p>
         </div>
       </div>
@@ -212,72 +199,20 @@ export default function SelfDashboardItemPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="self-prompt">Prompt matni</Label>
-              <Textarea
-                id="self-prompt"
-                rows={4}
-                value={promptText}
-                onChange={(e) => setPromptText(e.target.value)}
-                placeholder="Dashboardda qaysi ko'rsatkichlar va diagrammalar bo'lishini yozing"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="self-file">Excel fayl</Label>
-              <Input
-                id="self-file"
-                ref={fileRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={(e) => {
-                  setFile(e.target.files?.[0] ?? null);
-                  // Yangi fayl — eski ta'rif boshqa ustunlarga tegishli
-                  // bo'lishi mumkin.
-                  setSpec(null);
-                }}
-              />
-              <p className="text-[11px] text-muted-foreground">
-                «Dashboardga chiqarish» uchun shart. Shu fayl ham shablon, ham
-                birinchi hisobot bo&apos;lib qoladi.
-              </p>
-            </div>
-
-            <DashboardSpecEditor
-              file={file}
-              promptText={promptText}
-              title={title}
-              spec={spec}
-              onSpecChange={setSpec}
-            />
+            
 
             {err && <p className="text-xs text-destructive">{err}</p>}
-            {busy && (
-              <p className="text-[11px] text-muted-foreground">
-                AI javobi bir necha o&apos;n soniya olishi mumkin — sahifani
-                yopmang
-              </p>
-            )}
 
             <div className="flex gap-2 flex-wrap border-t pt-3">
-              <Button
-                disabled={!valid || !file || busy}
-                onClick={() => save.mutate(true)}
-              >
+              <Button disabled={!valid || busy} onClick={() => save.mutate()}>
                 <MSIcon name="rocket_launch" className="h-4 w-4 mr-1" />
-                {busy ? "Bajarilmoqda..." : "Dashboardga chiqarish"}
-              </Button>
-              <Button
-                variant="outline"
-                disabled={!valid || busy}
-                onClick={() => save.mutate(false)}
-              >
-                Topshiriqni saqlash
+                {busy ? "Bajarilmoqda..." : "Yaratish"}
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              «Dashboardga chiqarish» — yuklangan fayl shu zahoti topshiriq
-              ijrosi sifatida qabul qilinadi va tasdiqlanadi.
+              Yuklagan faylingiz ham shablon, ham birinchi hisobot bo&apos;ladi.
+              Dashboardni «Mening topshiriqlarim» dagi tahrirlagichda
+              kataklarni tanlab yig&apos;asiz.
             </p>
           </CardContent>
         </Card>

@@ -274,3 +274,5 @@ kotibiyat_uz.claude/.verify-blocks
 # developerda boshqacha, repoga tushmasin.
 docker-compose.javokhir.yml
 docker-compose.local.yml
+
+dashboard-project

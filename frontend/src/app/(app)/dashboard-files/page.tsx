@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
@@ -7,10 +7,12 @@ import type {
   DashboardItem,
   DashboardPeriod,
   DashboardSubmission,
+  ReportDashboardData,
 } from "@hokimiyat/shared/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SummaryTickets } from "@/components/dashboard-files/SummaryTickets";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +20,9 @@ import { MSIcon } from "@/components/ui/ms-icon";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import SubmissionDashboardEditor from "@/components/reports/SubmissionDashboardEditor";
+import SubmissionPreview from "@/components/dashboard-files/SubmissionPreview";
+import { EMPTY_SPEC, type CellSpec } from "@/shared/types/grid";
+import type { DriftInfo } from "@/components/builder/DriftWarning";
 
 const PERIOD_LABEL: Record<DashboardPeriod, string> = {
   daily: "Har kuni",
@@ -48,7 +53,8 @@ export default function DashboardFilesPage() {
         <div className="flex-1 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold">Hisobotlar tahlili</h1>
           <p className="text-xs text-muted-foreground">
-            Sizga biriktirilgan davriy hisobotlar — Excel yuklang, AI xulosa yozadi
+            Sizga biriktirilgan davriy hisobotlar — Excel yuklang va dashboardni
+            kataklardan yig&apos;ing
           </p>
         </div>
         {/* O'ziga o'zi topshiriq yaratish — admin biriktirishini kutmasdan
@@ -60,6 +66,12 @@ export default function DashboardFilesPage() {
           </Button>
         </Link>
       </div>
+
+      {/* Kategoriya plitalari. Upstream bu komponent /dashboard sahifasida
+          turardi; u sahifa bu loyihaga ko'chirilmagan, shuning uchun plitalar
+          shu yerga ko'chdi. Ularsiz /dashboard-summaries/[categoryId] ga
+          UI orqali umuman o'tib bo'lmasdi — sahifa bor edi, unga yo'l yo'q. */}
+      <SummaryTickets />
 
       {isLoading ? (
         <div className="space-y-2">
@@ -93,10 +105,6 @@ function ItemCard({ item }: { item: DashboardItem }) {
   // Collapsed by default — the card is a one-line row until asked to open,
   // matching how the dashboard summaries expand.
   const [expanded, setExpanded] = useState(false);
-  // Prompt matni juda uzun bo'lishi mumkin (o'nlab qator ko'rsatkichlar) va
-  // kartaning qolgan qismini — fayl, xulosa, tugmalarni — pastga surib
-  // yuboradi. Shuning uchun yopiq holatda ochiladi, ustidagi tugma bilan.
-  const [promptOpen, setPromptOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   // Submission being worked on: the current cycle's one, or whatever this
   // session just produced.
@@ -159,48 +167,19 @@ function ItemCard({ item }: { item: DashboardItem }) {
           <>
             {/* Topshiriq promti — dashboard AYNAN shundan quriladi, shuning
                 uchun u tahrirlagichdan oldin, alohida ramkada turadi. */}
-            {!formOpen && (
-              <div className="rounded-md border bg-muted/25 p-3">
-                <button
-                  type="button"
-                  onClick={() => setPromptOpen((v) => !v)}
-                  aria-expanded={promptOpen}
-                  className="flex w-full items-center gap-1.5 text-left"
-                >
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Topshiriq ko&apos;rsatmasi (prompt)
-                  </span>
-                  <MSIcon
-                    name={promptOpen ? "expand_less" : "expand_more"}
-                    className="h-4 w-4 shrink-0 text-muted-foreground"
-                  />
-                </button>
-
-                {promptOpen ? (
-                  <>
-                    <p className="mt-1 whitespace-pre-wrap text-xs">
-                      {item.prompt_text}
-                    </p>
-                    {draft?.user_prompt && (
-                      <>
-                        <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
-                        </p>
-                        <p className="whitespace-pre-wrap text-xs">
-                          {draft.user_prompt}
-                        </p>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  // Yopiq holatda bir qatorlik ko'rinish: promt borligini va
-                  // taxminan nima haqida ekanini bildiradi, lekin joy egallamaydi.
-                  <p className="mt-1 truncate text-xs text-muted-foreground">
-                    {item.prompt_text}
+            <div className="rounded-md border bg-muted/25 p-3">
+              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Topshiriq ko&apos;rsatmasi (promt)
+              </p>
+              {draft?.user_prompt && (
+                <>
+                  <p className="mb-1 mt-2.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Oxirgi yuklashdagi qo&apos;shimcha ko&apos;rsatma
                   </p>
-                )}
-              </div>
-            )}
+                  <p className="whitespace-pre-wrap text-xs">{draft.user_prompt}</p>
+                </>
+              )}
+            </div>
 
             {/* Oxirgi yuklangan fayl — «yangi fayl yuklash» tugmasi yonida
                 turadi, shunda qaysi fayl ustida ishlanayotgani ko'rinadi. */}
@@ -222,10 +201,11 @@ function ItemCard({ item }: { item: DashboardItem }) {
                 <SubmissionDashboardEditor
                   key={draft.id}
                   submissionId={draft.id}
-                  dashboard={draft.dashboard}
-                  spec={draft.dashboard_spec}
-                  onSaved={(patch) => {
-                    setDraft({ ...draft, ...patch });
+                  itemId={item.id}
+                  initialSpec={(draft.dashboard_spec as CellSpec | null) ?? EMPTY_SPEC}
+                  drift={(draft as { drift?: DriftInfo | null }).drift ?? null}
+                  onSaved={(dashboard) => {
+                    setDraft({ ...draft, dashboard } as typeof draft);
                     refresh();
                     // Rahbar dashboardidagi kartochka ham shu ta'rifni
                     // ko'rsatadi — keshi eskirmasin.
@@ -384,18 +364,20 @@ function SubmitForm({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState(draft?.title ?? "");
-  const [promptText, setPromptText] = useState(item.prompt_text);
   const [userPrompt, setUserPrompt] = useState(draft?.user_prompt ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [summary, setSummary] = useState(draft?.summary_text ?? "");
   const [err, setErr] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  // Approving publishes the last SAVED layout, not what the builder shows.
+  const [dirty, setDirty] = useState(false);
+  const onDirtyChange = useCallback((value: boolean) => setDirty(value), []);
 
   const analyse = useMutation({
     mutationFn: () => {
       const fd = new FormData();
       fd.append("file", file!);
       fd.append("title", title.trim());
-      fd.append("prompt_text", promptText.trim());
       if (userPrompt.trim()) fd.append("user_prompt", userPrompt.trim());
       return dashboardFilesApi
         .analyse(item.id, fd)
@@ -436,22 +418,6 @@ function SubmitForm({
   return (
     <div className="space-y-3 border-t pt-3">
       <div className="space-y-1.5">
-        <Label htmlFor={`base-p-${item.id}`}>
-          Topshiriq ko&apos;rsatmasi (prompt)
-        </Label>
-        <Textarea
-          id={`base-p-${item.id}`}
-          rows={6}
-          value={promptText}
-          onChange={(e) => setPromptText(e.target.value)}
-          placeholder="Dashboard qanday tuzilishini yozing"
-        />
-        <p className="text-[11px] text-muted-foreground">
-          O&apos;zgartirilgan ko&apos;rsatma ushbu va keyingi yuklashlarda ishlatiladi.
-        </p>
-      </div>
-
-      <div className="space-y-1.5">
         <Label htmlFor={`t-${item.id}`}>Sarlavha</Label>
         <Input
           id={`t-${item.id}`}
@@ -486,9 +452,7 @@ function SubmitForm({
       <div className="flex gap-2 flex-wrap">
         <Button
           size="sm"
-          disabled={
-            !file || !title.trim() || !promptText.trim() || analyse.isPending
-          }
+          disabled={!file || !title.trim() || analyse.isPending}
           onClick={() => analyse.mutate()}
         >
           <MSIcon name="auto_awesome" className="h-4 w-4 mr-1" />
@@ -520,16 +484,20 @@ function SubmitForm({
           <Label>Dashboard ko&apos;rinishi</Label>
           <SubmissionDashboardEditor
             submissionId={draft.id}
-            dashboard={draft.dashboard}
-            spec={draft.dashboard_spec}
-            onSaved={(patch) => onDraft({ ...draft, ...patch })}
+            itemId={item.id}
+            initialSpec={(draft.dashboard_spec as CellSpec | null) ?? EMPTY_SPEC}
+            drift={(draft as { drift?: DriftInfo | null }).drift ?? null}
+            onSaved={(dashboard) => onDraft({ ...draft, dashboard } as typeof draft)}
+            onDirtyChange={onDirtyChange}
           />
         </div>
       )}
 
       {draft && (
         <div className="space-y-2 border-t pt-3">
-          <Label htmlFor={`s-${item.id}`}>AI xulosasi — tahrirlash mumkin</Label>
+          <Label htmlFor={`s-${item.id}`}>
+            Xulosa matni — ixtiyoriy
+          </Label>
           <Textarea
             id={`s-${item.id}`}
             rows={10}
@@ -540,23 +508,50 @@ function SubmitForm({
             <Button
               size="sm"
               variant="outline"
-              disabled={!summary.trim() || save.isPending}
+              disabled={save.isPending}
               onClick={() => save.mutate()}
             >
               {save.isPending ? "Saqlanmoqda..." : "Saqlash"}
             </Button>
+            {/* Seeing the result used to require making it permanent. */}
             <Button
               size="sm"
-              disabled={!summary.trim() || approve.isPending}
+              variant="outline"
+              onClick={() => setPreviewOpen(true)}
+            >
+              <MSIcon name="visibility" className="h-4 w-4 mr-1" />
+              Dashboardni ko&apos;rish
+            </Button>
+            <Button
+              size="sm"
+              disabled={approve.isPending}
               onClick={() => approve.mutate()}
             >
               <MSIcon name="check" className="h-4 w-4 mr-1" />
               {approve.isPending ? "Tasdiqlanmoqda..." : "Tasdiqlash"}
             </Button>
           </div>
+          {dirty && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">
+              Konstruktorda saqlanmagan o&apos;zgarishlar bor — tasdiqlansa
+              oxirgi saqlangan ko&apos;rinish chop etiladi.
+            </p>
+          )}
           <p className="text-[11px] text-muted-foreground">
-            Tasdiqlangandan keyin xulosa dashboardda ko&apos;rinadi va tahrirlanmaydi
+            Xulosa shart emas — dashboarddagi raqamlar faqat fayldan olinadi.
+            Tasdiqlangandan keyin matn tahrirlanmaydi.
           </p>
+
+          <SubmissionPreview
+            open={previewOpen}
+            onOpenChange={setPreviewOpen}
+            title={title || draft.title}
+            dashboard={draft.dashboard as ReportDashboardData | null}
+            summary={summary}
+            dirty={dirty}
+            approving={approve.isPending}
+            onApprove={() => approve.mutate()}
+          />
         </div>
       )}
     </div>
