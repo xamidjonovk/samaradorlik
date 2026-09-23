@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { User } from "@hokimiyat/shared/types";
 import { cn } from "@/lib/utils";
+import { firstPermittedHref, navKeyForPath } from "@/lib/navPermissions";
 
 function AuthSplash() {
   return (
@@ -94,6 +95,10 @@ type NavItem = {
   // Fine-grained permission key (checked against the user's effective
   // permission set from /me/permissions). Makes the item admin-manageable.
   permissionKey?: string;
+  // Sidebar-visibility key (`nav:<module>`), admin-managed per role,
+  // department and user. Checked *in addition to* permissionKey: a user needs
+  // both the nav key and the feature permission to see the item.
+  navKey?: string;
   // Visible when the user holds *any* of these keys. For a parent whose
   // children are gated separately: a user granted only the manage key must
   // still see the group the manage page lives in.
@@ -108,12 +113,14 @@ type NavItem = {
 const NAV: NavItem[] = [
   {
     href: "/dashboard",
+    navKey: "nav:dashboard",
     label: "Dashboard",
     icon: "dashboard",
     roles: null,
   },
   {
     href: "/problems",
+    navKey: "nav:problems",
     label: "Muammolar",
     icon: "crisis_alert",
     roles: null,
@@ -121,6 +128,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/ai-hokimlik",
+    navKey: "nav:ai_hokimlik",
     label: "AI Kengash",
     icon: "neurology",
     roles: null,
@@ -128,21 +136,30 @@ const NAV: NavItem[] = [
   },
   {
     href: "/kanban",
+    navKey: "nav:kanban",
     label: "Kanban",
     icon: "view_kanban",
     roles: null,
   },
   {
     href: "/tasks",
+    navKey: "nav:tasks",
     label: "Topshiriqlar",
     icon: "task_alt",
     roles: null,
     // Kechikkan va bajarilmagan topshiriqlar soni. Nolda chizilmaydi.
     badge: OverdueBadge,
   },
-  { href: "/calendar", label: "Kalendar", icon: "calendar_month", roles: null },
+  {
+    href: "/calendar",
+    navKey: "nav:calendar",
+    label: "Kalendar",
+    icon: "calendar_month",
+    roles: null,
+  },
   {
     href: "/majlis",
+    navKey: "nav:majlis",
     label: "Majlislar",
     icon: "event",
     roles: null,
@@ -169,6 +186,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/review",
+    navKey: "nav:review",
     label: "Ko'rib chiqish",
     icon: "rate_review",
     // Rol ro'yxati o'rniga RUXSAT. Ilgari bu yerda
@@ -184,12 +202,14 @@ const NAV: NavItem[] = [
   },
   {
     href: "/reports",
+    navKey: "nav:reports",
     label: "Hisobotlar",
     icon: "monitoring",
     roles: ["super_admin"],
   },
   {
     href: "/messaging",
+    navKey: "nav:messaging",
     label: "Manual xabar",
     icon: "mail",
     roles: null,
@@ -197,6 +217,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/initiatives",
+    navKey: "nav:initiatives",
     label: "Tashabbuslar",
     icon: "lightbulb",
     roles: null,
@@ -204,6 +225,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/region",
+    navKey: "nav:region",
     label: "5 yillik tahlil",
     icon: "insights",
     roles: null,
@@ -290,6 +312,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/virtual-office",
+    navKey: "nav:virtual_office",
     label: "Virtual ofis",
     icon: "groups",
     roles: null,
@@ -313,6 +336,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/org-tree",
+    navKey: "nav:org_tree",
     label: "Tashkiliy daraxt",
     icon: "account_tree",
     roles: null,
@@ -322,6 +346,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/staff",
+    navKey: "nav:staff",
     label: "Xodimlar nazorati",
     icon: "groups",
     roles: null,
@@ -331,6 +356,7 @@ const NAV: NavItem[] = [
   },
   {
     href: "/dashboard-files",
+    navKey: "nav:dashboard_files",
     label: "Dashboard uchun",
     icon: "upload_file",
     roles: null,
@@ -364,7 +390,13 @@ const NAV: NavItem[] = [
       },
     ],
   },
-  { href: "/admin", label: "Admin", icon: "settings", roles: ["super_admin"] },
+  {
+    href: "/admin",
+    navKey: "nav:admin",
+    label: "Admin",
+    icon: "settings",
+    roles: ["super_admin"],
+  },
 ];
 
 function isItemActive(href: string, pathname: string): boolean {
@@ -551,7 +583,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // refreshes so an expired token self-heals instead of stranding the user.
   useAuthSync();
   // Effective permission set (drives permission-managed menu items).
-  const { data: permSet } = usePermissions();
+  const { data: permSet, isLoading: permsLoading } = usePermissions();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<"checking" | "authed" | "error">(
     "checking",
@@ -641,6 +673,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     setMobileOpen(false);
   }, [pathname]);
 
+  // Route guard: a module hidden from the sidebar is not reachable by typing
+  // its URL either. Waits for the permission set to load — the hook returns an
+  // empty placeholder while fetching, which would otherwise bounce every user
+  // off their own page on each refresh.
+  useEffect(() => {
+    if (permsLoading || permSet.size === 0) return;
+    const required = navKeyForPath(pathname);
+    if (!required || permSet.has(required)) return;
+    router.replace(firstPermittedHref(permSet) ?? "/dashboard");
+  }, [pathname, permSet, permsLoading, router]);
+
   if (authStatus === "checking") {
     return <AuthSplash />;
   }
@@ -658,6 +701,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   const isVisible = (item: NavItem): boolean => {
+    // Sidebar visibility key — admin-managed per role, department and user.
+    // Checked alongside the feature permission, not instead of it.
+    if (item.navKey && !permSet.has(item.navKey)) return false;
     if (
       item.permissionAnyOf &&
       !item.permissionAnyOf.some((k) => permSet.has(k))

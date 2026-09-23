@@ -108,3 +108,61 @@ export async function updateUserOverrides(userId: string, overrides: UserOverrid
     throw new Error((err as { detail: string }).detail || res.statusText);
   }
 }
+
+// ---------------------------------------------------------------------------
+// /me/nav — permitted sidebar modules + login landing page
+// ---------------------------------------------------------------------------
+
+export interface MeNavResponse {
+  nav_keys: string[];
+  landing_href: string | null;
+}
+
+export async function fetchMeNav(): Promise<MeNavResponse> {
+  const res = await apiFetch(`${BASE}/me/nav`, {
+    headers: { "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error(`Failed to fetch nav: ${res.status}`);
+  return res.json() as Promise<MeNavResponse>;
+}
+
+// ---------------------------------------------------------------------------
+// Admin: department overrides
+// ---------------------------------------------------------------------------
+
+export interface DepartmentOverride {
+  key: string;
+  allow: boolean;
+  reason?: string;
+}
+
+export interface DepartmentPermissionDetail {
+  department_id: string;
+  department_name: string;
+  overrides: DepartmentOverride[];
+}
+
+export async function fetchDepartmentPermissions(
+  departmentId: string,
+): Promise<DepartmentPermissionDetail> {
+  const res = await apiFetch(`${BASE}/admin/permissions/departments/${departmentId}`, {
+    headers: { "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.json() as Promise<DepartmentPermissionDetail>;
+}
+
+export async function updateDepartmentOverrides(
+  departmentId: string,
+  overrides: DepartmentOverride[],
+): Promise<void> {
+  const res = await apiFetch(`${BASE}/admin/permissions/departments/${departmentId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ overrides }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error((err as { detail: string }).detail || res.statusText);
+  }
+}

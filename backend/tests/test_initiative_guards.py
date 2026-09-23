@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import io
 import uuid
+from contextlib import ExitStack, contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -127,17 +128,38 @@ def _perm_patch(allowed: set[str]):
     """Return a context manager that stubs perm_service.has_permission.
 
     The stub returns True for keys in *allowed*, False otherwise.
-    It patches the binding inside the initiative.api module namespace.
+
+    Patches two namespaces: the one inside initiative.api (feature permissions)
+    and the one inside auth.deps, which is where the router-level
+    ``require_nav("initiatives")`` guard looks the key up. Without the second
+    patch that guard would reach for real Redis and reject every request
+    before the feature check ever ran.
     """
+    from app.domains.auth import deps as auth_deps
+
     async def _fake_has_perm(user, perm_key, *, db, redis):  # noqa: ARG001
         key = perm_key if isinstance(perm_key, str) else perm_key.value
         return key in allowed
 
-    return patch.object(initiative_api.perm_service, "has_permission", side_effect=_fake_has_perm)
+    return _both(
+        patch.object(initiative_api.perm_service, "has_permission", side_effect=_fake_has_perm),
+        patch.object(auth_deps.perm_service, "has_permission", side_effect=_fake_has_perm),
+    )
+
+
+@contextmanager
+def _both(*context_managers):
+    """Enter several patches as a single context manager."""
+    with ExitStack() as stack:
+        for cm in context_managers:
+            stack.enter_context(cm)
+        yield
 
 
 def _all_perms():
     return _perm_patch({
+        # Router-level sidebar gate, checked before any feature permission.
+        "nav:initiatives",
         "initiative:create",
         "initiative:view",
         "initiative:approve",

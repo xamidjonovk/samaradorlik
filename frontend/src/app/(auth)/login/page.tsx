@@ -9,6 +9,7 @@ import {
 } from "@hokimiyat/shared/validators/auth";
 import { authApi } from "@hokimiyat/shared/api";
 import { setTokens } from "@/lib/auth";
+import { fetchMeNav } from "@/lib/permissionsApi";
 import {
   currentHost,
   isMiniApp,
@@ -20,6 +21,22 @@ import type { TokenResponse, User } from "@hokimiyat/shared/types";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+
+/**
+ * Where to send the user after login: their first permitted sidebar module.
+ *
+ * Falls back to /dashboard if the lookup fails — the layout's own route guard
+ * will move them on if that page turns out to be denied, so a failed call here
+ * never strands anyone.
+ */
+async function landingHref(): Promise<string> {
+  try {
+    const nav = await fetchMeNav();
+    return nav.landing_href ?? "/dashboard";
+  } catch {
+    return "/dashboard";
+  }
+}
 
 type FormData = LoginInput;
 
@@ -71,7 +88,7 @@ export default function LoginPage() {
         setUser(tokens.user);
         useAuthStore.getState().scheduleRefresh(tokens.expires_in);
         setRedirecting(true);
-        router.replace("/dashboard");
+        void landingHref().then((href) => router.replace(href));
       })
       .catch(() => {
         if (!cancelled) {
@@ -151,7 +168,7 @@ export default function LoginPage() {
       setUser(tokens.user);
       useAuthStore.getState().scheduleRefresh(tokens.expires_in);
       setRedirecting(true);
-      router.push("/dashboard");
+      router.push(await landingHref());
     } catch (err: unknown) {
       const status = (
         err as { response?: { status: number; data?: { detail?: string } } }

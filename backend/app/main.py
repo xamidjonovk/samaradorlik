@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import admin
@@ -16,6 +16,7 @@ from app.domains.permissions import api as permissions
 from app.domains.problem_cases import api as problem_cases
 from app.domains.audit import api as audit
 from app.domains.auth import api as auth
+from app.domains.auth.deps import require_nav
 from app.domains.blockers import api as blockers
 from app.domains.calendar import api as calendar
 from app.domains.dashboard_files import api as dashboard_files
@@ -116,7 +117,7 @@ api_router.include_router(tasks.removal_router)
 api_router.include_router(blockers.router)
 api_router.include_router(users.router)
 api_router.include_router(departments.router)
-api_router.include_router(org_tree.router)
+api_router.include_router(org_tree.router, dependencies=[Depends(require_nav("org_tree"))])
 api_router.include_router(notifications.router)
 api_router.include_router(admin.router)
 api_router.include_router(deadline_requests.task_router)
@@ -130,7 +131,7 @@ api_router.include_router(data_reports.router)
 api_router.include_router(dashboard_files.router)
 api_router.include_router(audit.router)
 api_router.include_router(audio.router)
-api_router.include_router(initiative.router)
+api_router.include_router(initiative.router, dependencies=[Depends(require_nav("initiatives"))])
 api_router.include_router(startups.router)
 api_router.include_router(districts.router)
 api_router.include_router(permissions.router)
@@ -138,7 +139,7 @@ api_router.include_router(problem_cases.router)
 api_router.include_router(task_sources.router)
 api_router.include_router(taskflow.router)
 api_router.include_router(region_analytics.router)
-api_router.include_router(virtual_office.router)
+api_router.include_router(virtual_office.router, dependencies=[Depends(require_nav("virtual_office"))])
 api_router.include_router(staff.router)
 api_router.include_router(telegram.router)
 api_router.include_router(assistant.router)

@@ -187,6 +187,32 @@ def require_permission(permission: Permission):
         return current_user
     return _check
 
+def require_nav(module: str):
+    """FastAPI dependency factory — gate a whole router on ``nav:<module>``.
+
+    Applied at ``include_router`` time in ``main.py`` so the sidebar, the
+    frontend route guard and the API all agree on one key. Feature-level
+    permissions inside each router still apply on top of this.
+    """
+    from app.domains.permissions.nav import nav_key
+
+    key = nav_key(module)
+
+    async def _check(
+        current_user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        allowed = await perm_service.has_permission(current_user, key, db=db, redis=redis)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing permission: {key}",
+            )
+        return current_user
+    return _check
+
+
 def require_ai_level_access():
     """AI Kengash is available to seniority levels 1–3 and administrators."""
     async def _check(current_user: User = Depends(get_current_user)) -> User:
