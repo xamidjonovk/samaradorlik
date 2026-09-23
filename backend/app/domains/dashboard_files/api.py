@@ -147,6 +147,7 @@ async def _item_out(db: AsyncSession, item: DashboardItem) -> DashboardItemOut:
         period=item.period,
         deadline_schedule=svc.normalized_deadline_schedule(item.deadline_schedule),
         confirmed_at=item.confirmed_at,
+        created_by=item.created_by,
         has_template=bool(item.template_minio_key),
         template_filename=item.template_filename,
         is_active=item.is_active,
@@ -563,12 +564,34 @@ async def update_item(
 @router.delete("/items/{item_id}", status_code=204)
 async def delete_item(
     item_id: uuid.UUID,
-    current_user: User = Depends(require_permission(Permission.DASHBOARD_FILES_MANAGE)),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Topshiriqni o'chirish — boshqaruvchi, yoki uni O'ZI yaratgan odam.
+
+    «Rahbar dashboardiga» sahifasida xodim o'ziga o'zi topshiriq yaratadi
+    (`/items/self`). Uni o'chirishni faqat adminga qoldirish — xato nom bilan
+    yoki noto'g'ri fayl bilan yaratilgan topshiriqni tozalash uchun har safar
+    admin so'rashga majbur qilardi. Shuning uchun YARATGAN odam o'zinikini
+    o'chira oladi.
+
+    Boshqa birovning topshirig'i uchun hamon boshqaruv ruxsati kerak: xodim
+    o'ziga biriktirilgan (lekin admin yaratgan) topshiriqni o'chira olmaydi —
+    u topshiriqni bermagan, faqat bajaradi.
+    """
     item = await svc.get_item(db, item_id)
     if not item:
         raise HTTPException(status_code=404)
+
+    if item.created_by != current_user.id:
+        redis = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        if not await perm_service.has_permission(
+            current_user, Permission.DASHBOARD_FILES_MANAGE, db=db, redis=redis
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Faqat o'zingiz yaratgan topshiriqni o'chira olasiz",
+            )
 
     keys = [s.minio_key for s in item.submissions]
     if item.template_minio_key:

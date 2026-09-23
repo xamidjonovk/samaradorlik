@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { dashboardFilesApi } from "@hokimiyat/shared/api";
+import { useAuthStore } from "@/store/authStore";
 import type {
   DashboardItem,
   DashboardPeriod,
@@ -114,6 +115,35 @@ function ItemCard({ item }: { item: DashboardItem }) {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["dashboard-items"] });
   const approved = draft?.status === "approved";
+
+  //: O'zi yaratgan topshiriqni («Rahbar dashboardiga» da yaratilgani) xodim
+  //: o'zi o'chira oladi. Admin bergan topshiriqni esa yo'q — uni bermagan,
+  //: faqat bajaradi. Backend `DELETE /items/{id}` aynan shu qoidani qo'llaydi.
+  const me = useAuthStore((st) => st.user);
+  const mine = Boolean(me?.id && item.created_by && item.created_by === me.id);
+  const remove = useMutation({
+    mutationFn: () => dashboardFilesApi.removeItem(item.id),
+    onSuccess: () => refresh(),
+  });
+
+  //: Dashboard kartochkasi FAQAT tasdiqlangan yuklamadan quriladi
+  //: (`GET /tickets` -> `approved_tickets`). Tasdiqlash tugmasi ilgari faqat
+  //: fayl yuklash formasi ichida edi, builder esa forma YOPIQ holatda
+  //: ochiladi — natijada xodim ko'rsatkichlarni yig'ib saqlaydi, lekin
+  //: tasdiqlay olmaydi va dashboardda hech narsa chiqmaydi.
+  const approveDraft = useMutation({
+    mutationFn: async () => {
+      const res = await dashboardFilesApi.approve(draft!.id);
+      return res.data as DashboardSubmission;
+    },
+    onSuccess: (s) => {
+      setDraft(s);
+      refresh();
+      qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
+    },
+    onError: (e: unknown) => setCardErr(errorDetail(e)),
+  });
+  const [cardErr, setCardErr] = useState<string | null>(null);
   const toggle = () => setExpanded((v) => !v);
 
   return (
@@ -149,6 +179,28 @@ function ItemCard({ item }: { item: DashboardItem }) {
             </div>
           </button>
           {item.has_template && <TemplateButton item={item} />}
+          {mine && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8 shrink-0 text-destructive"
+              aria-label="O'chirish"
+              disabled={remove.isPending}
+              onClick={() => {
+                // Qaytarib bo'lmaydi: topshiriq bilan birga hamma yuklamalar
+                // va fayllar ketadi, shuning uchun tasdiq so'raladi.
+                if (
+                  window.confirm(
+                    `«${item.title}» o'chirilsinmi? Unga yuklangan fayllar va dashboard ham o'chadi. Buni qaytarib bo'lmaydi.`,
+                  )
+                ) {
+                  remove.mutate();
+                }
+              }}
+            >
+              <MSIcon name="delete" className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             size="icon"
             variant="ghost"
@@ -211,7 +263,31 @@ function ItemCard({ item }: { item: DashboardItem }) {
                     // ko'rsatadi — keshi eskirmasin.
                     qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
                   }}
+                  // Bir bosishda saqlab, so'ng dashboardga chiqaradi.
+                  // Tasdiqlangan yuklamada tugma yo'q — u allaqachon chiqqan.
+                  primaryAction={
+                    approved
+                      ? undefined
+                      : {
+                          label: "Dashboardga chiqarish",
+                          pendingLabel: "Chiqarilmoqda…",
+                          icon: "rocket_launch",
+                          run: async () => {
+                            await approveDraft.mutateAsync();
+                          },
+                        }
+                  }
                 />
+
+                {!approved && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Tasdiqlanmaguncha bu hisobot rahbar dashboardida
+                    ko&apos;rinmaydi
+                  </p>
+                )}
+                {cardErr && (
+                  <p className="text-xs text-destructive">{cardErr}</p>
+                )}
               </div>
             )}
 

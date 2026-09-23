@@ -26,6 +26,21 @@ type Props = {
   drift?: DriftInfo | null;
   onSaved?: (dashboard: unknown) => void;
   /**
+   * Ixtiyoriy IKKINCHI tugma: ta'rif saqlangandan KEYIN bajariladigan amal
+   * («Dashboardga chiqarish» — saqlab, so'ng tasdiqlaydi).
+   *
+   * Nega bu yerda, tashqarida emas: tasdiqlash SAQLANGAN hisobni chop etadi,
+   * shuning uchun saqlash bilan orasiga hech narsa tushmasligi kerak. Tashqi
+   * tugma avval «saqla» deb, keyin alohida «tasdiqla» deganida ekrandagi
+   * saqlanmagan o'zgarish jimgina tushib qolardi.
+   */
+  primaryAction?: {
+    label: string;
+    pendingLabel: string;
+    icon?: string;
+    run: () => Promise<void> | void;
+  };
+  /**
    * Whether the spec on screen differs from the one last saved. Approving
    * publishes the SAVED computation, so a caller that offers an approve button
    * has to be able to say that the two are not the same.
@@ -34,7 +49,7 @@ type Props = {
 };
 
 export function SubmissionDashboardEditor({
-  submissionId, itemId, initialSpec, drift, onSaved, onDirtyChange,
+  submissionId, itemId, initialSpec, drift, onSaved, onDirtyChange, primaryAction,
 }: Props) {
   const [workbook, setWorkbook] = useState<GridWorkbook | null>(null);
   const [spec, setSpec] = useState<CellSpec>(initialSpec ?? EMPTY_SPEC);
@@ -60,7 +75,7 @@ export function SubmissionDashboardEditor({
     return () => { cancelled = true; };
   }, [itemId]);
 
-  const save = async () => {
+  const save = async (after?: () => Promise<void> | void) => {
     setBusy(true);
     setError(null);
     try {
@@ -76,6 +91,9 @@ export function SubmissionDashboardEditor({
       // when they do not, so what was sent is what counts as saved.
       setSavedSpec(JSON.stringify(spec));
       onSaved?.(data.dashboard);
+      // Saqlash muvaffaqiyatli bo'lgandagina — aks holda tasdiqlash eski
+      // ta'rifni chop etib yuborardi.
+      if (after) await after();
     } catch (e) {
       setError((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
         ?? "Saqlab bo'lmadi");
@@ -106,10 +124,25 @@ export function SubmissionDashboardEditor({
             Saqlanmagan o&apos;zgarishlar bor
           </span>
         )}
-        <Button type="button" onClick={save} disabled={busy}>
+        <Button
+          type="button"
+          variant={primaryAction ? "outline" : "default"}
+          onClick={() => save()}
+          disabled={busy}
+        >
           <MSIcon name="save" className="mr-1 h-4 w-4" />
           {busy ? "Saqlanmoqda…" : "Saqlash"}
         </Button>
+        {primaryAction && (
+          <Button
+            type="button"
+            onClick={() => save(primaryAction.run)}
+            disabled={busy}
+          >
+            <MSIcon name={primaryAction.icon ?? "rocket_launch"} className="mr-1 h-4 w-4" />
+            {busy ? primaryAction.pendingLabel : primaryAction.label}
+          </Button>
+        )}
       </div>
     </div>
   );

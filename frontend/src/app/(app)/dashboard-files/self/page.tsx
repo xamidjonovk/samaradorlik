@@ -7,13 +7,16 @@
  * biriktirishi edi. Bu sahifa o'sha formaning xodimga tegishli qismini
  * beradi: mas'ul har doim shu foydalanuvchining o'zi.
  *
- * Ikkita saqlash yo'li bor:
- *   • «Topshiriqni saqlash» — topshiriq yaratiladi, fayl esa keyin
- *     «Mening topshiriqlarim» da yuklanadi (davriy hisobot uchun);
- *   • «Dashboardga chiqarish» — shu yerdagi Excel darhol ijro sifatida
- *     qabul qilinadi, xulosa yoziladi va tasdiqlanadi, ya'ni hisobot
- *     dashboardda shu zahoti paydo bo'ladi. Sarlavha topshiriq nomidan
- *     olinadi.
+ * Oqim bitta va shu sahifada tugaydi:
+ *   Excel yuklanadi -> topshiriq + birinchi hisobot bir vaqtda yaratiladi ->
+ *   AYNAN SHU YERDA kataklar tanlanib dashboard yig'iladi.
+ *
+ * Tasdiqlash qadami YO'Q: shablonni admin emas, faylning EGASI yuklayapti,
+ * shuning uchun «bu jadval faylga mos keldimi?» degan savolni unga berish
+ * ortiqcha — backend `/items/self` da `confirmed_at` ni darhol qo'yadi.
+ *
+ * Dashboard egasining nomidan chiqadi: `assignee_id` ham, `author_id` ham
+ * chaqiruvchining o'zi (backend shunday yozadi).
  */
 
 import { useRef, useState } from "react";
@@ -30,6 +33,7 @@ import type {
 import CategoryPicker, {
   NO_CATEGORY,
 } from "@/components/reports/CategoryPicker";
+import { SubmissionDashboardEditor } from "@/components/reports/SubmissionDashboardEditor";
 import DeadlineScheduleFields, {
   DEFAULT_DEADLINE_SCHEDULE,
   deadlineSchedule,
@@ -74,7 +78,24 @@ export default function SelfDashboardItemPage() {
   );
   const [file, setFile] = useState<File | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  //: Yaratilgandan keyin builder shu itemga qarab ochiladi. `null` — hali
+  //: yaratilmagan, ya'ni ekranda forma turadi.
+  const [created, setCreated] = useState<DashboardItem | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  //: Saqlash yetmaydi: dashboard kartochkasi faqat TASDIQLANGAN yuklamadan
+  //: quriladi (`/tickets` -> `approved_tickets`). Shuning uchun yig'ib
+  //: bo'lgach shu yerdayoq tasdiqlanadi.
+  const [approved, setApproved] = useState(false);
+  const approve = useMutation({
+    mutationFn: () => dashboardFilesApi.approve(created!.latest!.id),
+    onSuccess: () => {
+      setApproved(true);
+      setErr(null);
+      qc.invalidateQueries({ queryKey: ["dashboard-tickets"] });
+      qc.invalidateQueries({ queryKey: ["dashboard-items"] });
+    },
+    onError: (e: unknown) => setErr(errorDetail(e)),
+  });
 
   const save = useMutation({
     mutationFn: () => {
@@ -90,15 +111,14 @@ export default function SelfDashboardItemPage() {
         .createOwnItem(fd)
         .then((r) => r.data as DashboardItem);
     },
-    onSuccess: () => {
+    onSuccess: (item) => {
       setErr(null);
       qc.invalidateQueries({ queryKey: ["dashboard-items"] });
-      setDone(
-        "Topshiriq yaratildi va fayl qabul qilindi — endi «Mening topshiriqlarim» da dashboardni yig'asiz.",
-      );
+      // Boshqa sahifaga yubormaymiz: ko'rsatkichlarni AYNAN shu yerda,
+      // hozirgina yuklangan fayl ustida tanlash kerak.
+      setCreated(item);
     },
     onError: (e: unknown) => {
-      setDone(null);
       setErr(errorDetail(e));
     },
   });
@@ -114,7 +134,9 @@ export default function SelfDashboardItemPage() {
     setPeriod("monthly");
     setSchedule(deadlineSchedule(DEFAULT_DEADLINE_SCHEDULE));
     setFile(null);
-    setDone(null);
+    setCreated(null);
+    setSavedAt(null);
+    setErr(null);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -129,21 +151,76 @@ export default function SelfDashboardItemPage() {
         <div className="flex-1 min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold">Rahbar dashboardiga</h1>
           <p className="text-xs text-muted-foreground">
-            O&apos;zingizga hisobot topshirig&apos;ini yarating — Excel faylni
-            yuklab, dashboardni kataklardan o&apos;zingiz yig&apos;asiz
+            Excel faylni yuklang va shu yerda kataklarni tanlab dashboard
+            ko&apos;rsatkichlarini chiqaring — hisobot sizning nomingizdan turadi
           </p>
         </div>
       </div>
 
-      {done ? (
+      {created ? (
         <Card>
-          <CardContent className="p-6 space-y-3 text-center">
-            <MSIcon
-              name="check_circle"
-              className="h-8 w-8 mx-auto text-emerald-600"
-            />
-            <p className="text-sm">{done}</p>
-            <div className="flex gap-2 justify-center flex-wrap">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center gap-2 rounded-[8px] bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+              <MSIcon name="check_circle" className="h-4 w-4 shrink-0" />
+              <span>
+                «{created.title}» yaratildi va fayl qabul qilindi. Endi
+                kataklarni tanlab ko&apos;rsatkichlarni chiqaring.
+              </span>
+            </div>
+
+            {/* Tasdiqlash qadami yo'q — fayl egasining o'zi yuklagan, shuning
+                uchun to'g'ridan-to'g'ri yig'ishga o'tiladi. */}
+            {created.latest ? (
+              <SubmissionDashboardEditor
+                submissionId={created.latest.id}
+                itemId={created.id}
+                initialSpec={
+                  (created.latest.dashboard_spec as never) ?? null
+                }
+                onSaved={() =>
+                  setSavedAt(
+                    new Date().toLocaleTimeString("uz-UZ", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }),
+                  )
+                }
+                // Bir bosishda: ta'rif saqlanadi, so'ng hisobot tasdiqlanib
+                // rahbar dashboardiga chiqadi. Tasdiqlash SAQLANGAN hisobni
+                // chop etgani uchun ikkisi ajralmasligi kerak.
+                primaryAction={
+                  approved
+                    ? undefined
+                    : {
+                        label: "Dashboardga chiqarish",
+                        pendingLabel: "Chiqarilmoqda…",
+                        icon: "rocket_launch",
+                        run: async () => {
+                          await approve.mutateAsync();
+                        },
+                      }
+                }
+              />
+            ) : (
+              <p className="text-xs text-destructive">
+                Yuklama topilmadi — «Mening topshiriqlarim» dan davom eting.
+              </p>
+            )}
+
+            <p className="text-[11px] text-muted-foreground">
+              {savedAt
+                ? `Saqlandi (${savedAt}). Keyingi safar shu topshiriqqa yangi fayl yuklasangiz, dashboard aynan shu ko'rinishda qayta hisoblanadi.`
+                : "Kataklarni tanlang, so'ng «Dashboardga chiqarish» ni bosing."}
+            </p>
+
+            {approved && (
+              <div className="flex items-center gap-1.5 border-t pt-3 text-xs text-emerald-600 dark:text-emerald-400">
+                <MSIcon name="check_circle" className="h-4 w-4" />
+                Tasdiqlandi — rahbar dashboardida sizning nomingizdan ko&apos;rinadi
+              </div>
+            )}
+
+            <div className="flex gap-2 flex-wrap border-t pt-3">
               <Button variant="outline" onClick={reset}>
                 <MSIcon name="add" className="h-4 w-4 mr-1" />
                 Yana bitta
@@ -199,20 +276,32 @@ export default function SelfDashboardItemPage() {
               />
             </div>
 
-            
+            <div className="space-y-1.5">
+              <Label htmlFor="self-file">Excel fayl</Label>
+              <Input
+                id="self-file"
+                ref={fileRef}
+                type="file"
+                accept=".xlsx,.xls"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Shu fayl ham shablon, ham birinchi hisobot bo&apos;ladi —
+                tasdiqlash so&apos;ralmaydi, chunki fayl o&apos;zingizniki.
+              </p>
+            </div>
 
             {err && <p className="text-xs text-destructive">{err}</p>}
 
             <div className="flex gap-2 flex-wrap border-t pt-3">
               <Button disabled={!valid || busy} onClick={() => save.mutate()}>
                 <MSIcon name="rocket_launch" className="h-4 w-4 mr-1" />
-                {busy ? "Bajarilmoqda..." : "Yaratish"}
+                {busy ? "Yuklanmoqda..." : "Yuklash va yig'ishni boshlash"}
               </Button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Yuklagan faylingiz ham shablon, ham birinchi hisobot bo&apos;ladi.
-              Dashboardni «Mening topshiriqlarim» dagi tahrirlagichda
-              kataklarni tanlab yig&apos;asiz.
+              Yaratgandan keyin shu yerning o&apos;zida kataklarni tanlab
+              dashboard yig&apos;asiz — tasdiqlash so&apos;ralmaydi.
             </p>
           </CardContent>
         </Card>

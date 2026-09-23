@@ -516,6 +516,9 @@ class DashboardItemOut(BaseModel):
         default_factory=DashboardDeadlineSchedule
     )
     confirmed_at: Optional[datetime] = None
+    #: Kim yaratgan. Front shu bo'yicha «o'chirish» tugmasini ko'rsatadi:
+    #: o'zi yaratgan topshiriqni xodim o'zi o'chira oladi.
+    created_by: Optional[UUID] = None
     has_template: bool = False
     template_filename: Optional[str] = None
     is_active: bool = True

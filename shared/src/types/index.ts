@@ -901,6 +901,9 @@ export interface DashboardItem {
   // To'ldirilgan bo'lsa — topshiriq QO'LDA quriladigan yo'lda (admin to'rni
   // shablon bilan solishtirib tasdiqlagan).
   confirmed_at?: string | null;
+  // Kim yaratgan. O'zi yaratgan topshiriqni xodim o'zi o'chira oladi —
+  // front shu maydon bo'yicha «o'chirish» tugmasini ko'rsatadi.
+  created_by?: string | null;
 }
 
 export interface DashboardSummaryTicket {
