@@ -271,6 +271,7 @@ services:
       # - "443:443"
     volumes:
       - ./nginx:/etc/nginx:ro
+      - ./docs/api:/usr/share/nginx/api-docs:ro
       # - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       # - ./nginx/ssl:/etc/nginx/ssl:ro
       # - ./nginx/well-known:/etc/nginx/well-known:ro
