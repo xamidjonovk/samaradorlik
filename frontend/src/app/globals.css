@@ -1,0 +1,155 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 255 255 255;
+    --foreground: 10 10 10;
+    --card: 255 255 255;
+    --card-foreground: 10 10 10;
+    --popover: 255 255 255;
+    --popover-foreground: 10 10 10;
+    --primary: 23 23 23;
+    --primary-foreground: 250 250 250;
+    --secondary: 245 245 245;
+    --secondary-foreground: 23 23 23;
+    --muted: 245 245 245;
+    --muted-foreground: 115 115 115;
+    --accent: 245 245 245;
+    --accent-foreground: 23 23 23;
+    --destructive: 231 0 11;
+    --destructive-foreground: 250 250 250;
+    --border: 229 229 229;
+    --input: 229 229 229;
+    --ring: 161 161 161;
+
+    --chart-1: 61 195 240;
+    --chart-2: 0 150 137;
+    --chart-3: 8 142 191;
+    --chart-4: 255 185 0;
+    --chart-5: 254 154 0;
+
+    --sidebar: 250 250 250;
+    --sidebar-foreground: 10 10 10;
+    --sidebar-primary: 23 23 23;
+    --sidebar-primary-foreground: 250 250 250;
+    --sidebar-accent: 245 245 245;
+    --sidebar-accent-foreground: 23 23 23;
+    --sidebar-border: 229 229 229;
+    --sidebar-ring: 161 161 161;
+
+    --radius: 0.25rem;
+
+    --shadow-2xs: 0 1px 3px 0px rgb(0 0 0 / 0.05);
+    --shadow-xs: 0 1px 3px 0px rgb(0 0 0 / 0.05);
+    --shadow-sm: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 1px 2px -1px rgb(0 0 0 / 0.10);
+    --shadow: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 1px 2px -1px rgb(0 0 0 / 0.10);
+    --shadow-md: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 2px 4px -1px rgb(0 0 0 / 0.10);
+    --shadow-lg: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 4px 6px -1px rgb(0 0 0 / 0.10);
+    --shadow-xl: 0 1px 3px 0px rgb(0 0 0 / 0.10), 0 8px 10px -1px rgb(0 0 0 / 0.10);
+    --shadow-2xl: 0 1px 3px 0px rgb(0 0 0 / 0.25);
+  }
+
+  .dark {
+    --background: 10 10 10;
+    --foreground: 250 250 250;
+    --card: 23 23 23;
+    --card-foreground: 250 250 250;
+    --popover: 23 23 23;
+    --popover-foreground: 250 250 250;
+    --primary: 229 229 229;
+    --primary-foreground: 23 23 23;
+    --secondary: 38 38 38;
+    --secondary-foreground: 250 250 250;
+    --muted: 38 38 38;
+    --muted-foreground: 161 161 161;
+    --accent: 38 38 38;
+    --accent-foreground: 250 250 250;
+    --destructive: 255 100 103;
+    --destructive-foreground: 250 250 250;
+    --border: 38 38 38;
+    --input: 51 51 51;
+    --ring: 115 115 115;
+
+    --chart-1: 20 71 230;
+    --chart-2: 0 188 125;
+    --chart-3: 254 154 0;
+    --chart-4: 173 70 255;
+    --chart-5: 255 32 86;
+
+    --sidebar: 23 23 23;
+    --sidebar-foreground: 250 250 250;
+    --sidebar-primary: 20 71 230;
+    --sidebar-primary-foreground: 250 250 250;
+    --sidebar-accent: 38 38 38;
+    --sidebar-accent-foreground: 250 250 250;
+    --sidebar-border: 38 38 38;
+    --sidebar-ring: 115 115 115;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
+
+@layer utilities {
+  /* Shared scroll appearance so every scroll container (page, sidebar)
+     renders an identical thin, neutral scrollbar regardless of the
+     container's background theme. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--muted-foreground) / 0.4) transparent;
+  }
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: rgb(var(--muted-foreground) / 0.4);
+    border-radius: 9999px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--muted-foreground) / 0.6);
+  }
+}
+
+/* ── W5 Yig'ilishlar recorder animations ─────────────────────────────── */
+@keyframes micpulse {
+  0%   { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0.5); }
+  70%  { box-shadow: 0 0 0 26px rgba(124, 92, 252, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0); }
+}
+@keyframes dline {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(190, 18, 60, 0.35); }
+  50%      { box-shadow: 0 0 0 6px rgba(190, 18, 60, 0); }
+}
+
+/* ── Telegram Mini App ────────────────────────────────────────────────
+   `data-telegram` is stamped on <html> by lib/telegram.ts once the runtime
+   is confirmed, so these rules never touch the ordinary browser build.
+   Telegram's webview draws its own header over the top of the viewport and
+   the device's home indicator over the bottom, so both insets are reserved
+   here rather than per-screen. */
+html[data-telegram="1"] body {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  /* The webview swallows overscroll as a "close the app" gesture; anchoring
+     the body height keeps that gesture off ordinary in-page scrolling. */
+  overscroll-behavior-y: none;
+}
+
+/* Telegram sets its own text-size preference on some Android builds; pin it
+   so a user's chat font size cannot reflow the whole dashboard. */
+html[data-telegram="1"] {
+  -webkit-text-size-adjust: 100%;
+}

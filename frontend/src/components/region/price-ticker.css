@@ -1,0 +1,46 @@
+/* Narx ticker — uzluksiz aylanuvchi gorizontal lavha (marquee).
+ * Ro'yxat ikki marta takrorlanadi; -50% surilish bilan uzluksiz halqa hosil bo'ladi. */
+.price-ticker {
+  position: relative;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 36px,
+    #000 calc(100% - 36px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 36px,
+    #000 calc(100% - 36px),
+    transparent 100%
+  );
+}
+
+.price-ticker__track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+  animation: price-ticker-scroll var(--ticker-duration, 40s) linear infinite;
+}
+
+.price-ticker:hover .price-ticker__track {
+  animation-play-state: paused;
+}
+
+@keyframes price-ticker-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .price-ticker__track {
+    animation: none;
+  }
+  .price-ticker {
+    overflow-x: auto;
+  }
+}

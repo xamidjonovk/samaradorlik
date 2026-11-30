@@ -1,0 +1,129 @@
+[importlinter]
+root_packages =
+    app
+include_external_packages = False
+
+# ============================================================================
+# Contract 1: app.shared is foundational and must not depend on any domain.
+# Violations indicate a leak of domain knowledge into the platform layer.
+# ============================================================================
+[importlinter:contract:shared-not-domains]
+name = app.shared must not import app.domains.*
+type = forbidden
+source_modules =
+    app.shared
+forbidden_modules =
+    app.domains
+
+# ============================================================================
+# Contract 2: domain bounded contexts are independent — peer domains must not
+# import each other directly. Cross-domain coupling should go through
+# app.shared (events, kafka, db) or be lifted into a shared layer.
+#
+# The ignore_imports list below grandfathers the cross-domain imports that
+# existed at the time of phase 5 introduction. Each entry represents
+# technical debt; the long-term goal is to drain this list:
+#   - auth.deps & users.models are pervasive — candidates for promotion to
+#     app.shared.security / app.shared.identity
+#   - audit.models is referenced as an audit-trail sink — candidate for an
+#     event-driven seam (publish AuditEvent via app.shared.kafka)
+#   - users.api references blockers/notifications/tasks for profile
+#     aggregation — candidate for a dedicated read-model service
+# CI will block any NEW cross-domain import that is not in this list.
+# ============================================================================
+[importlinter:contract:domain-independence]
+name = app.domains.X must not import app.domains.Y (peers stay independent)
+type = independence
+modules =
+    app.domains.audit
+    app.domains.ai_command_center
+    app.domains.auth
+    app.domains.blockers
+    app.domains.calendar
+    app.domains.deadline_requests
+    app.domains.departments
+    app.domains.notifications
+    app.domains.problem_cases
+    app.domains.recurrences
+    app.domains.region_analytics
+    app.domains.reports
+    app.domains.saved_views
+    app.domains.tasks
+    app.domains.users
+ignore_imports =
+    app.domains.ai_command_center.api -> app.domains.auth.deps
+    app.domains.ai_command_center.api -> app.domains.users.models
+    app.domains.problem_cases.api -> app.domains.auth.deps
+    app.domains.problem_cases.api -> app.domains.users.models
+    app.domains.problem_cases.service -> app.domains.departments.models
+    app.domains.problem_cases.service -> app.domains.users.models
+    app.domains.audit.api -> app.domains.auth.deps
+    app.domains.audit.api -> app.domains.users.models
+    app.domains.region_analytics.api -> app.domains.auth.deps
+    app.domains.region_analytics.api -> app.domains.users.models
+    app.domains.auth.api -> app.domains.users.models
+    app.domains.auth.api -> app.domains.users.service
+    app.domains.auth.deps -> app.domains.users.models
+    app.domains.blockers.api -> app.domains.audit.models
+    app.domains.blockers.api -> app.domains.auth.deps
+    app.domains.blockers.api -> app.domains.tasks.models
+    app.domains.blockers.api -> app.domains.users.models
+    app.domains.blockers.service -> app.domains.tasks.models
+    app.domains.calendar.api -> app.domains.auth.deps
+    app.domains.calendar.api -> app.domains.tasks.models
+    app.domains.calendar.api -> app.domains.users.models
+    app.domains.calendar.service -> app.domains.departments.models
+    app.domains.deadline_requests.api -> app.domains.audit.models
+    app.domains.deadline_requests.api -> app.domains.auth.deps
+    app.domains.deadline_requests.api -> app.domains.tasks.models
+    app.domains.deadline_requests.api -> app.domains.users.models
+    app.domains.deadline_requests.service -> app.domains.audit.models
+    app.domains.deadline_requests.service -> app.domains.notifications.models
+    app.domains.deadline_requests.service -> app.domains.notifications.service
+    app.domains.deadline_requests.service -> app.domains.tasks.models
+    app.domains.deadline_requests.service -> app.domains.users.models
+    app.domains.departments.api -> app.domains.auth.deps
+    app.domains.departments.api -> app.domains.users.models
+    app.domains.notifications.api -> app.domains.auth.deps
+    app.domains.notifications.api -> app.domains.users.models
+    app.domains.recurrences.api -> app.domains.audit.models
+    app.domains.recurrences.api -> app.domains.auth.deps
+    app.domains.recurrences.api -> app.domains.tasks.models
+    app.domains.recurrences.api -> app.domains.users.models
+    app.domains.recurrences.service -> app.domains.users.models
+    app.domains.reports.api -> app.domains.auth.deps
+    app.domains.reports.api -> app.domains.users.models
+    app.domains.reports.audit_export -> app.domains.audit.models
+    app.domains.reports.kpi -> app.domains.blockers.models
+    app.domains.reports.kpi -> app.domains.tasks.models
+    app.domains.reports.kpi -> app.domains.users.models
+    app.domains.saved_views.api -> app.domains.auth.deps
+    app.domains.saved_views.api -> app.domains.users.models
+    app.domains.tasks.api -> app.domains.audit.models
+    app.domains.tasks.api -> app.domains.auth.deps
+    app.domains.tasks.api -> app.domains.calendar.service
+    app.domains.tasks.api -> app.domains.users.models
+    app.domains.tasks.events -> app.domains.users.models
+    app.domains.users.api -> app.domains.auth.deps
+    app.domains.users.api -> app.domains.blockers.models
+    app.domains.users.api -> app.domains.notifications.models
+    app.domains.users.api -> app.domains.notifications.schemas
+    app.domains.users.api -> app.domains.tasks.models
+    # Celery is the orchestration layer and may legitimately coordinate across
+    # domains. The edges below break transitive paths from domain APIs that
+    # enqueue background jobs (audit export, recurrence materialization).
+    app.celery.tasks.audit_export -> app.domains.notifications.models
+    app.celery.tasks.audit_export -> app.domains.notifications.service
+    app.celery.tasks.audit_export -> app.domains.reports.audit_export
+    app.celery.tasks.recurring -> app.domains.tasks.models
+    # ------------------------------------------------------------------
+    # TASK_FLOW.md backend epic (post-phase-5) — newly grandfathered debt.
+    # Each line is a candidate for promotion to app.shared (users/audit) or
+    # routing through an event seam. Tracked in beads for follow-up.
+    # ------------------------------------------------------------------
+    # AuditEvent fan-out drained by projects-1f0 — emitters now route through
+    # app.shared.audit.publisher; the consumer lives in
+    # app.domains.audit.consumer.
+    # Notification fan-out drained by projects-w7c — emitters now route through
+    # app.shared.notifications.publisher; the consumer lives in
+    # app.domains.notifications.consumer.

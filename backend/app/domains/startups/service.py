@@ -1,0 +1,115 @@
+"""Startups domain — service layer.
+
+Startup module is decoupled from users table. No user FKs stored in startup rows.
+Auth (get_current_user) is still required on write endpoints for RBAC — but the
+actor's identity is NOT persisted into startup columns.
+
+Permission rules (mirrors frontend permissions.ts):
+  write: any authenticated user — startups are pure records
+  read:  any authenticated user
+Status transitions: forward-only; super_admin may override (corrections).
+"""
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domains.audit.models import AuditLog
+from app.domains.startups.models import (
+    Startup,
+    StartupMember,
+    StartupStatus,
+    StartupStatusChange,
+    STATUS_TRANSITIONS,
+)
+from app.domains.startups.schemas import StartupMemberCreate
+from app.domains.users.models import User
+
+
+# ---------------------------------------------------------------------------
+# Status transition
+# ---------------------------------------------------------------------------
+
+def validate_transition(
+    current: StartupStatus,
+    target: StartupStatus,
+    is_super_admin: bool = False,
+) -> bool:
+    """Return True if the transition is allowed.
+
+    Forward-only by default. super_admin may move to any state for corrections.
+    """
+    if is_super_admin:
+        return current != target
+    return target in STATUS_TRANSITIONS.get(current, [])
+
+
+async def record_status_change(
+    db: AsyncSession,
+    startup: Startup,
+    target: StartupStatus,
+    actor: User,
+    note: Optional[str] = None,
+) -> StartupStatusChange:
+    """Write a StartupStatusChange row + AuditLog entry, update startup.status."""
+    from_status = startup.status
+
+    change = StartupStatusChange(
+        id=uuid.uuid4(),
+        startup_id=startup.id,
+        from_status=from_status,
+        to_status=target,
+        note=note,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(change)
+
+    audit = AuditLog(
+        id=uuid.uuid4(),
+        entity_type="startup",
+        entity_id=str(startup.id),
+        action="status_changed",
+        old_data={"status": from_status.value if from_status else None},
+        new_data={"status": target.value, "note": note},
+        user_id=actor.id,
+        user_email=actor.email,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(audit)
+
+    startup.status = target
+    startup.updated_at = datetime.now(timezone.utc)
+
+    return change
+
+
+# ---------------------------------------------------------------------------
+# Member upsert
+# ---------------------------------------------------------------------------
+
+async def upsert_members(
+    db: AsyncSession,
+    startup: Startup,
+    member_specs: list[StartupMemberCreate],
+) -> list[StartupMember]:
+    """Add members from spec. No dedup check — duplicate names are allowed.
+
+    Does NOT remove existing members not in the spec list — use the DELETE
+    endpoint for explicit removal.
+    """
+    added: list[StartupMember] = []
+
+    for spec in member_specs:
+        member = StartupMember(
+            id=uuid.uuid4(),
+            startup_id=startup.id,
+            name=spec.name,
+            role_label=spec.role_label,
+            bio=spec.bio,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(member)
+        added.append(member)
+
+    return added

@@ -1,0 +1,251 @@
+name: Deploy (prod)
+
+# Self-hosted runner lives ON the deploy box, so "deploy" is just a local
+# `docker compose up` in the runner workspace — no SSH, no image registry.
+#
+# Stack is HTTP-only: nginx publishes :8080 on the host and 443/SSL are
+# commented out in docker-compose.prod.yml. The mount is the whole ./nginx
+# directory, so the ACTIVE config is nginx/nginx.conf — NOT nginx.prod.conf.
+#
+# Secrets come from the `deployment` GitHub Environment (one secret per var).
+# They are written to .env-prod at the start of the job and shredded at the end;
+# .env-prod is gitignored so it never reaches the repo.
+
+on:
+  push:
+    branches: [merged]
+  workflow_dispatch:
+
+concurrency:
+  # Never let two deploys touch the same compose stack at once.
+  # No cancel-in-progress: killing a half-applied `compose up` leaves the
+  # stack in a worse state than letting it finish.
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & deploy compose stack
+    runs-on: [self-hosted, Linux, X64]
+    environment: deployment
+    timeout-minutes: 45
+
+    env:
+      COMPOSE_FILE: docker-compose.prod.yml
+      ENV_FILE: .env-prod
+      # Pinned, NOT derived from the directory name. The runner checks out to a
+      # path ("samaradorlik-platform") that differs from wherever the stack was
+      # first brought up by hand, and compose keys a project off the directory:
+      # without this, `up` would build a SECOND parallel stack instead of
+      # replacing the running one. The host already shows the symptom — both
+      # `samaradorlik-master_default` and `samaradorlik-platform_app` networks
+      # exist from previous ad-hoc runs.
+      COMPOSE_PROJECT_NAME: hokimiyat
+      # nginx publishes 80 inside the stack on host port 8080 (443/SSL are
+      # commented out in compose — the active nginx.conf is HTTP-only).
+      HOST_PORT: 8080
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Preflight — docker access
+        # The runner user must be in the `docker` group; /var/run/docker.sock is
+        # root:docker 0660. Without it every docker step dies with "permission
+        # denied ... unix:///var/run/docker.sock" partway through the build.
+        # Checked up front so the log names the cause and the fix.
+        run: |
+          set -euo pipefail
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error title=Docker not accessible::runner user '$(id -un)' cannot reach the docker daemon. Fix on the runner host: sudo usermod -aG docker $(id -un) && sudo systemctl restart 'actions.runner.*.service' (group membership is only applied at process start, so the restart is required)."
+            ls -l /var/run/docker.sock || true
+            id
+            exit 1
+          fi
+          echo "docker OK as $(id -un): $(docker --version), $(docker compose version)"
+
+      - name: Write .env-prod from environment secrets + variables
+        env:
+          # Whole contexts are serialized rather than each key being named, so
+          # the workflow never has to be edited when a key is added, removed or
+          # moved between "secret" and "variable" in the `deployment` env.
+          # Names in GitHub must match the .env-prod keys exactly.
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          # jq -r on .value keeps the raw value: no shell interpolation, so
+          # $, ", ` and backslashes in a secret survive intact.
+          # github_token is injected by Actions itself — not ours, and not
+          # something that belongs in an app env file.
+          # Variables are appended after secrets: on a name collision, docker
+          # compose honours the LAST assignment, making `vars` the override.
+          {
+            jq -r 'to_entries[]
+                   | select(.key | ascii_downcase != "github_token")
+                   | select(.value != null and .value != "")
+                   | "\(.key)=\(.value)"' <<<"$SECRETS_JSON"
+            jq -r 'to_entries[]
+                   | select(.value != null and .value != "")
+                   | "\(.key)=\(.value)"' <<<"$VARS_JSON"
+          } > "$ENV_FILE"
+
+          # Multi-line values would break the KEY=VALUE-per-line format that
+          # compose --env-file expects; catch it here rather than at `up`.
+          if [ "$(jq -r 'to_entries[]|select(.value|type=="string" and test("\n"))|.key' \
+                    <<<"$SECRETS_JSON" | wc -l)" -gt 0 ]; then
+            echo "::error::a secret contains a newline; compose --env-file cannot parse it"
+            exit 1
+          fi
+
+          # Names only — values are never echoed.
+          echo "keys written ($(wc -l < "$ENV_FILE")):"
+          cut -d= -f1 "$ENV_FILE" | sort | sed 's/^/  /'
+
+          # Coverage vs .env.example, which tracks every key the app reads.
+          # With 36 keys split across 12 secrets and 24 variables, one going
+          # missing from BOTH lists is otherwise invisible until runtime.
+          if [ -f .env.example ]; then
+            comm -23 \
+              <(grep -oE '^[A-Z][A-Z0-9_]*' .env.example | sort -u) \
+              <(cut -d= -f1 "$ENV_FILE" | sort -u) > /tmp/unset_keys || true
+            if [ -s /tmp/unset_keys ]; then
+              echo "::notice title=Keys not set in 'deployment'::$(paste -sd' ' /tmp/unset_keys) — these fall back to defaults in config.py / compose"
+            fi
+          fi
+
+      - name: Fail fast on keys with no fallback
+        run: |
+          set -euo pipefail
+          # These are substituted directly into container commands in
+          # docker-compose.prod.yml and have NO `:-default`. Blank means the
+          # container does not start at all:
+          #   REDIS_PASSWORD  -> `redis-server --requirepass ` (empty arg)
+          #   MINIO_ROOT_USER -> minio refuses a blank root user
+          # Everything else degrades to a config.py default, so only these
+          # two are hard failures.
+          required=(REDIS_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+                    POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD)
+          fail=0
+          for k in "${required[@]}"; do
+            grep -q "^${k}=" "$ENV_FILE" || {
+              echo "::error title=Missing required key::$k is not set in the 'deployment' environment and has no default in docker-compose.prod.yml"
+              fail=1
+            }
+          done
+          exit $fail
+
+      - name: Warn on keys falling back to code defaults
+        run: |
+          set -euo pipefail
+          # Not fatal: backend/app/shared/core/config.py defines a default for
+          # every one of these, so the stack still boots. But the defaults are
+          # committed to a public repo — SECRET_KEY defaults to
+          # "changeme_in_production" and signs every JWT. Anything listed here
+          # is running on a value an attacker can read from source.
+          sensitive=(SECRET_KEY POSTGRES_PASSWORD REDIS_PASSWORD
+                     MINIO_ROOT_PASSWORD MINIO_SECRET_KEY INIT_ADMIN_PASSWORD)
+          weak=()
+          for k in "${sensitive[@]}"; do
+            grep -q "^${k}=" "$ENV_FILE" || weak+=("$k")
+          done
+          if [ ${#weak[@]} -gt 0 ]; then
+            echo "::warning title=Using built-in defaults::not set in 'deployment' env, falling back to hardcoded values in config.py: ${weak[*]}"
+          fi
+
+      - name: Check redis credential consistency
+        run: |
+          set -euo pipefail
+          # redis boots with REDIS_PASSWORD (compose --requirepass), but the
+          # backend dials it via REDIS_URL / CELERY_BROKER_URL. When those two
+          # URLs are absent, config.py falls back to a hardcoded
+          # `redis://:redis_secret@redis:6379/...` — so unless REDIS_PASSWORD
+          # happens to equal "redis_secret", every worker fails NOAUTH at
+          # runtime while the containers still look "up".
+          pw=$(grep '^REDIS_PASSWORD=' "$ENV_FILE" | cut -d= -f2- || true)
+          for k in REDIS_URL CELERY_BROKER_URL; do
+            if ! grep -q "^${k}=" "$ENV_FILE" && [ "$pw" != "redis_secret" ]; then
+              echo "::error title=Redis credential mismatch::REDIS_PASSWORD is set but $k is not; backend would fall back to the hardcoded default password in config.py and fail NOAUTH. Add $k to the 'deployment' environment."
+              exit 1
+            fi
+          done
+
+      - name: Validate compose config
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" config -q
+
+      - name: Build images
+        # Built before `up` so a compile/build failure aborts the deploy while
+        # the old containers are still serving traffic.
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" build --pull
+
+      - name: Deploy stack
+        # --remove-orphans drops containers from services deleted in this commit.
+        run: |
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
+            up -d --remove-orphans
+
+      - name: Wait for API health
+        run: |
+          set -euo pipefail
+          # db-init runs migrations before api starts, so allow a generous window.
+          for i in $(seq 1 60); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' hokimiyat_api 2>/dev/null || echo "absent")
+            case "$state" in
+              healthy) echo "api healthy after ${i}0s"; exit 0 ;;
+              unhealthy) echo "::error::api reported unhealthy"; break ;;
+            esac
+            echo "[$i/60] api=$state"
+            sleep 10
+          done
+          echo "::error::api did not become healthy"
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=120 db-init api
+          exit 1
+
+      - name: Smoke-test through nginx
+        run: |
+          set -euo pipefail
+          # api being healthy only proves the container is up — it says nothing
+          # about nginx routing. next-app and nginx have their healthchecks
+          # commented out in compose, and nginx no longer waits on next-app, so
+          # this published-port check is the only end-to-end signal there is.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+                     "http://127.0.0.1:${HOST_PORT}/" || echo 000)
+            # Any real HTTP status means nginx is up and proxying; 502/504 mean
+            # it is running but the upstream is not ready yet.
+            case "$code" in
+              000|502|503|504) echo "[$i/30] nginx -> $code" ;;
+              *) echo "nginx serving (HTTP $code) after $((i*5))s"; exit 0 ;;
+            esac
+            sleep 5
+          done
+          echo "::error title=Smoke test failed::nginx did not serve a response on :${HOST_PORT} within 150s"
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs --tail=80 nginx next-app
+          exit 1
+
+      - name: Stack status
+        if: always()
+        # Diagnostic only — never the reason a run is red.
+        run: docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps || true
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" \
+            logs --tail=200 --no-color || true
+
+      - name: Prune dangling images
+        if: always()
+        # Untagged layers only — every rebuild orphans the previous image and
+        # the deploy box fills up within weeks otherwise.
+        # `|| true`: this is cleanup, so it must never be the thing that fails
+        # the job. Without it a prune error (e.g. no docker socket access)
+        # re-fails an already-failed run and buries the real cause.
+        run: docker image prune -f || true
+
+      - name: Remove .env-prod from workspace
+        if: always()
+        run: shred -u "$ENV_FILE" 2>/dev/null || rm -f "$ENV_FILE"

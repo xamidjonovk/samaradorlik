@@ -1,0 +1,512 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    English fallback. Ported from mobile/src/i18n/locales/en.ts (projects-yjc.13.1).
+    Default lives in values/strings.xml (Uzbek).
+
+    Placeholders use the mobile-style `{name}` syntax (e.g. {count}, {value}).
+-->
+<resources>
+
+    <!-- ===== Brand ===== -->
+    <string name="brand_name">Hokimiyat</string>
+    <string name="brand_tagline">Task management</string>
+
+    <!-- ===== Navigation ===== -->
+    <string name="nav_home">Home</string>
+    <string name="nav_tasks">Tasks</string>
+    <string name="nav_task">Task</string>
+    <string name="nav_task_new">New task</string>
+    <string name="nav_setup_2fa">2FA setup</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_dashboard">Dashboard</string>
+    <string name="nav_tasks_tab_list">List</string>
+    <string name="nav_kanban">Kanban</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_quick_action">Quick board</string>
+    <string name="nav_notifications">Notifications</string>
+    <string name="nav_virtual_office">Virtual office</string>
+    <string name="nav_initiative">Initiatives</string>
+    <string name="nav_more">More</string>
+    <string name="more_title">More</string>
+    <string name="more_section_modules">Modules</string>
+    <string name="more_section_admin">Admin</string>
+    <string name="more_kanban">Kanban board</string>
+    <string name="more_initiative">Initiatives</string>
+    <string name="more_reports">Reports</string>
+    <string name="more_dashboard">Dashboard</string>
+    <string name="more_messages">Messages</string>
+    <string name="more_admin_panel">Admin panel</string>
+    <string name="more_module_disabled">Module not enabled</string>
+    <string name="more_settings">Settings</string>
+    <string name="more_menu">Menu</string>
+    <string name="more_signout">Sign out</string>
+    <string name="more_signout_title">Confirm sign out</string>
+    <string name="more_signout_message">Sign out of your account? You\'ll need to log in again.</string>
+    <string name="more_profile_unknown">User</string>
+
+    <!-- ===== Settings ===== -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System default</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_ui_section">Appearance &amp; theme</string>
+    <string name="settings_ui_reset">Reset</string>
+    <string name="settings_ui_font_size">Font size</string>
+    <string name="settings_ui_font_weight">Font weight</string>
+    <string name="settings_ui_radius">Corner radius</string>
+    <string name="settings_ui_accent">Accent color</string>
+    <string name="settings_ui_surface">Surface &amp; text</string>
+    <string name="settings_ui_border_width">Border width</string>
+    <string name="settings_ui_border_color">Border color</string>
+    <string name="settings_ui_border_none">None</string>
+    <string name="settings_ui_border_hairline">Hairline</string>
+    <string name="settings_ui_border_accent">Accent</string>
+    <string name="settings_ui_border_strong">Strong</string>
+    <string name="settings_ui_weight_light">Light</string>
+    <string name="settings_ui_weight_regular">Regular</string>
+    <string name="settings_ui_weight_bold">Bold</string>
+    <string name="settings_ui_weight_bolder">Bolder</string>
+    <string name="settings_ui_weight_thin">Thin</string>
+    <string name="settings_ui_weight_normal">Normal</string>
+    <string name="settings_ui_weight_extrabold">Extra Bold</string>
+    <string name="settings_ui_role_headers">Headers</string>
+    <string name="settings_ui_role_titles">Titles</string>
+    <string name="settings_ui_role_context">Context</string>
+    <string name="settings_ui_role_badges">Badges</string>
+    <string name="settings_ui_role_times">Times</string>
+    <string name="settings_language_system">System default</string>
+    <string name="settings_language_uzbek">O\'zbekcha</string>
+    <string name="settings_language_english">English</string>
+
+    <!-- ===== Common ===== -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_confirm">Confirm</string>
+    <string name="common_submit">Submit</string>
+    <string name="common_error">Error</string>
+    <string name="common_today">Today</string>
+    <string name="common_tomorrow">Tomorrow</string>
+    <string name="common_yesterday">Yesterday</string>
+    <string name="common_days_short">{count}d</string>
+    <string name="common_dash">—</string>
+    <string name="common_unit_day">d</string>
+    <string name="common_unit_hour">h</string>
+    <string name="common_unit_min">m</string>
+    <plurals name="common_dur_day">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="common_dur_hour">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="common_dur_min">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <string name="common_just_now">Just now</string>
+    <string name="common_load_error">Failed to load</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_go_back">Go back</string>
+    <string name="common_unexpected_error">Something went wrong</string>
+    <string name="common_error_screen_hint">The screen failed to render. Try again or go back.</string>
+    <string name="common_not_found">Not found</string>
+    <string name="common_not_found_hint">The item you\'re looking for doesn\'t exist or was removed.</string>
+    <string name="common_offline_hint">Check your connection and try again.</string>
+
+    <!-- ===== Auth — Login ===== -->
+    <string name="auth_login_title">Welcome</string>
+    <string name="auth_login_subtitle">Sign in to your efficiency account</string>
+    <string name="auth_login_2fa_note">2FA is required for managers and admins</string>
+    <string name="auth_login_locale_uzbek_full">O\'zbekcha (lotin)</string>
+    <string name="auth_login_locale_english_full">English</string>
+    <string name="auth_login_username">Username</string>
+    <string name="auth_login_username_placeholder">username</string>
+    <string name="auth_login_password">Password</string>
+    <string name="auth_login_totp">2FA code (required)</string>
+    <string name="auth_login_totp_help">Enter the 6-digit code from your authenticator app</string>
+    <string name="auth_login_submit">Sign in</string>
+    <string name="auth_login_rate_limited">Too many attempts. Try again later.</string>
+    <string name="auth_login_invalid_credentials">Incorrect username or password</string>
+    <string name="auth_login_username_required">Username is required</string>
+    <string name="auth_login_username_invalid">Enter a valid username</string>
+    <string name="auth_login_password_required">Password is required</string>
+    <string name="auth_login_totp_required">2FA code is required</string>
+    <string name="auth_login_totp_format">Code must be 6 digits</string>
+    <string name="auth_login_totp_invalid">Invalid 2FA code. Try again.</string>
+    <string name="auth_login_change_language">Change language</string>
+    <string name="auth_login_locale_uzbek_flag">🇺🇿</string>
+    <string name="auth_login_locale_english_flag">🇬🇧</string>
+    <string name="auth_login_locale_uzbek">Uzbek</string>
+    <string name="auth_login_locale_english">English</string>
+
+    <!-- ===== Auth — Setup 2FA ===== -->
+    <string name="auth_setup2fa_title">2FA setup</string>
+    <string name="auth_setup2fa_subtitle">Two-factor authentication is required for supervisor accounts</string>
+    <string name="auth_setup2fa_step1">1. Open your authenticator app (Google Authenticator, Authy).</string>
+    <string name="auth_setup2fa_step2">2. Scan the QR code or enter the key manually.</string>
+    <string name="auth_setup2fa_step3">3. Enter the 6-digit code.</string>
+    <string name="auth_setup2fa_code_label">Verification code</string>
+    <string name="auth_setup2fa_setup_failed">Unable to start setup. Please sign in again.</string>
+    <string name="auth_setup2fa_wrong_code">Wrong code. Try again.</string>
+    <string name="auth_setup2fa_session_expired">Session expired. Sign in again.</string>
+    <string name="auth_setup2fa_verify_failed">Verification failed.</string>
+    <string name="auth_setup2fa_loading">Setting up...</string>
+    <string name="auth_setup2fa_back_to_login">Back to sign in</string>
+
+    <!-- ===== Auth — Change password ===== -->
+    <string name="auth_change_password_title">Set a new password</string>
+    <string name="auth_change_password_subtitle">An administrator reset your password. Enter a new one to continue.</string>
+    <string name="auth_change_password_new_label">New password (min 8 characters)</string>
+    <string name="auth_change_password_confirm_label">Confirm password</string>
+    <string name="auth_change_password_save">Save</string>
+    <string name="auth_change_password_too_short">New password must be at least 8 characters.</string>
+    <string name="auth_change_password_mismatch">Passwords do not match.</string>
+    <string name="auth_change_password_same_as_temp">New password must differ from the temporary one.</string>
+    <string name="auth_change_password_invalid">Password does not meet requirements (8–128 characters).</string>
+    <string name="auth_change_password_session_expired">Temporary token expired. Sign in again.</string>
+    <string name="auth_change_password_generic_error">Could not update password. Please try again.</string>
+
+    <!-- ===== Auth — Biometric ===== -->
+    <string name="auth_biometric_unavailable_title">Biometrics unavailable</string>
+    <string name="auth_biometric_unavailable_message">Biometric authentication is not configured on this device.</string>
+    <string name="auth_biometric_unlock_prompt">Authenticate to unlock the app</string>
+    <string name="auth_biometric_locked_title">App locked</string>
+    <string name="auth_biometric_locked_message">Complete biometric authentication to continue</string>
+    <string name="auth_biometric_fails_counter">Failed attempts: {fails}/{max}</string>
+    <string name="auth_biometric_fails_remaining">" · remaining: {remaining}"</string>
+
+    <!-- ===== Home ===== -->
+    <string name="home_workspace">Your workspace</string>
+    <string name="home_tasks_card">Tasks</string>
+    <string name="home_tasks_hint">Tasks assigned to and watched by you</string>
+    <string name="home_calendar_card">Calendar</string>
+    <string name="home_calendar_hint">Deadlines, work-off days and holidays</string>
+    <string name="home_dashboard_card">Dashboard</string>
+    <string name="home_dashboard_hint">KPIs and status breakdown</string>
+    <string name="home_kanban_card">Kanban</string>
+    <string name="home_kanban_hint">Tasks grouped by status column</string>
+    <string name="home_reports_card">Reports</string>
+    <string name="home_reports_hint">KPI, YoY comparison, Excel export</string>
+    <string name="home_settings">Settings</string>
+    <string name="home_biometric_toggle">Biometric lock</string>
+    <string name="home_biometric_hint">Require biometric auth when the app is backgrounded</string>
+    <string name="home_logout">Sign out</string>
+    <string name="home_greeting_morning">Good morning, {name}</string>
+    <string name="home_greeting_day">Hello, {name}</string>
+    <string name="home_greeting_evening">Good evening, {name}</string>
+    <string name="home_hero_hint">{count} open tasks waiting for you</string>
+    <string name="home_stat_open">Open</string>
+    <string name="home_stat_due_soon">Due soon</string>
+    <string name="home_stat_overdue">Overdue</string>
+    <string name="home_notifications_aria">Notifications</string>
+
+    <!-- ===== Notifications ===== -->
+    <string name="notif_title">Notifications</string>
+    <string name="notif_mark_all_read">Mark all read</string>
+    <string name="notif_empty">No notifications</string>
+    <string name="notif_empty_hint">New notifications will appear here</string>
+    <string name="notif_load_error">Failed to load</string>
+    <string name="notif_type_task">Task</string>
+    <string name="notif_type_deadline">Deadline</string>
+    <string name="notif_type_blocker">Blocker</string>
+    <string name="notif_type_comment">Comment</string>
+    <string name="notif_type_request">Request</string>
+    <string name="notif_type_report">Report</string>
+    <string name="notif_type_digest">Digest</string>
+    <string name="notif_type_score">Score</string>
+    <string name="notif_type_broadcast">Broadcast</string>
+    <string name="notif_type_other">Other</string>
+
+    <!-- ===== Role ===== -->
+    <string name="role_super_admin">Super admin</string>
+    <string name="role_rahbar">Director</string>
+    <string name="role_bolim_boshlighi">Department head</string>
+    <string name="role_xodim">Employee</string>
+    <string name="role_kuzatuvchi">Observer</string>
+    <string name="role_reviewer">Reviewer</string>
+
+    <!-- ===== Kanban ===== -->
+    <string name="kanban_count">{count}</string>
+    <string name="kanban_empty">Empty</string>
+    <string name="kanban_urgent">Urgent</string>
+    <string name="kanban_search">Search...</string>
+    <string name="kanban_sort">Sort</string>
+    <string name="kanban_sort_deadline">Deadline</string>
+    <string name="kanban_sort_priority">Priority</string>
+    <string name="kanban_sort_created">Created</string>
+    <string name="kanban_priority_all">All priorities</string>
+    <string name="kanban_type_all">All types</string>
+    <string name="kanban_type_simple">Simple</string>
+    <string name="kanban_type_linked">Linked</string>
+    <string name="kanban_type_urgent">Urgent</string>
+    <string name="kanban_type_recurring">Recurring</string>
+    <string name="kanban_type_team">Team</string>
+    <string name="kanban_clear_filters">Clear</string>
+    <string name="kanban_columns">Columns</string>
+    <string name="kanban_saved_views">Views</string>
+    <string name="kanban_saved_views_default">Default</string>
+    <string name="kanban_saved_views_dirty">*</string>
+    <string name="kanban_save_current">Save current filters</string>
+    <string name="kanban_update_view">Update \"{name}\"</string>
+    <string name="kanban_save_title">Save view</string>
+    <string name="kanban_save_name">Name</string>
+    <string name="kanban_save_name_placeholder">e.g. My urgent tasks</string>
+    <string name="kanban_save_error">Save failed</string>
+    <string name="kanban_save_duplicate">View name already exists</string>
+    <string name="kanban_save">Save</string>
+    <string name="kanban_cancel">Cancel</string>
+    <string name="kanban_delete_view">Delete</string>
+    <string name="kanban_drag_hint">Long-press, then drag to another column</string>
+    <string name="kanban_move_error">Failed to move</string>
+    <string name="kanban_move_invalid">This transition is not allowed</string>
+
+    <!-- ===== Dashboard ===== -->
+    <string name="dashboard_title">Dashboard</string>
+    <string name="dashboard_greeting">Hi, {name}</string>
+    <string name="dashboard_total">Total</string>
+    <string name="dashboard_in_progress">In progress</string>
+    <string name="dashboard_done">Done</string>
+    <string name="dashboard_overdue">Overdue</string>
+    <string name="dashboard_blocker">Blocker</string>
+    <string name="dashboard_completion_rate">{rate}% done</string>
+    <string name="dashboard_status_distribution">Status distribution</string>
+    <string name="dashboard_total_label">Total</string>
+    <string name="dashboard_no_data">No data</string>
+    <string name="dashboard_urgent_24h">Deadline in 24h</string>
+    <string name="dashboard_no_urgent">None</string>
+    <string name="dashboard_minutes_left">{mins}m</string>
+    <string name="dashboard_overdue_title">Overdue tasks</string>
+
+    <!-- ===== Reports ===== -->
+    <string name="reports_title">Reports</string>
+    <string name="reports_subtitle">KPI metrics and YoY comparison</string>
+    <string name="reports_range">Range</string>
+    <string name="reports_department">Department</string>
+    <string name="reports_all_depts">All</string>
+    <string name="reports_export_xlsx">Export Excel</string>
+    <string name="reports_exporting">Exporting…</string>
+    <string name="reports_forbidden">You don\'t have permission to view reports.</string>
+    <string name="reports_empty">No tasks found in the selected range.</string>
+    <string name="reports_people">People</string>
+    <string name="reports_completion_pct">Completion %</string>
+    <string name="reports_avg_delay">Avg delay</string>
+    <string name="reports_hours">hours</string>
+    <string name="reports_blockers">Blockers</string>
+    <string name="reports_of_assigned">of {count} assigned</string>
+    <string name="reports_yoy_delta">YoY: {value}</string>
+    <string name="reports_top_performers">Top 10 — completion %</string>
+    <string name="reports_by_employee">By employee</string>
+    <string name="reports_assigned">Assigned</string>
+    <string name="reports_done">Done</string>
+    <string name="reports_score">Score</string>
+    <string name="reports_saved_title">File saved</string>
+    <string name="reports_saved_message">Path: {path}</string>
+
+    <!-- ===== Calendar ===== -->
+    <string name="calendar_no_tasks">No tasks on this day</string>
+    <string name="calendar_add_holiday">Add holiday</string>
+    <string name="calendar_delete_holiday">Delete</string>
+    <string name="calendar_add_holiday_title">Add holiday</string>
+    <string name="calendar_date">Date</string>
+    <string name="calendar_name">Name</string>
+    <string name="calendar_name_placeholder">e.g. Independence Day</string>
+    <string name="calendar_recurring">Repeat every year</string>
+    <string name="calendar_recurring_tag">annual</string>
+    <string name="calendar_delete_holiday_title">Delete holiday</string>
+    <string name="calendar_delete_holiday_message">Delete holiday \'{name}\'?</string>
+    <string name="calendar_today_panel">Today\'s tasks</string>
+    <string name="calendar_today_empty">Nothing scheduled today</string>
+    <string name="calendar_today_more">+{count} more</string>
+    <string name="calendar_month_progress">Month progress</string>
+    <string name="calendar_month_progress_hint">{done} of {total} done</string>
+    <string name="calendar_month_progress_empty">No tasks this month</string>
+
+    <!-- ===== Tasks — List ===== -->
+    <string name="tasks_list_summary">Total: {total} · shown: {shown}</string>
+    <string name="tasks_list_search">Search...</string>
+    <string name="tasks_list_greeting">Hello, {name} 👋</string>
+    <string name="tasks_list_greeting_generic">Hello 👋</string>
+    <string name="tasks_list_all_statuses">All</string>
+    <string name="tasks_list_clear_priority">Clear</string>
+    <string name="tasks_list_empty">No tasks found</string>
+    <string name="tasks_list_empty_hint">Change filters or clear the search</string>
+
+    <!-- ===== Tasks — New ===== -->
+    <string name="tasks_new_title">New task</string>
+    <string name="tasks_new_title_field">Title</string>
+    <string name="tasks_new_title_placeholder">Task title</string>
+    <string name="tasks_new_description">Description</string>
+    <string name="tasks_new_description_placeholder">Details...</string>
+    <string name="tasks_new_priority">Priority</string>
+    <string name="tasks_new_deadline">Deadline</string>
+    <string name="tasks_new_deadline_none">None</string>
+    <string name="tasks_new_deadline_today">Today</string>
+    <string name="tasks_new_deadline_tomorrow">Tomorrow</string>
+    <string name="tasks_new_deadline_plus">+{count}d</string>
+    <string name="tasks_new_deadline_custom">Exact date</string>
+    <string name="tasks_new_deadline_preview">Selected: {value}</string>
+    <string name="tasks_new_deadline_clamped">Deadline exceeded the parent task\'s deadline — it was clamped to the parent window.</string>
+    <string name="tasks_new_assignees">Assignees</string>
+    <string name="tasks_new_assignees_selected">{count} selected</string>
+    <string name="tasks_new_assignees_empty">No employees found</string>
+    <string name="tasks_new_assignees_search">Search...</string>
+    <string name="tasks_new_submit">Create</string>
+    <string name="tasks_new_submitting">Creating...</string>
+    <string name="tasks_new_forbidden">You don\'t have permission to create tasks.</string>
+    <string name="tasks_new_error_title_min">Title must be at least 3 characters</string>
+    <string name="tasks_new_error_assignee_min">Select at least one assignee</string>
+
+    <!-- ===== Tasks — Detail ===== -->
+    <string name="tasks_detail_tab_goals">Goals</string>
+    <string name="tasks_detail_tab_chat">Chat</string>
+    <string name="tasks_detail_chat_coming_soon">Chat coming soon</string>
+    <string name="tasks_detail_chat_coming_soon_hint">Comments and messages on this task will be available soon</string>
+    <string name="tasks_detail_tile_deadline">Deadline</string>
+    <string name="tasks_detail_tile_no_deadline">Not set</string>
+    <string name="tasks_detail_tile_people">Assignees</string>
+    <string name="tasks_detail_tile_people_empty">Unassigned</string>
+    <string name="tasks_detail_countdown_left">{value} left</string>
+    <string name="tasks_detail_countdown_past">{value} overdue</string>
+    <string name="tasks_detail_deadline">Deadline</string>
+    <string name="tasks_detail_description">Description</string>
+    <string name="tasks_detail_overdue_reason">Overdue reason</string>
+    <string name="tasks_detail_tags">Tags</string>
+    <string name="tasks_detail_assignees">Assignees ({count})</string>
+    <string name="tasks_detail_responsible">Owner</string>
+    <string name="tasks_detail_change_status">Change status</string>
+    <string name="tasks_detail_overdue_reason_required">Overdue reason (required)</string>
+    <string name="tasks_detail_overdue_reason_placeholder">e.g. Waiting on data from another department</string>
+    <string name="tasks_detail_deadline_request">Deadline request</string>
+    <string name="tasks_detail_new_deadline">New deadline</string>
+    <string name="tasks_detail_estimate_new_deadline">Estimated new deadline: {value}</string>
+    <string name="tasks_detail_reason_required">Reason (required)</string>
+    <string name="tasks_detail_reason_placeholder">Why do you need more time?</string>
+    <string name="tasks_detail_open_deadline_form">Propose new deadline</string>
+    <string name="tasks_detail_deadline_submitted_title">Submitted</string>
+    <string name="tasks_detail_deadline_submitted_message">Deadline request sent for approval.</string>
+    <string name="tasks_detail_deadline_in_future">New deadline must be in the future</string>
+    <string name="tasks_detail_extend_days">+{count}d</string>
+    <string name="tasks_detail_blocker_count">⚠ {count} blocker</string>
+    <string name="tasks_detail_created_at">Created: {value}</string>
+    <string name="tasks_detail_completed_at">Completed: {value}</string>
+    <string name="tasks_detail_title">Task</string>
+    <string name="tasks_detail_create_subtask">Create sub-task</string>
+    <string name="tasks_detail_descendant_responses">Sub-task responses ({count})</string>
+    <string name="tasks_detail_descendant_response_depth">L{depth}</string>
+    <string name="tasks_detail_tab_task">Task</string>
+    <string name="tasks_detail_tab_comments">Comments ({count})</string>
+    <string name="tasks_detail_send_review">Send for review</string>
+    <string name="tasks_detail_comments">Comments</string>
+    <string name="tasks_detail_deadline_paused">Deadline paused</string>
+    <string name="tasks_detail_comment_placeholder">Write a comment…</string>
+    <string name="tasks_detail_refresh">Refresh</string>
+    <string name="tasks_detail_tile_priority">Priority</string>
+    <string name="common_time_min_ago">{value} min ago</string>
+    <string name="common_time_hour_ago">{value} h ago</string>
+
+    <!-- ===== Task Detail — parity with web TaskDrawer ===== -->
+    <string name="tasks_detail_locked_title">Locked until dependencies complete</string>
+    <string name="tasks_detail_locked_body">Once the parent tasks reach COMPLETED, this becomes ASSIGNED automatically (TASK_FLOW §11).</string>
+    <string name="tasks_detail_cancellation_reason">Cancellation reason</string>
+    <string name="tasks_detail_cancelled_at">Cancelled: {value}</string>
+    <string name="tasks_detail_approvers">Approver</string>
+    <string name="tasks_detail_approve">Approve</string>
+    <string name="tasks_detail_reject">Reject</string>
+    <string name="tasks_detail_reject_reason">Rejection reason</string>
+    <string name="tasks_detail_removal_request">Request removal</string>
+    <string name="tasks_detail_removal_reason">Removal reason</string>
+    <string name="tasks_detail_removal_submit">Send request</string>
+    <string name="tasks_detail_removal_requested">Request sent. The creator will review it.</string>
+    <!-- samaradorlik-hpj: effort-estimate review wizard. The estimate_* labels
+         are DISPLAY text only — the POSTed value comes from EffortRange.wire. -->
+    <string name="tasks_review_cta">Estimate task</string>
+    <string name="tasks_review_title">Estimate task</string>
+    <string name="tasks_review_estimate_label">Estimated effort</string>
+    <string name="tasks_review_estimate_lt1h">Less than 1 hour</string>
+    <string name="tasks_review_estimate_1_4h">1-4 hours</string>
+    <string name="tasks_review_estimate_1d">1 day</string>
+    <string name="tasks_review_estimate_2_3d">2-3 days</string>
+    <string name="tasks_review_estimate_4_7d">4-7 days</string>
+    <string name="tasks_review_estimate_gt1w">More than a week</string>
+    <string name="tasks_review_priority_ack">I have reviewed the priority</string>
+    <string name="tasks_review_deadline_ack">I accept the deadline</string>
+    <string name="tasks_review_deadline_request">Request a deadline change</string>
+    <string name="tasks_review_deadline_reason">Reason for the deadline change</string>
+    <string name="tasks_review_submit">Submit</string>
+    <string name="tasks_review_exceeds_warning">Your estimate does not fit the remaining time. Start now or request a deadline change.</string>
+    <string name="tasks_review_done">Estimate saved.</string>
+    <string name="tasks_detail_self_complete">I\'m done</string>
+    <string name="tasks_detail_awaiting_executors">Can send for review once all executors are done.</string>
+    <string name="tasks_detail_notify_label">Notification: {value}</string>
+
+    <!-- Task type labels (parity with web TYPE_LABEL) -->
+    <string name="task_type_simple">Simple</string>
+    <string name="task_type_linked">Linked</string>
+    <string name="task_type_recurring">Recurring</string>
+    <string name="task_type_urgent">Urgent</string>
+    <string name="task_type_team">Team</string>
+
+    <!-- Per-assignee notification outcome (parity with web NOTIFY_LABEL) -->
+    <string name="task_notify_pending">Pending</string>
+    <string name="task_notify_sent">Delivered</string>
+    <string name="task_notify_partial">Partial</string>
+    <string name="task_notify_failed">Failed</string>
+    <string name="task_notify_skipped">Skipped</string>
+    <string name="task_notify_no_devices">No devices</string>
+
+    <!-- Approval decision labels (parity with web APPROVAL_DECISION_LABEL) -->
+    <string name="task_approval_pending">Pending</string>
+    <string name="task_approval_approved">Approved</string>
+    <string name="task_approval_rejected">Rejected</string>
+    <string name="task_approval_stale">Stale</string>
+
+    <!-- ===== Task Status ===== -->
+    <string name="task_status_created">Created</string>
+    <string name="task_status_locked">Locked</string>
+    <string name="task_status_assigned">New</string>
+    <string name="task_status_in_progress">In progress</string>
+    <string name="task_status_blocked">Blocked</string>
+    <string name="task_status_in_review">In review</string>
+    <string name="task_status_completed">Completed</string>
+    <string name="task_status_cancelled">Cancelled</string>
+    <string name="task_status_archived">Archived</string>
+
+    <!-- ===== Task Flags (TASK_FLOW.md §2.2) ===== -->
+    <string name="task_flag_delayed">Delayed</string>
+    <string name="task_flag_blocked">Blocked</string>
+    <string name="task_flag_escalated">Escalated</string>
+    <string name="task_flag_irrelevant_response">Response off-topic</string>
+    <string name="task_flag_at_risk_unstarted">Unstarted — at risk</string>
+
+    <!-- ===== Task Priority ===== -->
+    <string name="task_priority_high">High</string>
+    <string name="task_priority_medium">Medium</string>
+    <string name="task_priority_low">Low</string>
+
+    <!-- ===== Virtual Office ===== -->
+    <string name="vo_empty_hint">Send a voice or text message</string>
+    <string name="vo_chat_placeholder">Type a message…</string>
+    <string name="vo_send">Send</string>
+    <string name="vo_start_recording">Start recording</string>
+    <string name="vo_stop_recording">Stop recording</string>
+    <string name="vo_generated_tasks">Generated tasks</string>
+    <string name="vo_permission_denied">Microphone permission denied</string>
+    <string name="vo_view_only_notice">You have view-only access — no permission to create tasks</string>
+    <string name="vo_recording">Recording…</string>
+    <string name="vo_processing">Processing…</string>
+    <!-- Voice capture overlay stages -->
+    <string name="vo_recording_hint">Speak now. Tap stop when done.</string>
+    <string name="vo_tap_to_stop">Tap to stop</string>
+    <string name="vo_uploading">Uploading…</string>
+    <string name="vo_processing_ai">AI is analysing your voice…</string>
+    <string name="vo_done_title">Done!</string>
+    <string name="vo_no_tasks_generated">No tasks were generated</string>
+    <string name="vo_background_title">Processing in background</string>
+    <string name="vo_background_hint">Your task is likely being created. Refresh the task list in a moment.</string>
+    <string name="vo_minimize">Minimize</string>
+    <string name="vo_expand">Expand</string>
+
+</resources>

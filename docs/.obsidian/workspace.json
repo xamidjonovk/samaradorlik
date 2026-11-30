@@ -1,0 +1,222 @@
+{
+  "main": {
+    "id": "46d7d268593cec2e",
+    "type": "split",
+    "children": [
+      {
+        "id": "4aef71f85f9ac3f2",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "aa3e4f9713564101",
+            "type": "leaf",
+            "state": {
+              "type": "empty",
+              "state": {},
+              "icon": "lucide-file",
+              "title": "New tab"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "c7b79792b6027f24",
+    "type": "split",
+    "children": [
+      {
+        "id": "04c0fd137ba8ff39",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "c361a4d08b0b9238",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "95beb51afd86a37e",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "6315585adaab6709",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {},
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "66ec9064994fe51d",
+    "type": "split",
+    "children": [
+      {
+        "id": "fa0ebaf122da0872",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "6a9f92eb63b7227f",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "Audio System — Tasks.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks for Audio System — Tasks"
+            }
+          },
+          {
+            "id": "f693ce3aa40b6815",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "Audio System — Tasks.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links from Audio System — Tasks"
+            }
+          },
+          {
+            "id": "0d92692a4f163c87",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "fae315de191c1ac9",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "8dcf60d6c98ab835",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "Audio System — Tasks.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline of Audio System — Tasks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "aa3e4f9713564101",
+  "lastOpenFiles": [
+    "Audio System — Speaker Mapping & RBAC.md",
+    "Task Flow — Assignment Rules.md",
+    "Task Flow — Assignment Rules.md.tmp.610773.e4e780c8b3db",
+    "Audio System — Plan.md",
+    "Audio System — Phase 3 Status.md.tmp.75560.62eb76581511",
+    "Audio System — Phase 3 Status.md.tmp.75560.24020eae890d",
+    "Audio System — Speaker Mapping & RBAC.md.tmp.75560.de3e410603e9",
+    "RBAC — Migration Inventory.md",
+    "RBAC — Dynamic Permissions Plan.md",
+    "RBAC — Smoke Runbook.md",
+    "Startup Module — Plan.md",
+    "overview/Backend.md",
+    "overview/Architecture.md",
+    "Audio System — Phase 2 Status.md",
+    "overview/Platform.md.tmp.32395.164a8967a0fb",
+    "Audio System — STT Language Fix.md",
+    "Session Auth — Plan.md",
+    "Audio System — Session-End STT.md",
+    "Audio System — Operations.md",
+    "Audio System — Phase 1 Status.md",
+    "Session Auth — Status.md",
+    "Session Auth — Status.md.tmp.188999.630d7f00b8cc",
+    "Session Auth — Status.md.tmp.188999.2fbdd23edf21",
+    "Session Auth — Status.md.tmp.188999.17a018f9dde5",
+    "Session Auth — Status.md.tmp.188999.3972b250c92f",
+    "Session Auth — Status.md.tmp.188999.83faf3f7b911",
+    "AI Analysis — Local LLM.md",
+    "Audio System — Gemini Migration.md",
+    "Startup Module — Status.md",
+    "Audio System — Tasks.md",
+    "Audio System — Phase 2 SQLite Queue.md",
+    "Audio System — Phase 2 Tauri.md",
+    "overview/README.md",
+    "Audio System — Human Review Gate.md",
+    "Audio System — Docker Services.md",
+    "overview/Platform.md",
+    "Untitled.canvas"
+  ]
+}

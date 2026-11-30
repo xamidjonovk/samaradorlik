@@ -1,0 +1,296 @@
+# =============================================================================
+# PRODUCTION compose — deploy with:
+#   docker compose -f docker-compose.prod.yml --env-file .env-prod up -d --build
+#
+# Differences vs docker-compose.yml (dev):
+#   - Excludes unused/dev-only services: kafka-ui, llama-server
+#   - Frontend built from the `production` target (standalone Next server)
+#   - No source bind-mounts, no --reload / pnpm dev — code baked into images
+#   - All configuration comes from .env-prod (env_file on every service)
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hokimiyat_postgres
+    restart: unless-stopped
+    env_file: .env-prod
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: hokimiyat_redis
+    restart: unless-stopped
+    env_file: .env-prod
+    command: redis-server --requirepass ${REDIS_PASSWORD} --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: hokimiyat_zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      # Confluent's default INFO level floods startup with per-session/heartbeat
+      # noise — WARN keeps only things that actually need attention.
+      ZOOKEEPER_LOG4J_ROOT_LOGLEVEL: WARN
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: hokimiyat_kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      # Same reasoning as ZOOKEEPER_LOG4J_ROOT_LOGLEVEL above — cp-kafka's default
+      # INFO level is very chatty (controller/replica-fetcher/ISR churn on every
+      # startup and topic creation).
+      KAFKA_LOG4J_ROOT_LOGLEVEL: WARN
+      KAFKA_TOOLS_LOG4J_LOGLEVEL: WARN
+      KAFKA_CREATE_TOPICS: >-
+        audio.raw.chunks:4:1,
+        audio.transcription.jobs:2:1,
+        audio.transcripts.partial:2:1,
+        audio.transcripts.final:2:1,
+        ai.analysis.requests:2:1,
+        ai.task.commands:2:1,
+        audio.session.finalize:2:1
+    volumes:
+      - kafka_data:/var/lib/kafka
+    healthcheck:
+      test: ["CMD", "bash", "-c", "nc -z localhost 29092"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  minio:
+    image: quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    container_name: hokimiyat_minio
+    restart: unless-stopped
+    env_file: .env-prod
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: ${MINIO_BUCKET}
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # One-shot: migrations + seed initial admin, then exits.
+  # OWNS the backend image build — every other backend service reuses this tag
+  # (`image:` only, no `build:`) so the image is built exactly once, not 6x.
+  db-init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_db_init
+    restart: "no"
+    env_file: .env-prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: python scripts/init_db.py
+
+  api:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_api
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  celery-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_celery_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+    command: celery -A app.celery.app worker --loglevel=info --concurrency=4
+
+  finalize-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_finalize_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+      - minio
+    command: python scripts/run_finalize_worker.py
+
+  ai-analysis-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_ai_analysis_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+    command: python scripts/run_ai_analysis_worker.py
+
+  ai-task-agent-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_ai_task_agent_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+    command: python scripts/run_ai_task_agent_worker.py
+
+  ai-council-worker:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_ai_council_worker
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+      - redis
+      - kafka
+    command: python scripts/run_ai_council_worker.py
+
+  celery-beat:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_celery_beat
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - celery-worker
+    command: celery -A app.celery.app beat --loglevel=info -s /tmp/celerybeat-schedule
+
+  # telegram-bot: long-poll getUpdates worker for account linking
+  # (samaradorlik-47k / samaradorlik-qdt.3). No inbound port or public URL —
+  # it dials out to api.telegram.org, so it needs no nginx route.
+  # Without this service the link deeplink renders but never flips to linked,
+  # because nothing consumes the bot's /start payload.
+  # TELEGRAM_BOT_TOKEN / TELEGRAM_BOT_USERNAME / TELEGRAM_POLL_TIMEOUT come
+  # from .env-prod; the worker logs an error and exits when the token is unset.
+  telegram-bot:
+    image: hokimiyat_backend:prod
+    container_name: hokimiyat_telegram_bot
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - postgres
+    command: python scripts/run_telegram_bot.py
+
+  next-app:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
+    image: hokimiyat_frontend:prod
+    container_name: hokimiyat_frontend
+    restart: unless-stopped
+    env_file: .env-prod
+    depends_on:
+      - api
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-/ws}
+    # healthcheck:
+    #   test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/ || exit 1"]
+    #   interval: 110s
+    #   timeout: 15s
+    #   retries: 12
+    #   start_period: 60s
+
+  nginx:
+    image: nginx:alpine
+    container_name: hokimiyat_nginx
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      # next-app:
+      #   condition: service_healthy
+    ports:
+      - "8080:80"
+      # - "443:443"
+    volumes:
+      - ./nginx:/etc/nginx:ro
+      - ./docs/api:/usr/share/nginx/api-docs:ro
+      # - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      # - ./nginx/ssl:/etc/nginx/ssl:ro
+      # - ./nginx/well-known:/etc/nginx/well-known:ro
+    # healthcheck:
+    #   test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+    # networks:
+    #   default:
+    #     ipv4_address: 172.21.0.100
+
+volumes:
+  postgres_data:
+  redis_data:
+  kafka_data:
+  zookeeper_data:
+  minio_data:
+
+# networks:
+#   default:
+#     name: kotibiyat_network

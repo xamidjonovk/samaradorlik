@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!--
+        ReportRepository writes to context.cacheDir; FileProvider only needs
+        to expose that directory so ACTION_SEND can grant the receiver a
+        scoped read URI for the xlsx blob.
+    -->
+    <cache-path name="reports" path="." />
+</paths>
