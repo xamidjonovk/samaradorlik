@@ -12,6 +12,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
@@ -34,6 +35,7 @@ import uz.hokimiyat.feature.tasks.domain.TaskFlag
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.domain.TaskStatus
 import uz.hokimiyat.feature.tasks.domain.TaskTransitionsUseCase
+import uz.hokimiyat.feature.tasks.domain.TaskType
 
 @HiltViewModel
 class TaskDetailViewModel @Inject constructor(
@@ -72,6 +74,9 @@ class TaskDetailViewModel @Inject constructor(
     private val _children = MutableStateFlow<List<TaskChildModel>>(emptyList())
     private val _lastRejection = MutableStateFlow<TaskRejectionModel?>(null)
     private val _responses = MutableStateFlow<List<TaskResponseModel>>(emptyList())
+    // samaradorlik-6fo.4: response ids with an in-flight reanalyze request.
+    private val _reanalyzing = MutableStateFlow<Set<String>>(emptySet())
+    val reanalyzing: StateFlow<Set<String>> = _reanalyzing.asStateFlow()
     private val _responseDraft = MutableStateFlow(ResponseDraft())
     private val _descendantResponseGroups =
         MutableStateFlow<List<DescendantResponseGroup>>(emptyList())
@@ -83,6 +88,18 @@ class TaskDetailViewModel @Inject constructor(
     private val _commentPageSize = MutableStateFlow(COMMENT_PAGE_DEFAULT)
     private val _commentDraft = MutableStateFlow(CommentDraft())
     private val _commentsError = MutableStateFlow<AppError?>(null)
+    // Web-parity: approval chain (loaded when status === in_review) + in-flight
+    // approve/reject flag driving the CTA row.
+    private val _approvals = MutableStateFlow<List<TaskApprovalModel>>(emptyList())
+    private val _approvalSubmitting = MutableStateFlow(false)
+    private val _rejectReason = MutableStateFlow<String?>(null)
+    private val _approvalError = MutableStateFlow<AppError?>(null)
+    // samaradorlik-y03: executor removal-request form. `_removalReason` is null
+    // when the form is closed, "" when open+empty (mirrors _rejectReason).
+    private val _removalReason = MutableStateFlow<String?>(null)
+    private val _removalSubmitting = MutableStateFlow(false)
+    private val _removalError = MutableStateFlow<AppError?>(null)
+    private val _removalRequested = MutableStateFlow(false)
 
     init {
         // Same hot-subscription pattern as TaskListViewModel: cache emits
@@ -184,6 +201,33 @@ class TaskDetailViewModel @Inject constructor(
                 }
             }
             refreshResponses()
+            refreshApprovals()
+        }
+    }
+
+    /**
+     * Web-parity: fetch the approval chain so the detail screen renders the
+     * "Tasdiqlovchi" line. Web fetches only when status === in_review; the
+     * backend 403s / empties for other states, so a swallowed failure simply
+     * leaves the section hidden.
+     */
+    private suspend fun refreshApprovals() {
+        if (cached.value?.task?.status != "in_review") {
+            _approvals.value = emptyList()
+            return
+        }
+        taskRepository.listApprovals(taskId).onSuccess { list ->
+            _approvals.value = list.map { dto ->
+                TaskApprovalModel(
+                    id = dto.id,
+                    level = dto.level,
+                    round = dto.round,
+                    approverId = dto.approverId,
+                    approverName = dto.approverName,
+                    decision = dto.decision,
+                    reason = dto.reason,
+                )
+            }
         }
     }
 
@@ -218,6 +262,10 @@ class TaskDetailViewModel @Inject constructor(
                                         sizeBytes = it.sizeBytes,
                                     )
                                 },
+                                relevanceScore = dto.relevanceScore,
+                                relevanceVerdict = dto.relevanceVerdict,
+                                relevanceReasoning = dto.relevanceReasoning,
+                                relevanceStatus = dto.relevanceStatus,
                             )
                         }.sortedBy { it.createdAt },
                     )
@@ -274,6 +322,10 @@ class TaskDetailViewModel @Inject constructor(
                             sizeBytes = it.sizeBytes,
                         )
                     },
+                    relevanceScore = dto.relevanceScore,
+                    relevanceVerdict = dto.relevanceVerdict,
+                    relevanceReasoning = dto.relevanceReasoning,
+                    relevanceStatus = dto.relevanceStatus,
                 )
             }
         }
@@ -304,6 +356,14 @@ class TaskDetailViewModel @Inject constructor(
             _commentsError,
             _viewerRole,
             appPreferences.taskCommentSeen,
+            _approvals,
+            _approvalSubmitting,
+            _rejectReason,
+            _approvalError,
+            _removalReason,
+            _removalSubmitting,
+            _removalError,
+            _removalRequested,
         ),
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -323,9 +383,37 @@ class TaskDetailViewModel @Inject constructor(
         val comments = values[16] as List<TaskCommentModel>
         @Suppress("UNCHECKED_CAST")
         val seenMap = values[22] as Map<String, String>
+        @Suppress("UNCHECKED_CAST")
+        val approvals = values[23] as List<TaskApprovalModel>
+        val approvalSubmitting = values[24] as Boolean
+        val rejectReason = values[25] as String?
+        val approvalError = values[26] as AppError?
+        val removalReason = values[27] as String?
+        val removalSubmitting = values[28] as Boolean
+        val removalError = values[29] as AppError?
+        val removalRequested = values[30] as Boolean
         val lastCommentAt = cachedRow?.task?.lastCommentAt
         val seenAt = seenMap[cachedRow?.task?.id]?.let(::parseInstantOrNull)
         val hasUnread = lastCommentAt != null && (seenAt == null || lastCommentAt.isAfter(seenAt))
+        // Web-parity executor/creator gates (TASK_FLOW.md §5, §4).
+        val isCreator = cachedRow != null && viewer != null && cachedRow.task.creatorId == viewer
+        val myAssignee = cachedRow?.assignees?.firstOrNull { it.userId == viewer }
+        val isInProgress = cachedRow?.task?.status == "in_progress"
+        val allExecutorsDone = cachedRow != null &&
+            cachedRow.assignees.isNotEmpty() &&
+            cachedRow.assignees.all { it.status == "completed" }
+        val canSelfComplete = isInProgress && myAssignee != null && myAssignee.status != "completed"
+        // canApproveNow (web): in_review + viewer is the pending approver. The
+        // pending-approver pointer isn't cached on-device, so approximate with
+        // the creator identity; the backend re-checks on submit.
+        val canApproveReject = cachedRow?.task?.status == "in_review" && isCreator
+        // samaradorlik-y03: web `removalEligible` = isAssignee && !isCreator &&
+        // !isTerminal && status != "locked". Backend re-checks on submit.
+        val canRequestRemoval = cachedRow != null &&
+            myAssignee != null &&
+            !isCreator &&
+            cachedRow.task.status !in TERMINAL_STATUSES &&
+            cachedRow.task.status != "locked"
         TaskDetailUiState(
             task = cachedRow?.toModel(),
             isLoading = (values[1] as Boolean) && values[0] == null,
@@ -353,6 +441,19 @@ class TaskDetailViewModel @Inject constructor(
             viewerId = viewer,
             lastCommentAt = lastCommentAt,
             hasUnreadComments = hasUnread,
+            approvals = approvals,
+            viewerIsCreator = isCreator,
+            canSelfComplete = canSelfComplete,
+            allExecutorsDone = allExecutorsDone,
+            canApproveReject = canApproveReject,
+            approvalSubmitting = approvalSubmitting,
+            rejectReason = rejectReason,
+            approvalError = approvalError,
+            canRequestRemoval = canRequestRemoval,
+            removalReason = removalReason,
+            removalSubmitting = removalSubmitting,
+            removalError = removalError,
+            removalRequested = removalRequested,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -367,6 +468,7 @@ class TaskDetailViewModel @Inject constructor(
             taskRepository.refreshOne(taskId)
                 .onSuccess { _error.value = null }
                 .onFailure { _error.value = it }
+            refreshApprovals()
             _isRefreshing.value = false
         }
     }
@@ -424,6 +526,119 @@ class TaskDetailViewModel @Inject constructor(
             }
             TransitionFormKind.None -> Unit
         }
+    }
+
+    // ---- executor self-complete + approval (web parity) --------------------
+
+    /**
+     * Web-parity "Men bajardim" (TASK_FLOW.md §5): executor marks their own
+     * per-executor row COMPLETED without moving Task.status. The write-through
+     * persist re-emits the assignee list so the CTA disappears and the
+     * "Ko'rikka yuborish" gate re-evaluates.
+     */
+    fun onSelfComplete() {
+        val viewer = viewerId.value ?: return
+        _transitionError.value = null
+        viewModelScope.launch {
+            taskRepository.updateAssigneeStatus(
+                taskId = taskId,
+                userId = viewer,
+                status = "completed",
+            ).onFailure { _transitionError.value = it }
+        }
+    }
+
+    /** Web-parity: creator approves the in_review task. Refreshes after — the
+     *  backend may auto-flip status to COMPLETED once the chain is approved. */
+    fun onApprove() {
+        if (_approvalSubmitting.value) return
+        _approvalSubmitting.value = true
+        _approvalError.value = null
+        viewModelScope.launch {
+            taskRepository.approve(taskId, reason = null)
+                .onSuccess {
+                    taskRepository.refreshOne(taskId)
+                    refreshApprovals()
+                }
+                .onFailure { _approvalError.value = it }
+            _approvalSubmitting.value = false
+        }
+    }
+
+    /** Web-parity: open the reject reason form (≥3-char justification). */
+    fun onRejectRequested() {
+        _approvalError.value = null
+        _rejectReason.value = ""
+    }
+
+    fun onRejectReasonChanged(reason: String) {
+        _rejectReason.update { if (it == null) it else reason }
+    }
+
+    fun onRejectCancel() {
+        _rejectReason.value = null
+        _approvalError.value = null
+    }
+
+    /** Web-parity: submit the rejection — server reverts the task to IN_PROGRESS. */
+    fun submitReject() {
+        val reason = _rejectReason.value?.trim() ?: return
+        if (reason.length < REASON_MIN_LEN || _approvalSubmitting.value) return
+        _approvalSubmitting.value = true
+        _approvalError.value = null
+        viewModelScope.launch {
+            taskRepository.reject(taskId, reason)
+                .onSuccess {
+                    _rejectReason.value = null
+                    taskRepository.refreshOne(taskId)
+                    refreshApprovals()
+                }
+                .onFailure { _approvalError.value = it }
+            _approvalSubmitting.value = false
+        }
+    }
+
+    // ---- executor removal request (samaradorlik-y03, TASK_FLOW.md §8) --------
+
+    /** Open the removal-request reason form (≥3-char justification). */
+    fun onRemovalRequested() {
+        _removalError.value = null
+        _removalReason.value = ""
+    }
+
+    fun onRemovalReasonChanged(reason: String) {
+        _removalReason.update { if (it == null) it else reason }
+    }
+
+    fun onRemovalCancel() {
+        _removalReason.value = null
+        _removalError.value = null
+    }
+
+    /**
+     * Submit the removal request. Backend files a PENDING request for the
+     * creator to decide; the task row is unchanged, so we surface a one-shot
+     * "requested" acknowledgement flag rather than mutating status.
+     */
+    fun submitRemovalRequest() {
+        val reason = _removalReason.value?.trim() ?: return
+        if (reason.length < REASON_MIN_LEN || _removalSubmitting.value) return
+        _removalSubmitting.value = true
+        _removalError.value = null
+        viewModelScope.launch {
+            taskRepository.createRemovalRequest(taskId, reason)
+                .onSuccess {
+                    _removalReason.value = null
+                    _removalRequested.value = true
+                }
+                .onFailure { _removalError.value = it }
+            _removalSubmitting.value = false
+        }
+    }
+
+    /** Acknowledge the one-shot "removal requested" notice so it doesn't recur. */
+    fun onRemovalRequestedAcknowledged() {
+        _removalRequested.value = false
     }
 
     // ---- response composer (q7t9.3) ----------------------------------------
@@ -510,6 +725,21 @@ class TaskDetailViewModel @Inject constructor(
                 .onFailure { err ->
                     _responseDraft.update { it.copy(isSubmitting = false, error = err) }
                 }
+        }
+    }
+
+    /**
+     * samaradorlik-6fo.4 — reviewer re-runs the Gemini relevance analysis on a
+     * response. The row flips to pending immediately (refetch), and the worker
+     * repopulates the verdict async.
+     */
+    fun reanalyzeResponse(responseId: String) {
+        if (_reanalyzing.value.contains(responseId)) return
+        _reanalyzing.update { it + responseId }
+        viewModelScope.launch {
+            taskRepository.reanalyzeResponse(taskId = taskId, responseId = responseId)
+                .onSuccess { refreshResponses() }
+            _reanalyzing.update { it - responseId }
         }
     }
 
@@ -663,6 +893,7 @@ class TaskDetailViewModel @Inject constructor(
                 .onSuccess {
                     _transition.value = null
                     _transitionError.value = null
+                    refreshApprovals()
                 }
                 .onFailure { err ->
                     _transitionError.value = err
@@ -708,6 +939,7 @@ class TaskDetailViewModel @Inject constructor(
             description = task.description?.takeIf { it.isNotBlank() },
             status = current,
             priority = TaskPriority.fromWire(task.priority) ?: TaskPriority.Medium,
+            type = TaskType.fromWire(task.type) ?: TaskType.Simple,
             deadline = task.deadline,
             activeBlockerCount = task.activeBlockerCount,
             flags = task.activeFlags.mapNotNull(TaskFlag::fromWire),
@@ -715,6 +947,8 @@ class TaskDetailViewModel @Inject constructor(
             tags = task.tags,
             createdAt = task.createdAt,
             completedAt = task.completedAt,
+            cancelledAt = task.cancelledAt,
+            cancellationReason = task.cancellationReason?.takeIf { it.isNotBlank() },
             assignees = assignees.map { a ->
                 TaskDetailAssignee(
                     userId = a.userId,
@@ -722,9 +956,13 @@ class TaskDetailViewModel @Inject constructor(
                     email = a.email,
                     isResponsible = a.isResponsible,
                     initial = a.fullName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                    status = TaskStatus.fromWire(a.status) ?: TaskStatus.Assigned,
+                    notificationOutcome = a.notificationOutcome,
+                    notificationSkipReason = a.notificationSkipReason,
                 )
             },
             allowedTransitions = transitions.allowedTransitions(current).toList(),
+            creatorId = task.creatorId,
             parentTaskId = task.parentTaskId,
         )
     }

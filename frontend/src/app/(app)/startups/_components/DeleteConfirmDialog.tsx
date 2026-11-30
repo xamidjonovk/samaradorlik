@@ -69,7 +69,7 @@ export function DeleteConfirmDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={deleting}>
             Bekor qilish
           </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+          <Button variant="destructive" onClick={handleDelete} loading={deleting}>
             {deleting ? "O'chirilmoqda..." : "O'chirish"}
           </Button>
         </DialogFooter>

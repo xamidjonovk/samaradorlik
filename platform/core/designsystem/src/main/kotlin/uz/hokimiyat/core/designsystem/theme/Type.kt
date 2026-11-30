@@ -4,172 +4,134 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import uz.hokimiyat.core.designsystem.R // generated from res/font/inter_variable.ttf
+import uz.hokimiyat.core.designsystem.R // generated from res/font/plus_jakarta_sans_variable.ttf
 
 /**
- * Notion Analysis type scale — Inter variable font.
+ * Voicely type scale — Plus Jakarta Sans (variable).
  *
- * Font source: Inter[opsz,wght].ttf (variable font, Google Fonts)
- *   https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz,wght%5D.ttf
- * File placed at: core/designsystem/src/main/res/font/inter_variable.ttf
+ * Font source: PlusJakartaSans[wght].ttf (variable, Google Fonts)
+ *   https://github.com/google/fonts/raw/main/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf
+ * File placed at: core/designsystem/src/main/res/font/plus_jakarta_sans_variable.ttf
  *
- * The scale maps Notion's 11-step hierarchy onto Material3 Typography slots:
+ * Scale mapped from the Voicely design (Mobile.dc.html) onto M3 Typography slots.
+ * Jakarta is used for all UI text; JetBrains Mono (call-site) covers timers/times.
  *
- *   Notion token     → M3 slot           size  wt   lh    tracking
- *   display-1        → displayLarge       64sp  700  64sp  −2.125sp
- *   display-2        → displayMedium      54sp  700  56sp  −1.875sp
- *   heading-1        → headlineLarge      40sp  700  44sp  −1.00sp
- *   heading-2        → headlineMedium     26sp  700  32sp  −0.625sp
- *   heading-3        → headlineSmall      22sp  700  28sp  −0.25sp
- *   title            → titleLarge         20sp  600  28sp  −0.125sp
- *   body-md          → bodyLarge          16sp  400  24sp   0sp
- *   body-sm          → bodyMedium         15sp  400  20sp   0sp
- *   caption          → bodySmall          14sp  400  20sp   0sp
- *   button           → labelLarge         16sp  500  24sp   0sp
- *   eyebrow          → labelSmall         12sp  600  16sp  +0.125sp
+ *   Voicely token   → M3 slot           size   wt   lh     tracking
+ *   screen-title     → headlineSmall     24sp   800  25sp   −0.6sp   ("Vazifalar")
+ *   detail-title     → titleLarge        22sp   800  27.5sp −0.6sp
+ *   section-lg       → headlineMedium    26sp   800  27sp   −1.0sp   (report stat 26/800)
+ *   card-title       → titleMedium       15.5sp 700  20sp   0sp
+ *   list-title       → titleSmall        14sp   700  20sp   0sp
+ *   body-md          → bodyLarge         14sp   400  21sp   0sp
+ *   body-sm          → bodyMedium        13.5sp 400  21.6sp 0sp      (descriptions)
+ *   caption          → bodySmall         12sp   400  18sp   0sp
+ *   button           → labelLarge        15sp   700  22sp   0sp
+ *   label            → labelMedium       13sp   600  18sp   0sp
+ *   chip / eyebrow   → labelSmall        11sp   700  15sp   +0.3sp
  *
- * Negative letter-spacing values are applied explicitly — Inter at default
- * tracking reads looser than NotionInter; the negative offsets are essential
- * to match the spec's "tight, heavy, quiet-confident" display voice.
- *
- * The variable font is registered once per weight using the stable Font(resId, weight)
- * overload — Compose resolves the correct axis slice at render time.
+ * Jakarta's default metrics read slightly wide at display sizes; the negative
+ * tracking on titles matches the design's tight, heavy headings.
  */
 
-/** Inter variable font, loaded from res/font/inter_variable.ttf. */
-private val InterVariable = FontFamily(
-    Font(resId = R.font.inter_variable, weight = FontWeight.W100),
-    Font(resId = R.font.inter_variable, weight = FontWeight.W200),
-    Font(resId = R.font.inter_variable, weight = FontWeight.W300),
-    Font(resId = R.font.inter_variable, weight = FontWeight.Normal),   // 400
-    Font(resId = R.font.inter_variable, weight = FontWeight.W500),
-    Font(resId = R.font.inter_variable, weight = FontWeight.SemiBold), // 600
-    Font(resId = R.font.inter_variable, weight = FontWeight.Bold),     // 700
-    Font(resId = R.font.inter_variable, weight = FontWeight.W800),
-    Font(resId = R.font.inter_variable, weight = FontWeight.W900),
+/**
+ * A [Font] for one weight of the Plus Jakarta Sans *variable* file. The `weight`
+ * param only tells Compose which registered font to *match* for a requested
+ * weight — it does NOT drive the file's `wght` axis. Without the explicit
+ * [FontVariation.Settings] below, every entry would render the file's default
+ * instance (400), so Thin/Bold/ExtraBold would look identical. The variation
+ * settings actually pin the axis, so each weight renders distinctly.
+ */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun jakartaFont(weight: FontWeight): Font = Font(
+    resId = R.font.plus_jakarta_sans_variable,
+    weight = weight,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
 )
 
+/** Plus Jakarta Sans variable font, from res/font/plus_jakarta_sans_variable.ttf. */
+private val Jakarta = FontFamily(
+    jakartaFont(FontWeight.W200),     // 200 — Thin
+    jakartaFont(FontWeight.Light),    // 300
+    jakartaFont(FontWeight.Normal),   // 400
+    jakartaFont(FontWeight.Medium),   // 500
+    jakartaFont(FontWeight.SemiBold), // 600
+    jakartaFont(FontWeight.Bold),     // 700
+    jakartaFont(FontWeight.W800),     // 800 — Extra Bold
+)
+
+/** Public font-family handle for call sites that set weights explicitly. */
+val JakartaFamily: FontFamily = Jakarta
+
 internal val HokimiyatTypography = Typography(
-    // ── display-1: 64sp / 700 / lh=1.0 / tracking=−2.125sp ──────────────────
+    // ── display slots — reserved for large hero numerals (rarely used) ────────
     displayLarge = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 64.sp,
-        lineHeight    = 64.sp,
-        letterSpacing = (-2.125).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 46.sp, lineHeight = 48.sp, letterSpacing = (-1.8).sp,
     ),
-    // ── display-2: 54sp / 700 / lh=1.04 / tracking=−1.875sp ─────────────────
     displayMedium = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 54.sp,
-        lineHeight    = 56.16.sp,
-        letterSpacing = (-1.875).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 34.sp, lineHeight = 38.sp, letterSpacing = (-1.2).sp,
     ),
-    // ── display-3 utility slot — heading-1 size, kept for compat ─────────────
     displaySmall = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 40.sp,
-        lineHeight    = 44.sp,
-        letterSpacing = (-1.0).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-1.0).sp,
     ),
-    // ── heading-1: 40sp / 700 / lh=1.1 / tracking=−1sp ──────────────────────
-    headlineLarge = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 40.sp,
-        lineHeight    = 44.sp,
-        letterSpacing = (-1.0).sp,
-    ),
-    // ── heading-2: 26sp / 700 / lh=1.23 / tracking=−0.625sp ─────────────────
+    // ── section-lg: 26sp / 800 — report stat numerals, big section heads ──────
     headlineMedium = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 26.sp,
-        lineHeight    = 31.98.sp,
-        letterSpacing = (-0.625).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 26.sp, lineHeight = 27.sp, letterSpacing = (-1.0).sp,
     ),
-    // ── heading-3: 22sp / 700 / lh=1.27 / tracking=−0.25sp ──────────────────
+    // ── screen-title: 24sp / 800 ("Vazifalar", "Bildirishnomalar") ────────────
     headlineSmall = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Bold,
-        fontSize      = 22.sp,
-        lineHeight    = 27.94.sp,
-        letterSpacing = (-0.25).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 24.sp, lineHeight = 25.sp, letterSpacing = (-0.6).sp,
     ),
-    // ── title: 20sp / 600 / lh=1.4 / tracking=−0.125sp ──────────────────────
+    // ── detail-title: 22sp / 800 (task detail headline) ───────────────────────
     titleLarge = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.SemiBold,
-        fontSize      = 20.sp,
-        lineHeight    = 28.sp,
-        letterSpacing = (-0.125).sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.W800,
+        fontSize = 22.sp, lineHeight = 27.5.sp, letterSpacing = (-0.6).sp,
     ),
-    // ── utility title medium (dense dashboard labels) ─────────────────────────
+    // ── card-title: 15.5sp / 700 (task-card title) ────────────────────────────
     titleMedium = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Medium,
-        fontSize      = 16.sp,
-        lineHeight    = 22.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Bold,
+        fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = 0.sp,
     ),
-    // ── utility title small ───────────────────────────────────────────────────
+    // ── list-title: 14sp / 700 (list rows, nav labels) ────────────────────────
     titleSmall = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Medium,
-        fontSize      = 14.sp,
-        lineHeight    = 20.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Bold,
+        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.sp,
     ),
-    // ── body-md: 16sp / 400 / lh=1.5 / tracking=0 ───────────────────────────
+    // ── body-md: 14sp / 400 ───────────────────────────────────────────────────
     bodyLarge = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Normal,
-        fontSize      = 16.sp,
-        lineHeight    = 24.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Normal,
+        fontSize = 14.sp, lineHeight = 21.sp, letterSpacing = 0.sp,
     ),
-    // ── body-sm: 15sp / 400 / lh=1.33 / tracking=0 ──────────────────────────
+    // ── body-sm: 13.5sp / 400 (descriptions, secondary copy) ──────────────────
     bodyMedium = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Normal,
-        fontSize      = 15.sp,
-        lineHeight    = 19.95.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Normal,
+        fontSize = 13.5.sp, lineHeight = 21.6.sp, letterSpacing = 0.sp,
     ),
-    // ── caption: 14sp / 400 / lh=1.43 / tracking=0 ──────────────────────────
+    // ── caption: 12sp / 400 (metadata, timestamps) ────────────────────────────
     bodySmall = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Normal,
-        fontSize      = 14.sp,
-        lineHeight    = 20.02.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Normal,
+        fontSize = 12.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
     ),
-    // ── button: 16sp / 500 / lh=1.5 / tracking=0 ────────────────────────────
+    // ── button: 15sp / 700 (CTA labels) ───────────────────────────────────────
     labelLarge = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Medium,
-        fontSize      = 16.sp,
-        lineHeight    = 24.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Bold,
+        fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = 0.sp,
     ),
-    // ── utility label ─────────────────────────────────────────────────────────
+    // ── label: 13sp / 600 ─────────────────────────────────────────────────────
     labelMedium = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.Medium,
-        fontSize      = 12.sp,
-        lineHeight    = 16.sp,
-        letterSpacing = 0.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
     ),
-    // ── eyebrow: 12sp / 600 / lh=1.33 / tracking=+0.125sp ───────────────────
+    // ── chip / eyebrow: 11sp / 700 / +0.3 tracking ────────────────────────────
     labelSmall = TextStyle(
-        fontFamily    = InterVariable,
-        fontWeight    = FontWeight.SemiBold,
-        fontSize      = 12.sp,
-        lineHeight    = 15.96.sp,
-        letterSpacing = 0.125.sp,
+        fontFamily = Jakarta, fontWeight = FontWeight.Bold,
+        fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.3.sp,
     ),
 )

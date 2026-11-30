@@ -7,10 +7,17 @@
  */
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { listReviewSessions, listCandidates, retryFinalize } from "@/lib/reviewApi";
 import type { ReviewSession } from "@/lib/reviewApi";
+import { DraftPanel } from "@/components/assistant/DraftPanel";
+import { HistoryPanel } from "@/components/assistant/HistoryPanel";
+import { RoutedPanel } from "@/components/assistant/RoutedPanel";
+import { PendingBadge, usePendingCount } from "@/components/assistant/PendingBadge";
+import { SHOW_HISTORY_TAB } from "@/components/assistant/reviewTabs";
+import { S } from "@/components/assistant/strings";
+import { useHasPermission } from "@/hooks/use-permissions";
 
 interface SessionRow {
   session: ReviewSession;
@@ -27,7 +34,10 @@ function formatAge(dateStr: string): string {
   return `${days} kun oldin`;
 }
 
-type Tab = "queue" | "failed";
+// Ikkita yangi tab qo'shildi (Topshiriq tahlili / Topshiriq tarixi).
+// "Navbat" va "Xatolik" tablari — yig'ilishlardan keladigan AI takliflari —
+// tegilmagan holda qoladi: bir xil ma'lumot, bir xil xatti-harakat.
+type Tab = "queue" | "failed" | "drafts" | "routed" | "history";
 
 export default function ReviewLandingPage() {
   const [rows, setRows] = useState<SessionRow[]>([]);
@@ -35,8 +45,34 @@ export default function ReviewLandingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("queue");
+  // Xodim tabni o'zi tanlaganmi — avtomatik almashtirish faqat shundan
+  // oldin ishlaydi.
+  const tabChosenByUser = useRef(false);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // Assistent tablari — topshiriq YARATA oladigan har bir xodimga.
+  //
+  // Ilgari bu `candidate:read` edi, u esa faqat reviewer/rahbar/super_admin
+  // da bor. Bo'lim boshlig'i topshiriq yarata oladi, ya'ni bu ekranning ishi
+  // — hokim murojaatini topshiriqqa aylantirish — aynan uning vazifasi, lekin
+  // tablar unga ko'rinmasdi. `candidate:read` ham qabul qilinadi: eski
+  // xodimlar huquqini yo'qotmasin.
+  const canCreateTask = useHasPermission("task:create");
+  const canReadCandidates = useHasPermission("candidate:read");
+  const canReview = canCreateTask || canReadCandidates;
+  // Sidebar belgisi bilan AYNAN bir manba (bitta react-query kaliti).
+  const pendingCount = usePendingCount();
+
+  // Yig'ilishlar navbatiga kirmaydigan xodim uchun standart tab "Navbat"
+  // bo'lsa, u bo'sh ekranni ko'rib, yangi tablarni sezmasligi mumkin. Ruxsat
+  // ma'lum bo'lgach bir marta "Topshiriq tahlili" ga o'tkazamiz — lekin xodim
+  // allaqachon boshqa tabni bosgan bo'lsa tegmaymiz.
+  useEffect(() => {
+    if (tabChosenByUser.current) return;
+    if (!canReadCandidates && canCreateTask && activeTab === "queue") {
+      setActiveTab("drafts");
+    }
+  }, [canReadCandidates, canCreateTask, activeTab]);
 
   async function load() {
     try {
@@ -112,7 +148,10 @@ export default function ReviewLandingPage() {
       {/* Tab bar */}
       <div className="flex gap-1 border-b">
         <button
-          onClick={() => setActiveTab("queue")}
+          onClick={() => {
+            tabChosenByUser.current = true;
+            setActiveTab("queue");
+          }}
           className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
             activeTab === "queue"
               ? "border-primary text-primary"
@@ -127,7 +166,10 @@ export default function ReviewLandingPage() {
           )}
         </button>
         <button
-          onClick={() => setActiveTab("failed")}
+          onClick={() => {
+            tabChosenByUser.current = true;
+            setActiveTab("failed");
+          }}
           className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
             activeTab === "failed"
               ? "border-destructive text-destructive"
@@ -141,7 +183,65 @@ export default function ReviewLandingPage() {
             </span>
           )}
         </button>
+
+        {/* Hokimning to'g'ridan-to'g'ri murojaatlari — yig'ilish navbatidan
+            alohida manba, shu sababli alohida tab. Ko'rish huquqi yo'q
+            foydalanuvchiga (masalan hokimning o'ziga) umuman ko'rsatilmaydi. */}
+        {canReview && (
+        <>
+        <button
+          onClick={() => {
+            tabChosenByUser.current = true;
+            setActiveTab("drafts");
+          }}
+          className={`inline-flex items-center px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "drafts"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {S.tabDrafts}
+          {/* Sidebardagi belgining AYNAN o'zi — bitta komponent, bitta
+              so'rov. Ular hech qachon har xil son ko'rsata olmaydi. */}
+          <PendingBadge count={pendingCount} />
+        </button>
+        <button
+          onClick={() => {
+            tabChosenByUser.current = true;
+            setActiveTab("routed");
+          }}
+          className={`inline-flex items-center px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === "routed"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {S.tabRouted}
+        </button>
+        {/* Topshiriq tarixi — bayroq bilan o'chirilgan, o'chirib
+            tashlanmagan. `reviewTabs.ts` ga qarang. */}
+        {SHOW_HISTORY_TAB && (
+          <button
+            onClick={() => {
+            tabChosenByUser.current = true;
+            setActiveTab("history");
+          }}
+            className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === "history"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {S.tabHistory}
+          </button>
+        )}
+        </>
+        )}
       </div>
+
+      {canReview && activeTab === "drafts" && <DraftPanel />}
+      {canReview && activeTab === "routed" && <RoutedPanel />}
+      {canReview && SHOW_HISTORY_TAB && activeTab === "history" && <HistoryPanel />}
 
       {/* Queue tab */}
       {activeTab === "queue" && (

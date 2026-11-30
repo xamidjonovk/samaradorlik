@@ -165,7 +165,7 @@ export function ReviewerTaskCard({
         <Button
           size="sm"
           onClick={handleApprove}
-          disabled={loading}
+          loading={loading}
           className="flex-1"
         >
           {loading ? "Saqlanmoqda..." : "Tasdiqlash"}
@@ -198,7 +198,8 @@ export function ReviewerTaskCard({
               variant="destructive"
               size="sm"
               onClick={handleReject}
-              disabled={!rejectReason.trim() || loading}
+              loading={loading}
+              disabled={!rejectReason.trim()}
             >
               Rad etish
             </Button>

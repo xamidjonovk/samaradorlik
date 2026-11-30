@@ -86,7 +86,7 @@ function TemplateCard({
             size="sm"
             className="text-xs text-destructive hover:text-destructive"
             onClick={handleDelete}
-            disabled={deleting}
+            loading={deleting}
           >
             {deleting ? "O'chirilmoqda…" : "O'chirish"}
           </Button>
@@ -237,7 +237,7 @@ export default function MeetingTemplatesPage() {
             {error && (
               <p className="text-xs text-destructive">{error}</p>
             )}
-            <Button type="submit" disabled={saving || !form.name.trim()} size="sm">
+            <Button type="submit" loading={saving} disabled={!form.name.trim()} size="sm">
               {saving ? "Saqlanmoqda…" : "Saqlash"}
             </Button>
           </form>

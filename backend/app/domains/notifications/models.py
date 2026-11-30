@@ -53,6 +53,32 @@ class NotificationType(str, enum.Enum):
     DEPENDENT_CANCELLED = "dependent_cancelled"
     AUTO_BLOCKER = "auto_blocker"
     TASK_RESPONSE_CREATED = "task_response_created"
+    # task-flow review gate: a creation path assigned only the allowed subset and
+    # flagged the task for a REVIEWER to resolve the rejected assignees.
+    TASK_NEEDS_REVIEW = "task_needs_review"
+    # samaradorlik-6fo: Gemini judged a submitted response irrelevant to its
+    # task; the executor is asked to add detail and resubmit.
+    RESPONSE_IRRELEVANT = "response_irrelevant"
+    # samaradorlik-hpj: review wizard + effort-estimate watchdog.
+    # REQUESTED — fill in the wizard (sent at assignment, re-nagged until done).
+    # AT_RISK_UNSTARTED — remaining time no longer covers the estimate: start now.
+    # ESTIMATE_EXCEEDS_DEADLINE — impossible plan caught at review time.
+    TASK_REVIEW_REQUESTED = "task_review_requested"
+    TASK_AT_RISK_UNSTARTED = "task_at_risk_unstarted"
+    TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
+    # Dashboardga fayllar: the assignee is re-nagged every period until an
+    # approved summary exists for the current cycle.
+    DASHBOARD_ITEM_DUE = "dashboard_item_due"
+    # Muammoli vaziyatlar: every event targets one resolved user id. The
+    # domain never turns a person request into a department/all-staff send.
+    PROBLEM_INFORMATION_REQUESTED = "problem_information_requested"
+    PROBLEM_SENT_TO_LEADER = "problem_sent_to_leader"
+    PROBLEM_MESSAGE = "problem_message"
+    PROBLEM_ESCALATED = "problem_escalated"
+    PROBLEM_RESOLVED = "problem_resolved"
+    PROBLEM_REQUEST_REMINDER = "problem_request_reminder"
+    AI_COMMAND_MESSAGE = "ai_command_message"
+    AI_COMMAND_INFORMATION_REQUEST = "ai_command_information_request"
 
 
 class NotificationChannel(str, enum.Enum):
@@ -60,6 +86,9 @@ class NotificationChannel(str, enum.Enum):
     PUSH = "push"
     EMAIL = "email"
     SMS = "sms"
+    # samaradorlik-0z6.1: Telegram delivery for users who completed the phase-1
+    # linking handshake. Unlinked users are skipped by the sender, not errored.
+    TELEGRAM = "telegram"
 
 
 class Notification(Base):

@@ -301,11 +301,8 @@ export default function RemovalRequestsAdminPage() {
             </Button>
             <Button
               variant={decision?.kind === "approve" ? "default" : "destructive"}
-              disabled={
-                approveMut.isPending ||
-                rejectMut.isPending ||
-                (decision?.kind === "reject" && reason.trim().length < 3)
-              }
+              loading={approveMut.isPending || rejectMut.isPending}
+              disabled={decision?.kind === "reject" && reason.trim().length < 3}
               onClick={() => {
                 if (!decision) return;
                 const args = {

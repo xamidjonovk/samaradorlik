@@ -56,6 +56,9 @@ data class LoginRequest(
     val username: String,
     val password: String,
     @SerialName("totp_code") val totpCode: String? = null,
+    // Always true from the mobile client — backend grants the longer mobile
+    // refresh TTL (token_policy.mobile_refresh_ttl_days).
+    val mobile: Boolean = true,
 )
 
 /**
@@ -120,6 +123,21 @@ data class AuthUser(
     @SerialName("full_name") val fullName: String,
     val role: String,
     @SerialName("department_id") val departmentId: String? = null,
+    // Self-service profile fields (from GET users/me / PATCH users/me/profile).
+    // All nullable so login payloads that omit them still decode.
+    val phone: String? = null,
+    @SerialName("birth_date") val birthDate: String? = null,
+    val age: Int? = null,
+    val gender: String? = null,
+    val telegram: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("address_district_id") val addressDistrictId: String? = null,
+    @SerialName("address_line") val addressLine: String? = null,
+    // Whether the account is bound to a Telegram account (derived server-side
+    // from users.telegram_user_id). Distinct from `telegram` above, which is
+    // free-text contact info. Drives the post-login link gate; defaults false
+    // so payloads from an older API still decode (samaradorlik-qdt.2).
+    @SerialName("telegram_linked") val telegramLinked: Boolean = false,
 )
 
 @Serializable

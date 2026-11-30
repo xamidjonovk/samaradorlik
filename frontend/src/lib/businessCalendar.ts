@@ -19,6 +19,29 @@ export function ymd(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+// Uzbek (latin) month names. Hardcoded so output is readable and consistent
+// regardless of the browser's ICU/CLDR data — some runtimes render uz-UZ short
+// months as "M01".."M12" via toLocaleDateString.
+export const UZ_MONTHS = [
+  "yanvar", "fevral", "mart", "aprel", "may", "iyun",
+  "iyul", "avgust", "sentyabr", "oktyabr", "noyabr", "dekabr",
+] as const;
+
+/** Format a date with a human-readable Uzbek month, e.g. "29-iyun", "29-iyun, 2026 14:05". */
+export function formatUzDate(
+  input: Date | string | number,
+  opts: { year?: boolean; time?: boolean } = {},
+): string {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "—";
+  let out = `${d.getDate()}-${UZ_MONTHS[d.getMonth()]}`;
+  if (opts.year) out += `, ${d.getFullYear()}`;
+  if (opts.time) {
+    out += ` ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  return out;
+}
+
 export interface HolidayIndex {
   fixed: Map<string, Holiday>; // YYYY-MM-DD
   recurring: Map<string, Holiday>; // MM-DD

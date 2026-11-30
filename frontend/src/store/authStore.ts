@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { User } from "@hokimiyat/shared/types";
-import { getStoredUser, clearTokens } from "@/lib/auth";
+import { getStoredUser, clearTokens, clearAdminStash } from "@/lib/auth";
 
 // ---------------------------------------------------------------------------
 // Module-scoped timer — kept outside Zustand state so it never triggers
@@ -48,6 +48,10 @@ export const useAuthStore = create<AuthStore>((set) => ({
   logout: () => {
     clearRefreshTimer();
     clearTokens();
+    // To'liq chiqish impersonatsiyani ham tugatadi: saqlangan admin seansi
+    // qolib ketsa, keyingi kirishda ilova o'zini impersonatsiyadaman deb
+    // hisoblardi.
+    clearAdminStash();
     set({ user: null, accessExpiresAt: null });
     window.location.href = "/login";
   },

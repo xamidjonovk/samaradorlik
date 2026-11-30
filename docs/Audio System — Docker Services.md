@@ -163,6 +163,9 @@ graph TD
 
 All audio services share the external `hokimiyat_network` bridge. Inside the network they address each other by service name (`kafka`, `minio`, `api`, etc.).
 
+> [!warning] Production deploy is missing `stt-worker`
+> This note describes **dev** compose (`docker-compose.yml`). The separate production compose (`docker-compose.prod.yml`) has no `stt-worker` service at all — only `finalize-worker`, `ai-analysis-worker`, and `ai-task-agent-worker` (plus `llama-server`/`kafka-ui` intentionally excluded per the file's own header comment, which does not mention `stt-worker`). `finalize-worker` runs a different consumer (`audio.session.finalize`) than `stt-worker` (`audio.raw.chunks`, `ai.analysis.requests`) — it is not a replacement. Unless something outside this compose file runs `stt-worker` separately, production has no consumer for the Kafka audio-transcription topics described below. See [[Deploy — Production Compose]] and flagged to the user as a probable gap, not fixed here.
+
 ## Related
 
 - [[Audio System — Operations]] — bring-up + troubleshooting
@@ -170,3 +173,4 @@ All audio services share the external `hokimiyat_network` bridge. Inside the net
 - [[Audio System — Phase 1 Status]] — what's wired today
 - [[AI Analysis — Local LLM]] — llama-server tuning + model swap
 - [[Audio System — Recorder Hardening]] — front-end recorder lifecycle + auth
+- [[Deploy — Production Compose]] — production compose topology (different service set)

@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,6 +81,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.component.DeadlineLabel
+import uz.hokimiyat.core.designsystem.component.DeadlineUnit
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.kanban.domain.KANBAN_COLUMNS
 import uz.hokimiyat.feature.kanban.domain.KanbanSort
@@ -407,7 +412,7 @@ private fun ColumnTabs(
                 Surface(
                     color = bg,
                     contentColor = fg,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = scaledRadius(8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
@@ -434,7 +439,7 @@ private fun TabContent(status: TaskStatus, count: Int, active: Boolean) {
         Text(
             text = statusLabel(status),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -530,7 +535,7 @@ private fun DraggableCard(
 private fun KanbanCardSurface(card: KanbanUiCard, ghost: Boolean) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         border = BorderStroke(
             width = if (ghost) 2.dp else 1.dp,
             color = if (ghost) MaterialTheme.colorScheme.primary
@@ -555,7 +560,7 @@ private fun KanbanCardSurface(card: KanbanUiCard, ghost: Boolean) {
                 Text(
                     text = card.title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -607,7 +612,7 @@ private fun Pill(text: String, background: Color, foreground: Color) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
@@ -630,11 +635,13 @@ private fun DeadlineLabel(deadline: Instant?, status: TaskStatus) {
         soon -> "⏰ "
         else -> ""
     }
-    Text(
-        text = prefix + formatDeadline(deadline),
-        style = MaterialTheme.typography.labelSmall,
+    val (text, unit) = formatDeadline(deadline)
+    DeadlineLabel(
+        text = prefix + text,
+        unit = unit,
         color = color,
-        fontWeight = FontWeight.Medium,
+        textStyle = MaterialTheme.typography.labelSmall,
+        fontWeight = biasedWeight(FontWeight.Medium),
     )
 }
 
@@ -680,7 +687,7 @@ private fun AvatarBadge(
             text = initial,
             style = MaterialTheme.typography.labelSmall,
             color = foreground,
-            fontWeight = FontWeight.Bold,
+            fontWeight = biasedWeight(FontWeight.Bold),
         )
     }
 }
@@ -758,18 +765,23 @@ private fun MoveErrorBanner(message: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun formatDeadline(deadline: Instant?): String {
-    if (deadline == null) return stringResource(I18nR.string.common_dash)
+private fun formatDeadline(deadline: Instant?): Pair<String, DeadlineUnit> {
+    if (deadline == null) {
+        return stringResource(I18nR.string.common_dash) to DeadlineUnit.Date
+    }
     val now = Instant.now()
     val diff = Duration.between(now, deadline)
     val absDays = kotlin.math.abs(diff.toDays())
     return when {
         absDays < 1 -> {
-            val hours = kotlin.math.abs(diff.toHours())
-            "${hours}${stringResource(I18nR.string.common_unit_hour)}"
+            val hours = kotlin.math.abs(diff.toHours()).toInt()
+            pluralStringResource(I18nR.plurals.common_dur_hour, hours, hours) to DeadlineUnit.Hours
         }
-        absDays < 7 -> "${diff.toDays()}${stringResource(I18nR.string.common_unit_day)}"
-        else -> deadline.atZone(ZoneId.systemDefault()).format(DATE_FMT)
+        absDays < 7 -> {
+            val days = diff.toDays().toInt()
+            pluralStringResource(I18nR.plurals.common_dur_day, days, days) to DeadlineUnit.Days
+        }
+        else -> deadline.atZone(ZoneId.systemDefault()).format(DATE_FMT) to DeadlineUnit.Date
     }
 }
 
@@ -905,7 +917,7 @@ private fun ViewBarChip(
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -942,7 +954,7 @@ private fun FilterChipsRow(
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text(stringResource(I18nR.string.kanban_search)) },
                 singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = scaledRadius(20.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 40.dp),
@@ -967,7 +979,7 @@ private fun FilterChipsRow(
                     Text(
                         text = "×",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -1004,7 +1016,7 @@ private fun ViewsSheet(
             Text(
                 text = stringResource(I18nR.string.kanban_saved_views),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
 
             // Default — clears active view + resets config.
@@ -1124,7 +1136,7 @@ private fun ColumnsSheet(
             Text(
                 text = stringResource(I18nR.string.kanban_columns),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
             KANBAN_COLUMNS.forEach { status ->
                 val checked = status in visible
@@ -1139,7 +1151,7 @@ private fun ColumnsSheet(
                     Box(
                         modifier = Modifier
                             .size(20.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(scaledRadius(4.dp))
                             .background(
                                 if (checked) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.surfaceVariant,
@@ -1151,7 +1163,7 @@ private fun ColumnsSheet(
                                 text = "✓",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = biasedWeight(FontWeight.Bold),
                             )
                         }
                     }
@@ -1199,7 +1211,7 @@ private fun SaveViewSheet(
             Text(
                 text = stringResource(I18nR.string.kanban_save_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
             Text(
                 text = stringResource(I18nR.string.kanban_save_name),
@@ -1213,7 +1225,7 @@ private fun SaveViewSheet(
                     Text(stringResource(I18nR.string.kanban_save_name_placeholder))
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = scaledRadius(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
             if (errorText != null) {

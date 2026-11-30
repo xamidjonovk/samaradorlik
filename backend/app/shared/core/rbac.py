@@ -25,6 +25,33 @@ ROLE_HIERARCHY = [
 
 
 class Permission(str, Enum):
+    # AI Hokimlik — evidence-backed council, simulation and governed actions
+    AI_COMMAND_VIEW = "ai_command:view"
+    AI_COMMAND_CREATE_CASE = "ai_command:create_case"
+    AI_COMMAND_RUN_COUNCIL = "ai_command:run_council"
+    AI_COMMAND_VIEW_EVIDENCE = "ai_command:view_evidence"
+    AI_COMMAND_SIMULATE = "ai_command:simulate"
+    AI_COMMAND_PROPOSE_ACTION = "ai_command:propose_action"
+    AI_COMMAND_APPROVE_ACTION = "ai_command:approve_action"
+    AI_COMMAND_EXECUTE_ACTION = "ai_command:execute_action"
+    AI_COMMAND_MANAGE_MISSION = "ai_command:manage_mission"
+    AI_COMMAND_ADMIN = "ai_command:admin"
+
+    # Muammoli vaziyatlar — adaptive 3–5 Whys and hierarchical routing
+    PROBLEM_CREATE = "problem:create"
+    PROBLEM_VIEW_OWN = "problem:view_own"
+    PROBLEM_ANSWER_REQUEST = "problem:answer_request"
+    PROBLEM_SUBMIT_TO_LEADER = "problem:submit_to_leader"
+    PROBLEM_MESSAGE = "problem:message"
+    PROBLEM_VIEW_LEADER_INBOX = "problem:view_leader_inbox"
+    PROBLEM_TRIAGE = "problem:triage"
+    PROBLEM_REMIND = "problem:remind"
+    PROBLEM_ESCALATE = "problem:escalate"
+    PROBLEM_ROUTE_TO_COUNCIL = "problem:route_to_council"
+    PROBLEM_RESOLVE = "problem:resolve"
+    PROBLEM_VIEW_RESTRICTED = "problem:view_restricted"
+    PROBLEM_VIEW_RESTRICTED_IDENTITY = "problem:view_restricted_identity"
+
     # Tasks
     TASK_CREATE = "task:create"
     TASK_READ = "task:read"
@@ -63,6 +90,35 @@ class Permission(str, Enum):
     # Recurrences
     RECURRENCE_ADMIN = "recurrence:admin"   # manage recurring task templates
 
+    # Region analytics (Toshkent viloyati hududiy analitik platforma)
+    REGION_VIEW = "region:view"             # view regional analytics dashboards
+
+    # Virtual office (kotibiyat — ovozli kotib + dinamik virtual ofis)
+    VIRTUAL_OFFICE_VIEW = "virtual_office:view"      # open virtual office + dept structure
+    VIRTUAL_OFFICE_MANAGE = "virtual_office:manage"  # create tasks via voice/chat agent
+
+    # Dashboard widgets
+    DASHBOARD_REGION_MAP = "dashboard:region_map"  # interactive region map widget on the dashboard
+    DASHBOARD_PRICE_TICKER = "dashboard:price_ticker"  # auto-scrolling narx (price) ticker board on the dashboard
+
+    # Dashboardga fayllar (admin biriktirgan davriy Excel topshiriqlari)
+    DASHBOARD_FILES_VIEW = "dashboard_files:view"  # own assigned items page + sidebar
+    DASHBOARD_FILES_MANAGE = "dashboard_files:manage"  # create/assign items + categories
+
+    # Org tree (tashkiliy daraxt — bo'lim → xodim → joriy ish hajmi)
+    ORG_TREE_VIEW = "org_tree:view"  # view the org/department employee tree; default admin-only
+
+    # Staff monitoring (xodimlar nazorati — bo'lim → rahbar → xodim faolligi)
+    STAFF_VIEW = "staff:view"  # view staff activity heatmaps; default-deny, per-user grant only
+
+    # Majlislar (rejalashtirilgan majlis — sana, ishtirokchilar, Telegram eslatma).
+    # MAJLIS_CREATE is seeded to every role so today's "anyone can create"
+    # behaviour is unchanged; the admin later narrows it without touching a
+    # single endpoint (see majlis/service.assert_can_include).
+    MAJLIS_CREATE = "majlis:create"      # create / edit own / cancel own
+    MAJLIS_MANAGE = "majlis:manage"      # edit or delete someone else's meeting
+    MAJLIS_VIEW_ALL = "majlis:view_all"  # see meetings you are not part of
+
     # Admin
     ADMIN_USERS = "admin:users"
     ADMIN_DEPARTMENTS = "admin:departments"
@@ -79,6 +135,8 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.REPORT_VIEW,
         Permission.REPORT_EXPORT,
         Permission.STARTUP_READ,
+        Permission.REGION_VIEW,
+        Permission.PROBLEM_VIEW_OWN,
     },
     Role.REVIEWER: {
         # Core review permissions
@@ -89,6 +147,11 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         # Creating and reading tasks (approve mints a real Task row)
         Permission.TASK_CREATE,
         Permission.TASK_READ,
+        Permission.PROBLEM_CREATE,
+        Permission.PROBLEM_VIEW_OWN,
+        Permission.PROBLEM_ANSWER_REQUEST,
+        Permission.PROBLEM_SUBMIT_TO_LEADER,
+        Permission.PROBLEM_MESSAGE,
     },
     Role.XODIM: {
         Permission.TASK_READ,
@@ -101,6 +164,19 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_TRANSITION,
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
+        Permission.REGION_VIEW,
+        Permission.DASHBOARD_FILES_VIEW,
+        Permission.PROBLEM_CREATE,
+        Permission.PROBLEM_VIEW_OWN,
+        Permission.PROBLEM_ANSWER_REQUEST,
+        Permission.PROBLEM_SUBMIT_TO_LEADER,
+        Permission.PROBLEM_MESSAGE,
+        Permission.AI_COMMAND_VIEW,
+        Permission.AI_COMMAND_CREATE_CASE,
+        Permission.AI_COMMAND_RUN_COUNCIL,
+        Permission.AI_COMMAND_VIEW_EVIDENCE,
+        Permission.AI_COMMAND_SIMULATE,
+        Permission.AI_COMMAND_PROPOSE_ACTION,
     },
     Role.BOLIM_BOSHLIGHI: {
         Permission.TASK_CREATE,
@@ -121,6 +197,28 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.STARTUP_TRANSITION,
         Permission.STARTUP_MANAGE_FILES,
         Permission.STARTUP_MANAGE_MEMBERS,
+        Permission.REGION_VIEW,
+        # Virtual office — department heads own a v-office over their members
+        Permission.VIRTUAL_OFFICE_VIEW,
+        Permission.VIRTUAL_OFFICE_MANAGE,
+        Permission.DASHBOARD_FILES_VIEW,
+        Permission.PROBLEM_CREATE,
+        Permission.PROBLEM_VIEW_OWN,
+        Permission.PROBLEM_ANSWER_REQUEST,
+        Permission.PROBLEM_SUBMIT_TO_LEADER,
+        Permission.PROBLEM_MESSAGE,
+        Permission.PROBLEM_VIEW_LEADER_INBOX,
+        Permission.PROBLEM_TRIAGE,
+        Permission.PROBLEM_REMIND,
+        Permission.PROBLEM_ESCALATE,
+        Permission.PROBLEM_ROUTE_TO_COUNCIL,
+        Permission.PROBLEM_RESOLVE,
+        Permission.AI_COMMAND_VIEW,
+        Permission.AI_COMMAND_CREATE_CASE,
+        Permission.AI_COMMAND_RUN_COUNCIL,
+        Permission.AI_COMMAND_VIEW_EVIDENCE,
+        Permission.AI_COMMAND_SIMULATE,
+        Permission.AI_COMMAND_PROPOSE_ACTION,
     },
     Role.RAHBAR: {
         Permission.TASK_CREATE,
@@ -153,6 +251,32 @@ ROLE_PERMISSIONS: dict[Role, Set[Permission]] = {
         Permission.CANDIDATE_APPROVE,
         Permission.CANDIDATE_REJECT,
         Permission.CANDIDATE_REASSIGN_AUDIO,
+        # Region analytics
+        Permission.REGION_VIEW,
+        # Virtual office — Raxbar owns the top office over all level-2 heads
+        Permission.VIRTUAL_OFFICE_VIEW,
+        Permission.VIRTUAL_OFFICE_MANAGE,
+        Permission.DASHBOARD_FILES_VIEW,
+        Permission.AI_COMMAND_VIEW,
+        Permission.AI_COMMAND_CREATE_CASE,
+        Permission.AI_COMMAND_RUN_COUNCIL,
+        Permission.AI_COMMAND_VIEW_EVIDENCE,
+        Permission.AI_COMMAND_SIMULATE,
+        Permission.AI_COMMAND_PROPOSE_ACTION,
+        Permission.AI_COMMAND_APPROVE_ACTION,
+        Permission.AI_COMMAND_MANAGE_MISSION,
+        Permission.PROBLEM_CREATE,
+        Permission.PROBLEM_VIEW_OWN,
+        Permission.PROBLEM_ANSWER_REQUEST,
+        Permission.PROBLEM_SUBMIT_TO_LEADER,
+        Permission.PROBLEM_MESSAGE,
+        Permission.PROBLEM_VIEW_LEADER_INBOX,
+        Permission.PROBLEM_TRIAGE,
+        Permission.PROBLEM_REMIND,
+        Permission.PROBLEM_ESCALATE,
+        Permission.PROBLEM_ROUTE_TO_COUNCIL,
+        Permission.PROBLEM_RESOLVE,
+        Permission.PROBLEM_VIEW_RESTRICTED,
     },
     Role.SUPER_ADMIN: set(Permission),  # all permissions (includes ADMIN_PERMISSIONS)
 }

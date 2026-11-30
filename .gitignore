@@ -37,6 +37,8 @@ lib/
 lib64/
 !frontend/src/lib/
 !frontend/src/lib/**
+!frontend/src/vo/lib/
+!frontend/src/vo/lib/**
 !shared/src/validators/**
 parts/
 sdist/
@@ -171,6 +173,7 @@ activemq-data/
 
 # Environments
 .env
+.env-prod
 .envrc
 .venv
 env/
@@ -263,3 +266,13 @@ skills/
 # A global "core" ignore (for core dumps) would otherwise drop them.
 !tools/skillgen/fragments/core/
 !tools/skillgen/fragments/core/**
+region_analyzer
+kotibiyat_uz.claude/.verify-blocks
+.claude/settings.local.json
+
+# Mashinaga xos compose overlaylari — portlar/stack nomlari har bir
+# developerda boshqacha, repoga tushmasin.
+docker-compose.javokhir.yml
+docker-compose.local.yml
+
+dashboard-project

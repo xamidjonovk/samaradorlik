@@ -11,17 +11,31 @@ import {
   fetchPermissionCatalog,
   fetchUserPermissions,
   updateUserOverrides,
-  type PermissionEntry,
   type UserOverride,
 } from "@/lib/permissionsApi";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { MSIcon } from "@/components/ui/ms-icon";
+import { cn } from "@/lib/utils";
+import {
+  CategorySection,
+  CollapseControls,
+  EmptyState,
+  LoadingState,
+  NoSearchResults,
+  PermissionCell,
+  PermissionPanel,
+  SearchBox,
+  Toolbar,
+  TriStateControl,
+  useCollapsedCategories,
+  useFilteredCatalog,
+  type OverrideState,
+} from "./shared";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-type OverrideState = "default" | "grant" | "deny";
 
 interface LocalOverride {
   state: OverrideState;
@@ -29,23 +43,15 @@ interface LocalOverride {
   showReason: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function groupByCategory(perms: PermissionEntry[]): Map<string, PermissionEntry[]> {
-  const map = new Map<string, PermissionEntry[]>();
-  for (const p of perms) {
-    const list = map.get(p.category) ?? [];
-    list.push(p);
-    map.set(p.category, list);
-  }
-  return map;
-}
+const EMPTY_OVERRIDE: LocalOverride = {
+  state: "default",
+  reason: "",
+  showReason: false,
+};
 
 function computeEffective(
   roleDefaults: string[],
-  overrides: Map<string, LocalOverride>
+  overrides: Map<string, LocalOverride>,
 ): Set<string> {
   const base = new Set(roleDefaults);
   for (const [key, ov] of overrides.entries()) {
@@ -65,37 +71,36 @@ export function UserOverridesTab() {
   const currentUser = useAuthStore((s) => s.user);
 
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
 
-  // Load all users for picker
   const { data: users = [] } = useQuery({
     queryKey: ["admin", "users", "all-for-picker"],
     queryFn: () => usersApi.list({}).then((r) => r.data as User[]),
     staleTime: 60_000,
   });
 
-  // Load permission catalog
   const { data: catalog = [], isLoading: catalogLoading } = useQuery({
     queryKey: ["admin", "permissions", "catalog"],
     queryFn: fetchPermissionCatalog,
     staleTime: 60_000,
   });
 
-  // Load selected user's permissions
-  const {
-    data: userPerms,
-    isLoading: userPermsLoading,
-  } = useQuery({
+  const { data: userPerms, isLoading: userPermsLoading } = useQuery({
     queryKey: ["admin", "permissions", "user", selectedUserId],
     queryFn: () => fetchUserPermissions(selectedUserId!),
     enabled: !!selectedUserId,
     staleTime: 30_000,
   });
 
-  // Local override state
-  const [localOverrides, setLocalOverrides] = useState<Map<string, LocalOverride>>(new Map());
+  const { filtered, groups } = useFilteredCatalog(catalog, query);
+  const { open, toggle, openAll, collapseAll } = useCollapsedCategories();
+
+  const [localOverrides, setLocalOverrides] = useState<Map<string, LocalOverride>>(
+    new Map(),
+  );
   const [initialized, setInitialized] = useState<string | null>(null);
 
-  // Initialise local state when user data arrives
+  // Seed local state once the selected user's overrides arrive.
   if (userPerms && selectedUserId && initialized !== selectedUserId) {
     const m = new Map<string, LocalOverride>();
     for (const ov of userPerms.overrides) {
@@ -133,7 +138,7 @@ export function UserOverridesTab() {
       void qc.invalidateQueries({
         queryKey: ["admin", "permissions", "user", selectedUserId],
       });
-      // If editing self, refresh own permission cache
+      // If editing self, refresh own permission cache.
       if (selectedUserId === currentUser?.id) {
         void qc.invalidateQueries({ queryKey: PERMISSIONS_QUERY_KEY });
       }
@@ -143,46 +148,36 @@ export function UserOverridesTab() {
     },
   });
 
-  function setOverrideState(key: string, state: OverrideState) {
+  function updateOverride(key: string, patch: Partial<LocalOverride>) {
     setLocalOverrides((prev) => {
       const next = new Map(prev);
-      const existing = next.get(key) ?? { state: "default", reason: "", showReason: false };
-      next.set(key, { ...existing, state });
+      next.set(key, { ...(next.get(key) ?? EMPTY_OVERRIDE), ...patch });
       return next;
     });
   }
 
-  function setReason(key: string, reason: string) {
-    setLocalOverrides((prev) => {
-      const next = new Map(prev);
-      const existing = next.get(key) ?? { state: "default", reason: "", showReason: false };
-      next.set(key, { ...existing, reason });
-      return next;
-    });
-  }
+  const configuredCount = Array.from(localOverrides.values()).filter(
+    (o) => o.state !== "default",
+  ).length;
+  const searching = query.trim().length > 0;
 
-  function toggleShowReason(key: string) {
-    setLocalOverrides((prev) => {
-      const next = new Map(prev);
-      const existing = next.get(key) ?? { state: "default", reason: "", showReason: false };
-      next.set(key, { ...existing, showReason: !existing.showReason });
-      return next;
-    });
-  }
-
-  const grouped = groupByCategory(catalog);
-
-  // Warn if editing self and effective set loses admin:permissions
+  // Warn if editing self and the effective set loses admin:permissions.
   const selfWarning =
     selectedUserId === currentUser?.id && !effective.has("admin:permissions");
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* User picker */}
-      <div className="flex items-center gap-3">
-        <label className="text-sm font-medium shrink-0">Foydalanuvchi:</label>
+      <div className="flex flex-wrap items-center gap-2">
+        <label
+          htmlFor="user-picker"
+          className="shrink-0 text-sm font-medium text-muted-foreground"
+        >
+          Foydalanuvchi
+        </label>
         <select
-          className="flex h-9 w-full max-w-xs rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm"
+          id="user-picker"
+          className="h-9 w-full max-w-xs rounded-md border border-input bg-background px-3 text-sm shadow-sm"
           value={selectedUserId ?? ""}
           onChange={(e) => {
             const id = e.target.value;
@@ -198,162 +193,172 @@ export function UserOverridesTab() {
             </option>
           ))}
         </select>
+        {selectedUserId && configuredCount > 0 && (
+          <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+            {configuredCount} ta sozlangan
+          </span>
+        )}
       </div>
 
-      {!selectedUserId && (
-        <div className="flex items-center justify-center h-32 text-muted-foreground text-sm border rounded-md">
-          Foydalanuvchini tanlang
-        </div>
-      )}
+      {!selectedUserId && <EmptyState message="Foydalanuvchini tanlang" />}
 
-      {selectedUserId && (catalogLoading || userPermsLoading) && (
-        <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">
-          Yuklanmoqda...
-        </div>
-      )}
+      {selectedUserId && (catalogLoading || userPermsLoading) && <LoadingState />}
 
       {selectedUserId && userPerms && !catalogLoading && (
-        <>
+        <PermissionPanel>
           {selfWarning && (
-            <div className="rounded-md border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-              Diqqat: &quot;admin:permissions&quot; ruxsatini inkor etmoqdasiz. Saqlasangiz,
-              bu sahifaga kira olmasligingiz mumkin.
+            <div className="flex gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <MSIcon name="warning" className="mt-px shrink-0 text-[15px]" />
+              <p>
+                Diqqat: &laquo;admin:permissions&raquo; ruxsatini inkor etmoqdasiz.
+                Saqlasangiz, bu sahifaga kira olmasligingiz mumkin.
+              </p>
             </div>
           )}
 
-          <div className="overflow-x-auto border rounded-md">
-            <table className="min-w-full text-sm">
-              <thead className="bg-muted/50 sticky top-0">
-                <tr>
-                  <th className="text-left px-3 py-2 font-medium min-w-[200px]">Ruxsat</th>
-                  <th className="px-3 py-2 font-medium text-center min-w-[120px]">
-                    Rol asosiy
-                  </th>
-                  <th className="px-3 py-2 font-medium text-center min-w-[200px]">Override</th>
-                  <th className="px-3 py-2 font-medium text-center min-w-[80px]">
-                    Natija
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {Array.from(grouped.entries()).map(([category, perms]) => (
-                  <>
-                    <tr key={`cat-${category}`} className="bg-muted/20">
-                      <td
-                        colSpan={4}
-                        className="px-3 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-                      >
-                        {category}
-                      </td>
-                    </tr>
-                    {perms.map((perm) => {
-                      const roleHas = userPerms.role_defaults.includes(perm.key);
-                      const ov = localOverrides.get(perm.key) ?? {
-                        state: "default",
-                        reason: "",
-                        showReason: false,
-                      };
-                      const isEffective = effective.has(perm.key);
-
-                      return (
-                        <tr
-                          key={perm.key}
-                          className="border-t border-border/50 hover:bg-muted/10 transition-colors"
-                        >
-                          {/* Perm label */}
-                          <td className="px-3 py-2">
-                            <div className="font-medium">{perm.label_uz}</div>
-                            <div className="text-xs text-muted-foreground font-mono">
-                              {perm.key}
-                            </div>
-                          </td>
-
-                          {/* Role default badge */}
-                          <td className="px-3 py-2 text-center">
-                            <span
-                              className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
-                                roleHas
-                                  ? "bg-green-100 text-green-800"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
-                            >
-                              {roleHas ? "Ha" : "Yo'q"}
-                            </span>
-                          </td>
-
-                          {/* 3-state control */}
-                          <td className="px-3 py-2">
-                            <div className="flex items-center justify-center gap-1">
-                              {(["default", "grant", "deny"] as OverrideState[]).map((s) => (
-                                <button
-                                  key={s}
-                                  onClick={() => setOverrideState(perm.key, s)}
-                                  className={`rounded px-2 py-0.5 text-xs font-medium border transition-colors ${
-                                    ov.state === s
-                                      ? s === "grant"
-                                        ? "bg-green-600 text-white border-green-600"
-                                        : s === "deny"
-                                          ? "bg-destructive text-destructive-foreground border-destructive"
-                                          : "bg-primary text-primary-foreground border-primary"
-                                      : "bg-background text-muted-foreground border-input hover:border-foreground"
-                                  }`}
-                                >
-                                  {s === "default"
-                                    ? "Default"
-                                    : s === "grant"
-                                      ? "Ruxsat"
-                                      : "Inkor"}
-                                </button>
-                              ))}
-                              {ov.state !== "default" && (
-                                <button
-                                  onClick={() => toggleShowReason(perm.key)}
-                                  className="ml-1 text-xs text-muted-foreground underline"
-                                >
-                                  {ov.showReason ? "Yashirish" : "Sabab"}
-                                </button>
-                              )}
-                            </div>
-                            {ov.showReason && ov.state !== "default" && (
-                              <div className="mt-1">
-                                <Textarea
-                                  rows={2}
-                                  placeholder="Sabab (ixtiyoriy)"
-                                  value={ov.reason}
-                                  onChange={(e) => setReason(perm.key, e.target.value)}
-                                  className="text-xs"
-                                />
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Effective result */}
-                          <td className="px-3 py-2 text-center">
-                            <span
-                              className={`inline-block h-3 w-3 rounded-full ${
-                                isEffective ? "bg-green-500" : "bg-muted-foreground/40"
-                              }`}
-                              title={isEffective ? "Ruxsat bor" : "Ruxsat yo'q"}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex justify-end">
+          <Toolbar>
+            <SearchBox value={query} onChange={setQuery} resultCount={filtered.length} />
+            <CollapseControls
+              onExpandAll={() => openAll(groups.map(([c]) => c))}
+              onCollapseAll={collapseAll}
+            />
             <Button
-              disabled={saveOverrides.isPending}
+              size="sm"
+              className="ml-auto"
+              loading={saveOverrides.isPending}
               onClick={() => saveOverrides.mutate()}
             >
               {saveOverrides.isPending ? "Saqlanmoqda..." : "Saqlash"}
             </Button>
-          </div>
-        </>
+          </Toolbar>
+
+          {groups.length === 0 ? (
+            <NoSearchResults query={query} />
+          ) : (
+            <div className="rounded-md border">
+              <table className="w-full table-fixed text-sm">
+                <thead className="sticky top-[var(--perm-toolbar-h,0px)] z-10 bg-muted shadow-[0_1px_0_0_hsl(var(--border))]">
+                  <tr>
+                    <th className="w-[38%] px-3 py-2.5 text-left font-medium">
+                      Ruxsat
+                    </th>
+                    <th className="w-[10%] px-3 py-2.5 text-center font-medium">
+                      Rol
+                    </th>
+                    <th className="w-[42%] px-3 py-2.5 text-center font-medium">
+                      Override
+                    </th>
+                    <th className="w-[10%] px-3 py-2.5 text-center font-medium">
+                      Natija
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.map(([category, perms]) => {
+                    const isOpen = searching || open.has(category);
+                    return (
+                      <CategorySection
+                        key={category}
+                        category={category}
+                        count={perms.length}
+                        isOpen={isOpen}
+                        onToggle={() => toggle(category)}
+                        columns={4}
+                      >
+                        {perms.map((perm) => {
+                          const roleHas = userPerms.role_defaults.includes(perm.key);
+                          const ov = localOverrides.get(perm.key) ?? EMPTY_OVERRIDE;
+                          const isEffective = effective.has(perm.key);
+
+                          return (
+                            <tr
+                              key={perm.key}
+                              className="border-t border-border/40 transition-colors hover:bg-muted/20"
+                            >
+                              <PermissionCell perm={perm} />
+
+                              {/* Role default */}
+                              <td className="px-3 py-2 text-center">
+                                {/* Tooltip sits on the wrapper: MSIcon forwards
+                                    Iconify props, which do not include title. */}
+                                <span
+                                  className="inline-flex"
+                                  title={roleHas ? "Rolda bor" : "Rolda yo'q"}
+                                >
+                                  <MSIcon
+                                    name={roleHas ? "check_circle" : "remove"}
+                                    className={cn(
+                                      "text-[16px]",
+                                      roleHas
+                                        ? "text-emerald-600"
+                                        : "text-muted-foreground/40",
+                                    )}
+                                  />
+                                </span>
+                              </td>
+
+                              {/* Override control */}
+                              <td className="px-3 py-2">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <TriStateControl
+                                    value={ov.state}
+                                    onChange={(s) => updateOverride(perm.key, { state: s })}
+                                  />
+                                  {ov.state !== "default" && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateOverride(perm.key, {
+                                          showReason: !ov.showReason,
+                                        })
+                                      }
+                                      className="text-muted-foreground transition-colors hover:text-foreground"
+                                      title="Sabab"
+                                      aria-label="Sabab kiritish"
+                                    >
+                                      <MSIcon
+                                        name={ov.reason ? "comment" : "add_comment"}
+                                        className="text-[16px]"
+                                      />
+                                    </button>
+                                  )}
+                                </div>
+                                {ov.showReason && ov.state !== "default" && (
+                                  <Textarea
+                                    rows={2}
+                                    placeholder="Sabab (ixtiyoriy)"
+                                    value={ov.reason}
+                                    onChange={(e) =>
+                                      updateOverride(perm.key, { reason: e.target.value })
+                                    }
+                                    className="mt-1.5 text-xs"
+                                  />
+                                )}
+                              </td>
+
+                              {/* Effective result */}
+                              <td className="px-3 py-2 text-center">
+                                <span
+                                  className={cn(
+                                    "inline-block h-2.5 w-2.5 rounded-full",
+                                    isEffective
+                                      ? "bg-emerald-500"
+                                      : "bg-muted-foreground/30",
+                                  )}
+                                  title={isEffective ? "Ruxsat bor" : "Ruxsat yo'q"}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </CategorySection>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </PermissionPanel>
       )}
     </div>
   );

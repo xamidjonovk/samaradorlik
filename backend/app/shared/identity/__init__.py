@@ -11,9 +11,15 @@ from app.shared.identity.lookup import (
     find_active_rahbar_ids,
     walk_department_chain,
 )
+from app.shared.identity.telegram_linked import (
+    WithTelegramLinked,
+    derive_telegram_linked,
+)
 
 __all__ = [
     "DepartmentNode",
     "find_active_rahbar_ids",
     "walk_department_chain",
+    "WithTelegramLinked",
+    "derive_telegram_linked",
 ]

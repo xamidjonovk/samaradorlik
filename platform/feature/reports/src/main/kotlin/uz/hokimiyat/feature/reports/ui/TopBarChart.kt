@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 
 /**
  * Compose-Canvas equivalent of mobile's `react-native-svg` top-10 bar chart.
@@ -47,8 +48,9 @@ fun TopBarChart(rows: List<KpiRow>, modifier: Modifier = Modifier) {
     val nameStyle = remember(nameColor) {
         TextStyle(color = nameColor, fontSize = 11.sp)
     }
-    val pctStyle = remember(pctColor) {
-        TextStyle(color = pctColor, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    val pctWeight = biasedWeight(FontWeight.Medium)
+    val pctStyle = remember(pctColor, pctWeight) {
+        TextStyle(color = pctColor, fontSize = 10.sp, fontWeight = pctWeight)
     }
 
     val totalHeightDp = ROW_HEIGHT_DP * rows.size + 8

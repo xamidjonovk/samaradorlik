@@ -24,7 +24,10 @@ from alembic import op
 revision = "c3d4e5f6a7b8"
 down_revision = "b2c3d4e5f6a7"
 branch_labels = None
-depends_on = None
+# The `permissions` / `role_permissions` tables are created by dd04ee05ff06 on a
+# parallel branch. Without this dependency Alembic may run this data seed before
+# those tables exist, so replaying from base fails with UndefinedTable.
+depends_on = "dd04ee05ff06"
 
 
 NEW_PERMISSIONS = [

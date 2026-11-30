@@ -16,13 +16,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user, require_permission
+from app.domains.departments.models import Department
 from app.domains.permissions import service as perm_service
 from app.domains.permissions.models import (
+    DepartmentPermissionOverride,
     PermissionCatalog,
     RolePermission,
     UserPermissionOverride,
 )
+from app.domains.permissions.nav import NAV_HREF, NAV_ORDER
 from app.domains.permissions.schemas import (
+    DepartmentOverrideItem,
+    DepartmentOverridesUpdate,
+    DepartmentPermissionDetail,
+    MyNavOut,
     MyPermissionsOut,
     PermissionOut,
     RoleMatrixOut,
@@ -315,6 +322,129 @@ async def update_user_overrides(
 
 
 # ---------------------------------------------------------------------------
+# GET /admin/permissions/departments/{department_id}
+# ---------------------------------------------------------------------------
+
+async def _get_department_or_404(department_id: UUID, db: AsyncSession) -> Department:
+    department = (await db.execute(
+        select(Department).where(Department.id == department_id)
+    )).scalar_one_or_none()
+    if not department:
+        raise HTTPException(status_code=404, detail="Department not found")
+    return department
+
+
+@router.get(
+    "/admin/permissions/departments/{department_id}",
+    response_model=DepartmentPermissionDetail,
+)
+async def get_department_permissions(
+    department_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(_require_admin_perm),
+):
+    department = await _get_department_or_404(department_id, db)
+
+    rows = (await db.execute(
+        select(DepartmentPermissionOverride).where(
+            DepartmentPermissionOverride.department_id == department_id
+        )
+    )).scalars().all()
+
+    return DepartmentPermissionDetail(
+        department_id=department.id,
+        department_name=department.name,
+        overrides=[
+            DepartmentOverrideItem(
+                key=row.permission_key,
+                allow=row.allow,
+                reason=row.reason,
+                granted_at=row.granted_at,
+                granted_by_user_id=row.granted_by_user_id,
+            )
+            for row in rows
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# PUT /admin/permissions/departments/{department_id} — replace overrides
+# ---------------------------------------------------------------------------
+
+@router.put(
+    "/admin/permissions/departments/{department_id}",
+    status_code=status.HTTP_200_OK,
+)
+async def update_department_overrides(
+    department_id: UUID,
+    body: DepartmentOverridesUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(_require_admin_perm),
+):
+    await _get_department_or_404(department_id, db)
+
+    # Validate all keys exist in the catalog.
+    if body.overrides:
+        incoming_keys = [o.key for o in body.overrides]
+        result = await db.execute(
+            select(PermissionCatalog.key).where(PermissionCatalog.key.in_(incoming_keys))
+        )
+        unknown = set(incoming_keys) - set(result.scalars().all())
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown permission keys: {sorted(unknown)}")
+
+    old_result = await db.execute(
+        select(DepartmentPermissionOverride).where(
+            DepartmentPermissionOverride.department_id == department_id
+        )
+    )
+    old_overrides = {row.permission_key: row.allow for row in old_result.scalars().all()}
+
+    # Atomic replace.
+    await db.execute(
+        delete(DepartmentPermissionOverride).where(
+            DepartmentPermissionOverride.department_id == department_id
+        )
+    )
+    for override in body.overrides:
+        db.add(DepartmentPermissionOverride(
+            department_id=department_id,
+            permission_key=override.key,
+            allow=override.allow,
+            reason=override.reason,
+            granted_by_user_id=current_user.id,
+        ))
+
+    new_overrides = {o.key: o.allow for o in body.overrides}
+    diff = {
+        "added": sorted(k for k in new_overrides if k not in old_overrides),
+        "removed": sorted(k for k in old_overrides if k not in new_overrides),
+        "changed": sorted(
+            k for k in new_overrides
+            if k in old_overrides and new_overrides[k] != old_overrides[k]
+        ),
+    }
+
+    db.add(AuditLog(
+        id=uuid.uuid4(),
+        entity_type="department",
+        entity_id=str(department_id),
+        action="permission.department.update",
+        old_data={"overrides": old_overrides},
+        new_data={"overrides": new_overrides, "diff": diff},
+        user_id=current_user.id,
+        user_email=current_user.email,
+    ))
+
+    await db.commit()
+
+    redis = _get_redis()
+    await perm_service.invalidate_department(department_id, db, redis)
+
+    return {"department_id": str(department_id), "overrides": len(body.overrides), "diff": diff}
+
+
+# ---------------------------------------------------------------------------
 # GET /me/permissions — effective permissions for current user
 # ---------------------------------------------------------------------------
 
@@ -326,3 +456,27 @@ async def my_permissions(
     redis = _get_redis()
     effective = await perm_service.get_effective_permissions(current_user, db=db, redis=redis)
     return MyPermissionsOut(permissions=sorted(effective))
+
+
+# ---------------------------------------------------------------------------
+# GET /me/nav — permitted sidebar modules + login landing page
+# ---------------------------------------------------------------------------
+
+@router.get("/me/nav", response_model=MyNavOut)
+async def my_nav(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Sidebar modules this user may see, in sidebar order.
+
+    ``landing_href`` is the first permitted module — where login redirects to.
+    It is None only if the user has no nav permission at all, which the
+    resolver's DEFAULT_NAV_KEYS fallback normally prevents.
+    """
+    redis = _get_redis()
+    effective = await perm_service.get_effective_permissions(current_user, db=db, redis=redis)
+
+    permitted = [key for key in NAV_ORDER if key in effective]
+    landing = NAV_HREF[permitted[0]] if permitted else None
+
+    return MyNavOut(nav_keys=permitted, landing_href=landing)

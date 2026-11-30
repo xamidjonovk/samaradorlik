@@ -40,6 +40,25 @@ export async function createAudioSession(
   return (await res.json()) as AudioSessionDTO;
 }
 
+export async function uploadMeetingDocument(file: File): Promise<AudioSessionDTO> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiFetch(`${BASE}/sessions/document`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = await res.text();
+    try {
+      detail = JSON.parse(detail)?.detail ?? detail;
+    } catch {
+      // Keep the raw server response.
+    }
+    throw new Error(detail || `uploadMeetingDocument: ${res.status}`);
+  }
+  return (await res.json()) as AudioSessionDTO;
+}
+
 export async function endAudioSession(
   sessionId: string
 ): Promise<AudioSessionEndDTO> {
@@ -138,14 +157,56 @@ export interface SessionUtterancesDTO {
   utterances: UtteranceDTO[];
 }
 
+/** Error carrying the HTTP status so the UI can pick a friendly message. */
+export class TranscriptError extends Error {
+  status: number;
+  detail: string;
+  constructor(status: number, detail: string) {
+    super(`getSessionUtterances: ${status} ${detail}`);
+    this.name = "TranscriptError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
 export async function getSessionUtterances(
   sessionId: string
 ): Promise<SessionUtterancesDTO> {
   const res = await apiFetch(`${BASE}/sessions/${sessionId}/utterances`);
   if (!res.ok) {
-    throw new Error(`getSessionUtterances: ${res.status} ${await res.text()}`);
+    let detail = "";
+    try {
+      const body = await res.json();
+      detail = body?.detail ?? JSON.stringify(body);
+    } catch {
+      detail = await res.text().catch(() => "");
+    }
+    throw new TranscriptError(res.status, detail);
   }
   return (await res.json()) as SessionUtterancesDTO;
+}
+
+/**
+ * Retry finalization for a session stuck in ERROR (e.g. gemini_empty_response,
+ * no chunks in MinIO). Resets status to PROCESSING server-side and re-publishes
+ * the finalize signal — see backend/app/domains/audio/api.py::retry_finalize.
+ * Only valid when the session is currently ERROR (409 otherwise).
+ */
+export async function retryFinalize(sessionId: string): Promise<AudioSessionDTO> {
+  const res = await apiFetch(`${BASE}/sessions/${sessionId}/retry-finalize`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const body = await res.json();
+      detail = body?.detail ?? JSON.stringify(body);
+    } catch {
+      detail = await res.text().catch(() => "");
+    }
+    throw new TranscriptError(res.status, detail);
+  }
+  return (await res.json()) as AudioSessionDTO;
 }
 
 // ---------------------------------------------------------------------------

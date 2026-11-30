@@ -130,7 +130,7 @@ export default function AssignmentLocksPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={unlockMut.isPending}
+                        loading={unlockMut.isPending}
                         onClick={() => unlockMut.mutate(u.id)}
                         className="gap-1"
                       >

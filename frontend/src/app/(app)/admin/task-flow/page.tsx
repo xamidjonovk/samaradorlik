@@ -493,7 +493,8 @@ function RuleDialog({
             Bekor qilish
           </Button>
           <Button
-            disabled={!draft.name.trim() || invalidBand || save.isPending}
+            loading={save.isPending}
+            disabled={!draft.name.trim() || invalidBand}
             onClick={() => save.mutate()}
           >
             {save.isPending ? "Saqlanmoqda…" : "Saqlash"}
@@ -547,7 +548,7 @@ function DeleteRuleDialog({
           </Button>
           <Button
             variant="destructive"
-            disabled={remove.isPending}
+            loading={remove.isPending}
             onClick={() => remove.mutate()}
           >
             {remove.isPending ? "O'chirilmoqda…" : "O'chirish"}

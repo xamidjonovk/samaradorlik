@@ -20,6 +20,7 @@ from app.domains.permissions.service import (
     invalidate_user,
     invalidate_role,
 )
+from app.domains.permissions.nav import DEFAULT_NAV_KEYS
 from app.shared.core.rbac import Permission, Role
 
 
@@ -30,19 +31,25 @@ pytestmark = pytest.mark.asyncio
 # Helpers
 # ---------------------------------------------------------------------------
 
-def make_user(role: Role, user_id=None):
+def make_user(role: Role, user_id=None, department_id=None):
     u = MagicMock()
     u.id = user_id or uuid4()
     u.role = role
+    # Explicit, because a bare MagicMock attribute is truthy — that would make
+    # the resolver run its department query and consume a canned result the
+    # test did not intend for it. Department layering is covered separately in
+    # test_permissions_nav.py.
+    u.department_id = department_id
     return u
 
 
-def make_db(role_keys=None, overrides=None):
-    """Build a mock AsyncSession that returns preset data."""
-    db = AsyncMock()
+def make_db(role_keys=None, overrides=None, dept_overrides=None):
+    """Build a mock AsyncSession that returns preset data.
 
-    # We need to handle multiple execute calls in order:
-    # 1st call → role_permissions rows, 2nd call → user_permission_overrides rows
+    Call order in the resolver: role_permissions, then (only when the user has
+    a department) department_permission_overrides, then user overrides.
+    """
+    db = AsyncMock()
 
     role_rows = MagicMock()
     role_rows.scalars.return_value.all.return_value = role_keys or []
@@ -51,7 +58,14 @@ def make_db(role_keys=None, overrides=None):
     # overrides is list of (key, allow)
     override_rows.all.return_value = overrides or []
 
-    db.execute.side_effect = [role_rows, override_rows]
+    results = [role_rows]
+    if dept_overrides is not None:
+        dept_rows = MagicMock()
+        dept_rows.all.return_value = dept_overrides
+        results.append(dept_rows)
+    results.append(override_rows)
+
+    db.execute.side_effect = results
     return db
 
 
@@ -152,7 +166,9 @@ async def test_cache_miss_sets_cache():
     assert key == _cache_key(user.id)
     assert ttl == 60
     stored = set(json.loads(payload))
-    assert stored == {"task:read", "task:create"}
+    # This role grants no nav key, so the default sidebar is filled in before
+    # caching — the cached set is what /me/permissions will serve.
+    assert stored == {"task:read", "task:create"} | DEFAULT_NAV_KEYS
 
 
 async def test_cache_hit_no_db():

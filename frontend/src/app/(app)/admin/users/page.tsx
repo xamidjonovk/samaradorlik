@@ -1,10 +1,14 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
 import { departmentsApi, usersApi } from "@hokimiyat/shared/api";
-import type { Department, Role, User } from "@hokimiyat/shared/types";
+import type {
+  DepartmentTreeNode,
+  Role,
+  User,
+} from "@hokimiyat/shared/types";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -34,6 +39,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useImpersonation } from "@/hooks/use-impersonation";
+import { useAuthStore } from "@/store/authStore";
 
 const ROLES: { value: Role; label: string }[] = [
   { value: "super_admin", label: "Super admin" },
@@ -57,6 +64,45 @@ const LEVELS: { value: number; label: string }[] = [
   { value: 9, label: "9 — eng past" },
 ];
 
+// Same limits the backend enforces on /users/{id}/avatar.
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
+const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+// Ro'yxat qatoridagi kichik avatar. Rasm yo'q bo'lsa — initsiallar.
+function UserAvatar({
+  user,
+  className = "h-8 w-8 text-[11px]",
+}: {
+  user: Pick<User, "full_name" | "avatar_url">;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`${className} shrink-0 overflow-hidden rounded-full bg-muted flex items-center justify-center font-semibold text-muted-foreground`}
+    >
+      {user.avatar_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={user.avatar_url}
+          alt=""
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span>{initials(user.full_name)}</span>
+      )}
+    </div>
+  );
+}
+
 function levelBadgeClass(level: number): string {
   if (level <= 2) return "bg-red-100 text-red-700 hover:bg-red-100";
   if (level <= 4) return "bg-orange-100 text-orange-700 hover:bg-orange-100";
@@ -68,6 +114,28 @@ type ActiveFilter = "active" | "inactive" | "all";
 
 const NO_DEPT_KEY = "__no_dept__";
 
+interface DeptOption {
+  id: string;
+  name: string;
+  depth: number;
+}
+
+// DFS flatten of the department tree, carrying depth for indented rendering.
+function flattenDeptTree(
+  nodes: DepartmentTreeNode[],
+  depth = 0,
+): DeptOption[] {
+  const out: DeptOption[] = [];
+  for (const n of nodes) {
+    out.push({ id: n.id, name: n.name, depth });
+    out.push(...flattenDeptTree(n.children ?? [], depth + 1));
+  }
+  return out;
+}
+
+// Non-breaking spaces so leading indentation survives in Select option text.
+const deptIndent = (depth: number) => "  ".repeat(depth);
+
 export default function AdminUsersPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
@@ -78,7 +146,13 @@ export default function AdminUsersPage() {
   const [editTarget, setEditTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<User | null>(null);
   const [collapsedDepts, setCollapsedDepts] = useState<Set<string>>(new Set());
+
+  // Impersonatsiya faqat super_admin uchun (backend ham shuni talab qiladi;
+  // bu yerda menyuni yashirish uchun).
+  const me = useAuthStore((st) => st.user);
+  const canImpersonate = me?.role === "super_admin";
 
   const toggleDept = (key: string) =>
     setCollapsedDepts((prev) => {
@@ -115,10 +189,17 @@ export default function AdminUsersPage() {
         .then((r) => r.data as User[]),
   });
 
-  const { data: departments } = useQuery({
-    queryKey: ["departments", "flat"],
-    queryFn: () => departmentsApi.list().then((r) => r.data as Department[]),
+  const { data: deptTree } = useQuery({
+    queryKey: ["departments", "tree"],
+    queryFn: () =>
+      departmentsApi.tree().then((r) => r.data as DepartmentTreeNode[]),
   });
+
+  // Flat, depth-tagged list for filter + dialog selects (indented rendering).
+  const deptOptions = useMemo(
+    () => flattenDeptTree(deptTree ?? []),
+    [deptTree],
+  );
 
   const setActive = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
@@ -134,31 +215,63 @@ export default function AdminUsersPage() {
     },
   });
 
-  const deptName = (id?: string | null) =>
-    (id && departments?.find((d) => d.id === id)?.name) || "—";
-
+  // Group users by department, then emit groups in tree (DFS) order with the
+  // department's depth so the list mirrors the real hierarchy. Sub-departments
+  // nest under their parent instead of becoming separate alphabetical groups.
   const groups = useMemo(() => {
-    const buckets = new Map<string, { name: string; users: User[] }>();
+    const buckets = new Map<string, User[]>();
     for (const u of users ?? []) {
       const key = u.department_id ?? NO_DEPT_KEY;
-      const name = u.department_id ? deptName(u.department_id) : "Bo'limsiz";
-      if (!buckets.has(key)) buckets.set(key, { name, users: [] });
-      buckets.get(key)!.users.push(u);
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key)!.push(u);
     }
-    for (const b of buckets.values()) {
-      b.users.sort((a, c) => {
+    for (const arr of buckets.values()) {
+      arr.sort((a, c) => {
         const al = a.level ?? 9;
         const cl = c.level ?? 9;
         if (al !== cl) return al - cl;
         return a.full_name.localeCompare(c.full_name);
       });
     }
-    return Array.from(buckets.entries()).sort((a, c) => {
-      if (a[0] === NO_DEPT_KEY) return 1;
-      if (c[0] === NO_DEPT_KEY) return -1;
-      return a[1].name.localeCompare(c[1].name);
-    });
-  }, [users, departments]);
+
+    const out: Array<{
+      key: string;
+      name: string;
+      depth: number;
+      users: User[];
+    }> = [];
+    const emitted = new Set<string>();
+
+    const walk = (nodes: DepartmentTreeNode[], depth: number) => {
+      for (const n of nodes) {
+        const arr = buckets.get(n.id);
+        if (arr?.length) {
+          out.push({ key: n.id, name: n.name, depth, users: arr });
+          emitted.add(n.id);
+        }
+        walk(n.children ?? [], depth + 1);
+      }
+    };
+    walk(deptTree ?? [], 0);
+
+    // Departments with users but missing from the tree (stale/orphan) — keep
+    // them visible rather than silently dropping their members.
+    for (const [key, arr] of buckets) {
+      if (key === NO_DEPT_KEY || emitted.has(key)) continue;
+      out.push({ key, name: "—", depth: 0, users: arr });
+    }
+
+    const noDept = buckets.get(NO_DEPT_KEY);
+    if (noDept?.length) {
+      out.push({
+        key: NO_DEPT_KEY,
+        name: "Bo'limsiz",
+        depth: 0,
+        users: noDept,
+      });
+    }
+    return out;
+  }, [users, deptTree]);
 
   return (
     <div className="p-4 sm:p-6 space-y-4 max-w-6xl">
@@ -212,8 +325,9 @@ export default function AdminUsersPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Barcha bo&apos;limlar</SelectItem>
-            {(departments ?? []).map((d) => (
+            {deptOptions.map((d) => (
               <SelectItem key={d.id} value={d.id}>
+                {deptIndent(d.depth)}
                 {d.name}
               </SelectItem>
             ))}
@@ -257,7 +371,8 @@ export default function AdminUsersPage() {
             <span />
           </div>
           <div className="divide-y">
-            {groups.map(([key, group]) => {
+            {groups.map((group) => {
+              const key = group.key;
               const collapsed = collapsedDepts.has(key);
               return (
                 <div key={key}>
@@ -265,6 +380,7 @@ export default function AdminUsersPage() {
                     type="button"
                     onClick={() => toggleDept(key)}
                     className="w-full flex items-center gap-2 px-3 py-2 bg-muted/20 hover:bg-muted/40 text-left"
+                    style={{ paddingLeft: `${12 + group.depth * 20}px` }}
                   >
                     {collapsed ? (
                       <MSIcon name="chevron_right" className="h-3.5 w-3.5" />
@@ -281,8 +397,9 @@ export default function AdminUsersPage() {
                       <div
                         key={u.id}
                         className="grid grid-cols-[40px_1fr_120px_100px_60px_40px] items-center gap-2 px-3 py-2 hover:bg-muted/20"
+                        style={{ paddingLeft: `${12 + group.depth * 20}px` }}
                       >
-                        <span />
+                        <UserAvatar user={u} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="font-medium text-sm truncate">
@@ -293,6 +410,11 @@ export default function AdminUsersPage() {
                                 className="h-3.5 w-3.5 text-emerald-600"
                                 aria-label="2FA yoqilgan"
                               />
+                            )}
+                            {u.job_title && (
+                              <span className="text-[11px] text-muted-foreground truncate">
+                                · {u.job_title}
+                              </span>
                             )}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">
@@ -345,6 +467,14 @@ export default function AdminUsersPage() {
                             })
                           }
                           onResetPassword={() => setResetTarget(u)}
+                          onImpersonate={
+                            canImpersonate &&
+                            u.role !== "super_admin" &&
+                            u.id !== me?.id &&
+                            u.is_active !== false
+                              ? () => setImpersonateTarget(u)
+                              : undefined
+                          }
                           onDelete={() => setDeleteTarget(u)}
                         />
                       </div>
@@ -359,13 +489,13 @@ export default function AdminUsersPage() {
       <CreateUserDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        departments={departments ?? []}
+        departments={deptOptions}
         onCreated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
       />
 
       <EditUserDialog
         user={editTarget}
-        departments={departments ?? []}
+        departments={deptOptions}
         onClose={() => setEditTarget(null)}
         onUpdated={() => qc.invalidateQueries({ queryKey: ["admin-users"] })}
       />
@@ -381,6 +511,12 @@ export default function AdminUsersPage() {
         user={resetTarget}
         onClose={() => setResetTarget(null)}
       />
+
+      <ImpersonateDialog
+        user={impersonateTarget}
+        admin={me}
+        onClose={() => setImpersonateTarget(null)}
+      />
     </div>
   );
 }
@@ -391,6 +527,7 @@ function UserRowMenu({
   onEdit,
   onToggleActive,
   onResetPassword,
+  onImpersonate,
   onDelete,
 }: {
   user: User;
@@ -398,6 +535,8 @@ function UserRowMenu({
   onEdit: () => void;
   onToggleActive: () => void;
   onResetPassword: () => void;
+  /** undefined — joriy admin bu foydalanuvchiga kira olmaydi (menyu yashiriladi). */
+  onImpersonate?: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -429,6 +568,12 @@ function UserRowMenu({
           <MSIcon name="key" className="h-4 w-4 mr-2" />
           Parolni tiklash
         </DropdownMenuItem>
+        {onImpersonate && (
+          <DropdownMenuItem onClick={onImpersonate}>
+            <MSIcon name="switch_account" className="h-4 w-4 mr-2" />
+            Hisobiga kirish
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={onDelete}
@@ -439,6 +584,72 @@ function UserRowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function ImpersonateDialog({
+  user,
+  admin,
+  onClose,
+}: {
+  user: User | null;
+  admin: User | null;
+  onClose: () => void;
+}) {
+  const { start, starting } = useImpersonation();
+  const [error, setError] = useState<string | null>(null);
+
+  async function confirm() {
+    if (!user || !admin) return;
+    setError(null);
+    try {
+      // Muvaffaqiyatli bo'lsa sahifa to'liq qayta yuklanadi — onClose kerak emas.
+      await start(user.id, admin);
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })
+        ?.response?.data?.detail;
+      setError(detail ?? "Hisobga kirib bo'lmadi. Qayta urinib ko'ring.");
+    }
+  }
+
+  return (
+    <Dialog open={!!user} onOpenChange={(v) => !v && !starting && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Foydalanuvchi hisobiga kirish</DialogTitle>
+          <DialogDescription>
+            Siz <span className="font-semibold">{user?.full_name}</span> (
+            {user?.username}) sifatida tizimdan foydalanasiz. Bu seansda
+            qilingan har bir amal audit jurnalida sizning nomingizga yoziladi.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="rounded-md border border-[#f5c518]/40 bg-[#fff9e6] p-3 text-sm text-[#5c4800]">
+          <div className="flex gap-2">
+            <MSIcon name="warning" className="h-4 w-4 shrink-0 mt-0.5" />
+            <p>
+              Sizning o&apos;z seansingiz saqlanadi. Qaytish uchun yuqoridagi
+              lentadan yoki profil menyusidan{" "}
+              <span className="font-semibold">
+                &laquo;Impersonatsiyani tugatish&raquo;
+              </span>{" "}
+              ni bosing.
+            </p>
+          </div>
+        </div>
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={starting}>
+            Bekor qilish
+          </Button>
+          <Button onClick={confirm} disabled={starting}>
+            {starting ? "Kirilmoqda..." : "Hisobiga kirish"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -576,7 +787,8 @@ function ResetPasswordDialog({
                 Bekor qilish
               </Button>
               <Button
-                disabled={!canSubmit}
+                loading={reset.isPending}
+                disabled={!!issuedPw || (mode !== "generate" && manualPw.length < 8)}
                 onClick={() => reset.mutate()}
               >
                 {reset.isPending ? "Tiklanmoqda…" : "Parolni tiklash"}
@@ -599,7 +811,7 @@ function CreateUserDialog({
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  departments: Department[];
+  departments: DeptOption[];
   onCreated: () => void;
 }) {
   const [form, setForm] = useState({
@@ -611,6 +823,8 @@ function CreateUserDialog({
     role: "xodim" as Role,
     department_id: "",
     level: 9,
+    role_description: "",
+    job_title: "",
   });
   const [err, setErr] = useState<string | null>(null);
 
@@ -624,6 +838,8 @@ function CreateUserDialog({
       role: "xodim",
       department_id: "",
       level: 9,
+      role_description: "",
+      job_title: "",
     });
 
   const create = useMutation({
@@ -637,6 +853,8 @@ function CreateUserDialog({
         role: form.role,
         department_id: form.department_id || undefined,
         level: form.level,
+        role_description: form.role_description.trim(),
+        job_title: form.job_title.trim() || null,
       }),
     onSuccess: () => {
       onCreated();
@@ -657,6 +875,7 @@ function CreateUserDialog({
     /^[a-z0-9._-]{3,64}$/.test(form.username.trim().toLowerCase()) &&
     form.email.trim() &&
     form.password.length >= 8 &&
+    form.role_description.trim() &&
     !create.isPending;
 
   return (
@@ -670,8 +889,8 @@ function CreateUserDialog({
         }
       }}
     >
-      <DialogContent>
-        <DialogHeader>
+      <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-4 py-4 sm:px-6">
           <DialogTitle>Yangi foydalanuvchi</DialogTitle>
           <DialogDescription>
             Tizimga yangi foydalanuvchi qo&apos;shing — rol va bo&apos;limni
@@ -679,7 +898,7 @@ function CreateUserDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
           <div className="space-y-1">
             <Label>F.I.O.</Label>
             <Input
@@ -775,6 +994,7 @@ function CreateUserDialog({
                   <SelectItem value="none">Tanlanmagan</SelectItem>
                   {departments.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
+                      {deptIndent(d.depth)}
                       {d.name}
                     </SelectItem>
                   ))}
@@ -802,14 +1022,50 @@ function CreateUserDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1">
+            <Label>Lavozim nomi</Label>
+            <Input
+              value={form.job_title}
+              maxLength={255}
+              placeholder="Masalan: Bosh mutaxassis"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, job_title: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Faqat ko&apos;rsatish uchun. AI hech qachon o&apos;qimaydi —
+              vazifa tavsifidan farqli o&apos;laroq topshiriq taqsimlashga
+              ta&apos;sir qilmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <Label>Vazifa tavsifi *</Label>
+            <Textarea
+              value={form.role_description}
+              rows={3}
+              maxLength={2000}
+              placeholder="Masalan: Byudjet rejalashtirish va moliyaviy hisobotlar"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, role_description: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Majburiy. Bu tavsif AI topshiriq bajaruvchisini tanlashda
+              ishlatiladi.
+            </p>
+          </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 gap-2 border-t px-4 py-4 sm:px-6">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Bekor qilish
           </Button>
-          <Button disabled={!canSubmit} onClick={() => create.mutate()}>
+          <Button
+            loading={create.isPending}
+            disabled={!canSubmit}
+            onClick={() => create.mutate()}
+          >
             {create.isPending ? "Yaratilmoqda…" : "Yaratish"}
           </Button>
         </DialogFooter>
@@ -825,18 +1081,25 @@ function EditUserDialog({
   onUpdated,
 }: {
   user: User | null;
-  departments: Department[];
+  departments: DeptOption[];
   onClose: () => void;
   onUpdated: () => void;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState({
     full_name: "",
     phone: "",
     role: "xodim" as Role,
     department_id: "",
     level: 9,
+    role_description: "",
+    role_description_self: "",
+    job_title: "",
   });
   const [err, setErr] = useState<string | null>(null);
+  // Avatar changes apply immediately (like the profile page), so track the
+  // current URL locally instead of waiting for the list query to refetch.
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -846,10 +1109,64 @@ function EditUserDialog({
         role: user.role,
         department_id: user.department_id ?? "",
         level: user.level ?? 9,
+        role_description: user.role_description ?? "",
+        role_description_self: user.role_description_self ?? "",
+        job_title: user.job_title ?? "",
       });
+      setAvatarUrl(user.avatar_url ?? null);
       setErr(null);
     }
   }, [user]);
+
+  const uploadAvatar = useMutation({
+    mutationFn: (file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return usersApi.uploadUserAvatar(user!.id, fd);
+    },
+    onSuccess: (r) => {
+      const url = (r.data as User).avatar_url ?? null;
+      // Path is stable per user — bust the cache so the new image shows.
+      setAvatarUrl(url ? `${url}?v=${Date.now()}` : null);
+      onUpdated();
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Rasm yuklanmadi";
+      setErr(detail);
+    },
+  });
+
+  const removeAvatar = useMutation({
+    mutationFn: () => usersApi.deleteUserAvatar(user!.id),
+    onSuccess: () => {
+      setAvatarUrl(null);
+      onUpdated();
+    },
+    onError: (e: unknown) => {
+      const detail =
+        (e as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail ?? "Rasm o'chirilmadi";
+      setErr(detail);
+    },
+  });
+
+  function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file
+    if (!file) return;
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setErr("Faqat JPEG, PNG yoki WebP");
+      return;
+    }
+    if (file.size > AVATAR_MAX_BYTES) {
+      setErr("Rasm hajmi 5MB dan oshmasligi kerak");
+      return;
+    }
+    setErr(null);
+    uploadAvatar.mutate(file);
+  }
 
   const update = useMutation({
     mutationFn: () =>
@@ -859,6 +1176,12 @@ function EditUserDialog({
         role: form.role,
         department_id: form.department_id || null,
         level: form.level,
+        role_description: form.role_description.trim(),
+        // Admin may clear the user-owned field — send explicit null, which the
+        // backend keeps via its exclude_unset carve-out. It stays user-owned.
+        role_description_self: form.role_description_self.trim() || null,
+        // Display-only lavozim; an empty string clears it (explicit null).
+        job_title: form.job_title.trim() || null,
       }),
     onSuccess: () => {
       onUpdated();
@@ -874,15 +1197,63 @@ function EditUserDialog({
 
   return (
     <Dialog open={!!user} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent>
-        <DialogHeader>
+      {/* Forma balandligi ekrandan oshsa — sarlavha va tugmalar joyida
+          qoladi, faqat o'rta qism scroll bo'ladi. */}
+      <DialogContent className="flex max-h-[90vh] w-[calc(100vw-1rem)] max-w-lg flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 border-b px-4 py-4 sm:px-6">
           <DialogTitle>Foydalanuvchini tahrirlash</DialogTitle>
           <DialogDescription>
             Ism, bo&apos;lim, rol va daraja tahrirlanadi. Foydalanuvchi nomi
             va parol bu yerdan o&apos;zgartirilmaydi.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
+          {/* Profil rasmi — profil sahifasidagi bilan bir xil. Yuklash va
+              o'chirish darhol qo'llanadi, "Saqlash" tugmasini kutmaydi. */}
+          <div className="flex items-center gap-4">
+            <UserAvatar
+              user={{
+                full_name: form.full_name || user?.full_name || "",
+                avatar_url: avatarUrl,
+              }}
+              className="h-16 w-16 text-lg"
+            />
+            <div className="flex flex-col gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept={AVATAR_TYPES.join(",")}
+                className="hidden"
+                onChange={onPickFile}
+              />
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploadAvatar.isPending}
+                >
+                  <MSIcon name="upload" className="mr-1" />
+                  Rasm yuklash
+                </Button>
+                {avatarUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeAvatar.mutate()}
+                    disabled={removeAvatar.isPending}
+                  >
+                    O&apos;chirish
+                  </Button>
+                )}
+              </div>
+              <p className="text-muted-foreground text-xs">
+                JPEG, PNG yoki WebP. Maksimal 5MB.
+              </p>
+            </div>
+          </div>
           <div className="space-y-1">
             <Label>F.I.O.</Label>
             <Input
@@ -941,6 +1312,7 @@ function EditUserDialog({
                   <SelectItem value="none">Tanlanmagan</SelectItem>
                   {departments.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
+                      {deptIndent(d.depth)}
                       {d.name}
                     </SelectItem>
                   ))}
@@ -968,14 +1340,64 @@ function EditUserDialog({
               </SelectContent>
             </Select>
           </div>
+          <div className="space-y-1">
+            <Label>Lavozim nomi</Label>
+            <Input
+              value={form.job_title}
+              maxLength={255}
+              placeholder="Masalan: Bosh mutaxassis"
+              onChange={(e) =>
+                setForm((f) => ({ ...f, job_title: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Faqat ko&apos;rsatish uchun. AI hech qachon o&apos;qimaydi —
+              vazifa tavsifidan farqli o&apos;laroq topshiriq taqsimlashga
+              ta&apos;sir qilmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <Label>Vazifa tavsifi *</Label>
+            <Textarea
+              value={form.role_description}
+              rows={3}
+              maxLength={2000}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, role_description: e.target.value }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Rahbariyat belgilagan mas&apos;uliyat. Bo&apos;sh qoldirib
+              saqlanmaydi.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <Label>Qo&apos;shimcha tavsif (foydalanuvchi kiritgan)</Label>
+            <Textarea
+              value={form.role_description_self}
+              rows={2}
+              maxLength={2000}
+              onChange={(e) =>
+                setForm((f) => ({
+                  ...f,
+                  role_description_self: e.target.value,
+                }))
+              }
+            />
+            <p className="text-muted-foreground text-xs">
+              Foydalanuvchi o&apos;zi qo&apos;shgan. Tahrirlash va
+              o&apos;chirish mumkin — egaligi foydalanuvchida qoladi.
+            </p>
+          </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
         </div>
-        <DialogFooter>
+        <DialogFooter className="shrink-0 gap-2 border-t px-4 py-4 sm:px-6">
           <Button variant="outline" onClick={onClose}>
             Bekor qilish
           </Button>
           <Button
-            disabled={!form.full_name.trim() || update.isPending}
+            loading={update.isPending}
+            disabled={!form.full_name.trim() || !form.role_description.trim() || update.isPending}
             onClick={() => update.mutate()}
           >
             {update.isPending ? "Saqlanmoqda…" : "Saqlash"}
@@ -1016,7 +1438,7 @@ function DeleteUserDialog({
           <Button
             variant="destructive"
             onClick={onConfirm}
-            disabled={isPending}
+            loading={isPending}
           >
             {isPending ? "O'chirilmoqda…" : "O'chirish"}
           </Button>

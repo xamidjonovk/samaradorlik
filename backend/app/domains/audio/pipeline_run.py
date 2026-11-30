@@ -22,7 +22,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domains.audio.models import (
@@ -79,6 +79,27 @@ async def get_or_create_run(db: AsyncSession, session_id: str | uuid.UUID) -> Pi
         )
 
     return run
+
+
+async def reset_retry_budget(
+    db: AsyncSession, session_id: str | uuid.UUID
+) -> None:
+    """Give an explicit user retry a fresh automatic-retry budget.
+
+    Completed checkpoints remain intact, but transient failure counters and
+    terminal error state are cleared atomically with the session retry.
+    """
+    sid = uuid.UUID(str(session_id))
+    await db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.session_id == sid)
+        .values(
+            retry_count=0,
+            status=PipelineRunStatus.PENDING,
+            error_reason=None,
+            completed_at=None,
+        )
+    )
 
 
 async def mark_run_started(db: AsyncSession, run: PipelineRun) -> None:

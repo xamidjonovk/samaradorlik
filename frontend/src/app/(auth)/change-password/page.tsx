@@ -25,6 +25,7 @@ export default function ChangePasswordPage() {
   const [pw, setPw] = useState("");
   const [confirm, setConfirm] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -75,7 +76,9 @@ export default function ChangePasswordPage() {
       setTokens(payload.access_token, payload.refresh_token, payload.user);
       setUser(payload.user);
       useAuthStore.getState().scheduleRefresh(payload.expires_in);
+      setRedirecting(true);
       router.push("/dashboard");
+      return;
     } catch (err: unknown) {
       const status = (err as { response?: { status: number } })?.response?.status;
       const detail =
@@ -147,16 +150,21 @@ export default function ChangePasswordPage() {
               variant="secondary"
               onClick={cancel}
               className="flex-1"
-              disabled={submitting}
+              disabled={submitting || redirecting}
             >
               Bekor
             </Button>
             <Button
               type="submit"
-              disabled={submitting || pw.length < 8 || pw !== confirm}
+              loading={submitting || redirecting}
+              disabled={pw.length < 8 || pw !== confirm}
               className="flex-1"
             >
-              {submitting ? "Saqlanmoqda…" : "Saqlash"}
+              {redirecting
+                ? "Yo'naltirilmoqda…"
+                : submitting
+                  ? "Saqlanmoqda…"
+                  : "Saqlash"}
             </Button>
           </div>
         </form>

@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +56,8 @@ import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.calendar.domain.BusinessCalendar
 import uz.hokimiyat.feature.calendar.domain.Holiday
@@ -147,7 +152,7 @@ private fun MonthHeader(
         Text(
             text = anchor.format(MONTH_TITLE_FMT),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.Center,
         )
@@ -173,7 +178,7 @@ private fun WeekdayStrip() {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                fontWeight = FontWeight.Medium,
+                fontWeight = biasedWeight(FontWeight.Medium),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -295,7 +300,7 @@ private fun DayCell(
             Surface(
                 color = bg,
                 contentColor = fg,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 border = border,
                 modifier = Modifier.size(34.dp),
             ) {
@@ -321,7 +326,7 @@ private fun DayCell(
                     Text(
                         text = if (tasks.size > 99) "99+" else tasks.size.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
@@ -350,20 +355,20 @@ private fun SelectedDayPanel(
         Text(
             text = date.format(SHEET_TITLE_FMT),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             modifier = Modifier.padding(top = 12.dp),
         )
         if (holiday != null) {
             Surface(
                 color = HOLIDAY_BG,
                 contentColor = HOLIDAY_FG,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = holiday.name,
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
@@ -379,10 +384,16 @@ private fun SelectedDayPanel(
                 textAlign = TextAlign.Center,
             )
         } else {
+            // Bottom padding clears the floating tab bar (120dp gutter, matching
+            // the task list) PLUS the system nav-bar inset, so the last task row
+            // is never hidden behind the bar.
+            val navBottom = WindowInsets.navigationBars
+                .asPaddingValues()
+                .calculateBottomPadding()
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(bottom = 120.dp + navBottom),
             ) {
                 items(tasks, key = CalendarTaskRow::id) { row ->
                     DayTaskRow(row = row, zone = zone, onClick = { onTaskClick(row.id) })
@@ -403,7 +414,7 @@ private fun DayTaskRow(
         row.deadline.isBefore(Instant.now())
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(12.dp),
+        shape = scaledRadius(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
@@ -425,7 +436,7 @@ private fun DayTaskRow(
                     Text(
                         text = row.title,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -437,7 +448,7 @@ private fun DayTaskRow(
                         text = row.deadline.atZone(zone).format(TIME_FMT),
                         style = MaterialTheme.typography.labelSmall,
                         color = timeColor,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                     )
                 }
                 Row(

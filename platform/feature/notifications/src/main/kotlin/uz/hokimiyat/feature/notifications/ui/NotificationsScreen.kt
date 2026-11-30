@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,6 +53,8 @@ import java.time.Instant
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
 import uz.hokimiyat.core.designsystem.theme.Palette
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.core.i18n.R as I18nR
 
@@ -120,7 +125,7 @@ private fun HeaderBar(
             Text(
                 text = stringResource(I18nR.string.notif_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
             Spacer(Modifier.size(8.dp))
             if (unread > 0) {
@@ -133,7 +138,7 @@ private fun HeaderBar(
                     Text(
                         text = if (unread > 99) "99+" else unread.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
@@ -163,7 +168,7 @@ private fun HeaderBar(
                         Text(
                             text = stringResource(I18nR.string.notif_mark_all_read),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = biasedWeight(FontWeight.SemiBold),
                         )
                     }
                 }
@@ -188,8 +193,19 @@ private fun NotificationsList(
         if (items.isEmpty()) {
             EmptyState()
         } else {
+            // Bottom padding clears the floating tab bar (120dp gutter, matching
+            // the task list) PLUS the system nav-bar inset, so the last row is
+            // never hidden behind the bar.
+            val navBottom = WindowInsets.navigationBars
+                .asPaddingValues()
+                .calculateBottomPadding()
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 12.dp,
+                    bottom = 120.dp + navBottom,
+                ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -219,7 +235,7 @@ private fun NotificationRow(
     }
     Surface(
         color = rowBg,
-        shape = RoundedCornerShape(14.dp),
+        shape = scaledRadius(14.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -229,7 +245,7 @@ private fun NotificationRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(scaledRadius(12.dp))
                     .background(meta.background),
                 contentAlignment = Alignment.Center,
             ) {
@@ -283,7 +299,7 @@ private fun NotificationRow(
                         Text(
                             text = stringResource(meta.labelRes),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = biasedWeight(FontWeight.Medium),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -406,6 +422,14 @@ private fun metaFor(type: String): TypeMeta = when (type) {
         foreground = ROSE_FG,
         pillBackground = ROSE_BG,
         labelRes = I18nR.string.notif_type_blocker,
+    )
+    // samaradorlik-6fo: Gemini judged a response irrelevant — executor resubmit.
+    "response_irrelevant" -> TypeMeta(
+        icon = Icons.Outlined.Warning,
+        background = ROSE_BG,
+        foreground = ROSE_FG,
+        pillBackground = ROSE_BG,
+        labelRes = I18nR.string.notif_type_task,
     )
     "blocker_resolved" -> TypeMeta(
         icon = Icons.Outlined.CheckCircle,

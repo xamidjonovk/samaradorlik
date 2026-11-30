@@ -36,6 +36,13 @@ data class TaskEntity(
     @ColumnInfo(name = "total_paused_minutes") val totalPausedMinutes: Int,
     @ColumnInfo(name = "overdue_reason") val overdueReason: String?,
     @ColumnInfo(name = "completed_at") val completedAt: Instant?,
+    /**
+     * samaradorlik-a4g: cancellation metadata. Both null unless status ==
+     * cancelled. Added in DB migration v5 → v6; the next sync rewrites them
+     * authoritatively.
+     */
+    @ColumnInfo(name = "cancelled_at", defaultValue = "NULL") val cancelledAt: Instant? = null,
+    @ColumnInfo(name = "cancellation_reason", defaultValue = "NULL") val cancellationReason: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Instant,
     @ColumnInfo(name = "updated_at") val updatedAt: Instant,
     @ColumnInfo(name = "active_blocker_count") val activeBlockerCount: Int,

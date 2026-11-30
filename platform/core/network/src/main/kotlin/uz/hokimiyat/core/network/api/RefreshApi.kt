@@ -19,6 +19,8 @@ interface RefreshApi {
 @Serializable
 data class RefreshRequest(
     @SerialName("refresh_token") val refreshToken: String,
+    // Keep the mobile refresh TTL on rotation (matches LoginRequest.mobile).
+    val mobile: Boolean = true,
 )
 
 @Serializable

@@ -65,3 +65,4 @@ Consumes same FastAPI backend as frontend. No separate mobile API.
 ## Related
 
 - [[RBAC — Migration Inventory]] — reviewer role DB fix and cross-layer coverage table
+- [[Voicely Redesign — Mobile Theme & Customization]] — Compose theme system, task list/detail redesign, runtime UI customization

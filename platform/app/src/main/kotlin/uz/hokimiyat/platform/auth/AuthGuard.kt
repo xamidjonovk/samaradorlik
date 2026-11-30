@@ -25,17 +25,18 @@ import uz.hokimiyat.core.i18n.R
 /**
  * Native parity for `mobile/app/_layout.tsx` AuthGuard. Holds the splash until
  * [BootBridgeViewModel] resolves the cached session, then hands `(authenticated,
- * userRole)` to the navigation host so it can pick the start destination.
+ * userRole, permissions)` to the navigation host so it can pick the start
+ * destination and gate permission-scoped destinations (e.g. virtual office).
  */
 @Composable
 fun AuthGuard(
     viewModel: BootBridgeViewModel = hiltViewModel(),
-    content: @Composable (authenticated: Boolean, userRole: String?) -> Unit,
+    content: @Composable (authenticated: Boolean, userRole: String?, permissions: Set<String>) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     when (val s = state) {
         is BootState.Loading -> BootSplash()
-        is BootState.Ready -> content(s.authenticated, s.userRole)
+        is BootState.Ready -> content(s.authenticated, s.userRole, s.permissions)
     }
 }
 

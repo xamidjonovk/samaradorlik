@@ -1,17 +1,19 @@
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from urllib.parse import quote
-from sqlalchemy import Integer, and_, func, or_, select, update
+from sqlalchemy import Integer, and_, case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.domains.audit.models import AuditLog
 from app.domains.auth.deps import get_current_user, require_permission
+from app.domains.dashboard_files import service as dashboard_files_service
 from app.domains.tasks.events import (
     publish_task_cancelled,
     publish_task_comment_created,
@@ -22,9 +24,12 @@ from app.domains.tasks.events import (
     publish_task_status_changed,
 )
 from app.domains.tasks.models import (
+    EffortRange,
     ExecutorRemovalRequest,
     ExecutorRemovalRequestStatus,
     GranteeType,
+    effort_upper_bound_hours,
+    RelevanceStatus,
     STATUS_TRANSITIONS,
     Task,
     TaskApproval,
@@ -33,13 +38,19 @@ from app.domains.tasks.models import (
     TaskComment,
     TaskDependency,
     TaskFile,
+    TaskFlag,
     TaskFlagType,
+    TaskFormField,
+    TaskFormFieldValue,
     TaskHistoryGrant,
     TaskResponse,
+    TaskPriority,
     TaskStatus,
+    TaskSupervisor,
     TaskType,
 )
 from app.domains.tasks import aggregation as aggregation_svc
+from app.domains.tasks import overdue as overdue_svc
 from app.domains.tasks import approvals as approval_svc
 from app.domains.tasks import dependencies as dependency_svc
 from app.domains.tasks import flags as flag_svc
@@ -52,6 +63,7 @@ from app.domains.tasks.schemas import (
     ExecutorRemovalDecision,
     ExecutorRemovalRequestCreate,
     ExecutorRemovalRequestOut,
+    FieldValueCreate,
     TaskAncestorOut,
     TaskApprovalAction,
     TaskApprovalOut,
@@ -67,6 +79,7 @@ from app.domains.tasks.schemas import (
     TaskCommentOut,
     TaskCommentUpdate,
     TaskFileOut,
+    TaskFormFieldOut,
     TaskResponseCreate,
     TaskResponseOut,
     TaskHistoryCanViewOut,
@@ -76,8 +89,12 @@ from app.domains.tasks.schemas import (
     TaskListFilter,  # noqa: F401  — kept exported for downstream importers
     LastRejectionOut,
     TaskOut,
+    TaskReviewOut,
+    TaskReviewSubmit,
     TaskStatusUpdate,
+    SupervisorsUpdate,
     TaskUpdate,
+    VoiceTaskDraftOut,
     WorkloadCheckOut,
     WorkloadWarning,
 )
@@ -96,9 +113,16 @@ from app.shared.storage import (
     get_object_stream,
     put_object,
 )
+from app.domains.virtual_office import gemini as vo_gemini
 
 
 TASK_ASSIGNED_EVENT = "task.assigned"
+_QUICK_MAX_FILES = 10
+_QUICK_MAX_FILES_WITH_AUDIO = 9
+_QUICK_MAX_TOTAL_BYTES = 28 * 1024 * 1024
+_QUICK_TYPED_NOTE_PREFIX = "Yozma izoh:\n"
+_QUICK_FALLBACK_IN_PROGRESS = "quick_voice_delivery_fallback_in_progress"
+_QUICK_FALLBACK_COMPLETE = "quick_voice_delivery_fallback_complete"
 
 # NotificationType.value mirrors — kept inline so tasks.api stays free of
 # app.domains.notifications imports (drained per projects-w7c).
@@ -109,9 +133,12 @@ _NOTIF_APPROVAL_LEVEL_DECIDED = "approval_level_decided"
 _NOTIF_APPROVAL_REJECTED = "approval_rejected"
 _NOTIF_TASK_RESPONSE_CREATED = "task_response_created"
 _NOTIF_NEW_COMMENT = "new_comment"
+# samaradorlik-hpj: review wizard + estimate watchdog.
+_NOTIF_TASK_ESTIMATE_EXCEEDS_DEADLINE = "task_estimate_exceeds_deadline"
 
 TASK_RESPONSE_CREATED_EVENT = "task.response_created"
 TASK_COMMENT_CREATED_EVENT = "task.comment_created"
+TASK_ESTIMATE_EXCEEDS_DEADLINE_EVENT = "task.estimate_exceeds_deadline"
 
 # projects-lpsi: edit/delete affordance window. Past this point, the comment
 # is locked (preserves audit trail for anything older than the window). Slack-
@@ -149,8 +176,6 @@ async def _notify_task_assigned(
                 sender_id=sender.id,
             ),
         )
-
-
 async def _attach_assignment_delivery(
     db: AsyncSession, task: Task, out: TaskOut
 ) -> TaskOut:
@@ -194,7 +219,9 @@ async def _attach_flow_state(db: AsyncSession, task: Task, out: TaskOut) -> Task
     Read-only decoration so the UI can render flag chips, LOCKED gate hints
     and the approve/reject CTA without extra round-trips.
     """
-    flags = await flag_svc.get_active_flags(db, task.id)
+    flags = overdue_svc.with_derived_flag(
+        await flag_svc.get_active_flags(db, task.id), task
+    )
 
     deps = await db.execute(
         select(TaskDependency.depends_on_id).where(TaskDependency.task_id == task.id)
@@ -353,7 +380,7 @@ async def _attach_flow_state_bulk(
         decorated.append(
             o.model_copy(
                 update={
-                    "active_flags": flags_by.get(t.id, []),
+                    "active_flags": overdue_svc.flags_for(flags_by, t),
                     "depends_on_ids": deps_by.get(t.id, []),
                     "pending_approval": pending_by.get(t.id),
                     "last_rejection": (
@@ -368,13 +395,163 @@ async def _attach_flow_state_bulk(
     return decorated
 
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
 def _load_task_query():
     return select(Task).options(
-        selectinload(Task.assignees).selectinload(TaskAssignee.user),
+        # Ijrochi + uning bo'limi: ekranda «Xizmatlar bo'limidagi QA boshlig'i»
+        # deb chizish uchun. `selectinload` zanjiri N+1 so'rovni oldini oladi —
+        # 50 topshiriqli sahifa baribir bir necha so'rov bilan yuklanadi.
+        selectinload(Task.assignees)
+        .selectinload(TaskAssignee.user)
+        .selectinload(User.department),
+        # Yaratuvchi + uning bo'limi: «kim berdi» har bir ekranda kerak.
+        selectinload(Task.creator).selectinload(User.department),
+        selectinload(Task.supervisors).selectinload(TaskSupervisor.user).selectinload(User.department),
         selectinload(Task.blockers),
+        selectinload(Task.form_fields),
+    )
+
+
+def _mine_filter(current_user: User):
+    """Tasks the caller is directly involved in — creator, assignee or supervisor.
+
+    Extracted so `list_tasks` and `overdue_count` cannot drift apart: the
+    sidebar badge must count exactly the tasks the page would show.
+    """
+    assigned_to_me = Task.id.in_(
+        select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
+    )
+    supervised_by_me = Task.id.in_(
+        select(TaskSupervisor.task_id).where(TaskSupervisor.user_id == current_user.id)
+    )
+    return or_(assigned_to_me, supervised_by_me, Task.creator_id == current_user.id)
+
+
+# "Bajarilgan" on the Topshiriqlar page = completed or archived. Cancelled is
+# NOT done, so it stays on the unfinished side — mirrors `isDoneTask` in
+# frontend/src/app/(app)/tasks/page.tsx.
+_DONE_STATUSES = (TaskStatus.COMPLETED, TaskStatus.ARCHIVED)
+
+
+# ── Source-table buckets ────────────────────────────────────────────────
+# One definition shared by the dashboard's per-source counters and the
+# drill-down list behind each number, so a cell that reads "7" opens exactly
+# seven rows. CANCELLED belongs to no bucket on purpose: it counts towards
+# "jami" but is neither new, in-flight, nor done.
+_BUCKET_STATUSES: dict[str, tuple[TaskStatus, ...]] = {
+    "new": (TaskStatus.CREATED, TaskStatus.ASSIGNED),
+    "in_progress": (
+        TaskStatus.LOCKED,
+        TaskStatus.IN_PROGRESS,
+        TaskStatus.BLOCKED,
+    ),
+    "in_review": (TaskStatus.IN_REVIEW,),
+    "completed": (TaskStatus.COMPLETED, TaskStatus.ARCHIVED),
+}
+
+SourceBucket = Literal["total", "new", "in_progress", "in_review", "completed", "overdue"]
+
+
+def _overdue_filter():
+    """Kechikkan = an ACTIVE delayed flag on a non-finished task.
+
+    Deliberately the FLAG, not `deadline < now` — same rule as
+    `overdue_count`, so the dashboard's numbers agree with the sidebar badge.
+    """
+    from app.domains.tasks.models import TaskFlag
+
+    return and_(
+        Task.id.in_(
+            select(TaskFlag.task_id).where(
+                TaskFlag.flag_type == TaskFlagType.DELAYED,
+                TaskFlag.resolved_at.is_(None),
+            )
+        ),
+        Task.status.notin_(_DONE_STATUSES),
+    )
+
+
+def _bucket_filter(bucket: str):
+    if bucket == "overdue":
+        return _overdue_filter()
+    statuses = _BUCKET_STATUSES.get(bucket)
+    return Task.status.in_(statuses) if statuses else None
+
+
+def _visibility_filter(current_user: User, scope: str):
+    """Shared by `list_tasks` and the source-stats rollup.
+
+    Elevated roles see wider slices; everyone else sees only what they created
+    or were assigned. Raises 403 rather than silently narrowing, so a leader
+    never mistakes a truncated table for the real org-wide picture.
+    """
+    mine_filter = _mine_filter(current_user)
+    if scope == "mine":
+        return mine_filter
+    if scope == "department":
+        if current_user.role not in (
+            Role.BOLIM_BOSHLIGHI, Role.RAHBAR, Role.SUPER_ADMIN,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=department requires elevated role",
+            )
+        if current_user.department_id is not None:
+            return or_(mine_filter, Task.department_id == current_user.department_id)
+        return mine_filter
+    if scope == "all":
+        if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="scope=all requires elevated role",
+            )
+        return None
+    return mine_filter
+
+
+def _effective_scope(current_user: User) -> str:
+    """Widest scope this caller is allowed — the source table wants the whole
+    picture for leaders without forcing the client to guess the role."""
+    if current_user.role in (Role.RAHBAR, Role.SUPER_ADMIN):
+        return "all"
+    if current_user.role == Role.BOLIM_BOSHLIGHI:
+        return "department"
+    return "mine"
+
+
+async def _require_task_view_access(
+    db: AsyncSession, current_user: User, task_id: UUID
+) -> Task:
+    """Load a task only when it belongs to the caller's normal visible scope."""
+    scope_filter = _visibility_filter(current_user, _effective_scope(current_user))
+    stmt = select(Task).where(Task.id == task_id)
+    if scope_filter is not None:
+        stmt = stmt.where(scope_filter)
+    task = (await db.execute(stmt)).scalar_one_or_none()
+    if task is None:
+        # Do not reveal whether a task outside the caller's scope exists.
+        raise HTTPException(status_code=404)
+    return task
+
+
+async def _dashboard_visibility_filter(db: AsyncSession, current_user: User):
+    """Dashboarddagi topshiriqlar: o'zi va bo'ysunuvchilarining ishlari.
+
+    Rahbar uchun faqat uning xodimi ijrochi bo'lgan emas, balki o'sha xodim
+    yaratgan topshiriq ham ko'rinadi. Teng darajadagi hamkasblar bu ko'lamga
+    kirmaydi; super-admin bundan mustasno.
+    """
+    visible_ids = await dashboard_files_service.visible_assignee_ids(db, current_user)
+    if visible_ids is None:
+        return None
+    return or_(
+        Task.creator_id.in_(visible_ids),
+        Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id.in_(visible_ids))),
+        Task.id.in_(select(TaskSupervisor.task_id).where(TaskSupervisor.user_id.in_(visible_ids))),
     )
 
 
@@ -541,15 +718,17 @@ async def create_task(
                 status_code=403,
                 detail="Only assignees of the parent task can create sub-tasks under it",
             )
-        if (
-            body.deadline is not None
-            and parent_task.deadline is not None
-            and body.deadline > parent_task.deadline
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Sub-task deadline must be within parent task deadline",
-            )
+        if body.deadline is not None and parent_task.deadline is not None:
+            # TZ: both sides normalised to aware-UTC before compare. A naive
+            # datetime (client sent local wall-clock without offset) is treated
+            # as UTC; comparing naive vs aware would otherwise raise TypeError.
+            sub_dl = body.deadline if body.deadline.tzinfo else body.deadline.replace(tzinfo=timezone.utc)
+            par_dl = parent_task.deadline if parent_task.deadline.tzinfo else parent_task.deadline.replace(tzinfo=timezone.utc)
+            if sub_dl > par_dl:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Sub-task deadline must be within parent task deadline",
+                )
 
     # projects-o9i1: admin task-flow gate. The assigner (creator) may only put
     # users allowed by the active TaskFlowRule policy on the assignee list —
@@ -569,10 +748,67 @@ async def create_task(
     # TZ §5: soft workload warning — flag assignees already at/above active task threshold
     warnings = await _workload_warnings(db, body.assignee_ids)
 
+    # samaradorlik-5ti.3: the recurrence schedule is resolved BEFORE the
+    # deadline, because a recurring task's default deadline comes from the
+    # recurrence clock time, not from the business calendar.
+    rec_cron_expr: str | None = None
+    rec_next_run: datetime | None = None
+    rec_model = None  # structured recurrence, unsaved — used for the deadline
+    if body.recurrence is not None:
+        from app.domains.recurrences.models import TaskRecurrence
+        from app.domains.recurrences.service import (
+            build_cron_expr,
+            compute_next,
+            next_generation_at,
+        )
+        rec_body = body.recurrence
+        try:
+            if rec_body.recurrence_type is not None:
+                rec_cron_expr = build_cron_expr(
+                    rec_body.recurrence_type,
+                    rec_body.time_of_day,
+                    rec_body.day_of_week,
+                    rec_body.day_of_month,
+                    rec_body.quarter_start_month,
+                )
+                rec_model = TaskRecurrence(
+                    timezone=rec_body.timezone,
+                    recurrence_type=rec_body.recurrence_type,
+                    time_of_day=rec_body.time_of_day,
+                    day_of_week=rec_body.day_of_week,
+                    day_of_month=rec_body.day_of_month,
+                    quarter_start_month=rec_body.quarter_start_month,
+                )
+                # The template task covers the first occurrence, so the next
+                # generation is due when that occurrence's deadline passes.
+                rec_next_run = next_generation_at(rec_model)
+            else:
+                rec_cron_expr = rec_body.cron_expr
+                rec_next_run = compute_next(rec_cron_expr, rec_body.timezone)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid recurrence config: {exc}")
+
     # Compute deadline
     deadline = body.deadline
     if not deadline:
-        if body.type.value == "urgent":
+        if rec_model is not None:
+            # Recurring task without an explicit deadline: due at the recurrence
+            # clock time. Today when that time is still ahead (a 20:00 daily
+            # recurrence created at 19:40 is due tonight), otherwise the next
+            # occurrence day — the same instant materialize_one() gives every
+            # later occurrence. The business calendar default
+            # (DEFAULT_DEADLINE_DAYS at end of business day) would otherwise
+            # land on an unrelated date and time.
+            from app.domains.recurrences.service import first_occurrence_deadline
+            deadline = first_occurrence_deadline(rec_model)
+        elif rec_next_run is not None:
+            # Legacy raw-cron recurrence (no time_of_day): mirror the legacy
+            # materialization rule — first fire + deadline_offset_hours.
+            from datetime import timedelta
+            deadline = rec_next_run + timedelta(
+                hours=body.recurrence.deadline_offset_hours
+            )
+        elif body.type.value == "urgent":
             from datetime import timedelta
             deadline = datetime.now(timezone.utc) + timedelta(hours=settings.URGENT_TASK_DEADLINE_HOURS)
         else:
@@ -588,6 +824,12 @@ async def create_task(
             if deadline > parent_task.deadline:
                 deadline = parent_task.deadline
 
+    if body.source_id is not None:
+        from app.domains.task_sources import service as source_svc
+
+        if await source_svc.get_source(db, body.source_id) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
+
     task = Task(
         title=body.title,
         description=body.description,
@@ -595,6 +837,7 @@ async def create_task(
         priority=body.priority,
         creator_id=current_user.id,
         department_id=body.department_id,
+        source_id=body.source_id,
         deadline=deadline,
         tags=body.tags,
         repeat_config=body.repeat_config,
@@ -607,6 +850,9 @@ async def create_task(
     for uid in body.assignee_ids:
         is_responsible = (uid == body.responsible_assignee_id) or (len(body.assignee_ids) == 1)
         db.add(TaskAssignee(task_id=task.id, user_id=uid, is_responsible=is_responsible, status=TaskStatus.ASSIGNED))
+    for uid in set(body.supervisor_ids):
+        if uid != current_user.id:
+            db.add(TaskSupervisor(task_id=task.id, user_id=uid))
 
     for dep_id in body.depends_on_ids:
         db.add(TaskDependency(task_id=task.id, depends_on_id=dep_id))
@@ -619,9 +865,48 @@ async def create_task(
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
         action="created",
-        new_data={"title": task.title, "assignees": [str(i) for i in body.assignee_ids]},
+        new_data={"title": task.title, "assignees": [str(i) for i in body.assignee_ids], "supervisors": [str(i) for i in body.supervisor_ids]},
         user_id=current_user.id, user_email=current_user.email,
     ))
+
+    # samaradorlik-5ti.3: atomic task + recurrence creation in one transaction.
+    # cron_expr / next_run_at were resolved before the deadline computation
+    # above (the deadline is derived from them), so they are reused verbatim.
+    if body.recurrence is not None:
+        from app.domains.recurrences.models import TaskRecurrence
+        rec_body = body.recurrence
+
+        rec_name = rec_body.name if rec_body.name else task.title
+        db.add(TaskRecurrence(
+            name=rec_name,
+            description=rec_body.description,
+            cron_expr=rec_cron_expr,
+            timezone=rec_body.timezone,
+            template_task_id=task.id,
+            created_by=current_user.id,
+            deadline_offset_hours=rec_body.deadline_offset_hours,
+            active=rec_body.active,
+            next_run_at=rec_next_run,
+            recurrence_type=rec_body.recurrence_type,
+            time_of_day=rec_body.time_of_day,
+            day_of_week=rec_body.day_of_week,
+            day_of_month=rec_body.day_of_month,
+            quarter_start_month=rec_body.quarter_start_month,
+        ))
+
+    # samaradorlik-3vu.2: atomic task + form_fields creation in one transaction.
+    if body.form_fields:
+        for ff in body.form_fields:
+            db.add(TaskFormField(
+                task_id=task.id,
+                field_type=ff.field_type,
+                label=ff.label,
+                order=ff.order,
+                required=ff.required,
+                sample_file_minio_key=ff.sample_file_minio_key,
+                sample_file_name=ff.sample_file_name,
+                instructions=ff.instructions,
+            ))
 
     await db.commit()
 
@@ -649,14 +934,35 @@ async def create_task(
 @router.get("", response_model=dict)
 async def list_tasks(
     status_filter: TaskStatus | None = Query(None, alias="status"),
-    priority_filter: str | None = Query(None, alias="priority"),
+    priority_filter: TaskPriority | None = Query(None, alias="priority"),
     type_filter: TaskType | None = Query(None, alias="type"),
     department_id: UUID | None = None,
     assignee_id: UUID | None = None,
+    creator_id: UUID | None = None,
     search: str | None = None,
     deadline_from: datetime | None = Query(None),
     deadline_to: datetime | None = Query(None),
-    scope: Literal["mine", "department", "all"] = Query("mine"),
+    needs_review: bool | None = Query(None),
+    source_id: UUID | None = Query(None),
+    unsourced: bool = Query(
+        False,
+        description="Only tasks with no source — the «Boshqa» dashboard row.",
+    ),
+    bucket: SourceBucket | None = Query(
+        None,
+        description="Dashboard source-table bucket — same definition as /tasks/source-stats.",
+    ),
+    delayed: Literal["all", "exclude", "pending", "done"] | None = Query(
+        None,
+        description="Filter by the active delayed flag for paginated task pages.",
+    ),
+    scope: Literal["mine", "department", "all", "auto", "dashboard"] = Query(
+        "mine",
+        description=(
+            "`auto` = the caller's widest allowed scope — same rule as "
+            "/tasks/source-stats, so a dashboard cell and its drill-down agree."
+        ),
+    ),
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db),
@@ -669,57 +975,75 @@ async def list_tasks(
     # opt in to a wider view via `scope=department` / `scope=all`.
     q = _load_task_query()
     filters = []
+    # Scope expression lives in `_mine_filter` so the overdue-count endpoint
+    # below counts EXACTLY the tasks this list would show. Two copies of the
+    # rule would drift, and a sidebar badge that disagrees with the page is
+    # worse than no badge.
 
-    assigned_to_me = Task.id.in_(
-        select(TaskAssignee.task_id).where(TaskAssignee.user_id == current_user.id)
-    )
-    created_by_me = Task.creator_id == current_user.id
-    mine_filter = or_(assigned_to_me, created_by_me)
-
-    if scope == "mine":
-        filters.append(mine_filter)
-    elif scope == "department":
-        if current_user.role not in (
-            Role.BOLIM_BOSHLIGHI, Role.RAHBAR, Role.SUPER_ADMIN,
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="scope=department requires elevated role",
-            )
-        if current_user.department_id is not None:
-            filters.append(
-                or_(mine_filter, Task.department_id == current_user.department_id)
-            )
-        else:
-            filters.append(mine_filter)
-    elif scope == "all":
-        if current_user.role not in (Role.RAHBAR, Role.SUPER_ADMIN):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="scope=all requires elevated role",
-            )
-        # no scope filter — full visibility
+    # `auto` resolves to the caller's widest allowed scope — the same rule
+    # /tasks/source-stats counts with, so a dashboard cell and the drill-down
+    # behind it can never disagree.
+    if scope == "dashboard":
+        scope_filter = await _dashboard_visibility_filter(db, current_user)
+    else:
+        effective = _effective_scope(current_user) if scope == "auto" else scope
+        scope_filter = _visibility_filter(current_user, effective)
+    if scope_filter is not None:
+        filters.append(scope_filter)
 
     if status_filter:
         filters.append(Task.status == status_filter)
+    if priority_filter:
+        filters.append(Task.priority == priority_filter)
     if type_filter:
         filters.append(Task.type == type_filter)
     if department_id:
         filters.append(Task.department_id == department_id)
     if assignee_id:
         filters.append(Task.id.in_(select(TaskAssignee.task_id).where(TaskAssignee.user_id == assignee_id)))
+    if creator_id:
+        filters.append(Task.creator_id == creator_id)
     if search:
         filters.append(or_(Task.title.ilike(f"%{search}%"), Task.description.ilike(f"%{search}%")))
     if deadline_from:
         filters.append(Task.deadline >= deadline_from)
     if deadline_to:
         filters.append(Task.deadline <= deadline_to)
+    if needs_review is not None:
+        # task-flow review queue: reviewers filter for flagged tasks.
+        filters.append(Task.needs_review.is_(needs_review))
+    if source_id:
+        filters.append(Task.source_id == source_id)
+    elif unsourced:
+        filters.append(Task.source_id.is_(None))
+    if bucket:
+        bucket_filter = _bucket_filter(bucket)
+        if bucket_filter is not None:
+            filters.append(bucket_filter)
+    if delayed:
+        delayed_task_ids = select(TaskFlag.task_id).where(
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+        if delayed == "exclude":
+            filters.append(Task.id.not_in(delayed_task_ids))
+        else:
+            filters.append(Task.id.in_(delayed_task_ids))
+            if delayed != "all":
+                filters.append(
+                    Task.status.in_(_DONE_STATUSES)
+                    if delayed == "done"
+                    else Task.status.notin_(_DONE_STATUSES)
+                )
 
     count_result = await db.execute(select(func.count()).select_from(Task).where(*filters))
     total = count_result.scalar()
 
     result = await db.execute(
-        q.where(*filters).order_by(Task.deadline.asc().nullslast()).offset((page - 1) * page_size).limit(page_size)
+        q.where(*filters)
+        .order_by(Task.created_at.desc(), Task.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     tasks = result.scalars().all()
 
@@ -734,6 +1058,120 @@ async def list_tasks(
     }
 
 
+@router.get("/source-stats", response_model=dict)
+async def source_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Per-source task rollup for the dashboard's «Topshiriq manbalari» table.
+
+    One row per admin-defined source, in the admin's drag-and-drop order, plus
+    a trailing «Boshqa» row for tasks created before a source was picked —
+    without it the column totals would not add up to the task count leaders
+    see elsewhere, which reads as a bug.
+
+    Visibility follows the caller's widest allowed scope (`_effective_scope`),
+    and every counter reuses `_bucket_filter`, so clicking a number opens
+    exactly the rows it counted.
+    """
+    from app.domains.task_sources.models import TaskSource
+
+    scope_filter = await _dashboard_visibility_filter(db, current_user)
+    base = [scope_filter] if scope_filter is not None else []
+
+    def _bucket_sum(bucket: str):
+        # COUNT over a CASE — rows outside the bucket yield NULL and are not
+        # counted. (NULLIF(bool_expr, false) would leave Postgres unable to
+        # infer the bound parameter's type.)
+        return func.count(case((_bucket_filter(bucket), 1)))
+
+    rows = await db.execute(
+        select(
+            Task.source_id,
+            func.count(Task.id),
+            _bucket_sum("completed"),
+            _bucket_sum("in_review"),
+            _bucket_sum("in_progress"),
+            _bucket_sum("new"),
+            _bucket_sum("overdue"),
+        )
+        .where(*base)
+        .group_by(Task.source_id)
+    )
+    by_source = {
+        source_id: {
+            "total": int(total or 0),
+            "completed": int(completed or 0),
+            "in_review": int(in_review or 0),
+            "in_progress": int(in_progress or 0),
+            "new": int(new or 0),
+            "overdue": int(overdue or 0),
+        }
+        for source_id, total, completed, in_review, in_progress, new, overdue in rows.all()
+    }
+
+    empty = {"total": 0, "completed": 0, "in_review": 0, "in_progress": 0, "new": 0, "overdue": 0}
+    sources = (
+        await db.execute(
+            select(TaskSource).order_by(TaskSource.sort_order, TaskSource.name)
+        )
+    ).scalars().all()
+
+    items = [
+        {
+            "source_id": str(s.id),
+            "source_name": s.name,
+            **by_source.get(s.id, empty),
+        }
+        for s in sources
+    ]
+    unsourced = by_source.get(None)
+    if unsourced and unsourced["total"]:
+        items.append({"source_id": None, "source_name": "Boshqa", **unsourced})
+
+    return {"items": items}
+
+
+@router.get("/overdue-count", response_model=dict)
+async def overdue_count(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Kechikkan va hali bajarilmagan topshiriqlar soni — sidebar belgisi uchun.
+
+    Definition, matching what the Topshiriqlar page calls
+    `Kechikkan → Bajarilmagan`:
+
+        an ACTIVE `delayed` flag  AND  status not in (completed, archived)
+
+    Deliberately the FLAG, not `deadline < now`. The page's counters read the
+    flag (`active_flags.includes("delayed")`), which Celery sets and never
+    clears; a badge computed from raw deadlines would show a different number
+    than the page right next to it.
+
+    Scoped through `_mine_filter` — the same expression `list_tasks` uses for
+    `scope=mine`, so two users never see each other's numbers.
+    """
+    from app.domains.tasks.models import TaskFlag, TaskFlagType
+
+    delayed_active = Task.id.in_(
+        select(TaskFlag.task_id).where(
+            TaskFlag.flag_type == TaskFlagType.DELAYED,
+            TaskFlag.resolved_at.is_(None),
+        )
+    )
+    total = (
+        await db.execute(
+            select(func.count(Task.id)).where(
+                _mine_filter(current_user),
+                delayed_active,
+                Task.status.notin_(_DONE_STATUSES),
+            )
+        )
+    ).scalar_one()
+    return {"count": int(total or 0)}
+
+
 @router.get("/workload-check", response_model=WorkloadCheckOut)
 async def workload_check(
     user_ids: List[UUID] = Query(..., alias="user_ids"),
@@ -746,12 +1184,427 @@ async def workload_check(
     return WorkloadCheckOut(threshold=settings.WORKLOAD_WARNING_THRESHOLD, entries=entries)
 
 
+_VOICE_PRIORITY_MAP = {
+    "yuqori": "high",
+    "o'rta": "medium",
+    "past": "low",
+}
+
+
+@router.post("/voice-draft", response_model=VoiceTaskDraftOut, status_code=status.HTTP_200_OK)
+async def voice_draft(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
+):
+    """Ovozdan bitta topshiriq qoralama maydonlarini ajratib beradi.
+
+    Audio transkripsiya qilinadi va Gemini title/description/priority/deadline
+    maydonlarini qaytaradi. Hech qanday Task yoki belgilash yaratilmaydi —
+    foydalanuvchi natijani ko'rib chiqib, qo'lda tasdiqlaydi.
+    """
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Audio bo'sh")
+
+    # Brauzerdagi 5-daqiqalik chegara faqat UX — endpoint har qanday blobni
+    # qabul qilaverardi. Juda uzun yozuv Gemini javob budjetini to'ldiradi.
+    if len(data) > settings.VOICE_UPLOAD_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Ovoz yozuvi juda uzun — qisqaroq yozib qayta urinib ko'ring",
+        )
+
+    mime = file.content_type or "audio/webm"
+
+    try:
+        transcript = await vo_gemini.transcribe(data, mime)
+    except Exception as exc:
+        logger.exception("voice-draft: transcribe failed")
+        raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
+
+    if not transcript.strip():
+        raise HTTPException(status_code=400, detail="Nutq aniqlanmadi")
+
+    try:
+        extracted = await vo_gemini.extract_single_task(transcript)
+    except vo_gemini.GeminiOutputTooLong as exc:
+        logger.warning("voice-draft: Gemini javobi MAX_TOKENS ga tiqildi")
+        raise HTTPException(
+            status_code=413,
+            detail="Nutq juda uzun — qisqaroq yozib qayta urinib ko'ring",
+        ) from exc
+    except Exception as exc:
+        logger.exception("voice-draft: extract_single_task failed")
+        raise HTTPException(status_code=502, detail="Ovozni tahlil qilishda xatolik") from exc
+
+    priority = _VOICE_PRIORITY_MAP.get(extracted.get("priority", ""), "medium")
+
+    return VoiceTaskDraftOut(
+        transcript=transcript,
+        title=extracted.get("title", ""),
+        description=extracted.get("description", ""),
+        priority=priority,
+        deadline=extracted.get("due_date") or None,
+    )
+
+
+@router.post("/quick-voice", response_model=dict, status_code=status.HTTP_202_ACCEPTED)
+async def create_quick_voice_task(
+    file: UploadFile | None = File(None),
+    assignee_ids: List[UUID] = Form(...),
+    text: str | None = Form(None),
+    files: List[UploadFile] = File(default_factory=list),
+    source_id: UUID | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.TASK_CREATE)),
+):
+    """Quick task with an optional voice note, text and/or attachments.
+
+    Audio keeps the established asynchronous transcription/Telegram flow.  A
+    text/file-only task is created and notified through the ordinary task
+    assignment path immediately.
+    """
+    # Takroriy id bir xodimga ikki marta xabar yubormasin.
+    assignee_ids = list(dict.fromkeys(assignee_ids))
+    if not assignee_ids:
+        raise HTTPException(status_code=422, detail="Kamida bitta ijrochi tanlang")
+
+    from app.domains.taskflow import service as flow_service
+
+    try:
+        await flow_service.validate_assignment(db, current_user, assignee_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await _reject_locked_assignees(db, assignee_ids)
+
+    text_value = (text or "").strip() or None
+    audio: bytes | None = None
+    mime: str | None = None
+    if file is not None:
+        audio = await file.read()
+        mime = file.content_type or "audio/webm"
+        if not audio:
+            audio = None
+        elif not mime.startswith("audio/"):
+            raise HTTPException(
+                status_code=415, detail="Ovoz fayli formati noto'g'ri"
+            )
+        elif len(audio) > settings.VOICE_UPLOAD_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="Ovoz yozuvi hajmi juda katta")
+
+    uploads: list[tuple[UploadFile, bytes]] = []
+    quick_file_limit = (
+        _QUICK_MAX_FILES_WITH_AUDIO if audio is not None else _QUICK_MAX_FILES
+    )
+    if len(files) > quick_file_limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ko'pi bilan {quick_file_limit} ta fayl biriktirish mumkin",
+        )
+    for attachment in files:
+        data = await attachment.read()
+        if not data:
+            continue
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Fayl hajmi ruxsat etilgan chegaradan oshdi",
+            )
+        uploads.append((attachment, data))
+
+    if not (audio or text_value or uploads):
+        raise HTTPException(
+            status_code=400, detail="Yuborish uchun ovoz, matn yoki fayl kerak"
+        )
+
+    total_bytes = (len(audio) if audio else 0) + sum(len(data) for _, data in uploads)
+    if total_bytes > _QUICK_MAX_TOTAL_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"Yuborish hajmi {_QUICK_MAX_TOTAL_BYTES // (1024 * 1024)} MB "
+                "dan oshmasligi kerak"
+            ),
+        )
+
+    if source_id is not None:
+        from app.domains.task_sources import service as source_svc
+
+        if await source_svc.get_source(db, source_id) is None:
+            raise HTTPException(status_code=400, detail="Noma'lum topshiriq manbasi")
+
+    from app.domains.calendar.service import business_deadline_default
+
+    deadline = await business_deadline_default(
+        db,
+        datetime.now(timezone.utc),
+        settings.DEFAULT_DEADLINE_DAYS,
+        department_id=current_user.department_id,
+    )
+    task = Task(
+        title=(
+            "Ovozli tezkor topshiriq"
+            if audio
+            else (text_value or "Fayl biriktirilgan tezkor topshiriq")[:500]
+        ),
+        description=(
+            "Ovozli topshiriq tahlil qilinmoqda…"
+            + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+            if audio
+            else text_value
+        ),
+        type=TaskType.TEAM if len(assignee_ids) > 1 else TaskType.SIMPLE,
+        priority=TaskPriority.MEDIUM,
+        creator_id=current_user.id,
+        department_id=current_user.department_id,
+        source_id=source_id,
+        deadline=deadline,
+        status=TaskStatus.ASSIGNED,
+        tags=(["voice", "quick"] if audio else ["quick"]),
+    )
+    db.add(task)
+    await db.flush()
+
+    for index, uid in enumerate(assignee_ids):
+        db.add(
+            TaskAssignee(
+                task_id=task.id,
+                user_id=uid,
+                is_responsible=index == 0,
+                status=TaskStatus.ASSIGNED,
+            )
+        )
+
+    file_id: uuid.UUID | None = None
+    uploaded_keys: list[str] = []
+    try:
+        if audio:
+            file_id = uuid.uuid4()
+            extension = "ogg" if "ogg" in (mime or "") else "webm"
+            filename = f"ovozli-topshiriq.{extension}"
+            key = f"tasks/{task.id}/{file_id}/{filename}"
+            put_object(key, audio, mime or "audio/webm")
+            uploaded_keys.append(key)
+            db.add(
+                TaskFile(
+                    id=file_id, task_id=task.id, user_id=current_user.id,
+                    minio_key=key, filename=filename, size_bytes=len(audio), content_type=mime,
+                )
+            )
+        for attachment, data in uploads:
+            attachment_id = uuid.uuid4()
+            filename = (attachment.filename or "fayl").replace("/", "_").replace("\\", "_")[:255]
+            key = f"tasks/{task.id}/{attachment_id}/{filename}"
+            put_object(key, data, attachment.content_type or "application/octet-stream")
+            uploaded_keys.append(key)
+            db.add(
+                TaskFile(
+                    id=attachment_id, task_id=task.id, user_id=current_user.id,
+                    minio_key=key, filename=filename, size_bytes=len(data),
+                    content_type=attachment.content_type or "application/octet-stream",
+                )
+            )
+        db.add(
+            AuditLog(
+                entity_type="task",
+                entity_id=str(task.id),
+                action="quick_voice_created",
+                new_data={
+                    "assignees": [str(i) for i in assignee_ids],
+                    "audio_file_id": str(file_id) if file_id else None,
+                    "files": len(uploads),
+                    "source_id": str(source_id) if source_id else None,
+                },
+                user_id=current_user.id,
+                user_email=current_user.email,
+            )
+        )
+        await db.commit()
+    except Exception:
+        # MinIO writes are outside the DB transaction. Compensate every object
+        # already written when any later upload or the final commit fails.
+        await db.rollback()
+        for uploaded_key in uploaded_keys:
+            try:
+                delete_object(uploaded_key)
+            except Exception:  # noqa: BLE001 — preserve the original failure
+                logger.exception(
+                    "quick-voice: orphan upload cleanup failed key=%s", uploaded_key
+                )
+        raise
+
+    # Brokerga topshirish millisekundlik; STT/AI/Telegram request ichida emas.
+    # Voice worker itself sends Telegram audio, so do not also publish the
+    # normal assignment notification for that branch.
+    if not audio:
+        await publish_task_created(
+            task_id=str(task.id), creator_id=str(current_user.id),
+            dept_id=str(task.department_id) if task.department_id else None,
+            assignee_ids=[str(i) for i in assignee_ids],
+        )
+        await _notify_task_assigned(db, task, assignee_ids, current_user)
+        await db.commit()
+        return {"id": str(task.id), "status": "created", "analysis_status": "not_required"}
+
+    from app.celery.tasks.quick_voice_task import process_quick_voice_task
+
+    job_args = (
+        str(task.id),
+        str(file_id),
+        str(current_user.id),
+        [str(i) for i in assignee_ids],
+    )
+    analysis_status = "queued"
+    try:
+        process_quick_voice_task.delay(*job_args)
+    except Exception:
+        # Broker publish can be ambiguous: a worker may already be running even
+        # though `.delay()` raised. Compete for one row-locked delivery claim so
+        # exactly one side sends the assignment message.
+        logger.exception("quick-voice: celery enqueue failed")
+        analysis_status = "queue_failed"
+        try:
+            claimed_task = (
+                await db.execute(
+                    select(Task)
+                    .where(Task.id == task.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+            delivery_markers = set(claimed_task.tags or [])
+            worker_has_claim = any(
+                marker == "quick_voice_delivery_worker"
+                or marker.startswith("quick_voice_delivery_worker:")
+                for marker in delivery_markers
+            )
+            if worker_has_claim:
+                # The allegedly failed publish did reach a worker; it owns
+                # Telegram/event delivery and will also perform STT.
+                analysis_status = "queued"
+                await db.rollback()
+            else:
+                claimed_task.description = (
+                    "Audio saqlandi, lekin background tahlil navbatiga yuborilmadi."
+                    + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+                )
+                # While fallback fan-out is active, an ambiguously enqueued
+                # worker retries instead of racing the Telegram consumer. Each
+                # recipient is marked only after its own notifier call returns.
+                delivery_markers.add(_QUICK_FALLBACK_IN_PROGRESS)
+                claimed_task.tags = list(delivery_markers)
+                await db.commit()
+
+                try:
+                    await publish_task_created(
+                        task_id=str(claimed_task.id),
+                        creator_id=str(current_user.id),
+                        dept_id=(
+                            str(claimed_task.department_id)
+                            if claimed_task.department_id
+                            else None
+                        ),
+                        assignee_ids=[str(i) for i in assignee_ids],
+                    )
+                except Exception:  # noqa: BLE001 — Telegram must still be attempted
+                    logger.exception("quick-voice: fallback task event publish failed")
+                else:
+                    delivery_markers.add("quick_voice_event_published")
+                    claimed_task.tags = list(delivery_markers)
+                    await db.commit()
+
+                for uid in assignee_ids:
+                    try:
+                        await _notify_task_assigned(
+                            db, claimed_task, [uid], current_user
+                        )
+                    except Exception:  # noqa: BLE001 — repair missing uid in worker
+                        await db.rollback()
+                        logger.exception(
+                            "quick-voice: fallback notification failed user=%s", uid
+                        )
+                        claimed_task = (
+                            await db.execute(
+                                select(Task)
+                                .where(Task.id == task.id)
+                                .with_for_update()
+                                .execution_options(populate_existing=True)
+                            )
+                        ).scalar_one()
+                        delivery_markers = set(claimed_task.tags or [])
+                        continue
+                    delivery_markers.add(f"quick_voice_audio:{uid}")
+                    delivery_markers.add(f"quick_voice_files:{uid}")
+                    delivery_markers.add(f"quick_voice_notification:{uid}")
+                    claimed_task.tags = list(delivery_markers)
+                    await db.commit()
+
+                claimed_task = (
+                    await db.execute(
+                        select(Task)
+                        .where(Task.id == task.id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                ).scalar_one()
+                delivery_markers = set(claimed_task.tags or [])
+                delivery_markers.discard(_QUICK_FALLBACK_IN_PROGRESS)
+                delivery_markers.add(_QUICK_FALLBACK_COMPLETE)
+                delivery_markers.add("quick_voice_delivery_fallback")
+                claimed_task.tags = list(delivery_markers)
+                await db.commit()
+        except Exception:  # noqa: BLE001 — task durability wins over fallback delivery
+            await db.rollback()
+            logger.exception("quick-voice: fallback assignment notification failed")
+            # Keep an honest durable state when neither broker nor the fallback
+            # could deliver. Do not claim delivery; a later worker retry may
+            # still acquire the worker claim and send the audio.
+            failed_task = (
+                await db.execute(
+                    select(Task)
+                    .where(Task.id == task.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+            failed_markers = set(failed_task.tags or [])
+            worker_has_claim = any(
+                marker == "quick_voice_delivery_worker"
+                or marker.startswith("quick_voice_delivery_worker:")
+                for marker in failed_markers
+            )
+            if worker_has_claim:
+                analysis_status = "queued"
+                await db.rollback()
+            elif _QUICK_FALLBACK_IN_PROGRESS in failed_markers:
+                # Release an interrupted fan-out so a confirmed worker retry
+                # can repair every recipient without a completion marker.
+                failed_markers.discard(_QUICK_FALLBACK_IN_PROGRESS)
+                failed_markers.add(_QUICK_FALLBACK_COMPLETE)
+                failed_markers.add("quick_voice_delivery_fallback")
+                failed_task.tags = list(failed_markers)
+                await db.commit()
+            else:
+                failed_task.description = (
+                    "Audio saqlandi, lekin background tahlil va xabar navbatiga "
+                    "yuborilmadi."
+                    + (f"\n\n{_QUICK_TYPED_NOTE_PREFIX}{text_value}" if text_value else "")
+                )
+                await db.commit()
+    return {
+        "id": str(task.id),
+        "status": "created",
+        "analysis_status": analysis_status,
+    }
+
+
 @router.get("/{task_id}", response_model=TaskOut)
 async def get_task(
     task_id: UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await _require_task_view_access(db, current_user, task_id)
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one_or_none()
     if not task:
@@ -772,6 +1625,7 @@ async def update_task(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
+    is_supervisor = any(row.user_id == current_user.id for row in task.supervisors)
 
     updates = body.model_dump(exclude_none=True)
 
@@ -795,8 +1649,50 @@ async def update_task(
         user_id=current_user.id, user_email=current_user.email,
     ))
     await db.commit()
-    await db.refresh(task)
+
+    # Re-read through the eager-loading query before serializing. `db.refresh()`
+    # only reloads column attributes, so TaskOut's `assignees` / `form_fields`
+    # would be lazy-loaded during validation — which raises MissingGreenlet on
+    # the async engine and turned every PATCH into a 500. Same pattern as every
+    # other write endpoint here.
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task(
+    task_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Topshiriqni faqat yaratuvchi yoki super-admin o'chira oladi."""
+    task = await db.get(Task, task_id)
+    if not task:
+        raise HTTPException(status_code=404)
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can delete this task")
+
+    # Bog'lanishning ikki tomoni ham bo'lishi mumkin: boshqa task bu taskga
+    # tayangan yoki bu task boshqa taskning takroriy nusxasi bo'lgan. FK
+    # cheklovlari o'chirishni to'xtatmasligi uchun ular oldindan uziladi.
+    await db.execute(
+        delete(TaskDependency).where(
+            or_(TaskDependency.task_id == task.id, TaskDependency.depends_on_id == task.id)
+        )
+    )
+    await db.execute(
+        update(Task)
+        .where(Task.parent_recurring_id == task.id)
+        .values(parent_recurring_id=None)
+    )
+    db.add(AuditLog(
+        entity_type="task", entity_id=str(task.id), action="deleted",
+        old_data={"title": task.title, "status": task.status.value},
+        new_data=None, user_id=current_user.id, user_email=current_user.email,
+    ))
+    await db.delete(task)
+    await db.commit()
 
 
 @router.patch("/{task_id}/assignees", response_model=TaskOut)
@@ -826,6 +1722,17 @@ async def update_assignees(
     old_ids = set(existing.keys())
     removed = old_ids - new_ids
     added = new_ids - old_ids
+
+    # admin task-flow gate (same boundary as create): the reassigner may only
+    # ADD users allowed by their active TaskFlowRule. Applied to added-only so a
+    # pre-existing assignee that later fell outside policy isn't force-removed.
+    # Hard-reject here (not the review-flag flow) — this is a direct, interactive
+    # edit by a logged-in user, mirroring POST /tasks.
+    from app.domains.taskflow import service as flow_service
+    try:
+        await flow_service.validate_assignment(db, current_user, list(added))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
     # Lock check applies only to *added* users — leaving an existing
     # assignee in place after they were locked elsewhere is fine.
@@ -868,6 +1775,32 @@ async def update_assignees(
     if warnings:
         out = out.model_copy(update={"workload_warnings": warnings})
     return await _attach_assignment_delivery(db, task, out)
+
+
+@router.patch("/{task_id}/supervisors", response_model=TaskOut)
+async def update_supervisors(
+    task_id: UUID,
+    body: SupervisorsUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Permission.TASK_UPDATE)),
+):
+    """Nazoratchilarni almashtiradi; bo'sh ro'yxat eski default holatdir."""
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404)
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the task creator can change supervisors")
+    existing = {row.user_id: row for row in task.supervisors}
+    new_ids = set(body.supervisor_ids) - {task.creator_id}
+    for uid in set(existing) - new_ids:
+        await db.delete(existing[uid])
+    for uid in new_ids - set(existing):
+        db.add(TaskSupervisor(task_id=task.id, user_id=uid))
+    await db.commit()
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one()
+    return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
 
 CANCEL_ALLOWED_ROLES = (Role.RAHBAR, Role.BOLIM_BOSHLIGHI, Role.SUPER_ADMIN)
@@ -1036,11 +1969,24 @@ async def list_task_approvals(
     if not await _task_exists(db, task_id):
         raise HTTPException(status_code=404)
     rows = await db.execute(
-        select(TaskApproval)
+        select(TaskApproval, User.full_name)
+        .join(User, User.id == TaskApproval.approver_id, isouter=True)
         .where(TaskApproval.task_id == task_id)
         .order_by(TaskApproval.round.asc(), TaskApproval.level.asc())
     )
-    return [TaskApprovalOut.model_validate(r) for r in rows.scalars().all()]
+    return [
+        TaskApprovalOut(
+            id=r.id,
+            approver_id=r.approver_id,
+            approver_name=full_name,
+            level=r.level,
+            round=r.round,
+            decision=r.decision,
+            decided_at=r.decided_at,
+            reason=r.reason,
+        )
+        for r, full_name in rows.all()
+    ]
 
 
 @router.post("/{task_id}/approve", response_model=TaskApprovalOut)
@@ -1264,16 +2210,46 @@ async def update_status(
     task = result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404)
+    is_supervisor = any(row.user_id == current_user.id for row in task.supervisors)
+
+    # An executor can do the work and hand it over without anyone ever pressing
+    # "Jarayonda", so the task is still ASSIGNED when they submit for review.
+    # ASSIGNED → IN_REVIEW is not a legal single hop, and rejecting it left
+    # such a task permanently unclosable (most visibly for late tasks, where
+    # the "Ko'rikka yuborish" action is the only way past the §7 gate). Walk
+    # the legal path instead: ASSIGNED → IN_PROGRESS → IN_REVIEW.
+    if body.status == TaskStatus.IN_REVIEW and task.status == TaskStatus.ASSIGNED:
+        task.status = TaskStatus.IN_PROGRESS
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(task.id),
+            action="status_changed",
+            old_data={"status": TaskStatus.ASSIGNED.value},
+            new_data={"status": TaskStatus.IN_PROGRESS.value, "via": "implicit_before_review"},
+            user_id=current_user.id, user_email=current_user.email,
+        ))
+        await db.flush()
 
     allowed = STATUS_TRANSITIONS.get(task.status, [])
     if body.status not in allowed:
         raise HTTPException(status_code=400, detail=f"Transition {task.status} → {body.status} not allowed")
 
+    # Nazoratchi faqat tekshiruv bosqichida qaror qiladi: qaytaradi yoki
+    # yakunlaydi. Nazoratchi biriktirilmagan eski topshiriqlarga bu ta'sir
+    # qilmaydi.
+    if is_supervisor and not (
+        task.status == TaskStatus.IN_REVIEW
+        and body.status in (TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED)
+    ):
+        raise HTTPException(status_code=403, detail="Supervisor may act only during review")
+
     # TASK_FLOW.md §5: gate IN_REVIEW on ALL executors = COMPLETED.
-    # UX: when an executor pushes the task to IN_REVIEW, treat that as an
-    # implicit self-completion — flip their per-executor row to COMPLETED
-    # before the gate check. Sole-executor case becomes a single click;
-    # multi-executor flow still blocks if peers are not done.
+    # UX (multi-executor): pushing → IN_REVIEW implicitly self-completes the
+    # caller's per-executor row first. If peers are still working, that is NOT
+    # an error — the caller has simply signalled "I'm done"; we short-circuit
+    # with a 200 and leave Task.status at IN_PROGRESS. Only when the caller is
+    # the LAST executor does the global transition to IN_REVIEW proceed. This
+    # is the explicit "any assignee sends to review once all are done" flow;
+    # the sole-executor case still collapses to a single click.
     if body.status == TaskStatus.IN_REVIEW and task.status != TaskStatus.IN_REVIEW:
         caller_assignee = next(
             (a for a in task.assignees if a.user_id == current_user.id),
@@ -1294,17 +2270,23 @@ async def update_status(
                 user_id=current_user.id, user_email=current_user.email,
             ))
         if not await aggregation_svc.all_executors_done(db, task.id):
-            raise HTTPException(
-                status_code=400,
-                detail="All executors must be COMPLETED before task can move to IN_REVIEW",
-            )
+            # Not the last executor — commit the self-completion and return the
+            # task unchanged (still IN_PROGRESS). No 400: peers finishing later
+            # is the normal path, not a client error.
+            await db.commit()
+            result = await db.execute(_load_task_query().where(Task.id == task_id))
+            task = result.scalar_one()
+            return await _attach_flow_state(db, task, TaskOut.model_validate(task))
 
     # TASK_FLOW.md §7 + §15: while DELAYED flag active, forward transitions
     # (→ IN_REVIEW, → COMPLETED) require either explicit
     # overdue_reason+proposed_deadline in the body OR a pending/approved
     # DeadlineChangeRequest.
     if body.status in (TaskStatus.IN_REVIEW, TaskStatus.COMPLETED) and task.status != body.status:
-        if await flag_svc.has_flag(db, task.id, TaskFlagType.DELAYED):
+        # Derived rule, not just the flag row: a task whose deadline passed
+        # minutes ago needs the reason too, even if the periodic job has not
+        # written the row yet.
+        if await overdue_svc.is_delayed(db, task):
             inline = bool(body.overdue_reason) and (body.proposed_deadline is not None)
             if not inline:
                 if not await task_flow.has_pending_or_approved_deadline_request(db, task.id):
@@ -1318,7 +2300,7 @@ async def update_status(
     # (b) the full approval chain is APPROVED (or no chain exists at all —
     # pre-spec legacy tasks without approval rows).
     if task.status == TaskStatus.IN_REVIEW and body.status == TaskStatus.COMPLETED:
-        if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN:
+        if current_user.id != task.creator_id and current_user.role != Role.SUPER_ADMIN and not is_supervisor:
             raise HTTPException(
                 status_code=403,
                 detail="Only the task creator can mark a task as completed",
@@ -1390,6 +2372,75 @@ def _can_upload_to_task(task: Task, user: User) -> bool:
     return any(a.user_id == user.id for a in task.assignees)
 
 
+@router.post("/form-fields/upload-sample", status_code=status.HTTP_201_CREATED)
+async def upload_form_field_sample(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """Upload a sample file for a task form field before the task exists.
+
+    samaradorlik-3vu: The existing task-file endpoint (POST /tasks/{id}/files)
+    requires a task to already exist. When a creator is defining form fields
+    during task creation, the task does not exist yet, so sample files must be
+    staged here first. The returned minio_key and filename are passed back in
+    TaskFormFieldCreate.sample_file_minio_key / sample_file_name.
+
+    The staged file is stored at `form-field-samples/{file_id}/{filename}` in
+    MinIO. No DB record is created — the key is just embedded in the
+    task_form_fields row when the task is later created.
+    """
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds {MAX_UPLOAD_BYTES} byte limit",
+        )
+
+    file_id = uuid.uuid4()
+    safe_name = (file.filename or "file").replace("/", "_")[:255]
+    key = f"form-field-samples/{file_id}/{safe_name}"
+    put_object(key, data, file.content_type)
+
+    return {"minio_key": key, "filename": safe_name}
+
+
+@router.get("/form-fields/download-sample")
+async def download_form_field_sample(
+    key: str,
+    filename: str,
+    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+):
+    """samaradorlik-3vu: stream a form-field sample document by its MinIO key.
+
+    Sample docs have no task_files row (staged before the task exists — see
+    upload_form_field_sample above), so unlike download_task_file this can't
+    authorize via a DB row. Restrict to the `form-field-samples/` prefix that
+    the upload endpoint writes to, so this can't be used to fetch arbitrary
+    MinIO objects by guessing a key.
+    """
+    if not key.startswith("form-field-samples/"):
+        raise HTTPException(status_code=404)
+
+    try:
+        upstream = get_object_stream(key)
+    except Exception as exc:  # noqa: BLE001 — surface as 404 to the client
+        raise HTTPException(status_code=404, detail="File missing in storage") from exc
+
+    def _iter_and_release():
+        try:
+            for chunk in upstream.stream(64 * 1024):
+                yield chunk
+        finally:
+            upstream.close()
+            upstream.release_conn()
+
+    quoted = quote(filename, safe="")
+    headers = {"Content-Disposition": f"inline; filename*=UTF-8''{quoted}"}
+    return StreamingResponse(_iter_and_release(), headers=headers)
+
+
 @router.post("/{task_id}/files", response_model=TaskFileOut, status_code=status.HTTP_201_CREATED)
 async def upload_task_file(
     task_id: UUID,
@@ -1451,11 +2502,9 @@ async def upload_task_file(
 async def list_task_files(
     task_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+    current_user: User = Depends(get_current_user),
 ):
-    task = await db.get(Task, task_id)
-    if not task:
-        raise HTTPException(status_code=404)
+    await _require_task_view_access(db, current_user, task_id)
     rows = await db.execute(
         select(TaskFile)
         .where(TaskFile.task_id == task_id)
@@ -1469,13 +2518,14 @@ async def download_task_file(
     task_id: UUID,
     file_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),  # noqa: ARG001 — auth-only gate
+    current_user: User = Depends(get_current_user),
 ):
     """projects-4q04: stream the file bytes through the API instead of
     returning a presigned MinIO URL. Internal `minio:9000` is unreachable
     from browsers/mobile, and routing through the API keeps every download
     behind the existing Bearer-token auth.
     """
+    await _require_task_view_access(db, current_user, task_id)
     row = await db.get(TaskFile, file_id)
     if not row or row.task_id != task_id:
         raise HTTPException(status_code=404)
@@ -1655,6 +2705,47 @@ async def create_task_response(
                 detail=f"attachment_ids not found on this task: {[str(m) for m in missing]}",
             )
 
+    # samaradorlik-3vu.3: validate field_values when the task has form_fields.
+    # This block is skipped entirely when task.form_fields is empty (common case)
+    # so the old submission path is byte-for-byte unchanged.
+    field_value_creates: list[FieldValueCreate] = body.field_values or []
+    if task.form_fields:
+        submitted_by_field: dict[uuid.UUID, FieldValueCreate] = {
+            fv.field_id: fv for fv in field_value_creates
+        }
+        missing_required: list[str] = []
+        for ff in task.form_fields:
+            fv = submitted_by_field.get(ff.id)
+            if ff.required and fv is None:
+                missing_required.append(f"{ff.label} (id={ff.id})")
+                continue
+            if fv is None:
+                continue
+            from app.domains.tasks.models import TaskFormFieldType
+            if ff.field_type == TaskFormFieldType.NUMBER and fv.number_value is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Field '{ff.label}' is a NUMBER field — number_value is required",
+                )
+            if ff.field_type == TaskFormFieldType.FILE:
+                if fv.file_id is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Field '{ff.label}' is a FILE field — file_id is required",
+                    )
+                # Verify the referenced file belongs to this task.
+                file_row = await db.get(TaskFile, fv.file_id)
+                if file_row is None or file_row.task_id != task.id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"file_id {fv.file_id} does not belong to task {task.id}",
+                    )
+        if missing_required:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Missing required form fields: {missing_required}",
+            )
+
     response = TaskResponse(
         task_id=task.id,
         author_id=current_user.id,
@@ -1673,6 +2764,20 @@ async def create_task_response(
             .values(response_id=response.id)
         )
 
+    # samaradorlik-3vu.3: persist field value rows now that response.id exists.
+    if task.form_fields and field_value_creates:
+        field_ids_on_task = {ff.id for ff in task.form_fields}
+        for fv in field_value_creates:
+            if fv.field_id not in field_ids_on_task:
+                # Silently skip field_values that reference fields not on this task.
+                continue
+            db.add(TaskFormFieldValue(
+                field_id=fv.field_id,
+                response_id=response.id,
+                number_value=fv.number_value,
+                file_id=fv.file_id,
+            ))
+
     db.add(AuditLog(
         entity_type="task", entity_id=str(task.id),
         action="response_submitted",
@@ -1689,6 +2794,14 @@ async def create_task_response(
     await _notify_response_created_chain(db, task, response, current_user, chain)
 
     await db.commit()
+
+    # samaradorlik-6fo: async Gemini relevance analysis. Non-blocking — a broker
+    # hiccup must not fail the submit; the response just stays relevance pending.
+    try:
+        from app.celery.tasks.analyze_response import analyze_response_task
+        analyze_response_task.delay(str(response.id))
+    except Exception as exc:  # noqa: BLE001 — best-effort enqueue
+        logger.warning("relevance analysis enqueue failed for %s: %s", response.id, exc)
 
     root = chain[-1]
     await publish_task_response_created(
@@ -1723,6 +2836,54 @@ async def list_task_responses(
         .order_by(TaskResponse.created_at.asc())
     )
     return [TaskResponseOut.model_validate(r) for r in rows.scalars().all()]
+
+
+@router.post(
+    "/{task_id}/responses/{response_id}/reanalyze",
+    response_model=TaskResponseOut,
+)
+async def reanalyze_task_response(
+    task_id: UUID,
+    response_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Reviewer-triggered manual re-run of the Gemini relevance analysis
+    (samaradorlik-6fo.4). Resets the verdict to pending and re-enqueues the
+    worker. Reviewer-only (creator chain / admin), independent of task status."""
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404)
+
+    response = await db.get(TaskResponse, response_id)
+    if not response or response.task_id != task_id:
+        raise HTTPException(status_code=404, detail="Response not found on this task")
+
+    # Reviewer = creator chain or super-admin. Executors may not re-run.
+    if task.creator_id != current_user.id and current_user.role != Role.SUPER_ADMIN:
+        raise HTTPException(status_code=403, detail="Only the reviewer may reanalyze")
+
+    response.relevance_status = RelevanceStatus.PENDING
+    response.relevance_score = None
+    response.relevance_verdict = None
+    response.relevance_reasoning = None
+    response.analyzed_at = None
+    # A stale irrelevant flag is cleared; a fresh verdict re-raises it if needed.
+    await flag_svc.clear_flag(
+        db, task_id=task.id, flag_type=TaskFlagType.IRRELEVANT_RESPONSE,
+        resolved_by=current_user.id,
+    )
+    await db.commit()
+
+    try:
+        from app.celery.tasks.analyze_response import analyze_response_task
+        analyze_response_task.delay(str(response.id))
+    except Exception as exc:  # noqa: BLE001 — best-effort enqueue
+        logger.warning("reanalyze enqueue failed for %s: %s", response.id, exc)
+
+    loaded = await _load_response_with_files(db, response.id)
+    return TaskResponseOut.model_validate(loaded)
 
 
 # projects-2jnn.1: free-form comment thread between executors and creator chain.
@@ -2019,11 +3180,229 @@ async def update_assignee_status(
         new_data={"user_id": str(user_id), "status": body.status.value},
         user_id=current_user.id, user_email=current_user.email,
     ))
+
+    # TASK_FLOW.md §5: "Men bajardim" from the LAST remaining executor closes
+    # the work, so the task moves itself to IN_REVIEW and opens the approval
+    # round — otherwise it sat in IN_PROGRESS with every executor done and the
+    # creator had nothing to approve. While peers are still working nothing
+    # happens here, which is the existing gate.
+    #
+    # A DELAYED task is deliberately excluded: TASK_FLOW.md §7 requires an
+    # overdue reason with the forward transition, and that can only come from
+    # the explicit "Ko'rikka yuborish" action.
+    auto_review = (
+        body.status == TaskStatus.COMPLETED
+        and task.status in (TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS)
+        and await aggregation_svc.all_executors_done(db, task.id)
+        and not await overdue_svc.is_delayed(db, task)
+    )
+    old_task_status = task.status
+    if auto_review:
+        # ASSIGNED → IN_REVIEW is not a legal single hop (STATUS_TRANSITIONS),
+        # and an executor can finish without anyone flipping the task to
+        # IN_PROGRESS first, so walk the legal path.
+        task.status = TaskStatus.IN_REVIEW
+        await approval_svc.start_approval_round(db, task)
+        db.add(AuditLog(
+            entity_type="task", entity_id=str(task.id),
+            action="status_changed",
+            old_data={"status": old_task_status.value},
+            new_data={"status": TaskStatus.IN_REVIEW.value, "via": "last_executor_completed"},
+            user_id=current_user.id, user_email=current_user.email,
+        ))
+
     await db.commit()
+
+    if auto_review:
+        await publish_task_status_changed(
+            task_id=str(task.id),
+            old_status=old_task_status.value,
+            new_status=TaskStatus.IN_REVIEW.value,
+            changed_by=str(current_user.id),
+            dept_id=str(task.department_id) if task.department_id else None,
+        )
 
     result = await db.execute(_load_task_query().where(Task.id == task_id))
     task = result.scalar_one()
     return await _attach_flow_state(db, task, TaskOut.model_validate(task))
+
+
+# ---------------------------------------------------------------------------
+# Review wizard — samaradorlik-hpj (EW-2)
+# ---------------------------------------------------------------------------
+
+
+def _remaining_hours(deadline: datetime | None, now: datetime) -> float | None:
+    """Hours left until `deadline`; None when the task has no deadline.
+
+    Naive datetimes are treated as UTC — the same normalisation create_task
+    applies, so a client that posted a bare wall-clock deadline does not blow
+    up the subtraction here.
+    """
+    if deadline is None:
+        return None
+    dl = deadline if deadline.tzinfo else deadline.replace(tzinfo=timezone.utc)
+    return (dl - now).total_seconds() / 3600
+
+
+@router.post("/{task_id}/review", response_model=TaskReviewOut)
+async def submit_task_review(
+    task_id: UUID,
+    body: TaskReviewSubmit,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Executor completes the review wizard for their own assignment.
+
+    Writes effort_estimate + acks + reviewed_at on the caller's TaskAssignee
+    row. Only the assignee may review — the estimate is that executor's own
+    sizing, so neither the creator nor an admin can submit it for them.
+
+    Two side effects:
+    - `requested_deadline` set → a PENDING DeadlineChangeRequest is created
+      through the existing deadline_requests flow (approvers notified); the
+      task deadline itself is untouched until someone approves.
+    - impossible plan (estimate upper bound >= time left to the deadline) →
+      an immediate warning notification, so the executor does not wait for
+      the watchdog tick to learn the task cannot fit as sized.
+    """
+    result = await db.execute(_load_task_query().where(Task.id == task_id))
+    task = result.scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    assignee = next(
+        (a for a in task.assignees if a.user_id == current_user.id), None
+    )
+    if assignee is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Only an assignee can submit the review for their own assignment",
+        )
+    if task.status in (
+        TaskStatus.COMPLETED,
+        TaskStatus.CANCELLED,
+        TaskStatus.ARCHIVED,
+    ):
+        raise HTTPException(
+            status_code=400, detail="Cannot review a closed task"
+        )
+
+    now = datetime.now(timezone.utc)
+    old = {
+        "effort_estimate": assignee.effort_estimate.value
+        if assignee.effort_estimate
+        else None,
+        "reviewed_at": assignee.reviewed_at.isoformat()
+        if assignee.reviewed_at
+        else None,
+    }
+
+    assignee.effort_estimate = body.estimate
+    assignee.priority_ack = body.priority_ack
+    assignee.deadline_ack = body.deadline_ack
+    assignee.reviewed_at = now
+
+    # Deadline-change branch routes into the existing deadline_requests
+    # domain rather than duplicating its approval flow here.
+    deadline_request_id: UUID | None = None
+    if body.requested_deadline is not None:
+        from app.domains.deadline_requests.models import (
+            DeadlineChangeRequest,
+            DeadlineRequestStatus,
+        )
+        from app.domains.deadline_requests.service import notify_approvers
+
+        existing = await db.execute(
+            select(DeadlineChangeRequest).where(
+                DeadlineChangeRequest.task_id == task.id,
+                DeadlineChangeRequest.status == DeadlineRequestStatus.PENDING,
+            )
+        )
+        pending = existing.scalar_one_or_none()
+        if pending is not None:
+            # One open request per task — mirrors the constraint the
+            # deadline-request endpoint enforces.
+            deadline_request_id = pending.id
+        else:
+            req = DeadlineChangeRequest(
+                task_id=task.id,
+                proposer_id=current_user.id,
+                old_deadline=task.deadline,
+                new_deadline=body.requested_deadline,
+                reason=body.deadline_reason,
+                status=DeadlineRequestStatus.PENDING,
+            )
+            db.add(req)
+            await db.flush()
+            deadline_request_id = req.id
+            task.proposed_deadline = body.requested_deadline
+            await notify_approvers(db, task, req, current_user)
+
+    # Impossible-plan catch: does the estimate still fit what is left?
+    remaining = _remaining_hours(task.deadline, now)
+    upper_bound = effort_upper_bound_hours(body.estimate)
+    exceeds = (
+        remaining is not None
+        and upper_bound is not None
+        and upper_bound >= remaining
+    )
+
+    db.add(AuditLog(
+        entity_type="task",
+        entity_id=str(task.id),
+        action="assignee_reviewed",
+        old_data=old,
+        new_data={
+            "user_id": str(current_user.id),
+            "effort_estimate": body.estimate.value,
+            "priority_ack": body.priority_ack,
+            "deadline_ack": body.deadline_ack,
+            "deadline_request_id": str(deadline_request_id)
+            if deadline_request_id
+            else None,
+            "estimate_exceeds_deadline": exceeds,
+        },
+        user_id=current_user.id,
+        user_email=current_user.email,
+    ))
+
+    await db.flush()
+
+    if exceeds:
+        await notifier.publish(
+            db,
+            NotificationEvent(
+                user_id=current_user.id,
+                notif_type=_NOTIF_TASK_ESTIMATE_EXCEEDS_DEADLINE,
+                event_type=TASK_ESTIMATE_EXCEEDS_DEADLINE_EVENT,
+                title=f"Baholash muddatga sig'maydi: {task.title}",
+                body=(
+                    f"Sizning baholashingiz ({body.estimate.value}) qolgan "
+                    "vaqtdan uzunroq. Darhol boshlang yoki muddatni "
+                    "o'zgartirishni so'rang."
+                )[:240],
+                data={
+                    "task_id": str(task.id),
+                    "estimate": body.estimate.value,
+                    "estimate_upper_bound_hours": upper_bound,
+                    "remaining_hours": round(remaining, 2),
+                },
+            ),
+        )
+
+    await db.commit()
+
+    return TaskReviewOut(
+        task_id=task.id,
+        user_id=current_user.id,
+        effort_estimate=body.estimate,
+        reviewed_at=now,
+        priority_ack=body.priority_ack,
+        deadline_ack=body.deadline_ack,
+        deadline_request_id=deadline_request_id,
+        estimate_exceeds_deadline=exceeds,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2788,4 +4167,3 @@ async def list_task_ancestors(
         )
         for t in chain
     ]
-

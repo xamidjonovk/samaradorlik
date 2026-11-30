@@ -5,13 +5,17 @@ import { useParams, useRouter } from "next/navigation";
 import {
   downloadSessionAudio,
   getSessionUtterances,
+  retryFinalize,
   sessionAudioUrl,
+  TranscriptError,
   type SessionUtterancesDTO,
   type UtteranceDTO,
 } from "@/lib/audioApi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { AiTaskReviewPanel } from "@/components/AiTaskReviewPanel";
 import { cn } from "@/lib/utils";
+import { transcriptMessage } from "@/lib/meetingTranscriptErrors";
 
 // ---------------------------------------------------------------------------
 // formatTime helper
@@ -79,9 +83,12 @@ export default function SessionPlaybackPage() {
 
   const [transcript, setTranscript] = useState<SessionUtterancesDTO | null>(null);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
+  const [transcriptStatus, setTranscriptStatus] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
 
   // Scroll active utterance into view
   const activeUtteranceRef = useRef<HTMLDivElement | null>(null);
@@ -89,15 +96,65 @@ export default function SessionPlaybackPage() {
     activeUtteranceRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [currentTime]);
 
-  // Load utterances on mount
-  useEffect(() => {
+  // Load (or re-load) utterances. Exposed so the error state can retry.
+  const loadTranscript = useCallback(() => {
     if (!sessionId) return;
     setLoading(true);
+    setTranscriptError(null);
+    setTranscriptStatus(null);
     getSessionUtterances(sessionId)
       .then(setTranscript)
-      .catch((e) => setTranscriptError(String(e)))
+      .catch((e) => {
+        if (e instanceof TranscriptError) {
+          setTranscriptStatus(e.status);
+          setTranscriptError(e.detail || e.message);
+        } else {
+          setTranscriptError(String(e));
+        }
+      })
       .finally(() => setLoading(false));
   }, [sessionId]);
+
+  useEffect(() => {
+    loadTranscript();
+  }, [loadTranscript]);
+
+  // A long recording may remain in PROCESSING for several minutes. 425 is a
+  // progress signal, not a failure, so keep refreshing until the worker
+  // produces a transcript or returns a terminal status.
+  useEffect(() => {
+    if (transcriptStatus !== 425) return;
+    const timer = window.setTimeout(loadTranscript, 6000);
+    return () => window.clearTimeout(timer);
+  }, [loadTranscript, transcriptStatus]);
+
+  // Re-trigger finalize for an ERROR session (backend:
+  // POST /sessions/{id}/retry-finalize — resets status to PROCESSING and
+  // re-publishes the finalize signal so finalize-worker picks it up again).
+  // Only shown when transcriptMessage() judges the saved audio retryable
+  // (e.g. an empty provider response or ffmpeg failure — not missing chunks,
+  // silence, or audio_too_short, which would fail again unchanged).
+  const handleRetryFinalize = useCallback(async () => {
+    if (!sessionId || retrying) return;
+    setRetryError(null);
+    setRetrying(true);
+    try {
+      await retryFinalize(sessionId);
+      // Session is now PROCESSING again server-side — reflect that
+      // immediately instead of waiting for a manual refresh, then let
+      // loadTranscript's own polling/refresh path take over from here.
+      setTranscriptStatus(425);
+      setTranscriptError("processing");
+    } catch (e) {
+      if (e instanceof TranscriptError) {
+        setRetryError(e.detail || e.message);
+      } else {
+        setRetryError(String(e));
+      }
+    } finally {
+      setRetrying(false);
+    }
+  }, [sessionId, retrying]);
 
   // Audio element event listeners
   useEffect(() => {
@@ -247,7 +304,8 @@ export default function SessionPlaybackPage() {
             variant="outline"
             size="sm"
             onClick={() => void handleDownload()}
-            disabled={downloading || !!audioError}
+            loading={downloading}
+            disabled={!!audioError}
           >
             {downloading ? "Yuklanmoqda…" : "Yuklab olish"}
           </Button>
@@ -279,11 +337,75 @@ export default function SessionPlaybackPage() {
             </p>
           )}
 
-          {!loading && transcriptError && (
-            <p className="text-sm text-destructive p-4 text-center">
-              Transkripsiya topilmadi: {transcriptError}
-            </p>
-          )}
+          {!loading && transcriptError && (() => {
+            const msg = transcriptMessage(transcriptStatus, transcriptError);
+            return (
+              <div className="p-6 flex flex-col items-center text-center gap-2">
+                <span
+                  className="font-[Material_Symbols_Rounded] text-[40px] leading-none"
+                  style={{
+                    fontFamily: "'Material Symbols Rounded'",
+                    color: msg.tone === "info" ? "#396AFF" : "#BE123C",
+                  }}
+                >
+                  {transcriptStatus === 425 ? "hourglass_top" : "mic_off"}
+                </span>
+                <p
+                  className={cn(
+                    "text-sm font-semibold",
+                    msg.tone === "info" ? "text-[#396AFF]" : "text-destructive"
+                  )}
+                >
+                  {msg.title}
+                </p>
+                {msg.hint && (
+                  <p className="text-xs text-muted-foreground max-w-sm">
+                    {msg.hint}
+                  </p>
+                )}
+                {retryError && (
+                  <p className="text-xs text-destructive max-w-sm">
+                    Qayta urinish muvaffaqiyatsiz: {retryError}
+                  </p>
+                )}
+                <div className="flex gap-2 mt-2">
+                  {transcriptStatus === 425 ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={loadTranscript}
+                    >
+                      Yangilash
+                    </Button>
+                  ) : msg.canRetry ? (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      loading={retrying}
+                      onClick={() => void handleRetryFinalize()}
+                    >
+                      {retrying ? "Qayta ishlanmoqda…" : "Qayta urinish"}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={loadTranscript}
+                    >
+                      Yangilash
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => router.push("/meetings")}
+                  >
+                    Yig&apos;ilishlarga qaytish
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
 
           {!loading && !transcriptError && transcript?.utterances.length === 0 && (
             <p className="text-sm text-muted-foreground p-4 text-center">
@@ -307,6 +429,8 @@ export default function SessionPlaybackPage() {
             ))}
         </div>
       </div>
+
+      <AiTaskReviewPanel sessionId={sessionId} />
     </div>
   );
 }

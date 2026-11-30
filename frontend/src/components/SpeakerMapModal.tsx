@@ -93,7 +93,7 @@ export function SpeakerMapModal({
           <Button variant="outline" onClick={onClose} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSave} disabled={saving}>
+          <Button onClick={handleSave} loading={saving}>
             {saving ? "Saqlanmoqda..." : "Saqlash"}
           </Button>
         </DialogFooter>

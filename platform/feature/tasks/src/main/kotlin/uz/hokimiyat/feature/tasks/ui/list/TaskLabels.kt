@@ -1,5 +1,6 @@
 package uz.hokimiyat.feature.tasks.ui.list
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
@@ -22,13 +23,20 @@ data class ChipColors(val background: Color, val foreground: Color)
 @ReadOnlyComposable
 fun statusChipColors(status: TaskStatus): ChipColors {
     val sem = HokimiyatColors.semantic
+    // Voicely status ramp (Mobile.dc.html M1/M2): Jarayonda = blue, Ko'rikda =
+    // purple — theme-aware pairs from Palette.Stat*, not the semantic roles.
+    val dark = isSystemInDarkTheme()
     return when (status) {
         TaskStatus.Created -> ChipColors(SlateContainer, SlateOn)
         TaskStatus.Locked -> ChipColors(SlateContainer, SlateOn)
         TaskStatus.Assigned -> ChipColors(IndigoContainer, IndigoOn)
-        TaskStatus.InProgress -> ChipColors(sem.warningContainer, sem.warning)
+        TaskStatus.InProgress ->
+            if (dark) ChipColors(Palette.StatInProgressContDark, Palette.StatInProgress)
+            else ChipColors(Palette.StatInProgressContLight, Palette.StatInProgressLight)
         TaskStatus.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskStatus.InReview -> ChipColors(IndigoContainer, IndigoOn)
+        TaskStatus.InReview ->
+            if (dark) ChipColors(Palette.StatReviewContDark, Palette.StatReview)
+            else ChipColors(Palette.StatReviewContLight, Palette.StatReviewLight)
         TaskStatus.Completed -> ChipColors(sem.successContainer, sem.success)
         TaskStatus.Cancelled -> ChipColors(sem.dangerContainer, sem.danger)
         TaskStatus.Archived -> ChipColors(SlateContainer, SlateOn)
@@ -46,10 +54,21 @@ internal fun priorityChipColors(priority: TaskPriority): ChipColors {
     }
 }
 
-fun priorityStripeColor(priority: TaskPriority): Color = when (priority) {
-    TaskPriority.High -> Palette.Rose500
-    TaskPriority.Medium -> Palette.Amber500
-    TaskPriority.Low -> Palette.Emerald500
+/**
+ * Card left-edge priority stripe. Theme-aware to match the Voicely design:
+ * dark mode uses the bright ramp (rose #FB7185 / amber #FBBF24 / green #4ADE80),
+ * light mode the deep ramp (#BE123C / #D97706 / #059669). Driven off the
+ * semantic role colors so it always tracks the active theme.
+ */
+@Composable
+@ReadOnlyComposable
+fun priorityStripeColor(priority: TaskPriority): Color {
+    val sem = HokimiyatColors.semantic
+    return when (priority) {
+        TaskPriority.High -> sem.danger
+        TaskPriority.Medium -> sem.warning
+        TaskPriority.Low -> sem.success
+    }
 }
 
 @Composable
@@ -72,10 +91,23 @@ fun statusLabel(status: TaskStatus): String = stringResource(
 @ReadOnlyComposable
 fun flagChipColors(flag: TaskFlag): ChipColors {
     val sem = HokimiyatColors.semantic
+    // Flag overlays per design system §06: DELAYED = amber (warning),
+    // BLOCKED = red (danger), ESCALATED = its own pink — theme-aware so it
+    // never collapses into the red BLOCKED chip.
     return when (flag) {
         TaskFlag.Delayed -> ChipColors(sem.warningContainer, sem.warning)
         TaskFlag.Blocked -> ChipColors(sem.dangerContainer, sem.danger)
-        TaskFlag.Escalated -> ChipColors(Palette.Rose100, Palette.Rose700)
+        TaskFlag.Escalated ->
+            if (isSystemInDarkTheme()) {
+                ChipColors(Palette.StatEscalatedContDark, Palette.StatEscalated)
+            } else {
+                ChipColors(Palette.StatEscalatedContLight, Palette.StatEscalated)
+            }
+        // samaradorlik-6fo / samaradorlik-hpj: both are "needs attention but
+        // not yet overdue", so they ride the warning palette rather than
+        // danger, which stays reserved for BLOCKED.
+        TaskFlag.IrrelevantResponse -> ChipColors(sem.warningContainer, sem.warning)
+        TaskFlag.AtRiskUnstarted -> ChipColors(sem.warningContainer, sem.warning)
     }
 }
 
@@ -86,6 +118,8 @@ fun flagLabel(flag: TaskFlag): String = stringResource(
         TaskFlag.Delayed -> I18nR.string.task_flag_delayed
         TaskFlag.Blocked -> I18nR.string.task_flag_blocked
         TaskFlag.Escalated -> I18nR.string.task_flag_escalated
+        TaskFlag.IrrelevantResponse -> I18nR.string.task_flag_irrelevant_response
+        TaskFlag.AtRiskUnstarted -> I18nR.string.task_flag_at_risk_unstarted
     },
 )
 
@@ -98,6 +132,77 @@ fun priorityLabel(priority: TaskPriority): String = stringResource(
         TaskPriority.Low -> I18nR.string.task_priority_low
     },
 )
+
+/**
+ * Task type label — parity with the web `TYPE_LABEL` map rendered as an
+ * outline badge in the drawer header.
+ */
+@Composable
+@ReadOnlyComposable
+fun typeLabel(type: uz.hokimiyat.feature.tasks.domain.TaskType): String = stringResource(
+    when (type) {
+        uz.hokimiyat.feature.tasks.domain.TaskType.Simple -> I18nR.string.task_type_simple
+        uz.hokimiyat.feature.tasks.domain.TaskType.Linked -> I18nR.string.task_type_linked
+        uz.hokimiyat.feature.tasks.domain.TaskType.Recurring -> I18nR.string.task_type_recurring
+        uz.hokimiyat.feature.tasks.domain.TaskType.Urgent -> I18nR.string.task_type_urgent
+        uz.hokimiyat.feature.tasks.domain.TaskType.Team -> I18nR.string.task_type_team
+    },
+)
+
+/**
+ * Per-assignee FCM delivery outcome label — parity with the web
+ * `NOTIFY_LABEL` map. Unknown/null outcomes fall back to "pending".
+ */
+@Composable
+@ReadOnlyComposable
+fun notifyLabel(outcome: String?): String = stringResource(
+    when (outcome) {
+        "sent" -> I18nR.string.task_notify_sent
+        "partial" -> I18nR.string.task_notify_partial
+        "failed" -> I18nR.string.task_notify_failed
+        "skipped" -> I18nR.string.task_notify_skipped
+        "no_devices" -> I18nR.string.task_notify_no_devices
+        else -> I18nR.string.task_notify_pending
+    },
+)
+
+/** Notification-outcome chip palette — parity with web `NOTIFY_CLASS`. */
+@Composable
+@ReadOnlyComposable
+fun notifyChipColors(outcome: String?): ChipColors {
+    val sem = HokimiyatColors.semantic
+    return when (outcome) {
+        "sent" -> ChipColors(sem.successContainer, sem.success)
+        "partial", "no_devices" -> ChipColors(sem.warningContainer, sem.warning)
+        "failed" -> ChipColors(sem.dangerContainer, sem.danger)
+        "skipped" -> ChipColors(SlateContainer, SlateOn)
+        else -> ChipColors(SlateContainer, SlateOn)
+    }
+}
+
+/** Approval-decision label — parity with web `APPROVAL_DECISION_LABEL`. */
+@Composable
+@ReadOnlyComposable
+fun approvalDecisionLabel(decision: String?): String = stringResource(
+    when (decision) {
+        "approved" -> I18nR.string.task_approval_approved
+        "rejected" -> I18nR.string.task_approval_rejected
+        "stale" -> I18nR.string.task_approval_stale
+        else -> I18nR.string.task_approval_pending
+    },
+)
+
+/** Approval-decision chip palette — parity with web `APPROVAL_DECISION_CLASS`. */
+@Composable
+@ReadOnlyComposable
+fun approvalDecisionColors(decision: String?): ChipColors {
+    val sem = HokimiyatColors.semantic
+    return when (decision) {
+        "approved" -> ChipColors(sem.successContainer, sem.success)
+        "rejected" -> ChipColors(sem.dangerContainer, sem.danger)
+        else -> ChipColors(SlateContainer, SlateOn)
+    }
+}
 
 private val SlateContainer = Palette.Slate100
 private val SlateOn = Palette.Slate700

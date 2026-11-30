@@ -14,7 +14,12 @@ from app.domains.recurrences.schemas import (
     TaskRecurrenceOut,
     TaskRecurrenceUpdate,
 )
-from app.domains.recurrences.service import can_manage, compute_next
+from app.domains.recurrences.service import (
+    build_cron_expr,
+    can_manage,
+    compute_next,
+    next_generation_at,
+)
 from app.domains.audit.models import AuditLog
 from app.domains.tasks.models import Task
 from app.domains.users.models import User
@@ -68,20 +73,48 @@ async def create_recurrence(
         raise HTTPException(status_code=404, detail="Template task not found")
 
     try:
-        next_run = compute_next(body.cron_expr, body.timezone)
+        if body.recurrence_type is not None:
+            # Structured path: derive cron_expr and compute next_run via calendar math.
+            cron_expr = build_cron_expr(
+                body.recurrence_type,
+                body.time_of_day,
+                body.day_of_week,
+                body.day_of_month,
+                body.quarter_start_month,
+            )
+            # Build a temporary rec-like object so the schedule helper can read fields.
+            _tmp = TaskRecurrence(
+                timezone=body.timezone,
+                recurrence_type=body.recurrence_type,
+                time_of_day=body.time_of_day,
+                day_of_week=body.day_of_week,
+                day_of_month=body.day_of_month,
+                quarter_start_month=body.quarter_start_month,
+            )
+            # Generate the next occurrence as soon as the current one is due.
+            next_run = next_generation_at(_tmp)
+        else:
+            # Legacy path: caller-supplied cron_expr.
+            cron_expr = body.cron_expr
+            next_run = compute_next(cron_expr, body.timezone)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid cron/timezone: {exc}")
+        raise HTTPException(status_code=400, detail=f"Invalid recurrence config: {exc}")
 
     rec = TaskRecurrence(
         name=body.name,
         description=body.description,
-        cron_expr=body.cron_expr,
+        cron_expr=cron_expr,
         timezone=body.timezone,
         template_task_id=body.template_task_id,
         created_by=current_user.id,
         deadline_offset_hours=body.deadline_offset_hours,
         active=body.active,
         next_run_at=next_run,
+        recurrence_type=body.recurrence_type,
+        time_of_day=body.time_of_day,
+        day_of_week=body.day_of_week,
+        day_of_month=body.day_of_month,
+        quarter_start_month=body.quarter_start_month,
     )
     db.add(rec)
     db.add(
@@ -130,7 +163,14 @@ async def update_recurrence(
 
     if "cron_expr" in updates or "timezone" in updates or updates.get("active") is True:
         try:
-            rec.next_run_at = compute_next(rec.cron_expr, rec.timezone)
+            if rec.recurrence_type is not None:
+                # Structured row: the schedule comes from time_of_day, not from
+                # the stored cron_expr (which is midnight-based and kept only
+                # for legacy display). Recomputing from cron here would move
+                # generation back to midnight and lose the chosen clock time.
+                rec.next_run_at = next_generation_at(rec)
+            else:
+                rec.next_run_at = compute_next(rec.cron_expr, rec.timezone)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid cron/timezone: {exc}")
 

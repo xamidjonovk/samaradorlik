@@ -53,4 +53,4 @@
 # - github.org
 # - github.repo
 
-sync.remote: "file:///home/shehzayn/dolt-remotes/beads-shared"
+sync.remote: "git+https://github.com/shon-isds-uz/samaradorlik-platform.git"

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
@@ -78,7 +79,7 @@ internal fun NotificationsBellContent(
                     Text(
                         text = if (unread > 99) "99+" else unread.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
                 }

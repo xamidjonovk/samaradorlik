@@ -19,6 +19,13 @@ const SECTIONS = [
     icon: "family_group",
   },
   {
+    href: "/admin/task-sources",
+    title: "Topshiriq manbalari",
+    description:
+      "Topshiriq yaratishda tanlanadigan manba nomlari — CRUD",
+    icon: "source",
+  },
+  {
     href: "/admin/recurrences",
     title: "Takrorlanuvchi topshiriqlar",
     description:
@@ -108,6 +115,13 @@ const SECTIONS = [
     description:
       "Rol matritsasi va foydalanuvchi ruxsatlarini dinamik boshqarish — DB orqali admin tomonidan o'zgartiriladi",
     icon: "verified_user",
+  },
+  {
+    href: "/admin/token-policy",
+    title: "Token muddatlari (TTL)",
+    description:
+      "Sessiya tokenlari amal qilish muddati — access va refresh (web/mobil). O'zgarishlar yangi login/refresh'da kuchga kiradi",
+    icon: "schedule",
   },
   {
     href: "/admin/recording-monitor",

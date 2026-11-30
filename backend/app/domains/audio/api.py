@@ -65,6 +65,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/audio", tags=["audio"])
 
+_MEETING_DOCUMENT_MAX_BYTES = 20 * 1024 * 1024
+
 
 # ---------------------------------------------------------------------------
 # POST /audio/sessions
@@ -95,6 +97,87 @@ async def start_session(
     await db.refresh(session)
 
     logger.info("Audio session started id=%s user=%s", session.id, current_user.id)
+    return AudioSessionOut.model_validate(session)
+
+
+@router.post(
+    "/sessions/document",
+    response_model=AudioSessionOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload meeting minutes or another text document for AI analysis",
+)
+async def upload_meeting_document(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AudioSessionOut:
+    """Hujjat matnini transkripsiya sifatida saqlab, vazifa ajratishni boshlaydi."""
+    from app.domains.audio.document_text import DocumentTextError, extract_document_text
+    from app.domains.audio.models import AudioTranscript
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Hujjat bo'sh")
+    if len(data) > _MEETING_DOCUMENT_MAX_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Hujjat 20 MB limitdan oshdi",
+        )
+
+    filename = (file.filename or "yigilish-hujjati").strip()
+    try:
+        text = extract_document_text(data, filename)
+    except DocumentTextError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    now = datetime.now(tz=timezone.utc)
+    session = AudioSession(
+        user_id=current_user.id,
+        title=filename[:255],
+        status=AudioSessionStatus.DONE,
+        ended_at=now,
+    )
+    db.add(session)
+    await db.flush()
+
+    transcript = AudioTranscript(
+        session_id=session.id,
+        text=text,
+        is_final=True,
+        utterances=[
+            {
+                "idx": 0,
+                "speaker_id": "Hujjat",
+                "speaker_name": None,
+                "start_ms": 0,
+                "end_ms": 0,
+                "text": text,
+                "language": "uz",
+            }
+        ],
+        model_name="document-text",
+    )
+    db.add(transcript)
+    await db.commit()
+    await db.refresh(session)
+    await db.refresh(transcript)
+
+    try:
+        producer = await get_producer()
+        await producer.send_and_wait(
+            Topics.AUDIO_TRANSCRIPTS_FINAL,
+            value={
+                "session_id": str(session.id),
+                "transcript_id": str(transcript.id),
+                "text": text,
+                "user_id": str(current_user.id),
+            },
+            key=str(session.id),
+        )
+    except Exception as exc:
+        logger.error("Meeting document analysis publish failed session=%s: %s", session.id, exc)
+
+    logger.info("Meeting document uploaded session=%s file=%s", session.id, filename)
     return AudioSessionOut.model_validate(session)
 
 
@@ -313,7 +396,7 @@ async def end_session(
     from app.shared.core.config import settings as _settings
     try:
         producer = await get_producer()
-        if _settings.GEMINI_BATCH_ENABLED:
+        if _settings.BATCH_STT_ENABLED:
             # New path: dedicated finalize topic → finalize-worker (projects-lvbo)
             await producer.send_and_wait(
                 Topics.AUDIO_SESSION_FINALIZE,
@@ -919,6 +1002,14 @@ async def approve_candidate(
     else:
         assignee_ids = await _resolve_assignees(db, assignee_role, current_user.id)
 
+    # task-flow gate: the reviewer's approved assignees must respect the reviewer's
+    # flow policy. Keep the allowed subset, defer the rest to a review flag.
+    from app.domains.taskflow import service as flow_service
+
+    assignee_ids, _rejected_assignee_ids = await flow_service.split_assignees(
+        db, current_user, assignee_ids
+    )
+
     task = Task(
         title=title,
         description=description,
@@ -939,7 +1030,13 @@ async def approve_candidate(
             is_responsible=True,
             status=TaskStatus.ASSIGNED,
         ))
-    task.status = TaskStatus.ASSIGNED
+    if assignee_ids:
+        task.status = TaskStatus.ASSIGNED
+    if _rejected_assignee_ids:
+        await flow_service.flag_task_for_review(
+            db, task, creator=current_user,
+            rejected_ids=_rejected_assignee_ids, context="ai_candidate",
+        )
 
     db.add(AuditLog(
         entity_type="task",
@@ -1055,6 +1152,7 @@ async def retry_finalize(
     from app.shared.core.rbac import Role
     from app.shared.kafka.producer import get_producer, Topics
     from app.shared.core.config import settings as _settings
+    from app.domains.audio.pipeline_run import reset_retry_budget
 
     REVIEWER_ROLES = {Role.REVIEWER, Role.RAHBAR, Role.SUPER_ADMIN}
 
@@ -1074,13 +1172,16 @@ async def retry_finalize(
             detail=f"Session is {session.status.value} — retry only allowed for ERROR sessions",
         )
 
+    previous_error_reason = session.error_reason
     session.status = AudioSessionStatus.PROCESSING
+    session.error_reason = None
+    await reset_retry_budget(db, session_id)
     await db.commit()
     await db.refresh(session)
 
     try:
         producer = await get_producer()
-        if _settings.GEMINI_BATCH_ENABLED:
+        if _settings.BATCH_STT_ENABLED:
             await producer.send_and_wait(
                 Topics.AUDIO_SESSION_FINALIZE,
                 value={
@@ -1103,6 +1204,7 @@ async def retry_finalize(
         logger.error("Kafka retry-finalize publish failed session=%s: %s", session_id, exc)
         # Revert status so user knows to try again
         session.status = AudioSessionStatus.ERROR
+        session.error_reason = previous_error_reason
         await db.commit()
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

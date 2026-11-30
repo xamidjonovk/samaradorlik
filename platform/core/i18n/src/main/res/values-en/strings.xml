@@ -25,11 +25,14 @@
     <string name="nav_reports">Reports</string>
     <string name="nav_quick_action">Quick board</string>
     <string name="nav_notifications">Notifications</string>
+    <string name="nav_virtual_office">Virtual office</string>
+    <string name="nav_initiative">Initiatives</string>
     <string name="nav_more">More</string>
     <string name="more_title">More</string>
     <string name="more_section_modules">Modules</string>
     <string name="more_section_admin">Admin</string>
     <string name="more_kanban">Kanban board</string>
+    <string name="more_initiative">Initiatives</string>
     <string name="more_reports">Reports</string>
     <string name="more_dashboard">Dashboard</string>
     <string name="more_messages">Messages</string>
@@ -49,6 +52,31 @@
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_language">Language</string>
+    <string name="settings_ui_section">Appearance &amp; theme</string>
+    <string name="settings_ui_reset">Reset</string>
+    <string name="settings_ui_font_size">Font size</string>
+    <string name="settings_ui_font_weight">Font weight</string>
+    <string name="settings_ui_radius">Corner radius</string>
+    <string name="settings_ui_accent">Accent color</string>
+    <string name="settings_ui_surface">Surface &amp; text</string>
+    <string name="settings_ui_border_width">Border width</string>
+    <string name="settings_ui_border_color">Border color</string>
+    <string name="settings_ui_border_none">None</string>
+    <string name="settings_ui_border_hairline">Hairline</string>
+    <string name="settings_ui_border_accent">Accent</string>
+    <string name="settings_ui_border_strong">Strong</string>
+    <string name="settings_ui_weight_light">Light</string>
+    <string name="settings_ui_weight_regular">Regular</string>
+    <string name="settings_ui_weight_bold">Bold</string>
+    <string name="settings_ui_weight_bolder">Bolder</string>
+    <string name="settings_ui_weight_thin">Thin</string>
+    <string name="settings_ui_weight_normal">Normal</string>
+    <string name="settings_ui_weight_extrabold">Extra Bold</string>
+    <string name="settings_ui_role_headers">Headers</string>
+    <string name="settings_ui_role_titles">Titles</string>
+    <string name="settings_ui_role_context">Context</string>
+    <string name="settings_ui_role_badges">Badges</string>
+    <string name="settings_ui_role_times">Times</string>
     <string name="settings_language_system">System default</string>
     <string name="settings_language_uzbek">O\'zbekcha</string>
     <string name="settings_language_english">English</string>
@@ -66,6 +94,18 @@
     <string name="common_unit_day">d</string>
     <string name="common_unit_hour">h</string>
     <string name="common_unit_min">m</string>
+    <plurals name="common_dur_day">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="common_dur_hour">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+    <plurals name="common_dur_min">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
     <string name="common_just_now">Just now</string>
     <string name="common_load_error">Failed to load</string>
     <string name="common_retry">Retry</string>
@@ -77,8 +117,11 @@
     <string name="common_offline_hint">Check your connection and try again.</string>
 
     <!-- ===== Auth — Login ===== -->
-    <string name="auth_login_title">Sign in</string>
-    <string name="auth_login_subtitle">Hokimiyat Efficiency System</string>
+    <string name="auth_login_title">Welcome</string>
+    <string name="auth_login_subtitle">Sign in to your efficiency account</string>
+    <string name="auth_login_2fa_note">2FA is required for managers and admins</string>
+    <string name="auth_login_locale_uzbek_full">O\'zbekcha (lotin)</string>
+    <string name="auth_login_locale_english_full">English</string>
     <string name="auth_login_username">Username</string>
     <string name="auth_login_username_placeholder">username</string>
     <string name="auth_login_password">Password</string>
@@ -284,6 +327,8 @@
     <!-- ===== Tasks — List ===== -->
     <string name="tasks_list_summary">Total: {total} · shown: {shown}</string>
     <string name="tasks_list_search">Search...</string>
+    <string name="tasks_list_greeting">Hello, {name} 👋</string>
+    <string name="tasks_list_greeting_generic">Hello 👋</string>
     <string name="tasks_list_all_statuses">All</string>
     <string name="tasks_list_clear_priority">Clear</string>
     <string name="tasks_list_empty">No tasks found</string>
@@ -301,7 +346,9 @@
     <string name="tasks_new_deadline_today">Today</string>
     <string name="tasks_new_deadline_tomorrow">Tomorrow</string>
     <string name="tasks_new_deadline_plus">+{count}d</string>
+    <string name="tasks_new_deadline_custom">Exact date</string>
     <string name="tasks_new_deadline_preview">Selected: {value}</string>
+    <string name="tasks_new_deadline_clamped">Deadline exceeded the parent task\'s deadline — it was clamped to the parent window.</string>
     <string name="tasks_new_assignees">Assignees</string>
     <string name="tasks_new_assignees_selected">{count} selected</string>
     <string name="tasks_new_assignees_empty">No employees found</string>
@@ -351,6 +398,70 @@
     <string name="tasks_detail_descendant_response_depth">L{depth}</string>
     <string name="tasks_detail_tab_task">Task</string>
     <string name="tasks_detail_tab_comments">Comments ({count})</string>
+    <string name="tasks_detail_send_review">Send for review</string>
+    <string name="tasks_detail_comments">Comments</string>
+    <string name="tasks_detail_deadline_paused">Deadline paused</string>
+    <string name="tasks_detail_comment_placeholder">Write a comment…</string>
+    <string name="tasks_detail_refresh">Refresh</string>
+    <string name="tasks_detail_tile_priority">Priority</string>
+    <string name="common_time_min_ago">{value} min ago</string>
+    <string name="common_time_hour_ago">{value} h ago</string>
+
+    <!-- ===== Task Detail — parity with web TaskDrawer ===== -->
+    <string name="tasks_detail_locked_title">Locked until dependencies complete</string>
+    <string name="tasks_detail_locked_body">Once the parent tasks reach COMPLETED, this becomes ASSIGNED automatically (TASK_FLOW §11).</string>
+    <string name="tasks_detail_cancellation_reason">Cancellation reason</string>
+    <string name="tasks_detail_cancelled_at">Cancelled: {value}</string>
+    <string name="tasks_detail_approvers">Approver</string>
+    <string name="tasks_detail_approve">Approve</string>
+    <string name="tasks_detail_reject">Reject</string>
+    <string name="tasks_detail_reject_reason">Rejection reason</string>
+    <string name="tasks_detail_removal_request">Request removal</string>
+    <string name="tasks_detail_removal_reason">Removal reason</string>
+    <string name="tasks_detail_removal_submit">Send request</string>
+    <string name="tasks_detail_removal_requested">Request sent. The creator will review it.</string>
+    <!-- samaradorlik-hpj: effort-estimate review wizard. The estimate_* labels
+         are DISPLAY text only — the POSTed value comes from EffortRange.wire. -->
+    <string name="tasks_review_cta">Estimate task</string>
+    <string name="tasks_review_title">Estimate task</string>
+    <string name="tasks_review_estimate_label">Estimated effort</string>
+    <string name="tasks_review_estimate_lt1h">Less than 1 hour</string>
+    <string name="tasks_review_estimate_1_4h">1-4 hours</string>
+    <string name="tasks_review_estimate_1d">1 day</string>
+    <string name="tasks_review_estimate_2_3d">2-3 days</string>
+    <string name="tasks_review_estimate_4_7d">4-7 days</string>
+    <string name="tasks_review_estimate_gt1w">More than a week</string>
+    <string name="tasks_review_priority_ack">I have reviewed the priority</string>
+    <string name="tasks_review_deadline_ack">I accept the deadline</string>
+    <string name="tasks_review_deadline_request">Request a deadline change</string>
+    <string name="tasks_review_deadline_reason">Reason for the deadline change</string>
+    <string name="tasks_review_submit">Submit</string>
+    <string name="tasks_review_exceeds_warning">Your estimate does not fit the remaining time. Start now or request a deadline change.</string>
+    <string name="tasks_review_done">Estimate saved.</string>
+    <string name="tasks_detail_self_complete">I\'m done</string>
+    <string name="tasks_detail_awaiting_executors">Can send for review once all executors are done.</string>
+    <string name="tasks_detail_notify_label">Notification: {value}</string>
+
+    <!-- Task type labels (parity with web TYPE_LABEL) -->
+    <string name="task_type_simple">Simple</string>
+    <string name="task_type_linked">Linked</string>
+    <string name="task_type_recurring">Recurring</string>
+    <string name="task_type_urgent">Urgent</string>
+    <string name="task_type_team">Team</string>
+
+    <!-- Per-assignee notification outcome (parity with web NOTIFY_LABEL) -->
+    <string name="task_notify_pending">Pending</string>
+    <string name="task_notify_sent">Delivered</string>
+    <string name="task_notify_partial">Partial</string>
+    <string name="task_notify_failed">Failed</string>
+    <string name="task_notify_skipped">Skipped</string>
+    <string name="task_notify_no_devices">No devices</string>
+
+    <!-- Approval decision labels (parity with web APPROVAL_DECISION_LABEL) -->
+    <string name="task_approval_pending">Pending</string>
+    <string name="task_approval_approved">Approved</string>
+    <string name="task_approval_rejected">Rejected</string>
+    <string name="task_approval_stale">Stale</string>
 
     <!-- ===== Task Status ===== -->
     <string name="task_status_created">Created</string>
@@ -367,10 +478,35 @@
     <string name="task_flag_delayed">Delayed</string>
     <string name="task_flag_blocked">Blocked</string>
     <string name="task_flag_escalated">Escalated</string>
+    <string name="task_flag_irrelevant_response">Response off-topic</string>
+    <string name="task_flag_at_risk_unstarted">Unstarted — at risk</string>
 
     <!-- ===== Task Priority ===== -->
     <string name="task_priority_high">High</string>
     <string name="task_priority_medium">Medium</string>
     <string name="task_priority_low">Low</string>
+
+    <!-- ===== Virtual Office ===== -->
+    <string name="vo_empty_hint">Send a voice or text message</string>
+    <string name="vo_chat_placeholder">Type a message…</string>
+    <string name="vo_send">Send</string>
+    <string name="vo_start_recording">Start recording</string>
+    <string name="vo_stop_recording">Stop recording</string>
+    <string name="vo_generated_tasks">Generated tasks</string>
+    <string name="vo_permission_denied">Microphone permission denied</string>
+    <string name="vo_view_only_notice">You have view-only access — no permission to create tasks</string>
+    <string name="vo_recording">Recording…</string>
+    <string name="vo_processing">Processing…</string>
+    <!-- Voice capture overlay stages -->
+    <string name="vo_recording_hint">Speak now. Tap stop when done.</string>
+    <string name="vo_tap_to_stop">Tap to stop</string>
+    <string name="vo_uploading">Uploading…</string>
+    <string name="vo_processing_ai">AI is analysing your voice…</string>
+    <string name="vo_done_title">Done!</string>
+    <string name="vo_no_tasks_generated">No tasks were generated</string>
+    <string name="vo_background_title">Processing in background</string>
+    <string name="vo_background_hint">Your task is likely being created. Refresh the task list in a moment.</string>
+    <string name="vo_minimize">Minimize</string>
+    <string name="vo_expand">Expand</string>
 
 </resources>

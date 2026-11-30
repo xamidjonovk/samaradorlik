@@ -1,90 +1,42 @@
-# Agent Instructions
+# Hokimiyat — Codex Development Guide
 
-This project initially started without any rules, before start working this project checkout current project status on PROJECT_STATUS.md file and create task from where it left.
+## Ishlash tamoyili
 
-This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.
+- So'rov aniq bo'lsa, darhol bajar. So'ralmagan refactor, dependency, dokumentatsiya yoki commit/push qilma.
+- Avval eng yaqin etalon kodni o'qi; yangi pattern o'ylab topma.
+- Kichik ish (1–3 fayl): o'zgartir → `bash .claude/verify.sh` → qisqa xulosa.
+- O'rta ish (4–8 fayl): o'zgartir → verify → tegilgan mantiq uchun mavjud testga 1–2 holat qo'sh.
+- Katta ish (yangi domain, migratsiya, auth/RBAC): yangi test yoz; yakunda `reviewer` agentidan foydalan. UI o'zgarsa `ui-verifier` ham ishlat.
+- Subagentni faqat keng qidiruv, mustaqil parallel ishlar yoki yuqoridagi katta ish uchun ishlat. Bir paytda bitta agent bitta fayl guruhiga egalik qiladi.
+- Ishlatilmagan o'zgarishlarni saqla. `git reset --hard`, `git clean`, force-push, downgrade va ma'lumot o'chirish taqiqlangan; bunday amal uchun foydalanuvchi roziligini ol.
 
-## Quick Reference
+## Loyiha
 
-```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --claim  # Claim work atomically
-bd close <id>         # Complete work
-bd dolt push          # Push beads data to remote
-```
+- Mahsulot: hokimlik topshiriqlari va samaradorlik platformasi.
+- Web: Next.js 15 (`frontend/`); API: FastAPI async (`backend/`); infra: PostgreSQL, Redis, Kafka, MinIO, Celery, Nginx.
+- Android: `platform/`; desktop recorder: `src-tauri/`.
+- Lokal stack: `docker-compose -f docker-compose.prod.yml up --build`.
+- Tashqi URL: web `http://localhost:8080`, API `http://localhost:8080/api/v1`.
+- Kod o'zgarishidan keyingi umumiy tekshiruv: `bash .claude/verify.sh`.
 
-## Non-Interactive Shell Commands
+## Backend qoidalari
 
-**ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
+- Domenlar `backend/app/domains/<domain>/` ichida: `models.py`, `schemas.py`, `service.py`, `api.py`; etalon — `backend/app/domains/calendar/`.
+- Routerda biznes logika yozma; u `service.py`da, SQL esa repository/model query qatlamida bo'lsin.
+- Domenlar bir-birini bevosita import qilmasin; umumiy bog'lanish `app.shared` orqali. `backend/.importlinter` kontraktlarini buzma.
+- DB sxema o'zgarishi faqat Alembic migratsiyasi bilan. Uzbek matnlar i18n orqali. Secret yoki `.env`ni o'qima/yozma/commit qilma.
+- Butun backend `pytest` to'plami tarixiy isolation muammolari sabab ishonchli signal emas. Tegilgan test faylini ishlat: `docker compose exec api pytest tests/test_<nom>.py -q`.
 
-Shell commands like `cp`, `mv`, and `rm` may be aliased to include `-i` (interactive) mode on some systems, causing the agent to hang indefinitely waiting for y/n input.
+## Frontend qoidalari
 
-**Use these forms instead:**
+- Etalon sahifa: `frontend/src/app/(app)/calendar/page.tsx`.
+- App Router, TypeScript strict, Tailwind/Radix mavjud konvensiyalariga amal qil.
+- Frontend tekshiruv: `pnpm -C frontend type-check`. `npm run lint` ishlatma — bu repoda ESLint konfiguratsiyasi interaktiv/buzilgan.
+- UI o'zgarsa desktop va 390×844 mobil holatni, console hamda 4xx/5xx so'rovlarni tekshir.
 
-```bash
-# Force overwrite without prompting
-cp -f source dest           # NOT: cp source dest
-mv -f source dest           # NOT: mv source dest
-rm -f file                  # NOT: rm file
+## Ish oqimi
 
-# For recursive operations
-rm -rf directory            # NOT: rm -r directory
-cp -rf source dest          # NOT: cp -r source dest
-```
-
-**Other commands that may prompt:**
-
-- `scp` - use `-o BatchMode=yes` for non-interactive
-- `ssh` - use `-o BatchMode=yes` to fail instead of prompting
-- `apt-get` - use `-y` flag
-- `brew` - use `HOMEBREW_NO_AUTO_UPDATE=1` env var
-
-<!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
-
-## Beads Issue Tracker
-
-This project uses **bd (beads)** for issue tracking. Run `bd prime` to see full workflow context and commands.
-
-### Quick Reference
-
-```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --claim  # Claim work
-bd close <id>         # Complete work
-```
-
-### Rules
-
-- Use `bd` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
-- Run `bd prime` for detailed command reference and session close protocol
-- Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
-
-## Session Completion
-
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
-
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd dolt push
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
-<!-- END BEADS INTEGRATION -->
+- Kod qidirishda `rg` ishlat. Aniq nom bo'lsa faqat kerakli fayl/qismni o'qi.
+- Birinchi marta: `cp .env.example .env` (faqat foydalanuvchi ruxsati bilan) va yuqoridagi prod compose buyrug'i. Dev compose asosiy ishga tushirish usuli emas.
+- `bd` faqat foydalanuvchi issue bilan ishlashni so'rasa yoki mavjud issue konteksti bo'lsa ishlatiladi. Oddiy so'rovlar uchun issue yaratma.
+- Commit yoki push faqat aniq so'ralganda. Yakunida nima o'zgargani va tekshiruv natijasini qisqa yoz.

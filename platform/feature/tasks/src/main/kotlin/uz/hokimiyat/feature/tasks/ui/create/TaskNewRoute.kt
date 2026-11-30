@@ -32,6 +32,7 @@ fun TaskNewRoute(
         onDescriptionChanged = viewModel::onDescriptionChanged,
         onPriorityChanged = viewModel::onPriorityChanged,
         onDeadlinePresetChanged = viewModel::onDeadlinePresetChanged,
+        onDeadlineCustomChanged = viewModel::onDeadlineCustomChanged,
         onAssigneeSearchChanged = viewModel::onAssigneeSearchChanged,
         onAssigneeToggled = viewModel::onAssigneeToggled,
         onRetryLoadUsers = viewModel::retryLoadUsers,

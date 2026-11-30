@@ -107,11 +107,23 @@ class Settings(BaseSettings):
     # How often the escalation_check celery beat task runs, in minutes.
     ESCALATION_SCAN_INTERVAL_MIN: int = 30
 
-    # STT provider — "gemini" (default) or "whisper" (fallback)
-    # Flip STT_PROVIDER=whisper to revert to faster-whisper without code change.
-    STT_PROVIDER: str = "gemini"
+    # samaradorlik-hpj — effort-estimate watchdog.
+    # Grace hours kept in hand before the estimate stops fitting the remaining
+    # time. slack = (deadline - now) - estimate_upper_bound; warn at
+    # slack <= WATCHDOG_SLACK_BUFFER_HOURS. 0 = warn exactly when the estimate
+    # would consume every remaining hour. Raise it to nag earlier.
+    WATCHDOG_SLACK_BUFFER_HOURS: float = 0
+    # How often estimate_watchdog runs, in minutes.
+    ESTIMATE_WATCHDOG_SCAN_INTERVAL_MIN: int = 60
+    # Hours between re-nags to an executor who has not completed the review
+    # wizard. Default daily.
+    WIZARD_RENAG_INTERVAL_HOURS: int = 24
 
-    # Language code for STT (both Gemini and faster-whisper).  "uz" prevents
+    # STT provider — "openai" (default) or "whisper" (fallback)
+    # Flip STT_PROVIDER=whisper to revert to faster-whisper without code change.
+    STT_PROVIDER: str = "openai"
+
+    # Language code for STT (both OpenAI and faster-whisper). "uz" prevents
     # Whisper auto-detect from defaulting to Russian/Turkish for Uzbek speech.
     STT_LANGUAGE: str = "uz"
 
@@ -119,24 +131,37 @@ class Settings(BaseSettings):
     # via the STT_LANGUAGE field (they share the same semantic meaning).
     WHISPER_LANGUAGE: str = "uz"  # kept for workers that still read this directly
 
-    # Gemini STT / AI
-    GEMINI_API_KEY: str = ""
-    # gemini-2.0-flash is fast + cheap; override with gemini-2.5-pro for higher accuracy.
-    GEMINI_STT_MODEL: str = "gemini-2.0-flash"
+    # OpenAI text/file analysis and speech transcription.
+    OPENAI_API_KEY: str = ""
+    OPENAI_MODEL: str = ""
+    # Audio endpoints require specialized models; general text models do not
+    # accept audio input. Both use the same OPENAI_API_KEY.
+    OPENAI_STT_MODEL: str = "gpt-transcribe"
+    OPENAI_DIARIZATION_MODEL: str = "gpt-4o-transcribe-diarize"
+    # A meeting STT request must fail fast enough for Kafka retry/recovery to
+    # work. The previous 300s transport timeout made a 20s clip appear frozen.
+    OPENAI_STT_TIMEOUT_SECONDS: float = 90.0
+    OPENAI_STT_MAX_ATTEMPTS: int = 2
 
-    # Gemini batch STT (projects-lvbo / projects-shcy)
+    # Batch meeting STT (projects-lvbo / projects-shcy)
     # When True the PATCH /sessions/{id}/end endpoint publishes to
     # audio.session.finalize (new finalize-worker path) instead of
     # ai.analysis.requests (legacy stt-worker path).
-    GEMINI_BATCH_ENABLED: bool = True
-    # Model used by gemini_client.transcribe_meeting — override with
-    # gemini-2.0-flash for lower cost in dev/staging.
-    GEMINI_BATCH_MODEL: str = "gemini-2.5-pro"
+    BATCH_STT_ENABLED: bool = True
+
+    # Task response relevance analysis (samaradorlik-6fo). OpenAI scores a
+    # submitted TaskResponse against its task context; below RELEVANCE_THRESHOLD
+    # the verdict is "irrelevant" → raises a flag + notifies the executor.
+    RELEVANCE_THRESHOLD: int = 50
+    # Per-file cap for multimodal analysis; larger files are skipped and noted
+    # in the reasoning rather than uploaded.
+    RESPONSE_ANALYSIS_MAX_FILE_MB: int = 20
+
     # Grace period (seconds) before WS heartbeat drop auto-finalizes a session.
     MEETING_GRACE_SECONDS: int = 120
 
     # Session-end STT: when True, the final transcript is produced by a single
-    # Gemini call on the full merged session audio (ffmpeg-concatenated WebM).
+    # OpenAI call on the full merged session audio (ffmpeg-concatenated WebM).
     # Per-chunk STT is then live-preview only (or fully disabled via
     # STT_PARTIALS_ENABLED=false). When False the final transcript is the
     # concatenation of partial-chunk transcripts (legacy behaviour).
@@ -144,12 +169,44 @@ class Settings(BaseSettings):
 
     # When False the per-chunk STT consumer skips transcription entirely (no
     # partial transcripts, no live preview). Use with STT_FULL_FILE_AT_END=True
-    # to cut Gemini cost roughly in half on long sessions.
+    # to cut OpenAI cost roughly in half on long sessions.
     STT_PARTIALS_ENABLED: bool = True
 
-    # Inline byte ceiling for Gemini's inline audio path. Above this we upload
-    # via the Files API. Gemini's documented cap is 20 MB; leave 1 MB headroom.
-    GEMINI_INLINE_AUDIO_MAX_BYTES: int = 19 * 1024 * 1024
+    # Server-side ceiling for a single voice-task / VO recording upload. The
+    # browser caps recording at 5 min (MAX_RECORDING_SECONDS), but that is UX
+    # only — the endpoint accepts whatever a client posts. 5 min of Opus is
+    # ~1 MB; 8 MB leaves room for higher-bitrate codecs (mp4/aac) while still
+    # rejecting runaway uploads before transcription.
+    VOICE_UPLOAD_MAX_BYTES: int = 8 * 1024 * 1024
+
+    # Pre-flight silence check (bd samaradorlik-2v5): ffmpeg silencedetect noise
+    # floor and minimum silence-ratio before a session is short-circuited to
+    # ERROR/audio_silent WITHOUT ever calling OpenAI. Avoids burning retried
+    # API calls on recordings that are silent by construction (e.g. muted mic).
+    AUDIO_SILENCE_NOISE_DB: str = "-30dB"
+    AUDIO_SILENCE_MIN_DURATION: float = 0.5
+    AUDIO_SILENCE_RATIO_THRESHOLD: float = 0.8
+
+    # ------------------------------------------------------------------
+    # Yandex Cloud — ovozli yordamchi (SpeechKit STT/TTS + YandexGPT).
+    # Faqat dashboarddagi "AI tahlil" tugmasi shu provayderdan foydalanadi;
+    # ovozdan topshiriq yaratish yo'li OpenAI orqali ishlaydi. Kalit bo'lmasa
+    # barcha voice funksiyalari None qaytaradi va UI tugmani yashiradi.
+    # ------------------------------------------------------------------
+    YANDEX_API_KEY: str = ""
+    YANDEX_FOLDER_ID: str = ""
+    YANDEX_TTS_VOICE: str = "nigora"
+    YANDEX_GPT_MODEL: str = "yandexgpt/latest"
+    YANDEX_VOICE_LANG: str = "uz-UZ"
+    # SpeechKit v1 ba'zi lokalarni qo'llamaydi — birinchi urinish 4xx bersa
+    # shu til bilan bir marta qayta uriniladi (bo'sh qoldirilsa — urinilmaydi).
+    YANDEX_STT_FALLBACK_LANG: str = "ru-RU"
+    # SpeechKit v1 recognize hard limit — undan kattasi kesiladi.
+    YANDEX_STT_MAX_BYTES: int = 1_000_000
+    # ~0.1s LPCM 16 kHz mono = 3200 bayt. Undan qisqasi shovqin, STT ga bermaymiz.
+    YANDEX_STT_MIN_BYTES: int = 3200
+    # tts:synthesize matn uzunligi chegarasi.
+    YANDEX_TTS_MAX_CHARS: int = 4900
 
     # AI analysis worker
     ANTHROPIC_API_KEY: str = ""
@@ -175,6 +232,21 @@ class Settings(BaseSettings):
     # live Task rows. Reviewer must approve via POST /audio/candidates/{id}/approve.
     # Set AI_TASK_REVIEW_MODE=false to revert to auto-create (original behaviour).
     AI_TASK_REVIEW_MODE: bool = True
+
+    # Telegram account linking (samaradorlik-47k).
+    # TELEGRAM_BOT_TOKEN is consumed only by the long-poll bot worker; the API
+    # needs just the username to build t.me/<bot>?start=<token> deeplinks.
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = ""
+    # getUpdates long-poll timeout, seconds.
+    TELEGRAM_POLL_TIMEOUT: int = 30
+    # Public HTTPS origin of the web app, used as the Telegram Mini App URL.
+    # Telegram refuses to open a `web_app` button on a non-HTTPS or
+    # non-resolvable host, so when this is empty the bot simply omits the
+    # "open in app" buttons instead of rendering ones that fail on tap.
+    TELEGRAM_MINIAPP_URL: str = "https://kotibiyat.uz"
+    # Max age of a Mini App `initData` payload accepted by /telegram/miniapp/auth.
+    TELEGRAM_INITDATA_MAX_AGE_SEC: int = 86400
 
     # CORS
     CORS_ORIGINS: List[str] = ["*"]

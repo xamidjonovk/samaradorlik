@@ -33,6 +33,12 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
     client can dedupe push receive vs in-app fetch (matches prior inline
     behavior in tasks.api / blockers.api / tasks.dependencies).
     """
+    # Some domain workflows deliberately use the existing Telegram bot as
+    # their only channel. The Telegram consumer still receives the same event;
+    # this handler simply avoids materialising in-app/FCM/Kafka copies.
+    if (event.data or {}).get("telegram_only"):
+        return
+
     notif_id = uuid.uuid4()
     db.add(
         Notification(
@@ -61,6 +67,10 @@ async def _handle(db: AsyncSession, event: NotificationEvent) -> None:
         data={**event.data, "id": str(notif_id)},
         source=NotificationSendSource(event.source),
         sender_id=event.sender_id,
+        # The telegram domain subscribes to this same publisher, so this event
+        # is already on its way to the chat; the push task must not send a
+        # second copy.
+        telegram_mirrored=True,
     )
 
 

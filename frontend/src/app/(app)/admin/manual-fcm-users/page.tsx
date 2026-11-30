@@ -130,7 +130,8 @@ export default function ManualFcmUsersPage() {
                 <Button
                   size="sm"
                   variant={on ? "outline" : "default"}
-                  disabled={isSuper || mutation.isPending}
+                  loading={mutation.isPending}
+                  disabled={isSuper}
                   onClick={() =>
                     mutation.mutate({ id: u.id, allow: !on })
                   }

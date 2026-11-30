@@ -177,9 +177,20 @@ Even with structured output, `response.text` is stripped of markdown code fences
 | Code | Trigger | Details |
 |---|---|---|
 | `audio_too_short` | `opus_bytes < 10_000` (≈ < 5 s at 16kbps) | Gemini call is skipped. `finalize.py:153–158`. |
-| `gemini_empty_response` | Gemini returned 0 utterances and empty text | Valid JSON but silent audio. `finalize.py:170–176`. |
+| `gemini_empty_response` | Gemini returned 0 utterances and empty text after 5 in-call attempts | Valid JSON, `finish_reason=STOP` — genuinely silent/inaudible audio. `gemini_client.py` retries in-loop (transient model hiccup) before giving up. |
+| `gemini_blocked_<reason>` | **New (2026-07-03).** Gemini returned empty text with a non-`STOP` `finish_reason` (`safety`, `recitation`, `prohibited_content`, `max_tokens`, `other`, ...) | Distinguishes a genuine block/truncation from silent audio — previously both collapsed into `gemini_empty_response`, making them indistinguishable from `error_reason` alone. See `gemini_client.py::transcribe_meeting` — reads `response.candidates[0].finish_reason` / `.safety_ratings` before touching `.text`. Logged as `Gemini batch STT finish_reason=... safety_ratings=... model=...`. |
 | `ffmpeg merge+encode failed: <stderr>` | ffmpeg non-zero exit | Chunk corruption or missing binary. |
+| `no chunks in MinIO for session=...` | `download_session_chunks()` returned an empty list | Zero `audio_chunks` DB rows for the session (not just zero MinIO objects) — the browser's chunk-upload SW never got an ACKed POST through. See § "Chunks never sent" below. |
 | `audio_too_short: opus_bytes=...` | Same as first row | Full message includes byte count for diagnostics. |
+
+### `no chunks in MinIO` — SW auth-token startup race (fixed 2026-07-03)
+
+> [!success] Root cause found + fixed
+> `frontend/public/audio-upload-sw.js`'s `runUploadPass()` returned immediately with **no retry scheduled** when `authToken` was still `null`. `useAudioUploadSW`'s SW registration + first `auth/token` postMessage is asynchronous (`Cookies.get` → dynamic `import(authStore)` → `postMessage`) and can race `MediaRecorder`'s first chunk (`CHUNK_INTERVAL_MS` ≈ 2s). A chunk enqueued before the token lands triggers `scheduleUpload(0)` → `runUploadPass()` → silent no-op — the chunk then sits in IndexedDB, invisible, until an unrelated ~60s token-refresh broadcast happens to wake the uploader. For meetings shorter than that window, `PATCH /end` already fired, so the eventually-flushed `POST /chunks` arrives after the session left `RECORDING` and gets a correct-but-useless `409`, which the SW's permanent-error branch then drops.
+>
+> Confirmed via `docker logs hokimiyat_api -t | grep <session_id>` for session `147706e5-5b7b-4563-adbd-f3d9fdfabebf`: both `POST .../chunks` calls arrived at `+2m30s` after `PATCH .../end` (`+0s`), both `409`. `audio_chunks` DB table had 0 rows the entire session (not a MinIO-side issue — confirms the DB record was never even created, ruling out a MinIO-write race).
+>
+> **Fix:** `runUploadPass()` now calls `scheduleUpload(NO_TOKEN_RETRY_MS)` (1000ms) instead of returning silently when there's no token, so it keeps polling until the token arrives instead of relying on an incidental later trigger.
 
 `GET /api/v1/audio/sessions/{id}/utterances` returns HTTP 422 with `detail="Transcription failed: {error_reason}"` when `session.status == ERROR`. Previously returned bare 404 with no reason.
 

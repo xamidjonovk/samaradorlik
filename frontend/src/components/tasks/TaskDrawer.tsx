@@ -1,8 +1,8 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MSIcon } from "@/components/ui/ms-icon";
-import { tasksApi, calendarApi } from "@hokimiyat/shared/api";
+import { tasksApi, calendarApi, taskFlowApi } from "@hokimiyat/shared/api";
 import type {
   DescendantTaskResponse,
   Holiday,
@@ -11,21 +11,26 @@ import type {
   TaskApproval,
   TaskCascadePreviewItem,
   TaskDescendant,
+  TaskFile,
   TaskFlagType,
   TaskPriority,
   TaskResponse,
   TaskStatus,
   TaskType,
+  User,
   WorkConfig,
 } from "@hokimiyat/shared/types";
 import { useAuthStore } from "@/store/authStore";
 import { TaskHistoryPanel } from "./TaskHistoryPanel";
 import { CommentThread } from "./CommentThread";
 import { CreateTaskForm } from "./CreateTaskForm";
+import { TaskReviewDialog } from "./TaskReviewDialog";
+import { TaskResponseProblemSection } from "@/components/problems/TaskResponseProblemSection";
 import {
   DEFAULT_WORK_CONFIG,
   businessDaysUntil,
   indexHolidays,
+  formatUzDate,
 } from "@/lib/businessCalendar";
 import {
   Sheet,
@@ -38,8 +43,15 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { STATUS_TRANSITIONS } from "@/lib/taskTransitions";
 import {
@@ -142,10 +154,46 @@ type Prompt =
   | { kind: "removal" }
   | null;
 
+const EMPTY_TASK_FILES: TaskFile[] = [];
+
+function RosterEditor({ task, users, search, onSearch, pending, onSave }: {
+  task: Task;
+  users: User[];
+  search: string;
+  onSearch: (value: string) => void;
+  pending: boolean;
+  onSave: (assigneeIds: string[], supervisorIds: string[]) => void;
+}) {
+  const [assigneeIds, setAssigneeIds] = useState(task.assignees.map((item) => item.user_id));
+  const [supervisorIds, setSupervisorIds] = useState((task.supervisors ?? []).map((item) => item.user_id));
+  const needle = search.trim().toLocaleLowerCase();
+  const matches = users.filter((user) => !needle || `${user.full_name} ${user.job_title ?? ""}`.toLocaleLowerCase().includes(needle));
+  const toggle = (id: string, target: "assignee" | "supervisor") => {
+    const setter = target === "assignee" ? setAssigneeIds : setSupervisorIds;
+    const current = target === "assignee" ? assigneeIds : supervisorIds;
+    setter(current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  };
+  return <div className="space-y-2"><Input value={search} onChange={(event: ChangeEvent<HTMLInputElement>) => onSearch(event.target.value)} placeholder="Ism yoki lavozim bo'yicha qidiring" /><div className="max-h-52 overflow-y-auto rounded border">{matches.map((user) => <div key={user.id} className="flex items-center gap-2 border-b px-2 py-2 text-xs last:border-0"><span className="min-w-0 flex-1 truncate">{user.full_name} · {user.job_title ?? user.role}</span><label className="flex items-center gap-1"><input type="checkbox" checked={assigneeIds.includes(user.id)} onChange={() => toggle(user.id, "assignee")} />Ijrochi</label><label className="flex items-center gap-1"><input type="checkbox" checked={supervisorIds.includes(user.id)} onChange={() => toggle(user.id, "supervisor")} />Nazoratchi</label></div>)}</div><Button type="button" size="sm" disabled={!assigneeIds.length || pending} onClick={() => onSave(assigneeIds, supervisorIds)}>{pending ? "Saqlanmoqda…" : "Tarkibni saqlash"}</Button></div>;
+}
+
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isImageFile(file: TaskFile): boolean {
+  return (
+    file.content_type?.startsWith("image/") === true ||
+    /\.(avif|gif|jpe?g|png|svg|webp)$/i.test(file.filename)
+  );
+}
+
+function isAudioFile(file: TaskFile): boolean {
+  return (
+    file.content_type?.startsWith("audio/") === true ||
+    /\.(aac|m4a|mp3|oga|ogg|opus|wav|weba|webm)$/i.test(file.filename)
+  );
 }
 
 export function TaskDrawer({
@@ -165,6 +213,10 @@ export function TaskDrawer({
   );
   // projects-rl1p: sub-task creation modal state.
   const [subTaskOpen, setSubTaskOpen] = useState(false);
+  // samaradorlik-hpj: effort-estimate review wizard modal state.
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [rosterEditing, setRosterEditing] = useState(false);
+  const [rosterSearch, setRosterSearch] = useState("");
   // projects-q7t9.2: in_progress executor response composer state. Files are
   // uploaded eagerly so server-side checks fail fast; submit groups them into
   // a TaskResponse via POST /tasks/{id}/responses.
@@ -174,10 +226,81 @@ export function TaskDrawer({
   >([]);
   const [responseUploading, setResponseUploading] = useState(false);
   const responseFileInput = useRef<HTMLInputElement | null>(null);
+  // samaradorlik-3vu.5: per-field value state for form_fields on the task.
+  // Key: field id (UUID), value: number or uploaded file id.
+  const [fieldNumberValues, setFieldNumberValues] = useState<
+    Record<string, string>
+  >({});
+  const [fieldFileValues, setFieldFileValues] = useState<
+    Record<string, { id: string; filename: string; size_bytes: number }>
+  >({});
+  const [fieldFileUploading, setFieldFileUploading] = useState<
+    Record<string, boolean>
+  >({});
+  const [fieldErrors, setFieldErrors] = useState<string | null>(null);
+  const fieldFileInputRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
+  const [fileUrls, setFileUrls] = useState<Record<string, string>>({});
+  const [previewFile, setPreviewFile] = useState<TaskFile | null>(null);
 
   const { data: task, isLoading } = useQuery({
     queryKey: ["task", taskId],
     queryFn: () => tasksApi.get(taskId).then((r) => r.data as Task),
+  });
+  const { data: taskFiles = EMPTY_TASK_FILES } = useQuery({
+    queryKey: ["task", taskId, "files"],
+    queryFn: () => tasksApi.listFiles(taskId).then((r) => r.data as TaskFile[]),
+    enabled: !!task,
+  });
+
+  // File endpoints require bearer auth, so native <img>/<audio> URLs cannot
+  // be used. Stream each previewable file through the authenticated API and
+  // release every Blob URL on replacement/unmount.
+  useEffect(() => {
+    let disposed = false;
+    const urls: string[] = [];
+
+    async function loadPreviewUrls() {
+      const previewable = taskFiles.filter(
+        (file) => isImageFile(file) || isAudioFile(file),
+      );
+      if (previewable.length === 0) {
+        setFileUrls({});
+        return;
+      }
+      const entries = await Promise.all(
+        previewable.map(async (file) => {
+          const response = await tasksApi.downloadFile(taskId, file.id);
+          const url = URL.createObjectURL(response.data as Blob);
+          if (disposed) {
+            URL.revokeObjectURL(url);
+            return null;
+          }
+          urls.push(url);
+          return [file.id, url] as const;
+        }),
+      );
+      if (disposed) return;
+      setFileUrls(
+        Object.fromEntries(
+          entries.filter(
+            (entry): entry is readonly [string, string] => entry !== null,
+          ),
+        ),
+      );
+    }
+
+    loadPreviewUrls().catch(() => {
+      if (!disposed) setFileUrls({});
+    });
+    return () => {
+      disposed = true;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [taskFiles, taskId]);
+  const { data: assignableUsers } = useQuery({
+    queryKey: ["assignable-users"],
+    queryFn: () => taskFlowApi.assignableUsers().then((response) => response.data as User[]),
+    enabled: rosterEditing,
   });
 
   const { data: canViewData } = useQuery({
@@ -281,6 +404,10 @@ export function TaskDrawer({
     setResponseComment("");
     setResponseFiles([]);
     setResponseUploading(false);
+    setFieldNumberValues({});
+    setFieldFileValues({});
+    setFieldFileUploading({});
+    setFieldErrors(null);
     qc.invalidateQueries({ queryKey: ["task", taskId, "responses"] });
   }
 
@@ -291,18 +418,102 @@ export function TaskDrawer({
     );
   }
 
+  async function downloadAttachedFile(file: TaskFile) {
+    try {
+      const response = await tasksApi.downloadFile(taskId, file.id);
+      const url = URL.createObjectURL(response.data as Blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.filename;
+      link.rel = "noopener";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Let the browser start consuming the URL before releasing it.
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (err) {
+      setMutationError(asDetail(err));
+    }
+  }
+
+  async function openAttachedFile(file: TaskFile) {
+    const cachedUrl = fileUrls[file.id];
+    if (cachedUrl) {
+      window.open(cachedUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // Open synchronously from the click gesture; waiting for the authenticated
+    // download first would make browsers treat the new tab as a blocked popup.
+    const opened = window.open("about:blank", "_blank");
+    if (!opened) {
+      setMutationError("Brauzer yangi oynani blokladi. Popup ruxsatini yoqing.");
+      return;
+    }
+    opened.opener = null;
+    try {
+      const url = URL.createObjectURL(
+        (await tasksApi.downloadFile(taskId, file.id)).data as Blob,
+      );
+      opened.location.replace(url);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      opened.close();
+      setMutationError(asDetail(err));
+    }
+  }
+
   const statusMutation = useMutation({
-    mutationFn: (args: { next: TaskStatus }) =>
-      tasksApi.updateStatus(taskId, args.next),
+    mutationFn: (args: {
+      next: TaskStatus;
+      overdueReason?: string;
+      proposedDeadline?: string;
+    }) =>
+      tasksApi.updateStatus(
+        taskId,
+        args.next,
+        args.overdueReason
+          ? {
+              overdue_reason: args.overdueReason,
+              proposed_deadline: args.proposedDeadline,
+            }
+          : undefined,
+      ),
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
 
-  // projects-q7t9.2: executor response submission while task is IN_PROGRESS.
-  const responseMutation = useMutation({
-    mutationFn: (args: { comment?: string | null; attachment_ids: string[] }) =>
-      tasksApi.createResponse(taskId, args),
+  // TASK_FLOW.md §5: executor self-marks their own per-executor row COMPLETED
+  // ("Men bajardim"). Does NOT move Task.status — the global → IN_REVIEW
+  // transition stays gated on ALL executors being done.
+  const assigneeCompleteMutation = useMutation({
+    mutationFn: (userId: string) =>
+      tasksApi.updateAssigneeStatus(taskId, userId, "completed"),
     onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  // projects-q7t9.2 + samaradorlik-3vu.5: executor response submission.
+  const responseMutation = useMutation({
+    mutationFn: (args: {
+      comment?: string | null;
+      attachment_ids: string[];
+      field_values?: Array<{
+        field_id: string;
+        number_value?: number | null;
+        file_id?: string | null;
+      }> | null;
+    }) => tasksApi.createResponse(taskId, args),
+    onSuccess: invalidateAll,
+    onError: (err) => setMutationError(asDetail(err)),
+  });
+
+  // samaradorlik-6fo.4: reviewer manual re-run of the Gemini relevance analysis.
+  const reanalyzeMutation = useMutation({
+    mutationFn: (responseId: string) =>
+      tasksApi.reanalyzeResponse(taskId, responseId),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ["task", taskId, "responses"] }),
     onError: (err) => setMutationError(asDetail(err)),
   });
 
@@ -330,6 +541,14 @@ export function TaskDrawer({
     onSuccess: invalidateAll,
     onError: (err) => setMutationError(asDetail(err)),
   });
+  const rosterMutation = useMutation({
+    mutationFn: async (data: { assigneeIds: string[]; supervisorIds: string[] }) => {
+      await tasksApi.updateAssignees(taskId, { assignee_ids: data.assigneeIds });
+      await tasksApi.updateSupervisors(taskId, data.supervisorIds);
+    },
+    onSuccess: () => { setRosterEditing(false); invalidateAll(); },
+    onError: (err) => setMutationError(asDetail(err)),
+  });
 
   function onTransitionClick(next: TaskStatus) {
     setMutationError(null);
@@ -355,11 +574,19 @@ export function TaskDrawer({
     } else if (prompt.kind === "removal") {
       removalMutation.mutate(reason);
     } else if (prompt.kind === "delayed" && prompt.next) {
-      // Reason is recorded as task overdue_reason via PATCH so the backend's
-      // DELAYED flag validator passes; status flip then proceeds.
+      // The PATCH stores the reason on the task so it shows in the detail
+      // panel. The backend gate (TASK_FLOW.md §7) reads the STATUS body, not
+      // the stored field, so the reason travels with the transition too —
+      // together with a proposed deadline of "now", i.e. the moment the work
+      // is actually being handed over. Without both, the transition 400s and
+      // the executor can never close an overdue task.
       try {
         await tasksApi.update(taskId, { overdue_reason: reason });
-        statusMutation.mutate({ next: prompt.next });
+        statusMutation.mutate({
+          next: prompt.next,
+          overdueReason: reason,
+          proposedDeadline: new Date().toISOString(),
+        });
       } catch (err) {
         setMutationError(asDetail(err));
       }
@@ -404,12 +631,103 @@ export function TaskDrawer({
     }
   }
 
+  // samaradorlik-3vu.5: upload a file for a specific FILE-type form field.
+  // Uses the same task-file-upload endpoint as generic attachments; the
+  // returned file id goes into field_values for that field.
+  async function onFieldFilePicked(fieldId: string, file: File | null) {
+    if (!file || !task) return;
+    setMutationError(null);
+    setFieldFileUploading((prev) => ({ ...prev, [fieldId]: true }));
+    try {
+      const res = await tasksApi.uploadFile(task.id, file);
+      const row = res.data as { id: string; filename: string; size_bytes: number };
+      setFieldFileValues((prev) => ({
+        ...prev,
+        [fieldId]: { id: row.id, filename: row.filename, size_bytes: row.size_bytes },
+      }));
+    } catch (err) {
+      setMutationError(asDetail(err));
+    } finally {
+      setFieldFileUploading((prev) => ({ ...prev, [fieldId]: false }));
+      const inp = fieldFileInputRefs.current.get(fieldId);
+      if (inp) inp.value = "";
+    }
+  }
+
+  async function downloadSampleFile(minioKey: string, filename: string) {
+    try {
+      const res = await tasksApi.downloadSampleFile(minioKey, filename);
+      const blob = res.data as Blob;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err) {
+      setMutationError(asDetail(err));
+    }
+  }
+
   function submitResponse() {
     const comment = responseComment.trim();
-    if (!comment && responseFiles.length === 0) return;
+    const hasFormFields = (task?.form_fields?.length ?? 0) > 0;
+
+    // samaradorlik-3vu.5: validate required form fields.
+    if (hasFormFields) {
+      for (const field of task!.form_fields!) {
+        if (!field.required) continue;
+        if (field.field_type === "number") {
+          const val = fieldNumberValues[field.id];
+          if (!val || val.trim() === "") {
+            setFieldErrors(
+              `"${field.label}" — raqam kiritilishi shart`,
+            );
+            return;
+          }
+        } else if (field.field_type === "file") {
+          if (!fieldFileValues[field.id]) {
+            setFieldErrors(`"${field.label}" — fayl yuklash shart`);
+            return;
+          }
+        }
+      }
+    }
+
+    setFieldErrors(null);
+
+    // Any field file still uploading? Block submit.
+    if (Object.values(fieldFileUploading).some(Boolean)) {
+      setFieldErrors("Fayl yuklanishini kuting");
+      return;
+    }
+
+    if (!comment && responseFiles.length === 0 && !hasFormFields) return;
+
+    const fieldValues = hasFormFields
+      ? task!.form_fields!.map((field) => {
+          if (field.field_type === "number") {
+            const raw = fieldNumberValues[field.id];
+            return {
+              field_id: field.id,
+              number_value: raw !== undefined && raw !== "" ? parseFloat(raw) : null,
+            };
+          } else {
+            return {
+              field_id: field.id,
+              file_id: fieldFileValues[field.id]?.id ?? null,
+            };
+          }
+        })
+      : null;
+
     responseMutation.mutate({
       comment: comment || null,
       attachment_ids: responseFiles.map((f) => f.id),
+      field_values: fieldValues,
     });
   }
 
@@ -427,15 +745,31 @@ export function TaskDrawer({
   // Strip "completed" from generic transition list — surfaced via dedicated
   // creator-only Approve CTA (TASK_FLOW.md §4 + §9). Same for in_review→
   // in_progress (Reject path).
+  // Also strip in_progress→in_review from the generic list: it is surfaced via
+  // the dedicated, executor-gated "Ko'rikka yuborish" CTA below (only shown
+  // once ALL executors are COMPLETED — TASK_FLOW.md §5).
   const genericNextStatuses = nextStatuses.filter(
     (s) =>
       !(s === "completed") &&
-      !(task?.status === "in_review" && s === "in_progress"),
+      !(task?.status === "in_review" && s === "in_progress") &&
+      !(task?.status === "in_progress" && s === "in_review"),
   );
 
   const isCreator = !!me && !!task && me.id === task.creator_id;
+  const canEditRoster = isCreator || me?.role === "super_admin";
   const isAssignee =
     !!me && !!task && task.assignees.some((a) => a.user_id === me.id);
+  // TASK_FLOW.md §5: the caller's own executor row + whether every executor is
+  // done. Gates "Men bajardim" (self, not yet done) and "Ko'rikka yuborish"
+  // (all done → any assignee may push to review).
+  const myAssignee =
+    !!me && !!task
+      ? task.assignees.find((a) => a.user_id === me.id) ?? null
+      : null;
+  const allExecutorsDone =
+    !!task &&
+    task.assignees.length > 0 &&
+    task.assignees.every((a) => a.status === "completed");
   const isPendingApprover =
     !!me && task?.pending_approval?.approver_id === me.id;
   // projects-2jnn.4: comment thread is participant-only (matches backend
@@ -609,6 +943,85 @@ export function TaskDrawer({
                   </section>
                 )}
 
+                {taskFiles.length > 0 && (
+                  <section className="space-y-2">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                      <MSIcon name="attach_file" className="h-3.5 w-3.5" />
+                      Biriktirilgan fayllar ({taskFiles.length})
+                    </h3>
+                    {taskFiles.some(isImageFile) && (
+                      <div className="flex flex-wrap gap-2">
+                        {taskFiles.filter(isImageFile).map((file) => (
+                          <button
+                            key={file.id}
+                            type="button"
+                            className="h-20 w-20 overflow-hidden rounded-md border bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            title={`${file.filename} — katta ko'rish`}
+                            onClick={() => setPreviewFile(file)}
+                          >
+                            {fileUrls[file.id] ? (
+                              <img
+                                src={fileUrls[file.id]}
+                                alt={file.filename}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-full items-center justify-center text-muted-foreground">
+                                <MSIcon name="image" className="h-5 w-5" />
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <ul className="space-y-1">
+                      {taskFiles.map((file) => (
+                        <li
+                          key={file.id}
+                          className="rounded-md border px-2.5 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <MSIcon
+                              name={isAudioFile(file) ? "music_note" : isImageFile(file) ? "image" : "attach_file"}
+                              className="h-4 w-4 shrink-0 text-muted-foreground"
+                            />
+                            <span className="min-w-0 flex-1 truncate" title={file.filename}>
+                              {file.filename}
+                            </span>
+                            <span className="shrink-0 text-muted-foreground">
+                              {formatBytes(file.size_bytes)}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => openAttachedFile(file)}
+                            >
+                              Ochish
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => downloadAttachedFile(file)}
+                            >
+                              Yuklash
+                            </Button>
+                          </div>
+                          {isAudioFile(file) && fileUrls[file.id] && (
+                            <audio controls preload="metadata" className="mt-2 h-8 w-full">
+                              <source src={fileUrls[file.id]} type={file.content_type ?? undefined} />
+                              Brauzeringiz audio tinglashni qo'llab-quvvatlamaydi.
+                            </audio>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+
                 <section className="grid grid-cols-2 gap-3">
                   <div>
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
@@ -624,13 +1037,7 @@ export function TaskDrawer({
                             : "",
                         )}
                       >
-                        {deadline.toLocaleString("uz-UZ", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {formatUzDate(deadline, { year: true, time: true })}
                         {(isDelayed || isOverdueDate) && (
                           <span className="ml-1">⚠</span>
                         )}
@@ -665,6 +1072,46 @@ export function TaskDrawer({
                       )}
                     </p>
                   </div>
+                  {task.source_name && (
+                    <div>
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                        <MSIcon name="source" className="h-3.5 w-3.5" />
+                        Manba
+                      </h3>
+                      <p className="text-sm break-words">{task.source_name}</p>
+                    </div>
+                  )}
+                  {/* Topshiriqni kim bergani. `creator_id` bor edi, lekin
+                      ekranda ism yo'q edi — «bu topshiriqni kim yubordi?»
+                      degan savolga javob beradigan joy qolmagandi. */}
+                  <div>
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
+                      <MSIcon name="person" className="h-3.5 w-3.5" />
+                      Yaratuvchi
+                    </h3>
+                    <p className="text-sm break-words">
+                      {task.creator_name ?? "—"}
+                    </p>
+                    {(task.creator_job_title ||
+                      task.creator_department_name) && (
+                      <p className="text-xs text-muted-foreground break-words">
+                        {[task.creator_job_title, task.creator_department_name]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                </section>
+
+                <section className="space-y-3 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Ijrochilar va nazoratchilar</h3>
+                    {canEditRoster && <Button type="button" size="sm" variant="outline" onClick={() => setRosterEditing((value) => !value)}><MSIcon name="edit" className="mr-1 h-3.5 w-3.5" />Tahrirlash</Button>}
+                  </div>
+                  {!rosterEditing ? <>
+                    <p className="text-sm"><span className="text-muted-foreground">Ijrochi: </span>{task.assignees.map((person) => person.full_name).join(", ") || "—"}</p>
+                    {(task.supervisors?.length ?? 0) > 0 && <p className="text-sm"><span className="text-muted-foreground">Nazoratchi: </span>{task.supervisors!.map((person) => person.full_name).join(", ")}</p>}
+                  </> : <RosterEditor task={task} users={assignableUsers ?? []} search={rosterSearch} onSearch={setRosterSearch} pending={rosterMutation.isPending} onSave={(assigneeIds, supervisorIds) => rosterMutation.mutate({ assigneeIds, supervisorIds })} />}
                 </section>
 
                 {task.overdue_reason && (
@@ -789,7 +1236,9 @@ export function TaskDrawer({
                             R{row.round}
                           </Badge>
                           <span className="font-medium truncate">
-                            {creator?.full_name ?? row.approver_id.slice(0, 8)}
+                            {row.approver_name ??
+                              creator?.full_name ??
+                              row.approver_id.slice(0, 8)}
                           </span>
                           <Badge
                             variant="secondary"
@@ -861,26 +1310,6 @@ export function TaskDrawer({
                   </section>
                 )}
 
-                {task.tags.length > 0 && (
-                  <section>
-                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5">
-                      <MSIcon name="sell" className="h-3.5 w-3.5" />
-                      Teglar
-                    </h3>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {task.tags.map((tag) => (
-                        <Badge
-                          key={tag}
-                          variant="secondary"
-                          className="font-normal"
-                        >
-                          {tag}
-                        </Badge>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
                 <section>
                   <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
                     <MSIcon name="group" className="h-3.5 w-3.5" />
@@ -897,6 +1326,15 @@ export function TaskDrawer({
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm truncate">{a.full_name}</p>
+                          {/* Lavozim + bo'lim pochtadan ustun: bir xil ismli
+                              ikki xodimni ajratadigan narsa shu. */}
+                          {(a.job_title || a.department_name) && (
+                            <p className="text-xs text-muted-foreground truncate">
+                              {[a.job_title, a.department_name]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          )}
                           <p className="text-xs text-muted-foreground truncate">
                             {a.email}
                           </p>
@@ -906,6 +1344,14 @@ export function TaskDrawer({
                             {a.notification_skip_reason
                               ? ` (${a.notification_skip_reason})`
                               : ""}
+                          </p>
+                          {/* samaradorlik-hpj: per-executor effort estimate.
+                              Absent until that executor completes the wizard. */}
+                          <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                            Baholash:{" "}
+                            {a.reviewed_at
+                              ? a.effort_estimate ?? "—"
+                              : "kutilmoqda"}
                           </p>
                         </div>
                         {a.is_responsible && (
@@ -967,6 +1413,16 @@ export function TaskDrawer({
                               {r.comment}
                             </p>
                           )}
+                          {/* samaradorlik-6fo: relevance score badge + reasoning */}
+                          <RelevanceBadge
+                            response={r}
+                            canReanalyze={isCreator}
+                            reanalyzing={
+                              reanalyzeMutation.isPending &&
+                              reanalyzeMutation.variables === r.id
+                            }
+                            onReanalyze={() => reanalyzeMutation.mutate(r.id)}
+                          />
                           {r.files.length > 0 && (
                             <ul className="space-y-1">
                               {r.files.map((f) => (
@@ -1008,6 +1464,11 @@ export function TaskDrawer({
                                 </li>
                               ))}
                             </ul>
+                          )}
+                          {r.author.id === me?.id && (
+                            <div className="pt-1">
+                              <TaskResponseProblemSection taskId={task.id} responseId={r.id} />
+                            </div>
                           )}
                         </li>
                       ))}
@@ -1175,25 +1636,148 @@ export function TaskDrawer({
                   </section>
                 )}
 
+                {(isCreator || me?.role === "super_admin") && (
+                  <TaskResponseProblemSection taskId={task.id} />
+                )}
+
                 {task.status === "in_progress" && isAssignee && (
                   <section className="space-y-2">
                     <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                       <MSIcon name="add_comment" className="h-3.5 w-3.5" />
                       Javob qo'shish
                     </h3>
+
+                    {/* samaradorlik-3vu.5: render shablon forma fields when present */}
+                    {(task.form_fields?.length ?? 0) > 0 && (
+                      <div className="space-y-3 rounded-md border bg-muted/30 p-3">
+                        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                          Shablon forma
+                        </p>
+                        {task.form_fields!.map((field) => (
+                          <div key={field.id} className="space-y-1.5">
+                            <Label className="text-xs">
+                              {field.label}
+                              {field.required && (
+                                <span className="text-destructive ml-0.5">*</span>
+                              )}
+                            </Label>
+
+                            {field.field_type === "number" ? (
+                              <input
+                                type="number"
+                                step="any"
+                                value={fieldNumberValues[field.id] ?? ""}
+                                onChange={(e) =>
+                                  setFieldNumberValues((prev) => ({
+                                    ...prev,
+                                    [field.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Raqam kiriting"
+                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                              />
+                            ) : (
+                              <div className="space-y-1.5">
+                                {field.instructions && (
+                                  <p className="text-[11px] text-muted-foreground whitespace-pre-wrap">
+                                    {field.instructions}
+                                  </p>
+                                )}
+                                {field.sample_file_minio_key && (
+                                  <button
+                                    type="button"
+                                    className="flex items-center gap-1.5 text-xs text-primary hover:underline"
+                                    onClick={() =>
+                                      downloadSampleFile(
+                                        field.sample_file_minio_key!,
+                                        field.sample_file_name ?? "namuna",
+                                      )
+                                    }
+                                  >
+                                    <MSIcon name="download" className="h-3.5 w-3.5" />
+                                    {field.sample_file_name ?? "Namuna yuklab olish"}
+                                  </button>
+                                )}
+                                {fieldFileValues[field.id] ? (
+                                  <div className="flex items-center gap-2 text-xs border rounded px-2 py-1.5">
+                                    <MSIcon name="attach_file" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                                    <span className="flex-1 truncate">
+                                      {fieldFileValues[field.id].filename}
+                                    </span>
+                                    <span className="text-muted-foreground shrink-0">
+                                      {formatBytes(fieldFileValues[field.id].size_bytes)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="text-muted-foreground hover:text-destructive shrink-0"
+                                      onClick={() =>
+                                        setFieldFileValues((prev) => {
+                                          const next = { ...prev };
+                                          delete next[field.id];
+                                          return next;
+                                        })
+                                      }
+                                      aria-label="O'chirish"
+                                    >
+                                      <MSIcon name="close" className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="gap-1 text-xs"
+                                    loading={fieldFileUploading[field.id]}
+                                    onClick={() =>
+                                      fieldFileInputRefs.current.get(field.id)?.click()
+                                    }
+                                  >
+                                    <MSIcon name="attach_file" className="h-3.5 w-3.5" />
+                                    {fieldFileUploading[field.id]
+                                      ? "Yuklanmoqda…"
+                                      : "Fayl biriktirish"}
+                                  </Button>
+                                )}
+                                <input
+                                  type="file"
+                                  className="hidden"
+                                  ref={(el) => {
+                                    fieldFileInputRefs.current.set(field.id, el);
+                                  }}
+                                  onChange={(e) =>
+                                    onFieldFilePicked(
+                                      field.id,
+                                      e.currentTarget.files?.[0] ?? null,
+                                    )
+                                  }
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {fieldErrors && (
+                          <p className="text-xs text-destructive bg-destructive/10 border border-destructive/30 rounded px-3 py-2">
+                            {fieldErrors}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <Textarea
                       value={responseComment}
                       onChange={(e) => setResponseComment(e.target.value)}
                       rows={3}
                       placeholder="Bajarilgan ish bo'yicha izoh (ixtiyoriy)..."
                     />
+                    <TaskResponseProblemSection taskId={task.id} />
                     <div className="flex items-center gap-2">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
                         className="gap-1"
-                        disabled={responseUploading}
+                        loading={responseUploading}
                         onClick={() => responseFileInput.current?.click()}
                       >
                         <MSIcon name="attach_file" className="h-3.5 w-3.5" />
@@ -1246,10 +1830,15 @@ export function TaskDrawer({
                     <Button
                       variant="default"
                       className="w-full"
-                      disabled={
+                      loading={
                         responseUploading ||
                         responseMutation.isPending ||
-                        (!responseComment.trim() && responseFiles.length === 0)
+                        Object.values(fieldFileUploading).some(Boolean)
+                      }
+                      disabled={
+                        !responseComment.trim() &&
+                        responseFiles.length === 0 &&
+                        (task.form_fields?.length ?? 0) === 0
                       }
                       onClick={submitResponse}
                     >
@@ -1356,13 +1945,13 @@ export function TaskDrawer({
                             : "default"
                         }
                         className="flex-1"
-                        disabled={
-                          reasonText.trim().length < 3 ||
+                        loading={
                           cancelMutation.isPending ||
                           rejectMutation.isPending ||
                           removalMutation.isPending ||
                           statusMutation.isPending
                         }
+                        disabled={reasonText.trim().length < 3}
                         onClick={submitPromptedReason}
                       >
                         Tasdiqlash
@@ -1381,7 +1970,7 @@ export function TaskDrawer({
                           <Button
                             key={s}
                             variant="outline"
-                            disabled={statusMutation.isPending}
+                            loading={statusMutation.isPending}
                             onClick={() => onTransitionClick(s)}
                             className={cn(
                               "gap-1 min-h-11 flex-1 sm:flex-none",
@@ -1395,12 +1984,66 @@ export function TaskDrawer({
                       </div>
                     )}
 
+                    {/* samaradorlik-hpj: the review wizard is the executor's
+                        first action after assignment — size the work, confirm
+                        the priority, accept or contest the deadline. Shown
+                        until reviewed_at is set; the watchdog re-nags in the
+                        meantime. */}
+                    {isAssignee && myAssignee && !myAssignee.reviewed_at && (
+                      <Button
+                        variant="default"
+                        className="gap-1 min-h-11 bg-amber-600 hover:bg-amber-700"
+                        onClick={() => setReviewOpen(true)}
+                      >
+                        <MSIcon name="speed" className="h-4 w-4" />
+                        Topshiriqni baholash
+                      </Button>
+                    )}
+
+                    {/* TASK_FLOW.md §5: send-to-review is gated on every
+                        executor being COMPLETED. Until then, an executor who
+                        is done marks only their own row via "Men bajardim".
+                        Once all are done, any assignee may push to review. */}
+                    {task.status === "in_progress" && isAssignee && (
+                      <div className="flex flex-col gap-2">
+                        {myAssignee && myAssignee.status !== "completed" && (
+                          <Button
+                            variant="outline"
+                            className="gap-1 min-h-11"
+                            loading={assigneeCompleteMutation.isPending}
+                            onClick={() =>
+                              assigneeCompleteMutation.mutate(myAssignee.user_id)
+                            }
+                          >
+                            <MSIcon name="check" className="h-4 w-4" />
+                            Men bajardim
+                          </Button>
+                        )}
+                        {allExecutorsDone ? (
+                          <Button
+                            variant="default"
+                            className="gap-1 min-h-11 bg-indigo-600 hover:bg-indigo-700"
+                            loading={statusMutation.isPending}
+                            onClick={() => onTransitionClick("in_review")}
+                          >
+                            <MSIcon name="rate_review" className="h-4 w-4" />
+                            Ko'rikka yuborish
+                          </Button>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Barcha ijrochilar bajargandan so'ng ko'rikka
+                            yuborish mumkin.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {canApproveNow && (
                       <div className="flex gap-2">
                         <Button
                           variant="default"
                           className="flex-1 gap-1 bg-emerald-600 hover:bg-emerald-700"
-                          disabled={approveMutation.isPending}
+                          loading={approveMutation.isPending}
                           onClick={() => approveMutation.mutate(undefined)}
                         >
                           <MSIcon name="check" className="h-4 w-4" />
@@ -1472,6 +2115,102 @@ export function TaskDrawer({
           parentDeadline={task.deadline ?? null}
         />
       )}
+      {task && (
+        <TaskReviewDialog
+          open={reviewOpen}
+          onOpenChange={setReviewOpen}
+          taskId={task.id}
+          priority={task.priority}
+          deadline={task.deadline}
+        />
+      )}
+      <Dialog
+        open={previewFile !== null}
+        onOpenChange={(open) => !open && setPreviewFile(null)}
+      >
+        <DialogContent className="max-h-[92dvh] max-w-[96vw] overflow-auto p-4 sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="pr-7 text-sm break-all">
+              {previewFile?.filename}
+            </DialogTitle>
+          </DialogHeader>
+          {previewFile && fileUrls[previewFile.id] ? (
+            <img
+              src={fileUrls[previewFile.id]}
+              alt={previewFile.filename}
+              className="mx-auto max-h-[75dvh] w-auto max-w-full object-contain"
+            />
+          ) : (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              Rasm yuklanmoqda…
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
     </Sheet>
+  );
+}
+
+// samaradorlik-6fo.4: Gemini relevance score badge + reasoning on a response
+// card (reviewer view). No i18n lib — inline Uzbek latin, per repo convention.
+function RelevanceBadge({
+  response,
+  canReanalyze,
+  reanalyzing,
+  onReanalyze,
+}: {
+  response: TaskResponse;
+  canReanalyze: boolean;
+  reanalyzing: boolean;
+  onReanalyze: () => void;
+}) {
+  const status = response.relevance_status ?? "pending";
+  const score = response.relevance_score;
+  const verdict = response.relevance_verdict;
+
+  let chip: { label: string; className: string };
+  if (status === "pending") {
+    chip = {
+      label: "Tahlil kutilmoqda…",
+      className: "bg-muted text-muted-foreground border-0",
+    };
+  } else if (status === "failed") {
+    chip = {
+      label: "Tahlil mavjud emas",
+      className: "bg-muted text-muted-foreground border-0",
+    };
+  } else if (verdict === "irrelevant") {
+    chip = {
+      label: `Mos emas · ${score ?? "?"}/100`,
+      className: "bg-red-100 text-red-700 hover:bg-red-100 border-0",
+    };
+  } else {
+    chip = {
+      label: `Mos · ${score ?? "?"}/100`,
+      className: "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-0",
+    };
+  }
+
+  return (
+    <div className="space-y-1 pt-0.5">
+      <div className="flex items-center gap-2">
+        <Badge className={`text-[10px] ${chip.className}`}>{chip.label}</Badge>
+        {canReanalyze && (
+          <button
+            type="button"
+            disabled={reanalyzing}
+            onClick={onReanalyze}
+            className="text-[10px] text-primary hover:underline disabled:opacity-50"
+          >
+            {reanalyzing ? "Qayta tahlil…" : "Qayta tahlil qilish"}
+          </button>
+        )}
+      </div>
+      {status === "done" && response.relevance_reasoning && (
+        <p className="text-[11px] text-muted-foreground whitespace-pre-wrap break-words">
+          {response.relevance_reasoning}
+        </p>
+      )}
+    </div>
   );
 }

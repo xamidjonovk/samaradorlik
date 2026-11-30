@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { canTransition, transitionNeedsReason } from "@/lib/taskTransitions";
+import { formatUzDate } from "@/lib/businessCalendar";
 import { FLAG_CLASS, FLAG_LABEL } from "@/lib/taskStatus";
 
 // TASK_FLOW.md §2.1 + §3 — kanban shows the canonical state path.
@@ -128,6 +129,19 @@ function TaskCardContent({ task }: { task: Task }) {
         ))}
       </div>
 
+      {/* Kim berdi → kimga. Kartada faqat bosh harflar bo'lgani uchun
+          «bu topshiriq kimniki?» degan savol javobsiz qolardi. */}
+      <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground">
+        <p className="truncate">
+          <span className="font-medium text-foreground">Yaratdi:</span>{" "}
+          {task.creator_name ?? "—"}
+        </p>
+        <p className="truncate">
+          <span className="font-medium text-foreground">Ijrochi:</span>{" "}
+          {task.assignees.map((a) => a.full_name).join(", ") || "—"}
+        </p>
+      </div>
+
       <div className="flex items-center justify-between mt-2">
         <div className="flex -space-x-1">
           {task.assignees.slice(0, 3).map((a) => (
@@ -152,7 +166,7 @@ function TaskCardContent({ task }: { task: Task }) {
                 : "text-muted-foreground"
             )}
           >
-            {new Date(task.deadline).toLocaleDateString("uz-UZ", { month: "short", day: "numeric" })}
+            {formatUzDate(task.deadline)}
           </span>
         )}
       </div>
@@ -341,6 +355,16 @@ export default function KanbanPage() {
     if (!task || !targetStatus || task.status === targetStatus) return;
 
     if (!canTransition(task.status, targetStatus) || transitionNeedsReason(task.status, targetStatus)) {
+      return;
+    }
+
+    // TASK_FLOW.md §7: a late task may only move forward with an overdue
+    // reason, and drag-and-drop has nowhere to type one. Say so in Uzbek
+    // instead of letting the backend answer with its English 400.
+    if ((task.active_flags ?? []).includes("delayed") && targetStatus === "in_review") {
+      setDndError(
+        "Kechikkan topshiriqni bu yerdan ko'chirib bo'lmaydi — uni oching va kechikish sababini kiriting.",
+      );
       return;
     }
 

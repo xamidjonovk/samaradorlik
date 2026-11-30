@@ -155,7 +155,8 @@ export function TaskHistoryGrantsDialog({
 
             <Button
               size="sm"
-              disabled={!granteeId || addMutation.isPending}
+              loading={addMutation.isPending}
+              disabled={!granteeId}
               onClick={() => addMutation.mutate()}
               className="gap-1"
             >
@@ -189,7 +190,7 @@ export function TaskHistoryGrantsDialog({
                     <Button
                       variant="ghost"
                       size="icon"
-                      disabled={removeMutation.isPending}
+                      loading={removeMutation.isPending}
                       onClick={() => removeMutation.mutate(g.id)}
                     >
                       <MSIcon name="delete" className="h-4 w-4 text-destructive" />

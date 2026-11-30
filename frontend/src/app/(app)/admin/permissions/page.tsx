@@ -4,19 +4,25 @@ import { useState } from "react";
 import { useAuthStore } from "@/store/authStore";
 import { useHasPermission } from "@/hooks/use-permissions";
 import { cn } from "@/lib/utils";
+import { MSIcon } from "@/components/ui/ms-icon";
 import { RoleMatrixTab } from "./_components/RoleMatrixTab";
 import { UserOverridesTab } from "./_components/UserOverridesTab";
+import { DepartmentOverridesTab } from "./_components/DepartmentOverridesTab";
 
 // -------------------------------------------------------------------------
 // Tab definitions
 // -------------------------------------------------------------------------
 
 const TABS = [
-  { id: "roles", label: "Rollar" },
-  { id: "users", label: "Foydalanuvchilar" },
+  { id: "roles", label: "Rollar", icon: "badge" },
+  { id: "departments", label: "Bo'limlar", icon: "apartment" },
+  { id: "users", label: "Foydalanuvchilar", icon: "person" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+
+/** Most specific layer first — the order the resolver applies them in. */
+const PRECEDENCE = ["Foydalanuvchi", "Bo'lim", "Rol"] as const;
 
 // -------------------------------------------------------------------------
 // Page
@@ -46,12 +52,38 @@ export default function PermissionsPage() {
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Ruxsatlarni boshqarish</h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Rollar uchun ruxsatlar matritsasi va foydalanuvchi ustidan belgilangan ruxsatlar.
-        </p>
+    <div className="mx-auto max-w-7xl space-y-4 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Ruxsatlarni boshqarish</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Rollar, bo&apos;limlar va foydalanuvchilar uchun ruxsatlar.
+          </p>
+        </div>
+
+        {/* Precedence, as a chain rather than a sentence — this is the rule
+            admins get wrong most often, so it stays visible on every tab. */}
+        <div className="flex items-center gap-1.5 rounded-md border bg-muted/30 px-3 py-1.5 text-xs">
+          <span className="text-muted-foreground">Kuchi:</span>
+          {PRECEDENCE.map((step, i) => (
+            <span key={step} className="flex items-center gap-1.5">
+              {i > 0 && (
+                <MSIcon
+                  name="chevron_right"
+                  className="text-[14px] text-muted-foreground/60"
+                />
+              )}
+              <span
+                className={cn(
+                  "font-medium",
+                  i === 0 ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {step}
+              </span>
+            </span>
+          ))}
+        </div>
       </div>
 
       {/* Tab bar */}
@@ -62,12 +94,13 @@ export default function PermissionsPage() {
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "px-5 py-2.5 text-sm font-medium border-b-2 transition-colors",
+                "-mb-px flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
                 activeTab === tab.id
                   ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground hover:border-muted"
+                  : "border-transparent text-muted-foreground hover:border-muted hover:text-foreground",
               )}
             >
+              <MSIcon name={tab.icon} className="text-[17px]" />
               {tab.label}
             </button>
           ))}
@@ -77,6 +110,7 @@ export default function PermissionsPage() {
       {/* Tab panels */}
       <div>
         {activeTab === "roles" && <RoleMatrixTab />}
+        {activeTab === "departments" && <DepartmentOverridesTab />}
         {activeTab === "users" && <UserOverridesTab />}
       </div>
     </div>

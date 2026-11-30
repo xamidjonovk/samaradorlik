@@ -49,10 +49,48 @@ async def approver_users(db: AsyncSession, task: Task) -> List[User]:
     ]
 
 
+async def notification_recipients(db: AsyncSession, task: Task) -> List[User]:
+    """Deadline so'rovi haqida XABAR kimga ketishi.
+
+    `approver_users` dan ATAYLAB alohida: u kim qaror qabul QILA OLISHINI
+    belgilaydi (ruxsat), bu esa kimga xabar borishini belgilaydi. Ruxsat
+    doirasi o'zgartirilmadi — ilgari qaror qila oladigan har bir rahbar
+    xabar ham olardi, ya'ni o'zi ko'rmagan bo'lim topshiriqlari haqida ham.
+
+    Xabar aloqadorlarga ketadi: topshiriqni bergan odam va topshiriq
+    bo'limining boshlig'i. Ikkalasi ham chiqmasa (bo'limi yo'q, yaratuvchisi
+    o'chirilgan) — eski keng ro'yxatga qaytiladi, aks holda so'rov hech kimga
+    yetmay muzlab qolardi.
+    """
+    wanted: set[uuid.UUID] = set()
+    if task.creator_id is not None:
+        wanted.add(task.creator_id)
+
+    if task.department_id is not None:
+        heads = await db.execute(
+            select(User).where(
+                User.role == Role.BOLIM_BOSHLIGHI,
+                User.department_id == task.department_id,
+                User.is_active.is_(True),
+            )
+        )
+        for head in heads.scalars().all():
+            wanted.add(head.id)
+
+    if not wanted:
+        return await approver_users(db, task)
+
+    rows = await db.execute(
+        select(User).where(User.id.in_(wanted), User.is_active.is_(True))
+    )
+    found = list(rows.scalars().all())
+    return found or await approver_users(db, task)
+
+
 async def notify_approvers(
     db: AsyncSession, task: Task, req: DeadlineChangeRequest, proposer: User
 ) -> None:
-    approvers = await approver_users(db, task)
+    approvers = await notification_recipients(db, task)
     title = "Yangi deadline so'rovi"
     body = f"{proposer.full_name} '{task.title}' uchun yangi deadline taklif qildi."
     data = {

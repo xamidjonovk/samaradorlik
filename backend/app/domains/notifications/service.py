@@ -430,11 +430,20 @@ def enqueue_push(
     data: dict | None = None,
     source: NotificationSendSource | str = NotificationSendSource.SYSTEM,
     sender_id: uuid.UUID | str | None = None,
+    telegram_mirrored: bool = False,
 ) -> None:
     """Fire-and-forget hook from notification-creating code paths.
 
     Imports the Celery task lazily so importers don't pull celery at request
     time (circular avoidance + keeps hot path thin).
+
+    `telegram_mirrored` says "this event already reached Telegram". Only the
+    shared-publisher bridge sets it, because the telegram domain subscribes to
+    that publisher directly; every other caller (scheduled reminders,
+    escalation and overdue sweeps, broadcasts) reaches the push task without
+    passing through the publisher, so the push task is where their Telegram
+    copy is produced. Getting this wrong is visible: a False here on the
+    publisher path means every user receives each notification twice.
     """
     from app.celery.tasks.push import send_push_task
 
@@ -447,4 +456,5 @@ def enqueue_push(
         data=data or {},
         source=src_value,
         sender_id=str(sender_id) if sender_id else None,
+        _telegram_mirrored=telegram_mirrored,
     )

@@ -3,7 +3,7 @@
 Projects: projects-2per
 
 Consumes audio.session.finalize messages produced by:
-  - PATCH /audio/sessions/{id}/end  (manual stop, GEMINI_BATCH_ENABLED=true)
+  - PATCH /audio/sessions/{id}/end  (manual stop, BATCH_STT_ENABLED=true)
   - WS heartbeat grace timer expiry  (projects-xqyx)
 
 For each message:
@@ -15,8 +15,8 @@ For each message:
   6. Publish to audio.transcripts.final
 
 Offset commit policy (manual):
-  - Committed after finalize_session() returns without exception.
-  - NOT committed on _TransientSTTError — Kafka redelivers.
+  - Exact partition offset committed after finalize_session() succeeds.
+  - On _TransientSTTError the consumer seeks back to the failed offset.
   - Committed on _PermanentSTTError after session is marked ERROR (dlq-like).
 """
 from __future__ import annotations
@@ -30,13 +30,30 @@ from celery import shared_task
 logger = logging.getLogger(__name__)
 
 
+def _message_partition(msg):
+    from aiokafka.structs import TopicPartition
+
+    return TopicPartition(msg.topic, msg.partition)
+
+
+async def _commit_message(consumer, msg) -> None:
+    """Commit only the successfully handled record's partition and offset."""
+    from aiokafka.structs import OffsetAndMetadata
+
+    await consumer.commit(
+        {_message_partition(msg): OffsetAndMetadata(msg.offset + 1, "")}
+    )
+
+
+def _seek_message_for_retry(consumer, msg) -> None:
+    consumer.seek(_message_partition(msg), msg.offset)
+
+
 def _run(coro):
-    """Run a coroutine in a fresh event loop (Celery task context)."""
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 async def _consume_finalize_loop() -> None:
@@ -69,7 +86,7 @@ async def _consume_finalize_loop() -> None:
 
             try:
                 await finalize_session(session_id=session_id, user_id=user_id)
-                await consumer.commit()
+                await _commit_message(consumer, msg)
                 logger.info("Finalize worker committed offset session=%s", session_id)
 
             except _PermanentSTTError as exc:
@@ -78,21 +95,25 @@ async def _consume_finalize_loop() -> None:
                     "Permanent failure session=%s: %s — committing offset (session=ERROR)",
                     session_id, exc,
                 )
-                await consumer.commit()
+                await _commit_message(consumer, msg)
 
             except _TransientSTTError as exc:
                 logger.warning(
-                    "Transient failure session=%s: %s — NOT committing, Kafka will redeliver",
+                    "Transient failure session=%s: %s — seeking current offset for retry",
                     session_id, exc,
                 )
-                # Do NOT commit — Kafka redelivers on next poll.
+                _seek_message_for_retry(consumer, msg)
+                await asyncio.sleep(
+                    max(1.0, float(exc.retry_after_seconds or 2.0))
+                )
 
             except Exception as exc:
                 logger.exception(
-                    "Unhandled error in finalize handler session=%s: %s — NOT committing",
+                    "Unhandled error in finalize handler session=%s: %s — retrying current offset",
                     session_id, exc,
                 )
-                # Treat all unexpected exceptions as transient — no commit.
+                _seek_message_for_retry(consumer, msg)
+                await asyncio.sleep(5)
 
     finally:
         await consumer.stop()

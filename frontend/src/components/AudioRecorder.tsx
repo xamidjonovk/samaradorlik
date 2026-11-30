@@ -3,7 +3,7 @@
  *
  * Flow:
  *  1. User clicks Start → POST /api/v1/audio/sessions → server returns id
- *  2. getDisplayMedia + getUserMedia → MediaRecorder produces 2s Opus chunks
+ *  2. getDisplayMedia + getUserMedia → MediaRecorder produces 10s Opus chunks
  *  3. Each chunk → IndexedDB queue → SW triggered → POST /chunks/{id}
  *  4. Stop → PATCH /sessions/{id}/end → server fires AI analysis
  *
@@ -19,8 +19,12 @@ import { useAudioUploadSW } from "@/hooks/use-audio-upload-sw";
 import { useTrayEvents } from "@/hooks/use-tray-events";
 import { useMeetingHeartbeat } from "@/hooks/use-meeting-heartbeat";
 import { AudioVisualizer } from "@/components/AudioVisualizer";
-import { Button } from "@/components/ui/button";
-import { createAudioSession, endAudioSession, tagSessionTemplate } from "@/lib/audioApi";
+import {
+  createAudioSession,
+  endAudioSession,
+  tagSessionTemplate,
+  uploadMeetingDocument,
+} from "@/lib/audioApi";
 import { getBySession } from "@/lib/audioChunkQueueAdapter";
 import { triggerSWUpload } from "@/lib/audioUploadSW";
 import { triggerTauriUpload } from "@/lib/audioUploadTauri";
@@ -31,7 +35,7 @@ import { isTauri } from "@/lib/tauriEnv";
 // the session is finalised even if some chunks are still pending — they will
 // have been dropped by the SW (404/409/410) and will not corrupt the recording
 // since the server already has every successfully uploaded chunk.
-const DRAIN_TIMEOUT_MS = 30_000;
+const DRAIN_TIMEOUT_MS = 60_000;
 // Poll cadence for the upload queue. 200ms keeps the wait responsive without
 // hammering IDB.
 const DRAIN_POLL_MS = 200;
@@ -64,14 +68,74 @@ async function drainUploadQueue(sessionId: string): Promise<{
   }
 }
 
-function PulseDot({ active }: { active: boolean }) {
+// Static bar heights for the idle-state waveform placeholder (matches W5).
+const IDLE_BARS = [20, 55, 80, 40, 95, 65, 30, 75, 50, 88, 35, 60, 25, 70, 45];
+
+/** mm:ss, or h:mm:ss past an hour. */
+function formatElapsed(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Material Symbols Rounded glyph — used for the W5 transport controls. */
+function MSIcon({ name, size = 24 }: { name: string; size?: number }) {
   return (
     <span
+      className="font-[Material_Symbols_Rounded] leading-none text-white"
+      style={{ fontFamily: "'Material Symbols Rounded'", fontSize: size }}
+    >
+      {name}
+    </span>
+  );
+}
+
+/**
+ * W5 audio-source toggle chip (mic / system). Active = purple fill + ring;
+ * inactive = translucent. Purely toggles the parent capture flag.
+ */
+function SourceChip({
+  icon,
+  label,
+  active,
+  onClick,
+}: {
+  icon: string;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        "inline-block h-3 w-3 rounded-full transition-colors",
-        active ? "animate-pulse bg-red-500" : "bg-muted-foreground/40"
+        "flex items-center gap-2 rounded-[12px] px-4 py-2.5 text-[13px] font-semibold transition-all border",
+        active
+          ? "bg-[#7C5CFC] border-transparent text-white shadow-[0_0_0_3px_rgba(124,92,252,.25)]"
+          : "bg-white/[.06] border-white/10 text-[#C9D0E0] hover:bg-white/[.1]"
       )}
-    />
+    >
+      <span
+        className="font-[Material_Symbols_Rounded] text-[19px] leading-none"
+        style={{ fontFamily: "'Material Symbols Rounded'" }}
+      >
+        {icon}
+      </span>
+      {label}
+      {active && (
+        <span
+          className="font-[Material_Symbols_Rounded] text-[16px] leading-none ml-0.5"
+          style={{ fontFamily: "'Material Symbols Rounded'" }}
+        >
+          check
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -114,7 +178,9 @@ export function AudioRecorder({
   // True while we are waiting for trailing chunks to upload + the end-session
   // call to complete. Disables the Stop button so users cannot double-click.
   const [finalizing, setFinalizing] = useState(false);
+  const [documentUploading, setDocumentUploading] = useState(false);
   const [pendingRemaining, setPendingRemaining] = useState<number | null>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
 
   // Mirror sessionId into a ref so the recorder's onChunk closure (captured
   // when start() is called) can read the latest id even after re-renders.
@@ -217,6 +283,26 @@ export function AudioRecorder({
     // Keep sessionId so transcript panel can still show final results.
   }, [recorder, sessionId, onSessionEnd, finalizing]);
 
+  const handleDocumentUpload = useCallback(
+    async (file: File | undefined) => {
+      if (!file || documentUploading) return;
+      setCreateError(null);
+      setDocumentUploading(true);
+      try {
+        const session = await uploadMeetingDocument(file);
+        sessionIdRef.current = session.id;
+        setSessionId(session.id);
+        onSessionEnd?.(session.id);
+      } catch (err) {
+        setCreateError((err as Error).message);
+      } finally {
+        setDocumentUploading(false);
+        if (documentInputRef.current) documentInputRef.current.value = "";
+      }
+    },
+    [documentUploading, onSessionEnd]
+  );
+
   // Wire tray-menu events (pause / stop) to the recorder when inside Tauri.
   // Also keeps the tray icon colour in sync with recording state.
   // Placed after handleStop so the ref in useTrayEvents captures the real fn.
@@ -235,196 +321,272 @@ export function AudioRecorder({
   // the panel and go back to the fresh-idle layout.
   const isEnded = recorder.state === "idle" && !!sessionId && !finalizing;
 
+  // ── Elapsed timer (W5 dark shell shows a running mm:ss / hh:mm:ss clock) ──
+  // Ticks only while actively recording; pauses on pause; resets on a new
+  // session. Purely presentational — decoupled from the chunk pipeline.
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!isRecording) return;
+    const t = setInterval(() => setElapsed((e) => e + 1), 1000);
+    return () => clearInterval(t);
+  }, [isRecording]);
+
   const resetForNewSession = useCallback(() => {
     sessionIdRef.current = null;
     setSessionId(null);
     setPendingRemaining(null);
     setCreateError(null);
+    setElapsed(0);
   }, []);
+
+  // W5 status line under the timer.
+  const statusText = finalizing
+    ? "YAKUNLANMOQDA"
+    : documentUploading
+      ? "HUJJAT YUKLANMOQDA"
+      : isRecording
+        ? "YOZILMOQDA"
+        : isPaused
+          ? "TO'XTATILGAN"
+          : creating
+            ? "SESSIYA YARATILMOQDA"
+            : isEnded
+              ? "SESSIYA YAKUNLANDI"
+              : isError
+                ? "XATOLIK"
+                : "TAYYOR";
+
+  const live = isRecording || isPaused;
 
   return (
     <div
       className={cn(
-        "flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm",
+        "rounded-[20px] p-6 sm:p-7 text-center",
+        "bg-[linear-gradient(160deg,#20233F,#12142B)] shadow-[0_12px_32px_-20px_rgba(20,24,60,.4)]",
         className
       )}
     >
-      <div className="flex items-center gap-2">
-        <PulseDot active={isRecording} />
-        <span className="text-sm font-medium text-card-foreground">
-          {finalizing && "Finalizing — uploading remaining chunks…"}
-          {!finalizing && isIdle && "Audio Recorder"}
-          {!finalizing && creating && "Sessiya yaratilmoqda…"}
-          {!finalizing && isRecording && "Recording…"}
-          {!finalizing && isPaused && "Paused"}
-          {!finalizing && isError && "Error"}
-          {isEnded && "Sessiya yakunlandi"}
-        </span>
+      {/* status pill */}
+      <div
+        className={cn(
+          "inline-flex items-center justify-center gap-2 text-[13px] font-bold tracking-[.4px]",
+          isRecording ? "text-[#FF8FA3]" : "text-[#9AA6C7]"
+        )}
+      >
+        <span
+          className={cn(
+            "h-2 w-2 rounded-full",
+            isRecording
+              ? "bg-[#FB7185] animate-[dline_1.4s_infinite]"
+              : isPaused
+                ? "bg-[#FBBF24]"
+                : "bg-[#6B7290]"
+          )}
+        />
+        {statusText}
       </div>
 
-      {pendingRemaining !== null && pendingRemaining > 0 && (
-        <p className="rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-          {pendingRemaining} chunk(s) did not upload before timeout. The
-          recording is saved up to the last successful chunk.
+      {/* timer */}
+      <div className="font-mono text-[40px] sm:text-[44px] font-bold tracking-[1px] text-white mt-3.5 mb-5">
+        {formatElapsed(elapsed)}
+      </div>
+
+      {/* waveform (live) OR idle placeholder bars */}
+      {live ? (
+        <div className="mb-6 flex items-end justify-center gap-[3px] h-14 text-[#7C9BFF]">
+          <AudioVisualizer
+            stream={isRecording ? recorder.stream : null}
+            className="w-full h-14 text-[#7C9BFF]"
+          />
+        </div>
+      ) : (
+        <div className="mb-6 flex items-end justify-center gap-[3px] h-14 opacity-60">
+          {IDLE_BARS.map((h, i) => (
+            <span
+              key={i}
+              className="w-1 rounded-[3px] bg-[#3A3F63]"
+              style={{ height: `${h}%` }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* transport controls — circular, W5 */}
+      <div className="flex items-center justify-center gap-5">
+        {(isIdle || isError) && (
+          <button
+            type="button"
+            disabled={creating || documentUploading || (!captureMic && !captureSystem)}
+            onClick={handleStart}
+            className={cn(
+              "h-[74px] w-[74px] rounded-full flex items-center justify-center",
+              "bg-[#7C5CFC] shadow-[0_0_0_8px_rgba(124,92,252,.2)] transition-transform",
+              "hover:scale-105 disabled:opacity-40 disabled:hover:scale-100",
+              !creating && "animate-[micpulse_2.4s_infinite]"
+            )}
+            aria-label={creating ? "Boshlanyapti" : "Yozishni boshlash"}
+          >
+            <MSIcon name={creating ? "hourglass_top" : "mic"} size={32} />
+          </button>
+        )}
+
+        {isRecording && (
+          <button
+            type="button"
+            onClick={recorder.pause}
+            className="h-[52px] w-[52px] rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors"
+            aria-label="Pauza"
+          >
+            <MSIcon name="pause" size={26} />
+          </button>
+        )}
+        {isPaused && (
+          <button
+            type="button"
+            onClick={recorder.resume}
+            className="h-[52px] w-[52px] rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors"
+            aria-label="Davom ettirish"
+          >
+            <MSIcon name="play_arrow" size={26} />
+          </button>
+        )}
+
+        {live && (
+          <button
+            type="button"
+            onClick={handleStop}
+            disabled={finalizing}
+            className={cn(
+              "h-[74px] w-[74px] rounded-full flex items-center justify-center",
+              "bg-[#FB4E6D] shadow-[0_0_0_8px_rgba(251,113,133,.2)] transition-transform",
+              "hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+            )}
+            aria-label="To'xtatish"
+          >
+            <MSIcon name={finalizing ? "hourglass_top" : "stop"} size={32} />
+          </button>
+        )}
+
+        {isEnded && (
+          <button
+            type="button"
+            onClick={resetForNewSession}
+            disabled={documentUploading}
+            className="h-[74px] w-[74px] rounded-full bg-[#7C5CFC] shadow-[0_0_0_8px_rgba(124,92,252,.2)] flex items-center justify-center hover:scale-105 transition-transform"
+            aria-label="Yangi sessiya"
+          >
+            <MSIcon name="mic" size={32} />
+          </button>
+        )}
+
+        {(isIdle || isEnded || isError) && (
+          <>
+            <input
+              ref={documentInputRef}
+              type="file"
+              className="sr-only"
+              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+              onChange={(event) => void handleDocumentUpload(event.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => documentInputRef.current?.click()}
+              disabled={documentUploading || creating || finalizing}
+              className="h-[52px] w-[52px] rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 transition-colors disabled:opacity-50"
+              aria-label="Yig'ilish bayonnomasini yuklash"
+              title="PDF, DOCX, TXT yoki MD yuklash"
+            >
+              <MSIcon name={documentUploading ? "hourglass_top" : "upload_file"} size={26} />
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* source pickers — idle / error only. W5 toggle chips: pick mic,
+          system/window audio, or both. Wiring feeds useAudioRecorder. */}
+      {(isIdle || isError) && (
+        <div className="mt-6">
+          <div className="text-[11px] font-bold tracking-[.4px] text-[#9AA6C7] mb-2.5">
+            AUDIO MANBASI
+          </div>
+          <div className="flex items-center justify-center gap-3">
+            <SourceChip
+              icon="mic"
+              label="Mikrofon"
+              active={captureMic}
+              onClick={() => setCaptureMic((v) => !v)}
+            />
+            <SourceChip
+              icon="desktop_windows"
+              label="Tizim / oyna"
+              active={captureSystem}
+              onClick={() => setCaptureSystem((v) => !v)}
+            />
+          </div>
+
+          {!captureMic && !captureSystem ? (
+            <p className="mt-2.5 text-xs text-[#FF8FA3]">
+              Kamida bitta manba tanlang.
+            </p>
+          ) : (
+            <p className="mt-2.5 text-[11px] text-[#6B7290] leading-snug">
+              {isTauri()
+                ? "Tizim ovozi OS orqali olinadi — ekran ulashish so'ralmaydi."
+                : captureSystem
+                  ? "Brauzer tizim ovozi uchun oyna/tab ulashishni so'raydi."
+                  : "Brauzer mikrofon ruxsatini so'raydi."}
+            </p>
+          )}
+        </div>
+      )}
+
+      {(isIdle || isEnded || isError) && (
+        <p className="mt-3 text-[11px] text-[#6B7290]">
+          Fayl tugmasi orqali PDF, DOCX, TXT yoki MD bayonnoma yuklash mumkin.
         </p>
       )}
 
-      {(createError || (isError && recorder.errorMessage)) && (
-        <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          {createError ?? recorder.errorMessage}
-        </p>
-      )}
-
-      {uploader.lastError && (
-        <p className="rounded-md bg-amber-100 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
-          Upload retry: {uploader.lastError}
-        </p>
-      )}
-
-      {(isRecording || isPaused) && (
-        <AudioVisualizer stream={isRecording ? recorder.stream : null} />
-      )}
-
-      {(isRecording || isPaused) && (
-        <div className="flex gap-6 text-xs text-muted-foreground">
+      {/* live counters */}
+      {live && (
+        <div className="mt-5 flex justify-center gap-6 text-[11px] text-[#9AA6C7]">
           <span>
-            Chunks produced:{" "}
-            <span className="font-mono font-semibold text-foreground">
+            Bo&apos;laklar:{" "}
+            <span className="font-mono font-semibold text-white">
               {recorder.chunkCount}
             </span>
           </span>
           <span>
-            Server ACKed:{" "}
-            <span className="font-mono font-semibold text-foreground">
+            Yuklandi:{" "}
+            <span className="font-mono font-semibold text-white">
               {uploader.ackedCount}
             </span>
           </span>
         </div>
       )}
 
-      {(isIdle || isError) && (
-        <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3">
-          <p className="text-xs font-medium text-muted-foreground">
-            Audio sources
-          </p>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-primary"
-              checked={captureMic}
-              onChange={(e) => setCaptureMic(e.target.checked)}
-            />
-            <span>Microphone</span>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-4 w-4 accent-primary"
-              checked={captureSystem}
-              onChange={(e) => setCaptureSystem(e.target.checked)}
-            />
-            <span>
-              System / window audio
-              {!isTauri() && (
-                <span className="ml-1 text-xs text-muted-foreground">
-                  (browser will ask to share a window/tab)
-                </span>
-              )}
-            </span>
-          </label>
-          {!captureMic && !captureSystem && (
-            <p className="text-xs text-destructive">
-              Select at least one source.
-            </p>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {(isIdle || isError) && (
-          <Button
-            variant="default"
-            disabled={creating || (!captureMic && !captureSystem)}
-            onClick={handleStart}
-            className="gap-2"
-          >
-            <MicIcon />
-            {creating ? "Starting…" : "Start Recording"}
-          </Button>
-        )}
-
-        {isRecording && (
-          <Button variant="outline" onClick={recorder.pause}>
-            Pause
-          </Button>
-        )}
-
-        {isPaused && (
-          <Button variant="outline" onClick={recorder.resume}>
-            Resume
-          </Button>
-        )}
-
-        {isEnded && (
-          <Button
-            variant="default"
-            onClick={resetForNewSession}
-            className="gap-2"
-          >
-            <MicIcon />
-            Yangi sessiya
-          </Button>
-        )}
-
-        {(isRecording || isPaused) && (
-          <Button
-            variant="destructive"
-            onClick={handleStop}
-            disabled={finalizing}
-          >
-            {finalizing ? "Finalizing…" : "Stop"}
-          </Button>
-        )}
-      </div>
-
-      {isIdle && (
-        <p className="text-xs text-muted-foreground">
-          {isTauri()
-            ? "Native OS audio access — no screen-share prompt."
-            : captureSystem
-              ? "Browser will ask to share a window/tab for system audio, plus mic permission if enabled."
-              : captureMic
-                ? "Browser will ask for microphone permission."
-                : "Pick at least one source above."}
+      {/* banners */}
+      {pendingRemaining !== null && pendingRemaining > 0 && (
+        <p className="mt-4 rounded-md bg-amber-500/15 px-3 py-2 text-xs text-amber-200">
+          {pendingRemaining} ta bo&apos;lak vaqtida yuklanmadi. Yozuv oxirgi
+          muvaffaqiyatli bo&apos;lakkacha saqlandi.
         </p>
       )}
-
-      {(isRecording || isPaused) && connectionLost && (
-        <p className="text-xs text-destructive">
-          Aloqa uzildi — yozish davom etmoqda, 2 daqiqadan so&apos;ng avtomatik yakunlanadi.
+      {(createError || (isError && recorder.errorMessage)) && (
+        <p className="mt-4 rounded-md bg-red-500/15 px-3 py-2 text-sm text-red-200">
+          {createError ?? recorder.errorMessage}
+        </p>
+      )}
+      {uploader.lastError && (
+        <p className="mt-4 rounded-md bg-amber-500/15 px-3 py-2 text-xs text-amber-200">
+          Qayta yuklash: {uploader.lastError}
+        </p>
+      )}
+      {live && connectionLost && (
+        <p className="mt-4 text-xs text-[#FF8FA3]">
+          Aloqa uzildi — yozish davom etmoqda, 2 daqiqadan so&apos;ng avtomatik
+          yakunlanadi.
         </p>
       )}
     </div>
-  );
-}
-
-function MicIcon() {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-      <line x1="12" x2="12" y1="19" y2="22" />
-    </svg>
   );
 }

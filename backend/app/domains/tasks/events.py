@@ -25,6 +25,12 @@ from app.shared.kafka.ws_client import (
 
 logger = logging.getLogger(__name__)
 
+# Score handler bitta xabarda bir nechta ijrochi uchun DB yozishi mumkin.
+# Default 500 ta xabar ketma-ket ishlansa Kafka max_poll_interval dan oshib,
+# consumer guruhdan chiqarilar va commitlar bekor bo'lar edi.
+_SCORE_MAX_POLL_RECORDS = 10
+_SCORE_MAX_POLL_INTERVAL_MS = 900_000
+
 
 # ---- producers -------------------------------------------------------------
 
@@ -193,10 +199,16 @@ async def run_score_consumer():
         group_id=f"{settings.KAFKA_CONSUMER_GROUP}-score",
         value_deserializer=lambda v: json.loads(v.decode("utf-8")),
         auto_offset_reset="latest",
+        max_poll_records=_SCORE_MAX_POLL_RECORDS,
+        max_poll_interval_ms=_SCORE_MAX_POLL_INTERVAL_MS,
     )
 
     await consumer.start()
-    logger.info("Score calc consumer started")
+    logger.info(
+        "Score calc consumer started (max_poll_records=%s, max_poll_interval_ms=%s)",
+        _SCORE_MAX_POLL_RECORDS,
+        _SCORE_MAX_POLL_INTERVAL_MS,
+    )
 
     try:
         async for msg in consumer:

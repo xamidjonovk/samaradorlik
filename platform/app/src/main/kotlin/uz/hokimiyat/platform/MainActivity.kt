@@ -76,7 +76,7 @@ class MainActivity : FragmentActivity() {
         pendingDeepLink.value = PushRoute.fromIntent(intent)
 
         setContent {
-            AuthGuard(viewModel = bootViewModel) { authenticated, userRole ->
+            AuthGuard(viewModel = bootViewModel) { authenticated, userRole, permissions ->
                 val navController = rememberNavController()
                 val startDestination = if (authenticated) Route.Tasks else Route.Login
 
@@ -94,6 +94,7 @@ class MainActivity : FragmentActivity() {
                         HokimiyatNavHost(
                             startDestination = startDestination,
                             userRole = userRole,
+                            permissions = permissions,
                             navController = navController,
                             pendingDeepLink = pendingDeepLink,
                         )
@@ -102,6 +103,7 @@ class MainActivity : FragmentActivity() {
                     HokimiyatNavHost(
                         startDestination = startDestination,
                         userRole = userRole,
+                        permissions = permissions,
                         navController = navController,
                         pendingDeepLink = pendingDeepLink,
                     )

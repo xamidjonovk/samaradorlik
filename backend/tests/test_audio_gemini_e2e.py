@@ -31,6 +31,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests._stub_isolation import StubRecorder
+
+_stubs = StubRecorder()
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
@@ -90,11 +94,7 @@ SAMPLE_LLM_TASK_RESPONSE = {
 # ---------------------------------------------------------------------------
 
 def _ensure_package(name: str) -> types.ModuleType:
-    if name not in sys.modules:
-        mod = types.ModuleType(name)
-        mod.__path__ = []  # type: ignore[attr-defined]
-        sys.modules[name] = mod
-    return sys.modules[name]
+    return _stubs.ensure_package(name)
 
 
 def _inject_stubs() -> None:
@@ -104,14 +104,14 @@ def _inject_stubs() -> None:
     if "celery" not in sys.modules:
         cm = types.ModuleType("celery")
         cm.shared_task = lambda *a, **kw: (lambda fn: fn) if not a else a[0]
-        sys.modules["celery"] = cm
+        _stubs.set("celery", cm)
 
     # ── aiokafka ─────────────────────────────────────────────────────────────
     if "aiokafka" not in sys.modules:
         am = types.ModuleType("aiokafka")
         am.AIOKafkaConsumer = MagicMock
         am.AIOKafkaProducer = MagicMock
-        sys.modules["aiokafka"] = am
+        _stubs.set("aiokafka", am)
 
     # ── pydantic — needed by gemini_client + schemas ──────────────────────────
     if "pydantic" not in sys.modules:
@@ -145,19 +145,19 @@ def _inject_stubs() -> None:
         pydantic_mod.Field = _Field
         pydantic_mod.ValidationError = _ValidationError
         pydantic_mod.ConfigDict = _ConfigDict
-        sys.modules["pydantic"] = pydantic_mod
+        _stubs.set("pydantic", pydantic_mod)
 
         # pydantic.fields stub
         pf = types.ModuleType("pydantic.fields")
-        sys.modules["pydantic.fields"] = pf
+        _stubs.set("pydantic.fields", pf)
 
-    # ── google.generativeai ───────────────────────────────────────────────────
-    google_mod = _ensure_package("google")
-    genai_mod = _ensure_package("google.generativeai")
-    genai_mod.configure = MagicMock()
-    genai_mod.GenerativeModel = MagicMock
-    genai_mod.upload_file = MagicMock
-    google_mod.generativeai = genai_mod
+    # ── shared OpenAI transport ───────────────────────────────────────────────
+    openai_mod = types.ModuleType("app.shared.openai_client")
+    class OpenAIAPIError(RuntimeError):
+        retryable = False
+    openai_mod.OpenAIAPIError = OpenAIAPIError
+    openai_mod.transcribe_audio = MagicMock(return_value={"segments": []})
+    _stubs.set("app.shared.openai_client", openai_mod)
 
     # ── httpx ─────────────────────────────────────────────────────────────────
     if "httpx" not in sys.modules:
@@ -195,32 +195,60 @@ def _inject_stubs() -> None:
             (Exception,),
             {"response": SimpleNamespace(status_code=500)},
         )
-        sys.modules["httpx"] = httpx_mod
+        _stubs.set("httpx", httpx_mod)
 
     # ── anthropic ─────────────────────────────────────────────────────────────
     if "anthropic" not in sys.modules:
         anth = types.ModuleType("anthropic")
         anth.Anthropic = MagicMock
         anth.APIError = type("APIError", (Exception,), {})
-        sys.modules["anthropic"] = anth
+        _stubs.set("anthropic", anth)
 
     # ── sqlalchemy + dialects ─────────────────────────────────────────────────
-    for pkg in (
-        "sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio",
-        "sqlalchemy.orm", "sqlalchemy.dialects", "sqlalchemy.dialects.postgresql",
-    ):
-        _ensure_package(pkg)
-    sa = sys.modules["sqlalchemy"]
+    # sqlalchemy is a real, installed third-party dependency — import it for
+    # real rather than faking a placeholder package. A placeholder here only
+    # exists until _stubs.restore() tears it down right after this module's
+    # exec_module() call; any later test file that does a genuine
+    # `import sqlalchemy` then gets a fresh, unrelated real module object, so
+    # attribute patches applied to our placeholder (e.g. `select`) silently
+    # stop applying. Importing for real means every stub file that touches
+    # `sqlalchemy` shares the same live module object all session, so
+    # patch_attr()'s reinstall()/restore() cycle actually takes effect.
+    import sqlalchemy as sa
+    import sqlalchemy.ext.asyncio  # noqa: F401
+    import sqlalchemy.orm  # noqa: F401
+    import sqlalchemy.dialects.postgresql  # noqa: F401
     # Provide common names imported by models
     for name in (
         "Column", "String", "Integer", "Boolean", "DateTime", "Text",
-        "ForeignKey", "Enum", "JSON", "ARRAY", "func", "select", "or_",
+        "ForeignKey", "Enum", "JSON", "ARRAY", "func", "or_",
         "and_", "Index", "UniqueConstraint",
     ):
         if not hasattr(sa, name):
             setattr(sa, name, MagicMock())
+    # `select` needs to unconditionally become a no-op stub (not gated by
+    # hasattr — real sqlalchemy always has select) because finalize.py calls
+    # `select(AudioTranscript)` against our fake, non-ORM-mapped model
+    # classes; the real select()/coercions machinery rejects those with
+    # ArgumentError. Route through patch_attr so the mutation on the real,
+    # already-imported sqlalchemy module is undone by restore()/reinstall()
+    # instead of leaking into every test module collected afterwards.
+    def _mock_select(*a, **kw):
+        m = MagicMock()
+        m.where = MagicMock(return_value=m)
+        m.order_by = MagicMock(return_value=m)
+        return m
+
+    _stubs.patch_attr(sa, "select", _mock_select)
+    # AsyncSession is unconditionally swapped (not hasattr-gated, since real
+    # sqlalchemy.ext.asyncio always has it) so app.shared.db.session's
+    # sessionmaker binds `class_=MagicMock` instead of the real AsyncSession.
+    # Same leak risk as `select` above — route through patch_attr so it is
+    # undone instead of corrupting the real, shared module for every test
+    # file collected afterwards (this broke test_task_files.py's real DB
+    # fixtures with `class_='MagicMock'` sessions before this fix).
     sa_ext_asyncio = sys.modules["sqlalchemy.ext.asyncio"]
-    sa_ext_asyncio.AsyncSession = MagicMock
+    _stubs.patch_attr(sa_ext_asyncio, "AsyncSession", MagicMock)
     sa_orm = sys.modules["sqlalchemy.orm"]
     for name in ("DeclarativeBase", "Mapped", "mapped_column", "relationship", "Session"):
         if not hasattr(sa_orm, name):
@@ -230,7 +258,7 @@ def _inject_stubs() -> None:
     if "minio" not in sys.modules:
         minio_mod = types.ModuleType("minio")
         minio_mod.Minio = MagicMock
-        sys.modules["minio"] = minio_mod
+        _stubs.set("minio", minio_mod)
 
     # ── app.shared.kafka.producer stub ────────────────────────────────────────
     _ensure_package("app")
@@ -249,7 +277,7 @@ def _inject_stubs() -> None:
             AUDIO_CHUNK_DLQ = "audio.chunk.dlq"
 
         prod_mod.Topics = _Topics
-        sys.modules["app.shared.kafka.producer"] = prod_mod
+        _stubs.set("app.shared.kafka.producer", prod_mod)
     else:
         # Ensure required topic attrs exist on existing stub
         _existing_topics = getattr(sys.modules["app.shared.kafka.producer"], "Topics", None)
@@ -274,34 +302,37 @@ def _inject_stubs() -> None:
             LLAMA_SERVER_URL = "http://localhost:11434"
             LLAMA_NGL = 28
             LLAMA_MODEL_PATH = "/models/model.gguf"
-            GEMINI_BATCH_ENABLED = True
-            GEMINI_BATCH_MODEL = "gemini-2.5-pro"
-            GEMINI_API_KEY = "fake-key"
+            BATCH_STT_ENABLED = True
+            OPENAI_API_KEY = "fake-key"
+            OPENAI_MODEL = "test-model"
+            OPENAI_STT_MODEL = "gpt-transcribe"
+            OPENAI_DIARIZATION_MODEL = "gpt-4o-transcribe-diarize"
             MEETING_GRACE_SECONDS = 120
+            STT_LANGUAGE = "uz"
+            OPENAI_STT_MAX_ATTEMPTS = 2
             MINIO_ENDPOINT = "localhost:9000"
             MINIO_ACCESS_KEY = "minio"
             MINIO_SECRET_KEY = "minio123"
             MINIO_BUCKET = "audio"
             MINIO_SECURE = False
             # STT legacy fields (needed by stt_worker tests that run in same session)
-            STT_PROVIDER = "gemini"
+            STT_PROVIDER = "openai"
             STT_FULL_FILE_AT_END = False
             STT_PARTIALS_ENABLED = True
-            GEMINI_API_KEY_STT = "fake-key"
             # AI task agent fields
             AI_TASK_REVIEW_MODE = True
             DEFAULT_TASK_DEADLINE_DAYS = 7
             DEFAULT_TASK_PRIORITY = "medium"
 
         cfg_mod.settings = _Settings()
-        sys.modules["app.shared.core.config"] = cfg_mod
+        _stubs.set("app.shared.core.config", cfg_mod)
 
     # ── app.shared.db.session stub ────────────────────────────────────────────
     _ensure_package("app.shared.db")
     if "app.shared.db.session" not in sys.modules:
         db_mod = types.ModuleType("app.shared.db.session")
         db_mod.AsyncSessionLocal = MagicMock
-        sys.modules["app.shared.db.session"] = db_mod
+        _stubs.set("app.shared.db.session", db_mod)
 
     # ── app.domains.audio.storage stub ────────────────────────────────────────
     _ensure_package("app.domains")
@@ -309,7 +340,7 @@ def _inject_stubs() -> None:
     if "app.domains.audio.storage" not in sys.modules:
         stor_mod = types.ModuleType("app.domains.audio.storage")
         stor_mod.download_session_chunks = MagicMock(return_value=[])
-        sys.modules["app.domains.audio.storage"] = stor_mod
+        _stubs.set("app.domains.audio.storage", stor_mod)
 
     # ── app.domains.audio.models stub ─────────────────────────────────────────
     if "app.domains.audio.models" not in sys.modules:
@@ -361,6 +392,18 @@ def _inject_stubs() -> None:
 
         class _ModelMeta(type):
             def __getattr__(cls, name):
+                # Dunder lookups (__code__, __wrapped__, etc.) must raise
+                # AttributeError like a normal class, not return a truthy
+                # _ColAttr — real sqlalchemy's coercions.expect() probes
+                # `hasattr(element, "__code__")` to decide whether to treat
+                # the argument as a lambda, and a permissive __getattr__
+                # here fools that check, sending our stub class down
+                # SQLAlchemy's lambda-caching path where it can't be hashed
+                # (TypeError: cannot use 'weakref.ReferenceType' as a dict
+                # key). This only surfaces once real, unstubbed sqlalchemy.
+                # select() runs against these models (see samaradorlik-u7n).
+                if name.startswith("__") and name.endswith("__"):
+                    raise AttributeError(name)
                 return _ColAttr(name)
 
         class _AudioTranscript(metaclass=_ModelMeta):
@@ -399,17 +442,75 @@ def _inject_stubs() -> None:
             APPROVED = "approved"
             REJECTED = "rejected"
 
+        class _PipelineRun(metaclass=_ModelMeta):
+            """Stub mirroring app.domains.audio.models.PipelineRun (projects-n01j).
+
+            finalize.py's finalize_session() lazily imports PipelineRun from
+            this module — must be present for that import to resolve.
+            """
+            def __init__(self, **kwargs):
+                self.id = uuid.uuid4()
+                for k, v in kwargs.items():
+                    setattr(self, k, v)
+
         models_mod.AudioTranscript = _AudioTranscript
         models_mod.AudioSession = _AudioSession
         models_mod.AudioSessionStatus = _AudioSessionStatus
         models_mod.AiTaskCandidate = _AiTaskCandidate
         models_mod.AiMeetingReport = _AiMeetingReport
         models_mod.AiTaskCandidateStatus = _AiTaskCandidateStatus
+        models_mod.PipelineRun = _PipelineRun
         # Also expose other model names that may be imported
         for _name in ("Task", "User", "Department"):
             if not hasattr(models_mod, _name):
                 setattr(models_mod, _name, MagicMock)
-        sys.modules["app.domains.audio.models"] = models_mod
+        _stubs.set("app.domains.audio.models", models_mod)
+
+    # ── app.domains.audio.pipeline_run stub ───────────────────────────────────
+    # finalize.py's finalize_session() lazily imports these helpers (projects-n01j
+    # crash-safe resume) alongside PipelineRun. The idempotency test only
+    # exercises the Step 0 early-return path (before get_or_create_run is
+    # called), so these can be no-op stubs — they just need to be importable.
+    if "app.domains.audio.pipeline_run" not in sys.modules:
+        pipeline_run_mod = types.ModuleType("app.domains.audio.pipeline_run")
+
+        class _PipelineStep:
+            DOWNLOAD_CHUNKS = "download_chunks"
+            TRANSCRIBE = "transcribe"
+            ANALYZE = "analyze"
+            CREATE_TASKS = "create_tasks"
+
+        async def _get_or_create_run(db, session_id):
+            return MagicMock()
+
+        async def _step_needed(run, step):
+            return True
+
+        async def _mark_step_done(db, run, step, *, result=None):
+            return None
+
+        async def _mark_run_completed(db, run):
+            return None
+
+        async def _mark_run_failed(db, run, *, error_reason, retrying=False):
+            return None
+
+        async def _mark_run_started(db, run):
+            return None
+
+        def _get_step_result(run, step):
+            return {}
+
+        pipeline_run_mod.PipelineStep = _PipelineStep
+        pipeline_run_mod.MAX_AUTO_RETRIES = 5
+        pipeline_run_mod.get_or_create_run = _get_or_create_run
+        pipeline_run_mod.step_needed = _step_needed
+        pipeline_run_mod.mark_step_done = _mark_step_done
+        pipeline_run_mod.mark_run_completed = _mark_run_completed
+        pipeline_run_mod.mark_run_failed = _mark_run_failed
+        pipeline_run_mod.mark_run_started = _mark_run_started
+        pipeline_run_mod.get_step_result = _get_step_result
+        _stubs.set("app.domains.audio.pipeline_run", pipeline_run_mod)
 
 
 _inject_stubs()
@@ -426,21 +527,42 @@ def _load_module(path: pathlib.Path, name: str):
     return mod
 
 
-# Load gemini_client first (finalize imports it)
-_gemini_mod = _load_module(_GEMINI_CLIENT_PATH, "gemini_client_isolated")
-_TransientSTTError = _gemini_mod._TransientSTTError
-_PermanentSTTError = _gemini_mod._PermanentSTTError
-MeetingTranscription = _gemini_mod.MeetingTranscription
-Utterance = _gemini_mod.Utterance
+try:
+    # Load gemini_client first (finalize imports it)
+    _gemini_mod = _load_module(_GEMINI_CLIENT_PATH, "gemini_client_isolated")
+    _TransientSTTError = _gemini_mod._TransientSTTError
+    _PermanentSTTError = _gemini_mod._PermanentSTTError
+    MeetingTranscription = _gemini_mod.MeetingTranscription
+    Utterance = _gemini_mod.Utterance
 
-# Inject gemini_client into sys.modules so finalize.py can import it
-sys.modules["app.domains.audio.gemini_client"] = _gemini_mod  # type: ignore[assignment]
+    # Inject gemini_client into sys.modules so finalize.py can import it
+    _stubs.force("app.domains.audio.gemini_client", _gemini_mod)
 
-# Load finalize module
-_finalize_mod = _load_module(_FINALIZE_PATH, "finalize_isolated")
+    # Load finalize module
+    _finalize_mod = _load_module(_FINALIZE_PATH, "finalize_isolated")
 
-# Load ai_analysis_worker
-_worker_mod = _load_module(_ANALYSIS_WORKER_PATH, "analysis_worker_isolated")
+    # Load ai_analysis_worker
+    _worker_mod = _load_module(_ANALYSIS_WORKER_PATH, "analysis_worker_isolated")
+finally:
+    # MUST restore even if a load raises, or the leaked stubs take down
+    # collection of every test module imported after this one.
+    _stubs.restore()
+
+
+@pytest.fixture(autouse=True)
+def _stub_modules():
+    """Re-install the stubs for the duration of each test.
+
+    Several tests reach into sys.modules at runtime (e.g.
+    `sys.modules["app.domains.audio.gemini_client"].transcribe_meeting = ...`,
+    `sys.modules["app.shared.kafka.producer"]`), so the stubs must be live
+    while a test runs but absent while other modules are collected.
+    """
+    _stubs.reinstall()
+    try:
+        yield
+    finally:
+        _stubs.restore()
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +570,9 @@ _worker_mod = _load_module(_ANALYSIS_WORKER_PATH, "analysis_worker_isolated")
 # ---------------------------------------------------------------------------
 
 class TestRunFinalizeSync:
-    def test_returns_utterances_from_gemini(self, tmp_path: pathlib.Path) -> None:
+    def test_returns_utterances_from_gemini(
+        self, tmp_path: pathlib.Path, monkeypatch
+    ) -> None:
         """_run_finalize_sync returns correct utterances dict from Gemini stub."""
         chunk_path = tmp_path / "chunk_0.webm"
         chunk_path.write_bytes(b"\x00" * 64)
@@ -468,9 +592,16 @@ class TestRunFinalizeSync:
         # finalize.py imports transcribe_meeting lazily via:
         #   from app.domains.audio.gemini_client import transcribe_meeting
         # Patch the stub module so the lazy import resolves to our fake.
-        sys.modules["app.domains.audio.gemini_client"].transcribe_meeting = (
-            MagicMock(return_value=fake_transcription)
+        monkeypatch.setattr(
+            sys.modules["app.domains.audio.gemini_client"],
+            "transcribe_meeting",
+            MagicMock(return_value=fake_transcription),
         )
+
+        # finalize.py's _MIN_OPUS_BYTES guard (10_000) rejects clips shorter
+        # than ~5s before the Gemini path even runs — the stub output must be
+        # larger than that guard to exercise the code path this test targets.
+        _STUB_OUTPUT_BYTES = 20_000
 
         def _fake_subprocess_run(cmd, **kwargs):
             # Create output file so stat().st_size doesn't fail
@@ -478,11 +609,11 @@ class TestRunFinalizeSync:
                 if arg == str(chunk_path) or arg == "-i":
                     continue
                 if i > 0 and not arg.startswith("-") and arg.endswith((".webm", ".opus")):
-                    pathlib.Path(arg).write_bytes(b"\x00" * 32)
+                    pathlib.Path(arg).write_bytes(b"\x00" * _STUB_OUTPUT_BYTES)
             # Also: last positional arg that looks like an output path
             output = cmd[-1]
             if not output.startswith("-"):
-                pathlib.Path(output).write_bytes(b"\x00" * 32)
+                pathlib.Path(output).write_bytes(b"\x00" * _STUB_OUTPUT_BYTES)
             return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
         with (
@@ -691,6 +822,80 @@ def test_meeting_transcription_model() -> None:
     )
     assert len(mt.utterances) == 1
     assert mt.model_name == "gemini-2.5-pro"
+
+
+def test_meeting_transcription_passes_uzbek_language_hint(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    transport = MagicMock(
+        return_value={
+            "text": "Yig'ilish boshlandi"
+        }
+    )
+    monkeypatch.setattr(_gemini_mod, "transcribe_audio", transport)
+
+    result = _gemini_mod.transcribe_meeting(audio_path, languages=["uz", "ru"])
+
+    assert transport.call_args.kwargs["language"] == "uz"
+    assert not transport.call_args.kwargs.get("diarize", False)
+    assert "rasmiy yig'ilish" in transport.call_args.kwargs["prompt"]
+    assert "turkcha deb talqin qilmang" in transport.call_args.kwargs["prompt"]
+    assert result.model_name == "gpt-transcribe"
+    assert result.utterances[0].language == "uz"
+
+
+def test_meeting_transcription_uses_whisper_without_openai_key(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    settings = sys.modules["app.shared.core.config"].settings
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
+    monkeypatch.setattr(settings, "STT_PROVIDER", "openai")
+    local_result = _gemini_mod.MeetingTranscription(
+        utterances=[
+            _gemini_mod.Utterance(
+                speaker_id="Speaker 1",
+                start_ms=0,
+                end_ms=1000,
+                text="Yig'ilish boshlandi",
+                language="uz",
+            )
+        ],
+        model_name="faster-whisper-small",
+    )
+    local = MagicMock(return_value=local_result)
+    remote = MagicMock()
+    monkeypatch.setattr(_gemini_mod, "_transcribe_with_whisper", local)
+    monkeypatch.setattr(_gemini_mod, "transcribe_audio", remote)
+
+    result = _gemini_mod.transcribe_meeting(audio_path, languages=["uz", "ru"])
+
+    local.assert_called_once_with(audio_path, language="uz")
+    remote.assert_not_called()
+    assert result.model_name == "faster-whisper-small"
+
+
+def test_meeting_transcription_does_not_hide_permanent_provider_error(
+    tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    audio_path = tmp_path / "meeting.webm"
+    audio_path.write_bytes(b"audio")
+    provider_error = _gemini_mod.OpenAIAPIError("invalid language")
+    monkeypatch.setattr(
+        _gemini_mod,
+        "transcribe_audio",
+        MagicMock(side_effect=provider_error),
+    )
+    local = MagicMock()
+    monkeypatch.setattr(_gemini_mod, "_transcribe_with_whisper", local)
+
+    with pytest.raises(_gemini_mod._PermanentSTTError, match="invalid language"):
+        _gemini_mod.transcribe_meeting(audio_path, languages=["uz"])
+
+    local.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

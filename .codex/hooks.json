@@ -1,0 +1,17 @@
+{
+  "description": "Repository quality gate for Codex.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$(git rev-parse --show-toplevel)/.codex/hooks/verify-before-stop.sh\"",
+            "timeout": 120,
+            "statusMessage": "Running project verification"
+          }
+        ]
+      }
+    ]
+  }
+}

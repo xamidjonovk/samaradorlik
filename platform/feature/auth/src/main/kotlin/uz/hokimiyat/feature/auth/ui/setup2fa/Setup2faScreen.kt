@@ -45,6 +45,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.i18n.R as I18nR
 
 /**
@@ -189,7 +191,7 @@ private fun Header() {
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(scaledRadius(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
@@ -204,7 +206,7 @@ private fun Header() {
         Text(
             text = stringResource(I18nR.string.auth_setup2fa_title),
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = biasedWeight(FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(Modifier.height(4.dp))
@@ -242,7 +244,7 @@ private fun QrCard(qrUri: String, secret: String) {
     ) {
         Surface(
             color = Color.White,
-            shape = RoundedCornerShape(12.dp),
+            shape = scaledRadius(12.dp),
             border = BorderStroke(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -314,7 +316,7 @@ private fun ErrorBanner(text: String) {
     val container = HokimiyatColors.semantic.dangerContainer
     Surface(
         color = container,
-        shape = RoundedCornerShape(8.dp),
+        shape = scaledRadius(8.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(

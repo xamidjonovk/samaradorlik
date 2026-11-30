@@ -49,18 +49,26 @@ export const FLAG_LABEL: Record<TaskFlagType, string> = {
   delayed: "Kechikdi",
   blocked: "Blokda",
   escalated: "Eskalatsiya",
+  // samaradorlik-6fo: Gemini judged the submitted response off-topic.
+  irrelevant_response: "Javob mos emas",
+  // samaradorlik-hpj: estimate no longer fits the time left, still unstarted.
+  at_risk_unstarted: "Boshlanmagan — xavf",
 };
 
 export const FLAG_CLASS: Record<TaskFlagType, string> = {
   delayed: "bg-amber-100 text-amber-800 hover:bg-amber-100",
   blocked: "bg-destructive/15 text-destructive hover:bg-destructive/15",
   escalated: "bg-orange-100 text-orange-700 hover:bg-orange-100",
+  irrelevant_response: "bg-purple-100 text-purple-700 hover:bg-purple-100",
+  at_risk_unstarted: "bg-rose-100 text-rose-700 hover:bg-rose-100",
 };
 
 export const FLAG_HEX: Record<TaskFlagType, string> = {
   delayed: "#f59e0b",
   blocked: "#ef4444",
   escalated: "#f97316",
+  irrelevant_response: "#a855f7",
+  at_risk_unstarted: "#f43f5e",
 };
 
 // TASK_FLOW.md §4 + §12 — only Rahbar / Bo'lim boshlig'i (and super_admin

@@ -16,6 +16,12 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:i18n"))
 
+    // Extended Material icon set — the task detail mirrors the web drawer's
+    // section-header icons (description / schedule / sell / group / forum /
+    // bolt / account_tree / running_with_errors), which live outside the
+    // core icon bundle shipped with material3.
+    implementation(libs.androidx.compose.material.icons.extended)
+
     testImplementation(libs.junit)
     testImplementation(libs.truth)
 }

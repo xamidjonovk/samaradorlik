@@ -3,74 +3,34 @@
 Tests mock the ORM models, MinIO storage, and Kafka producer so they run
 without any infrastructure.
 
+Schemas are NOT hand-mirrored: this file imports the REAL
+`app.domains.audio.schemas` module (and the real status enums from
+`app.domains.audio.models`) so the two can never drift apart again — there is
+only one copy of the Pydantic contract. Only genuine infrastructure (MinIO,
+Kafka, DB session, auth, ORM column machinery) is stubbed. See
+samaradorlik-16q.
+
 Zero-data-loss guarantee: ACK is sent ONLY after Kafka send_and_wait succeeds.
 """
 from __future__ import annotations
 
-import enum
 import hashlib
 import importlib.util
-import sys
-import types
 import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pydantic
 import pytest
 
-
-# ---------------------------------------------------------------------------
-# Minimal enums that mirror the real models
-# ---------------------------------------------------------------------------
-
-class AudioSessionStatus(str, enum.Enum):
-    RECORDING = "recording"
-    ENDED = "ended"
-    PROCESSING = "processing"
-    DONE = "done"
-    ERROR = "error"
-
-
-class AudioChunkStatus(str, enum.Enum):
-    PENDING = "pending"
-    STORED = "stored"
-    QUEUED = "queued"
-    ERROR = "error"
-
-
-# ---------------------------------------------------------------------------
-# Pydantic schemas (inline copies)
-# ---------------------------------------------------------------------------
-
-class AudioSessionCreate(pydantic.BaseModel):
-    title: str | None = None
-
-
-class AudioSessionOut(pydantic.BaseModel):
-    id: uuid.UUID
-    user_id: uuid.UUID
-    status: AudioSessionStatus
-    title: str | None = None
-    started_at: object = None
-    ended_at: object = None
-    created_at: object = None
-    model_config = pydantic.ConfigDict(from_attributes=True)
-
-
-class ChunkACK(pydantic.BaseModel):
-    chunk_id: uuid.UUID
-    session_id: uuid.UUID
-    sequence: int
-    minio_key: str
-    status: AudioChunkStatus
-
-
-class AudioSessionEndOut(pydantic.BaseModel):
-    id: uuid.UUID
-    status: AudioSessionStatus
-    ended_at: object = None
-    model_config = pydantic.ConfigDict(from_attributes=True)
-
+from app.domains.audio.models import AiTaskCandidateStatus, AudioChunkStatus, AudioSessionStatus
+from app.domains.audio.schemas import (
+    AudioSessionCreate,
+    AudioSessionEndOut,
+    AudioSessionOut,
+    ChunkACK,
+)
+from tests._stub_isolation import StubRecorder
 
 # ---------------------------------------------------------------------------
 # Shared mock objects
@@ -84,40 +44,15 @@ _mock_update = MagicMock(return_value=MagicMock())
 
 
 # ---------------------------------------------------------------------------
-# Build sqlalchemy package stubs recursively
-# ---------------------------------------------------------------------------
-
-def _make_sa_stubs():
-    """Return a dict of sqlalchemy sub-module stubs to inject into sys.modules."""
-
-    sa = types.ModuleType("sqlalchemy")
-    sa.select = _mock_select
-    sa.update = _mock_update
-
-    sa_ext = types.ModuleType("sqlalchemy.ext")
-    sa_ext_async = types.ModuleType("sqlalchemy.ext.asyncio")
-    sa_ext_async.AsyncSession = MagicMock
-
-    sa_orm = types.ModuleType("sqlalchemy.orm")
-    sa_orm.selectinload = MagicMock(return_value=MagicMock())
-
-    sa.ext = sa_ext
-    sa_ext.asyncio = sa_ext_async
-
-    return {
-        "sqlalchemy": sa,
-        "sqlalchemy.ext": sa_ext,
-        "sqlalchemy.ext.asyncio": sa_ext_async,
-        "sqlalchemy.orm": sa_orm,
-    }
-
-
-# ---------------------------------------------------------------------------
 # Load api.py via importlib with all stubs injected
 # ---------------------------------------------------------------------------
 
-_API_PATH = (
-    "/home/shehzayn/Work/code/gov/projects/backend/app/domains/audio/api.py"
+# Derived from this file's own location — a hardcoded absolute path breaks the
+# whole suite on every other machine: the module-level load below raises during
+# collection and leaves the stubbed sys.modules entries (sqlalchemy, fastapi, …)
+# in place, so every test module imported afterwards fails too.
+_API_PATH = str(
+    Path(__file__).resolve().parent.parent / "app" / "domains" / "audio" / "api.py"
 )
 
 
@@ -135,6 +70,7 @@ class _MockAudioSessionCls:
 class _MockAudioChunkCls:
     id = MagicMock()
     session_id = MagicMock()
+    sequence = MagicMock()
     status = MagicMock()
 
     def __init__(self, **kwargs):
@@ -142,21 +78,42 @@ class _MockAudioChunkCls:
             object.__setattr__(self, k, v)
 
 
+class _MockAiTaskCandidateCls:
+    id = MagicMock()
+    session_id = MagicMock()
+    created_by = MagicMock()
+    status = MagicMock()
+    created_at = MagicMock()
+
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            object.__setattr__(self, k, v)
+
+
+_stubs = StubRecorder()
+
+
 def _load_api_with_mocks():
+    import types
+
+    # ORM classes stay MagicMock-ish stubs (only used here for
+    # `select(...)` / column-comparison ergonomics, never actually hit a DB).
+    # The three enums are the REAL ones from app.domains.audio.models — the
+    # real schemas module already imports these, so sourcing them from
+    # anywhere else would just reintroduce a second copy to drift.
     mock_models = types.SimpleNamespace(
         AudioSession=_MockAudioSessionCls,
         AudioChunk=_MockAudioChunkCls,
+        AiTaskCandidate=_MockAiTaskCandidateCls,
         AudioSessionStatus=AudioSessionStatus,
         AudioChunkStatus=AudioChunkStatus,
+        AiTaskCandidateStatus=AiTaskCandidateStatus,
     )
 
-    mock_schemas = types.SimpleNamespace(
-        AudioSessionCreate=AudioSessionCreate,
-        AudioSessionOut=AudioSessionOut,
-        ChunkACK=ChunkACK,
-        AudioSessionEndOut=AudioSessionEndOut,
+    mock_auth = types.SimpleNamespace(
+        get_current_user=AsyncMock(),
+        get_current_user_media=AsyncMock(),
     )
-    mock_auth = types.SimpleNamespace(get_current_user=AsyncMock())
     mock_users = types.SimpleNamespace(User=MagicMock)
     mock_db_mod = types.SimpleNamespace(get_db=AsyncMock())
     mock_producer_module = types.SimpleNamespace(
@@ -164,41 +121,49 @@ def _load_api_with_mocks():
         Topics=types.SimpleNamespace(
             AUDIO_RAW_CHUNKS="audio.raw.chunks",
             AI_ANALYSIS_REQUESTS="ai.analysis.requests",
+            AUDIO_SESSION_FINALIZE="audio.session.finalize",
         ),
     )
 
-    overrides = {
-        **_make_sa_stubs(),
-        "app.domains.audio.models": mock_models,
-        "app.domains.audio.schemas": mock_schemas,
-        "app.domains.audio.storage": _mock_storage,
-        "app.domains.auth.deps": mock_auth,
-        "app.domains.users.models": mock_users,
-        "app.shared.db.session": mock_db_mod,
-        "app.shared.kafka.producer": mock_producer_module,
-    }
+    _stubs.ensure_package("app")
+    _stubs.ensure_package("app.domains")
+    _stubs.ensure_package("app.domains.audio")
+    _stubs.ensure_package("app.domains.auth")
+    _stubs.ensure_package("app.domains.users")
+    _stubs.ensure_package("app.shared")
+    _stubs.ensure_package("app.shared.db")
+    _stubs.ensure_package("app.shared.kafka")
 
-    for pkg in [
-        "app", "app.domains", "app.domains.audio",
-        "app.domains.auth", "app.domains.users",
-        "app.shared", "app.shared.db", "app.shared.kafka",
-    ]:
-        sys.modules.setdefault(pkg, types.ModuleType(pkg))
+    # NOTE: app.domains.audio.schemas is intentionally NOT stubbed — the real
+    # module (imported at module scope above) stays in sys.modules so api.py
+    # binds the same real classes we assert against in this file.
+    _stubs.force("app.domains.audio.models", mock_models)
+    _stubs.force("app.domains.audio.storage", _mock_storage)
+    _stubs.force("app.domains.auth.deps", mock_auth)
+    _stubs.force("app.domains.users.models", mock_users)
+    _stubs.force("app.shared.db.session", mock_db_mod)
+    _stubs.force("app.shared.kafka.producer", mock_producer_module)
 
-    saved = {}
-    for k, v in overrides.items():
-        saved[k] = sys.modules.get(k)
-        sys.modules[k] = v
+    # api.py's module-level `from sqlalchemy import select, update` (the only
+    # ones its tested functions use) must resolve to no-op mocks, not real
+    # SQLAlchemy — the mock ORM classes above (_MockAudioSessionCls etc.)
+    # aren't real mapped classes, so real `select(AudioSession)` raises
+    # ArgumentError. This mutates the attribute on the REAL, already-imported
+    # sqlalchemy module (real schemas/models pulled it in already), so it goes
+    # through patch_attr — not force()/set() — to be tracked for restore.
+    import sqlalchemy as _sa
+
+    _stubs.patch_attr(_sa, "select", _mock_select)
+    _stubs.patch_attr(_sa, "update", _mock_update)
 
     spec = importlib.util.spec_from_file_location("audio_api_under_test", _API_PATH)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    for k, v in saved.items():
-        if v is None:
-            sys.modules.pop(k, None)
-        else:
-            sys.modules[k] = v
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        # MUST restore even when exec_module raises — leaked stubs break
+        # collection of every test module imported after this one.
+        _stubs.restore()
 
     module.audio_storage = _mock_storage
     return module
@@ -249,10 +214,15 @@ async def test_start_session_creates_record():
     db.add = MagicMock(side_effect=added.append)
 
     with patch.object(audio_api, "AudioSessionOut") as mock_out_cls:
+        now = datetime.now(timezone.utc)
         expected = AudioSessionOut(
             id=uuid.uuid4(),
             user_id=user.id,
             status=AudioSessionStatus.RECORDING,
+            title="Standup",
+            started_at=now,
+            ended_at=None,
+            created_at=now,
         )
         mock_out_cls.model_validate.return_value = expected
 
@@ -418,7 +388,7 @@ async def test_end_session_marks_processing_and_publishes():
     with patch.object(audio_api, "get_producer", AsyncMock(return_value=mock_producer)):
         with patch.object(audio_api, "AudioSessionEndOut") as mock_out_cls:
             expected = AudioSessionEndOut(
-                id=session_id, status=AudioSessionStatus.PROCESSING
+                id=session_id, status=AudioSessionStatus.PROCESSING, ended_at=None
             )
             mock_out_cls.model_validate.return_value = expected
 

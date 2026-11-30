@@ -551,7 +551,8 @@ function WorkConfigCard({
       <div className="flex items-center gap-2">
         <Button
           onClick={() => saveMut.mutate()}
-          disabled={!dirty || saveMut.isPending}
+          loading={saveMut.isPending}
+          disabled={!dirty}
         >
           <MSIcon name="save" className="h-4 w-4 mr-1" />
           Saqlash
@@ -563,7 +564,7 @@ function WorkConfigCard({
           <Button
             variant="outline"
             onClick={() => clearAllMut.mutate()}
-            disabled={clearAllMut.isPending}
+            loading={clearAllMut.isPending}
             title="Barcha override qiymatlarni tozalash"
           >
             <MSIcon name="history" className="h-4 w-4 mr-1" />
@@ -686,7 +687,7 @@ function HolidaysCard({
                       variant="ghost"
                       size="icon"
                       onClick={() => deleteMut.mutate(h)}
-                      disabled={deleteMut.isPending}
+                      loading={deleteMut.isPending}
                       aria-label="O'chirish"
                     >
                       <MSIcon name="delete" className="h-4 w-4 text-destructive" />
@@ -777,7 +778,8 @@ function HolidaysCard({
             </Button>
             <Button
               onClick={() => createMut.mutate()}
-              disabled={!form.holiday_date || createMut.isPending}
+              loading={createMut.isPending}
+              disabled={!form.holiday_date}
             >
               Qo&apos;shish
             </Button>

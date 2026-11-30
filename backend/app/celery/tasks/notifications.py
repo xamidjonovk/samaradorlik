@@ -1,7 +1,6 @@
 """
 Celery tasks: deadline reminders and weekly digest.
 """
-import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 
@@ -9,33 +8,58 @@ from celery import shared_task
 
 logger = logging.getLogger(__name__)
 
+# Maps hours_before → (notif_type, channels).
+# event_type is always "task.<notif_type>".
+# 48h uses push+email only (per original spec); all shorter windows add sms.
+_REMINDER_META: dict[float, tuple[str, list[str]]] = {
+    48:  ("deadline_48h", ["push", "email"]),
+    24:  ("deadline_24h", ["push", "email", "sms"]),
+    2:   ("deadline_2h",  ["push", "email", "sms"]),
+    1:   ("deadline_1h",  ["push", "email", "sms"]),
+    0.5: ("deadline_30m", ["push", "email", "sms"]),
+}
+
 
 def _run_async(coro):
-    loop = asyncio.new_event_loop()
-    try:
-        return loop.run_until_complete(coro)
-    finally:
-        loop.close()
+    """Run on the worker's persistent loop — see app.shared.celery.loop."""
+    from app.shared.celery.loop import run_async
+
+    return run_async(coro)
 
 
 @shared_task(name="app.celery.tasks.notifications.send_deadline_reminders")
-def send_deadline_reminders(hours_before: int):
-    _run_async(_do_deadline_reminders(hours_before))
+def send_deadline_reminders(hours_before: float, window_half_hours: float = 0.5):
+    _run_async(_do_deadline_reminders(hours_before, window_half_hours))
 
 
-async def _do_deadline_reminders(hours_before: int):
+async def _do_deadline_reminders(hours_before: float, window_half_hours: float = 0.5):
+    """Send deadline reminders for tasks whose deadline falls inside the window.
+
+    Args:
+        hours_before: Key into _REMINDER_META (48, 24, 2, 1, or 0.5).
+        window_half_hours: Half-width of the selection window in hours.
+            Default 0.5 reproduces the original ±30-min behaviour used by the
+            48h and 24h beat entries. New short-interval entries pass a smaller
+            value so consecutive ticks produce non-overlapping windows.
+    """
     from app.shared.db.session import AsyncSessionLocal
     from app.domains.tasks.models import Task, TaskStatus
-    from app.shared.kafka.producer import publish_notification, Topics
+    from app.shared.kafka.producer import publish_notification
     from sqlalchemy import select, and_
+    from sqlalchemy.orm import selectinload
+
+    notif_type, channels = _REMINDER_META[hours_before]
+    event_type = f"task.{notif_type}"
 
     now = datetime.now(timezone.utc)
-    window_start = now + timedelta(hours=hours_before - 0.5)
-    window_end = now + timedelta(hours=hours_before + 0.5)
+    window_start = now + timedelta(hours=hours_before - window_half_hours)
+    window_end = now + timedelta(hours=hours_before + window_half_hours)
 
     async with AsyncSessionLocal() as db:
         result = await db.execute(
-            select(Task).where(
+            select(Task)
+            .options(selectinload(Task.assignees))
+            .where(
                 and_(
                     Task.deadline >= window_start,
                     Task.deadline < window_end,
@@ -44,10 +68,6 @@ async def _do_deadline_reminders(hours_before: int):
             )
         )
         tasks = result.scalars().all()
-
-        channels = ["push", "email"] if hours_before == 48 else ["push", "email", "sms"]
-        notif_type = "deadline_48h" if hours_before == 48 else "deadline_24h"
-        event_type = "task.deadline_48h" if hours_before == 48 else "task.deadline_24h"
 
         from app.domains.notifications.service import enqueue_push
 

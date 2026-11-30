@@ -185,7 +185,7 @@ function AddLinkDialog({
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={saving}>
+          <Button onClick={handleSubmit} loading={saving}>
             {saving ? "Qo'shilmoqda..." : "Qo'shish"}
           </Button>
         </DialogFooter>

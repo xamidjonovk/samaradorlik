@@ -27,18 +27,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,11 +60,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import uz.hokimiyat.core.designsystem.theme.HokimiyatColors
 import uz.hokimiyat.core.designsystem.theme.HokimiyatTheme
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 import uz.hokimiyat.core.ui.error.userMessage
 import uz.hokimiyat.feature.tasks.domain.TaskPriority
 import uz.hokimiyat.feature.tasks.ui.list.priorityChipColors
@@ -75,6 +92,7 @@ fun TaskNewScreen(
     onDescriptionChanged: (String) -> Unit,
     onPriorityChanged: (TaskPriority) -> Unit,
     onDeadlinePresetChanged: (DeadlinePreset) -> Unit,
+    onDeadlineCustomChanged: (java.time.Instant) -> Unit,
     onAssigneeSearchChanged: (String) -> Unit,
     onAssigneeToggled: (String) -> Unit,
     onRetryLoadUsers: () -> Unit,
@@ -107,6 +125,7 @@ fun TaskNewScreen(
                     onDescriptionChanged = onDescriptionChanged,
                     onPriorityChanged = onPriorityChanged,
                     onDeadlinePresetChanged = onDeadlinePresetChanged,
+                    onDeadlineCustomChanged = onDeadlineCustomChanged,
                     onAssigneeSearchChanged = onAssigneeSearchChanged,
                     onAssigneeToggled = onAssigneeToggled,
                     onRetryLoadUsers = onRetryLoadUsers,
@@ -126,6 +145,7 @@ private fun FormBody(
     onDescriptionChanged: (String) -> Unit,
     onPriorityChanged: (TaskPriority) -> Unit,
     onDeadlinePresetChanged: (DeadlinePreset) -> Unit,
+    onDeadlineCustomChanged: (java.time.Instant) -> Unit,
     onAssigneeSearchChanged: (String) -> Unit,
     onAssigneeToggled: (String) -> Unit,
     onRetryLoadUsers: () -> Unit,
@@ -157,7 +177,9 @@ private fun FormBody(
             DeadlineCard(
                 preset = state.deadlinePreset,
                 deadline = state.deadline,
+                deadlineError = state.deadlineError,
                 onSelected = onDeadlinePresetChanged,
+                onCustomSelected = onDeadlineCustomChanged,
             )
             AssigneesCard(
                 state = state,
@@ -193,7 +215,7 @@ private fun TitleCard(value: String, error: TitleError?, onChanged: (String) -> 
             onValueChange = onChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_title_placeholder)) },
             singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp),
@@ -211,7 +233,7 @@ private fun DescriptionCard(value: String, onChanged: (String) -> Unit) {
             value = value,
             onValueChange = onChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_description_placeholder)) },
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             minLines = 3,
             modifier = Modifier
                 .fillMaxWidth()
@@ -243,13 +265,22 @@ private fun PriorityCard(selected: TaskPriority, onSelected: (TaskPriority) -> U
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun DeadlineCard(
     preset: DeadlinePreset,
-    deadline: java.time.Instant?,
+    deadline: Instant?,
+    deadlineError: DeadlineError?,
     onSelected: (DeadlinePreset) -> Unit,
+    onCustomSelected: (Instant) -> Unit,
 ) {
+    // Two-step custom flow: pick a date, then a time. `pendingDate` holds the
+    // chosen LocalDate between the two dialogs. Both dialogs inherit theme
+    // colors from MaterialTheme.colorScheme (primary = #7C5CFC accent).
+    var showDatePicker by remember { mutableStateOf(false) }
+    var pendingDate by remember { mutableStateOf<LocalDate?>(null) }
+    val zone = ZoneId.systemDefault()
+
     SectionCard(title = stringResource(I18nR.string.tasks_new_deadline)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -262,6 +293,11 @@ private fun DeadlineCard(
                     onClick = { onSelected(p) },
                 )
             }
+            Chip(
+                label = stringResource(I18nR.string.tasks_new_deadline_custom),
+                active = preset == DeadlinePreset.Custom,
+                onClick = { showDatePicker = true },
+            )
         }
         if (deadline != null) {
             Text(
@@ -271,7 +307,107 @@ private fun DeadlineCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (deadlineError == DeadlineError.ExceedsParent) {
+            ErrorText(stringResource(I18nR.string.tasks_new_deadline_clamped))
+        }
     }
+
+    if (showDatePicker) {
+        // Seed from the current selection if it is already a custom instant.
+        val seedMillis = deadline?.toEpochMilli()
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = seedMillis,
+            selectableDates = FutureSelectableDates,
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    enabled = dateState.selectedDateMillis != null,
+                    onClick = {
+                        val millis = dateState.selectedDateMillis
+                        if (millis != null) {
+                            // DatePicker reports UTC-midnight millis; take the
+                            // calendar date only, time comes from the next step.
+                            pendingDate = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneId.of("UTC")).toLocalDate()
+                        }
+                        showDatePicker = false
+                    },
+                ) { Text(stringResource(I18nR.string.common_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(stringResource(I18nR.string.common_cancel))
+                }
+            },
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    val date = pendingDate
+    if (date != null) {
+        val seedTime = deadline?.atZone(zone)?.toLocalTime() ?: LocalTime.of(18, 0)
+        TimePickerDialog(
+            initialHour = seedTime.hour,
+            initialMinute = seedTime.minute,
+            onDismiss = { pendingDate = null },
+            onConfirm = { hour, minute ->
+                val instant = date.atTime(hour, minute).atZone(zone).toInstant()
+                onCustomSelected(instant)
+                pendingDate = null
+            },
+        )
+    }
+}
+
+/** Blocks past calendar dates in the date picker. */
+@OptIn(ExperimentalMaterial3Api::class)
+private object FutureSelectableDates : SelectableDates {
+    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+        val today = LocalDate.now(ZoneId.of("UTC"))
+            .atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli()
+        return utcTimeMillis >= today
+    }
+}
+
+/**
+ * M3 has no bundled TimePicker dialog scaffold — wrap [TimePicker] in an
+ * [AlertDialog] so the clock inherits theme colors and the confirm/cancel
+ * actions match the date dialog.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (hour: Int, minute: Int) -> Unit,
+) {
+    val timeState = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { onConfirm(timeState.hour, timeState.minute) }) {
+                Text(stringResource(I18nR.string.common_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(I18nR.string.common_cancel))
+            }
+        },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                TimePicker(state = timeState)
+            }
+        },
+    )
 }
 
 @Composable
@@ -293,7 +429,7 @@ private fun AssigneesCard(
             onValueChange = onSearchChanged,
             placeholder = { Text(stringResource(I18nR.string.tasks_new_assignees_search)) },
             singleLine = true,
-            shape = RoundedCornerShape(10.dp),
+            shape = scaledRadius(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp),
@@ -328,7 +464,7 @@ private fun AssigneesCard(
             else -> {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = scaledRadius(10.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -381,7 +517,7 @@ private fun AssigneeRow(
             Box(
                 modifier = Modifier
                     .size(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(scaledRadius(4.dp))
                     .background(
                         if (checked) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surface,
@@ -392,7 +528,7 @@ private fun AssigneeRow(
                     Text(
                         text = "✓",
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = biasedWeight(FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
@@ -401,7 +537,7 @@ private fun AssigneeRow(
                 Text(
                     text = item.fullName,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = biasedWeight(FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -437,7 +573,7 @@ private fun SectionCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
@@ -474,7 +610,7 @@ private fun Chip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
+            fontWeight = biasedWeight(FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -503,7 +639,7 @@ private fun SubmitFooter(
             OutlinedButton(
                 onClick = onBack,
                 enabled = !isSubmitting,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp),
@@ -511,13 +647,13 @@ private fun SubmitFooter(
                 Text(
                     text = stringResource(I18nR.string.common_cancel),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
             Button(
                 onClick = onSubmit,
                 enabled = !isSubmitting,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp),
@@ -532,7 +668,7 @@ private fun SubmitFooter(
                     Text(
                         text = stringResource(I18nR.string.tasks_new_submit),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 }
             }
@@ -572,13 +708,13 @@ private fun ForbiddenPanel(onBack: () -> Unit) {
             )
             Button(
                 onClick = onBack,
-                shape = RoundedCornerShape(10.dp),
+                shape = scaledRadius(10.dp),
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Text(
                     text = stringResource(I18nR.string.common_cancel),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
             }
         }
@@ -592,7 +728,7 @@ private fun ErrorBanner(message: String) {
         color = sem.dangerContainer,
         contentColor = sem.danger,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(10.dp),
     ) {
         Text(
             text = message,
@@ -608,7 +744,7 @@ private fun ErrorBannerInline(message: String, onRetry: () -> Unit) {
     Surface(
         color = sem.dangerContainer,
         contentColor = sem.danger,
-        shape = RoundedCornerShape(10.dp),
+        shape = scaledRadius(10.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onRetry),
@@ -625,7 +761,7 @@ private fun ErrorBannerInline(message: String, onRetry: () -> Unit) {
             Text(
                 text = stringResource(I18nR.string.common_retry),
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = biasedWeight(FontWeight.SemiBold),
             )
         }
     }
@@ -649,6 +785,7 @@ private fun deadlineLabel(preset: DeadlinePreset): String = when (preset) {
         .replace("{count}", "3")
     DeadlinePreset.Plus7 -> stringResource(I18nR.string.tasks_new_deadline_plus)
         .replace("{count}", "7")
+    DeadlinePreset.Custom -> stringResource(I18nR.string.tasks_new_deadline_custom)
 }
 
 private fun formatLongDateTime(instant: java.time.Instant): String =
@@ -692,6 +829,7 @@ private fun TaskNewScreenPreview() {
             onDescriptionChanged = {},
             onPriorityChanged = {},
             onDeadlinePresetChanged = {},
+            onDeadlineCustomChanged = {},
             onAssigneeSearchChanged = {},
             onAssigneeToggled = {},
             onRetryLoadUsers = {},
@@ -711,6 +849,7 @@ private fun TaskNewScreenForbiddenPreview() {
             onDescriptionChanged = {},
             onPriorityChanged = {},
             onDeadlinePresetChanged = {},
+            onDeadlineCustomChanged = {},
             onAssigneeSearchChanged = {},
             onAssigneeToggled = {},
             onRetryLoadUsers = {},

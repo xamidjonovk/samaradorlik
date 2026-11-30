@@ -52,7 +52,7 @@ class Startup(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     idea: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[StartupStatus] = mapped_column(
         SAEnum(StartupStatus, name="startupstatus", create_type=False, values_callable=lambda x: [e.value for e in x]),

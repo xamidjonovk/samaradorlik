@@ -412,7 +412,8 @@ export default function NotificationPoliciesPage() {
                     <Button
                       size="sm"
                       onClick={() => save(meta.event_type)}
-                      disabled={!dirty || upsertMut.isPending}
+                      loading={upsertMut.isPending}
+                      disabled={!dirty}
                     >
                       {recentlySaved ? (
                         <>

@@ -120,7 +120,7 @@ export function StatusTransitionDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Bekor qilish
           </Button>
-          <Button onClick={handleSubmit} disabled={saving}>
+          <Button onClick={handleSubmit} loading={saving}>
             {saving ? "O'zgartirilmoqda..." : "Tasdiqlash"}
           </Button>
         </DialogFooter>

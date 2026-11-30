@@ -95,5 +95,61 @@
   }
   body {
     @apply bg-background text-foreground font-sans;
+    max-width: 100%;
+    overflow-x: clip;
   }
+}
+
+@layer utilities {
+  /* Shared scroll appearance so every scroll container (page, sidebar)
+     renders an identical thin, neutral scrollbar regardless of the
+     container's background theme. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--muted-foreground) / 0.4) transparent;
+  }
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: rgb(var(--muted-foreground) / 0.4);
+    border-radius: 9999px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--muted-foreground) / 0.6);
+  }
+}
+
+/* ── W5 Yig'ilishlar recorder animations ─────────────────────────────── */
+@keyframes micpulse {
+  0%   { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0.5); }
+  70%  { box-shadow: 0 0 0 26px rgba(124, 92, 252, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(124, 92, 252, 0); }
+}
+@keyframes dline {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(190, 18, 60, 0.35); }
+  50%      { box-shadow: 0 0 0 6px rgba(190, 18, 60, 0); }
+}
+
+/* ── Telegram Mini App ────────────────────────────────────────────────
+   `data-telegram` is stamped on <html> by lib/telegram.ts once the runtime
+   is confirmed, so these rules never touch the ordinary browser build.
+   Telegram's webview draws its own header over the top of the viewport and
+   the device's home indicator over the bottom, so both insets are reserved
+   here rather than per-screen. */
+html[data-telegram="1"] body {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  /* The webview swallows overscroll as a "close the app" gesture; anchoring
+     the body height keeps that gesture off ordinary in-page scrolling. */
+  overscroll-behavior-y: none;
+}
+
+/* Telegram sets its own text-size preference on some Android builds; pin it
+   so a user's chat font size cannot reflow the whole dashboard. */
+html[data-telegram="1"] {
+  -webkit-text-size-adjust: 100%;
 }

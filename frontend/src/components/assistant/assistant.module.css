@@ -1,0 +1,257 @@
+/*
+ * AI topshiriq assistenti — sirtlar.
+ *
+ * CSS Module: klass nomlari build vaqtida hash qilinadi, global uslublarga
+ * chiqib ketmaydi. `globals.css` ga tegilmagan.
+ *
+ * z-index: ilovadagi eng yuqori qatlam — toast va VO modali `z-[100]`.
+ * Dock 120, oyna 118/119 — ya'ni ular ustidan, lekin bir-biriga nisbatan
+ * to'g'ri tartibda.
+ *
+ * Ikki shishasimon elevatsiya ishlatiladi, ko'p emas: `panel` va `card`.
+ */
+
+/*
+ * Qat'iy joylashuv — endi surilmaydi.
+ *
+ * O'ng past burchak, chetdan 24px. `env(safe-area-inset-*)` iPhone ning
+ * pastki chizig'i va burchaklari ostida qolib ketmasligi uchun. `top/left`
+ * va `transform` ishlatilmaydi: joylashuvni faqat `right`/`bottom` belgilaydi,
+ * shuning uchun eskirgan saqlangan koordinata hech qanday ta'sir qilmaydi.
+ *
+ * `touch-action` va `will-change` olib tashlandi — ular surish uchun kerak
+ * edi, endi surish yo'q.
+ */
+.dock {
+  position: fixed;
+  right: calc(24px + env(safe-area-inset-right, 0px));
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dockBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  color: #fff;
+  background: linear-gradient(135deg, #1e5590 0%, #0d2e51 100%);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: 0 10px 24px -10px rgb(13 46 81 / 0.55);
+  /* `grab` emas: tugma endi surilmaydi, u oddiy tugma. */
+  cursor: pointer;
+  transition: transform 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.dockBtn:hover {
+  transform: scale(1.05);
+}
+
+.dockBtn:active {
+  transform: scale(0.96);
+}
+
+.dockBtn:focus-visible {
+  outline: 2px solid #1e5590;
+  outline-offset: 3px;
+}
+
+.dockBtnPrimary {
+  box-shadow: 0 12px 28px -10px rgb(13 46 81 / 0.65);
+}
+
+/*
+ * Sahifa sarlavhasi yonidagi variant (Dashboard — "Boshqaruv paneli").
+ * Bir xil navy doira va ＋ glifi, lekin sarlavha qatoriga mos o'lchamda va
+ * yengilroq soya bilan: suzuvchi tugma sahifa ustida "suzadi", bu esa
+ * matn yonida turadi.
+ */
+.dockBtnInline {
+  width: 40px;
+  height: 40px;
+  box-shadow: 0 6px 14px -6px rgb(13 46 81 / 0.5);
+}
+
+/* ── Oyna ───────────────────────────────────────────────────────────────── */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 118;
+  background: rgb(15 23 42 / 0.18);
+}
+
+.panel {
+  position: fixed;
+  z-index: 119;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 440px;
+  overflow: hidden;
+
+  /* Liquid Glass: past shaffoflikdagi asos + blur + saturate */
+  background: rgb(255 255 255 / 0.8);
+  -webkit-backdrop-filter: blur(30px) saturate(165%);
+  backdrop-filter: blur(30px) saturate(165%);
+  border-left: 1px solid rgb(15 23 42 / 0.1);
+  box-shadow: -24px 0 64px -24px rgb(15 23 42 / 0.22);
+}
+
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 0) 0%,
+    rgb(255 255 255 / 0.85) 22%,
+    rgb(255 255 255 / 0.85) 78%,
+    rgb(255 255 255 / 0) 100%
+  );
+  pointer-events: none;
+}
+
+@media (min-width: 640px) {
+  .panel {
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    border-radius: 18px;
+    border: 1px solid rgb(15 23 42 / 0.1);
+    box-shadow: 0 24px 64px -20px rgb(15 23 42 / 0.28);
+  }
+}
+
+/* Ikkinchi (va oxirgi) elevatsiya */
+.card {
+  background: rgb(255 255 255 / 0.62);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgb(15 23 42 / 0.08);
+  border-radius: 12px;
+}
+
+.focusable:focus-visible {
+  outline: 2px solid #154273;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Tinch, uzluksiz jarayon chizig'i — pulsatsiya yo'q. */
+.track {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(21 66 115 / 0.12);
+}
+
+.trackBar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  border-radius: 999px;
+  background: rgb(21 66 115 / 0.55);
+  will-change: transform;
+  animation: assistantSweep 1600ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes assistantSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(238%);
+  }
+}
+
+.recDot {
+  animation: assistantPulse 1200ms ease-in-out infinite;
+}
+
+@keyframes assistantPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.stageEnter {
+  animation: assistantStageIn 180ms ease-out both;
+}
+
+@keyframes assistantStageIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Shaffoflik / kontrast / harakat bo'yicha foydalanuvchi afzalliklari */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .panel {
+    background: rgb(255 255 255);
+  }
+  .card {
+    background: rgb(250 250 250);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .panel,
+  .card {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgb(255 255 255);
+  }
+  .scrim {
+    background: rgb(15 23 42 / 0.32);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .panel {
+    background: rgb(255 255 255);
+    border-color: rgb(15 23 42 / 0.4);
+  }
+  .card {
+    background: rgb(255 255 255);
+    border-color: rgb(15 23 42 / 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock,
+  .dockBtn,
+  .dockBtn:hover,
+  .dockBtn:active {
+    transition: none !important;
+    transform: none;
+  }
+  .trackBar,
+  .recDot,
+  .stageEnter {
+    animation: none;
+  }
+  .trackBar {
+    width: 100%;
+    background: rgb(21 66 115 / 0.35);
+  }
+}

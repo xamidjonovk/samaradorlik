@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,10 +21,12 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material.icons.outlined.ViewKanban
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -50,8 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import uz.hokimiyat.core.common.permission.canViewInitiative
 import uz.hokimiyat.core.network.api.AuthUser
 import uz.hokimiyat.core.i18n.R as I18nR
+import uz.hokimiyat.core.designsystem.theme.scaledRadius
+import uz.hokimiyat.core.designsystem.theme.biasedWeight
 
 /**
  * "More" hub. Profile header, then non-tab modules (Kanban, Reports, Settings)
@@ -66,12 +74,14 @@ import uz.hokimiyat.core.i18n.R as I18nR
 fun MoreScreen(
     modules: DynamicModules,
     onOpen: (Route) -> Unit,
+    onEditProfile: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
+    permissions: Set<String> = emptySet(),
     viewModel: MoreViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val sections = remember(modules) { buildSections(modules) }
+    val sections = remember(modules, permissions) { buildSections(modules, permissions) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmOpen by remember { mutableStateOf(false) }
 
@@ -83,7 +93,7 @@ fun MoreScreen(
                 title = {
                     Text(
                         text = stringResource(I18nR.string.more_title),
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                     )
                 },
                 actions = {
@@ -123,19 +133,25 @@ fun MoreScreen(
             )
         },
     ) { padding ->
+        // Bottom padding clears the floating tab bar (120dp gutter, matching the
+        // task list) PLUS the system nav-bar inset, so the last row is never
+        // hidden behind the bar.
+        val navBottom = WindowInsets.navigationBars
+            .asPaddingValues()
+            .calculateBottomPadding()
         LazyColumn(
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = 120.dp,
+                bottom = 120.dp + navBottom,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            item { ProfileCard(user = state.user) }
+            item { ProfileCard(user = state.user, onClick = onEditProfile) }
 
             sections.forEach { section ->
                 item {
@@ -143,7 +159,7 @@ fun MoreScreen(
                         text = stringResource(section.titleRes),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                     )
                 }
                 items(section.items, key = { it.route.hashCode() }) { entry ->
@@ -176,9 +192,10 @@ fun MoreScreen(
 }
 
 @Composable
-private fun ProfileCard(user: AuthUser?) {
+private fun ProfileCard(user: AuthUser?, onClick: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        onClick = onClick,
+        shape = scaledRadius(20.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
@@ -198,16 +215,22 @@ private fun ProfileCard(user: AuthUser?) {
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
+                val avatarUrl = user?.avatarUrl
                 val initials = user?.fullName?.initials()
-                if (initials != null) {
-                    Text(
+                when {
+                    avatarUrl != null -> coil.compose.AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(56.dp).clip(CircleShape),
+                    )
+                    initials != null -> Text(
                         text = initials,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = biasedWeight(FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
-                } else {
-                    Icon(
+                    else -> Icon(
                         imageVector = Icons.Outlined.Person,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -221,7 +244,7 @@ private fun ProfileCard(user: AuthUser?) {
                 Text(
                     text = user?.fullName ?: stringResource(I18nR.string.more_profile_unknown),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = biasedWeight(FontWeight.SemiBold),
                 )
                 user?.let { u ->
                     Text(
@@ -235,10 +258,15 @@ private fun ProfileCard(user: AuthUser?) {
                         text = stringResource(roleLabel(it)),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = biasedWeight(FontWeight.Medium),
                     )
                 }
             }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -247,7 +275,7 @@ private fun ProfileCard(user: AuthUser?) {
 private fun MoreRow(entry: MoreEntry, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = scaledRadius(16.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         shadowElevation = 1.dp,
@@ -277,7 +305,7 @@ private fun MoreRow(entry: MoreEntry, onClick: () -> Unit) {
             Text(
                 text = stringResource(entry.titleRes),
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
+                fontWeight = biasedWeight(FontWeight.Medium),
                 modifier = Modifier.weight(1f),
             )
             Icon(
@@ -315,14 +343,23 @@ data class DynamicModules(
     }
 }
 
-private fun buildSections(modules: DynamicModules): List<MoreSection> {
+private fun buildSections(
+    modules: DynamicModules,
+    permissions: Set<String>,
+): List<MoreSection> {
     // Tab-reachable destinations (Dashboard, Tasks, Calendar, Notifications)
     // are excluded — they live in the floating tab bar / center FAB.
-    val core = listOf(
-        MoreEntry(I18nR.string.more_kanban, Icons.Outlined.ViewKanban, Route.Kanban),
-        MoreEntry(I18nR.string.more_reports, Icons.Outlined.BarChart, Route.Reports),
-        MoreEntry(I18nR.string.more_settings, Icons.Outlined.Settings, Route.Settings),
-    )
+    // Initiative is also tab-reachable but surfaced here too on request;
+    // gated on INITIATIVE_VIEW so ungranted users never see the row.
+    val core = buildList {
+        add(MoreEntry(I18nR.string.more_dashboard, Icons.Outlined.SpaceDashboard, Route.Dashboard))
+        add(MoreEntry(I18nR.string.more_kanban, Icons.Outlined.ViewKanban, Route.Kanban))
+        if (permissions.canViewInitiative()) {
+            add(MoreEntry(I18nR.string.more_initiative, Icons.Outlined.Lightbulb, Route.Initiative))
+        }
+        add(MoreEntry(I18nR.string.more_reports, Icons.Outlined.BarChart, Route.Reports))
+        add(MoreEntry(I18nR.string.more_settings, Icons.Outlined.Settings, Route.Settings))
+    }
     val admin = buildList {
         if (modules.manualMessagesEnabled) {
             add(

@@ -10,20 +10,28 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     Enum as SAEnum,
     ForeignKey,
+    Index,
     Integer,
+    Numeric,
+    Sequence,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.shared.db.session import Base
+
+
+TASK_NUMBER_SEQUENCE = Sequence("task_number_seq")
 
 
 class TaskType(str, enum.Enum):
@@ -38,6 +46,25 @@ class TaskPriority(str, enum.Enum):
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
+
+
+def loaded_attr(obj, attr: str):
+    """Eager-load qilingan bo'lsa qiymat, aks holda None.
+
+    Async sessiyada yuklanmagan relationship'ga tegish `MissingGreenlet` bilan
+    yiqiladi. Quyidagi xossalar `TaskOut` uchun ishlaydi va ular chaqiriladigan
+    joylarning hammasi eager-load qilingani KAFOLATLANMAGAN (masalan boshqa
+    domendan kelgan `Task` obyekti). Shuning uchun yuklanmagan holat xato emas,
+    shunchaki `null` — ekranda ism o'rniga bo'shliq chiqadi, so'rov yiqilmaydi.
+    """
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        if attr in sa_inspect(obj).unloaded:
+            return None
+    except Exception:  # noqa: BLE001 — inspect faqat mapped obyektda ishlaydi
+        return None
+    return getattr(obj, attr, None)
 
 
 class TaskStatus(str, enum.Enum):
@@ -77,10 +104,52 @@ STATUS_TRANSITIONS: dict[TaskStatus, list[TaskStatus]] = {
 }
 
 
+class EffortRange(str, enum.Enum):
+    """Executor's effort estimate bucket — samaradorlik-hpj (EW-1).
+
+    Captured by the review wizard at assignment. The watchdog only ever needs
+    the pessimistic end of each bucket, so EFFORT_UPPER_BOUND_HOURS maps each
+    member to its upper bound in hours. `>1 week` has no true upper bound —
+    it is clamped to 2 weeks so the slack math stays finite (a task whose
+    estimate exceeds that is already an impossible plan by any deadline).
+    """
+    LT_1H = "<1h"
+    H1_4 = "1-4h"
+    D1 = "1 day"
+    D2_3 = "2-3 days"
+    D4_7 = "4-7 days"
+    GT_1W = ">1 week"
+
+
+EFFORT_UPPER_BOUND_HOURS: dict["EffortRange", float] = {
+    EffortRange.LT_1H: 1,
+    EffortRange.H1_4: 4,
+    EffortRange.D1: 24,
+    EffortRange.D2_3: 72,
+    EffortRange.D4_7: 168,
+    EffortRange.GT_1W: 336,
+}
+
+
+def effort_upper_bound_hours(estimate: "EffortRange | None") -> float | None:
+    """Pessimistic hours for an estimate bucket; None when unset."""
+    if estimate is None:
+        return None
+    return EFFORT_UPPER_BOUND_HOURS[estimate]
+
+
 class Task(Base):
     __tablename__ = "tasks"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    number: Mapped[int] = mapped_column(
+        BigInteger,
+        TASK_NUMBER_SEQUENCE,
+        server_default=TASK_NUMBER_SEQUENCE.next_value(),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
 
@@ -90,10 +159,16 @@ class Task(Base):
 
     creator_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), index=True)
+    # Admin-maintained origin catalogue (task_sources). Always optional — the
+    # create form offers it as a nullable dropdown.
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("task_sources.id"), index=True)
 
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     deadline_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     total_paused_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    # Telegram orqali muvaffaqiyatli yetkazilgan task xabarlari soni. U faqat
+    # Telegram API `sendMessage` muvaffaqiyatidan keyin oshiriladi.
+    telegram_delivery_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     repeat_config: Mapped[dict | None] = mapped_column(JSONB)
     parent_recurring_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id"))
@@ -113,6 +188,14 @@ class Task(Base):
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # task-flow review gate: when a creation path (V-office, AI worker, recurring,
+    # reassign, etc.) tries to assign users outside the assigner's TaskFlowRule,
+    # the task is still created with the ALLOWED subset and flagged here for a
+    # REVIEWER (in the creator's dept subtree) to fix. review_reason holds the
+    # rejected-assignee ids + why. See taskflow.service.flag_task_for_review.
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    review_reason: Mapped[str | None] = mapped_column(Text)
+
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"))
     cancellation_reason: Mapped[str | None] = mapped_column(Text)
@@ -121,8 +204,34 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
     creator: Mapped["User"] = relationship("User", back_populates="created_tasks", foreign_keys=[creator_id])
+
+    # ── Ko'rsatish uchun (TaskOut `from_attributes` orqali o'qiydi) ────────
+    # Har bir ekranda «kim berdi» ko'rinishi kerak. Xossa qilib qo'yilgani
+    # uchun `TaskOut.model_validate(task)` ning HAMMA chaqiruv joyi buni
+    # avtomatik oladi — sakkizta joyni qo'lda tuzatish shart emas.
+    @property
+    def creator_name(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        return getattr(creator, "full_name", None) if creator else None
+
+    @property
+    def creator_job_title(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        return getattr(creator, "job_title", None) if creator else None
+
+    @property
+    def creator_department_name(self) -> str | None:
+        creator = loaded_attr(self, "creator")
+        if creator is None:
+            return None
+        dept = loaded_attr(creator, "department")
+        return getattr(dept, "name", None) if dept else None
     department: Mapped["Department | None"] = relationship("Department", back_populates="tasks")
+    # lazy="selectin" so every `select(Task)` path (API, celery workers,
+    # analytics) has the name available without touching _load_task_query.
+    source: Mapped["TaskSource | None"] = relationship("TaskSource", lazy="selectin")
     assignees: Mapped[list["TaskAssignee"]] = relationship("TaskAssignee", back_populates="task", cascade="all, delete-orphan")
+    supervisors: Mapped[list["TaskSupervisor"]] = relationship("TaskSupervisor", back_populates="task", cascade="all, delete-orphan")
     dependencies: Mapped[list["TaskDependency"]] = relationship("TaskDependency", foreign_keys="TaskDependency.task_id", cascade="all, delete-orphan")
     comments: Mapped[list["TaskComment"]] = relationship("TaskComment", back_populates="task", cascade="all, delete-orphan", order_by="TaskComment.created_at")
     files: Mapped[list["TaskFile"]] = relationship("TaskFile", back_populates="task", cascade="all, delete-orphan")
@@ -137,6 +246,12 @@ class Task(Base):
     )
     flags: Mapped[list["TaskFlag"]] = relationship("TaskFlag", back_populates="task", cascade="all, delete-orphan")
     approvals: Mapped[list["TaskApproval"]] = relationship("TaskApproval", back_populates="task", cascade="all, delete-orphan")
+    form_fields: Mapped[list["TaskFormField"]] = relationship(
+        "TaskFormField",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="TaskFormField.order",
+    )
     parent_task: Mapped["Task | None"] = relationship(
         "Task",
         remote_side="Task.id",
@@ -150,9 +265,25 @@ class Task(Base):
         cascade="all, delete-orphan",
     )
 
+    @property
+    def source_name(self) -> str | None:
+        """Flat name for TaskOut, read straight off __dict__.
+
+        Never touches the descriptor, so an instance whose `source` was not
+        eager-loaded (e.g. freshly constructed, pre-flush) yields None instead
+        of raising MissingGreenlet inside async serialization.
+        """
+        source = self.__dict__.get("source")
+        return source.name if source is not None else None
+
 
 class TaskAssignee(Base):
     __tablename__ = "task_assignees"
+    __table_args__ = (
+        # Partial index backing the review-watchdog's "unreviewed" scan
+        # (samaradorlik-hpj EW-1). Distinct from the plain ix_task_assignees_task_id.
+        Index("ix_task_assignees_unreviewed", "task_id", postgresql_where=text("reviewed_at IS NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -161,6 +292,18 @@ class TaskAssignee(Base):
     status: Mapped[TaskStatus] = mapped_column(SAEnum(TaskStatus), default=TaskStatus.ASSIGNED)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    # samaradorlik-hpj (EW-1): review-wizard capture. The estimate is
+    # per-executor — two assignees on the same task may size it differently,
+    # so the watchdog evaluates each assignee row independently.
+    # reviewed_at IS NULL → wizard not completed → re-nag pass picks it up.
+    effort_estimate: Mapped["EffortRange | None"] = mapped_column(
+        SAEnum(EffortRange, name="effortrange", values_callable=lambda e: [m.value for m in e]),
+        nullable=True,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    priority_ack: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    deadline_ack: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     task: Mapped["Task"] = relationship("Task", back_populates="assignees")
     user: Mapped["User"] = relationship("User", back_populates="assigned_tasks")
@@ -171,6 +314,20 @@ class TaskDependency(Base):
 
     task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True)
     depends_on_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id"), primary_key=True)
+
+
+class TaskSupervisor(Base):
+    """Ixtiyoriy nazoratchi. Jadval bo'sh bo'lsa eski tizim xulqi o'zgarmaydi."""
+    __tablename__ = "task_supervisors"
+    __table_args__ = (UniqueConstraint("task_id", "user_id", name="uq_task_supervisor"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="supervisors")
+    user: Mapped["User"] = relationship("User")
 
 
 class TaskComment(Base):
@@ -216,6 +373,19 @@ class TaskFile(Base):
     )
 
 
+class RelevanceVerdict(str, enum.Enum):
+    """Gemini relevance verdict for a TaskResponse — samaradorlik-6fo."""
+    RELEVANT = "relevant"
+    IRRELEVANT = "irrelevant"
+
+
+class RelevanceStatus(str, enum.Enum):
+    """Lifecycle of the async relevance analysis — samaradorlik-6fo."""
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
 class TaskResponse(Base):
     """Executor's work submission while task is IN_PROGRESS — projects-q7t9.1.
 
@@ -238,6 +408,20 @@ class TaskResponse(Base):
         DateTime(timezone=True), default=datetime.utcnow, nullable=False,
     )
 
+    # Gemini relevance analysis (async, non-blocking) — samaradorlik-6fo.
+    relevance_score: Mapped[int | None] = mapped_column(Integer)  # 0–100
+    relevance_verdict: Mapped[RelevanceVerdict | None] = mapped_column(
+        SAEnum(RelevanceVerdict, name="relevanceverdict",
+               values_callable=lambda e: [m.value for m in e]),
+    )
+    relevance_reasoning: Mapped[str | None] = mapped_column(Text)
+    relevance_status: Mapped[RelevanceStatus] = mapped_column(
+        SAEnum(RelevanceStatus, name="relevancestatus",
+               values_callable=lambda e: [m.value for m in e]),
+        default=RelevanceStatus.PENDING, nullable=False,
+    )
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     task: Mapped["Task"] = relationship("Task", back_populates="responses")
     author: Mapped["User"] = relationship("User")
     files: Mapped[list["TaskFile"]] = relationship(
@@ -245,6 +429,11 @@ class TaskResponse(Base):
         back_populates="response",
         foreign_keys="TaskFile.response_id",
         order_by="TaskFile.created_at",
+    )
+    form_field_values: Mapped[list["TaskFormFieldValue"]] = relationship(
+        "TaskFormFieldValue",
+        back_populates="response",
+        cascade="all, delete-orphan",
     )
 
 
@@ -267,11 +456,23 @@ class TaskFlagType(str, enum.Enum):
     DELAYED = "delayed"
     BLOCKED = "blocked"
     ESCALATED = "escalated"
+    IRRELEVANT_RESPONSE = "irrelevant_response"
+    # samaradorlik-hpj (EW-1): raised by estimate_watchdog when a not-yet-started
+    # task's remaining time no longer covers the executor's effort estimate.
+    AT_RISK_UNSTARTED = "at_risk_unstarted"
 
 
 class TaskFlag(Base):
     """Active + historical sub-state flags on a Task. resolved_at IS NULL → active."""
     __tablename__ = "task_flags"
+    __table_args__ = (
+        # At most one ACTIVE flag of a given type per task (resolved_at IS NULL).
+        # Historical (resolved) flags for the same (task, flag_type) are exempt.
+        Index(
+            "uq_task_flags_active", "task_id", "flag_type",
+            unique=True, postgresql_where=text("resolved_at IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(
@@ -353,6 +554,13 @@ class ExecutorRemovalRequest(Base):
     (task, executor); enforced by partial unique index.
     """
     __tablename__ = "executor_removal_requests"
+    __table_args__ = (
+        Index(
+            "uq_executor_removal_one_pending", "task_id", "executor_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'::executorremovalrequeststatus"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     task_id: Mapped[uuid.UUID] = mapped_column(
@@ -447,3 +655,72 @@ class TaskHistoryGlobalGrant(Base):
     )
 
     granter: Mapped["User"] = relationship("User", foreign_keys=[granted_by])
+
+
+# ---------------------------------------------------------------------------
+# Task form fields — samaradorlik-3vu
+# ---------------------------------------------------------------------------
+
+
+class TaskFormFieldType(str, enum.Enum):
+    NUMBER = "number"
+    FILE = "file"
+
+
+class TaskFormField(Base):
+    """Structured input field attached to a task.
+
+    Executors must supply a value for every required field when submitting
+    a TaskResponse. NUMBER fields accept a numeric value; FILE fields
+    require a TaskFile already uploaded to the task.
+    """
+    __tablename__ = "task_form_fields"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tasks.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    field_type: Mapped[TaskFormFieldType] = mapped_column(
+        SAEnum(TaskFormFieldType, name="taskformfieldtype", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+    )
+    label: Mapped[str] = mapped_column(String(255), nullable=False)
+    order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Optional sample file — pre-uploaded to MinIO via the staging endpoint.
+    # Only meaningful for FILE-type fields; nullable for NUMBER fields.
+    sample_file_minio_key: Mapped[str | None] = mapped_column(String(512))
+    sample_file_name: Mapped[str | None] = mapped_column(String(255))
+    instructions: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    task: Mapped["Task"] = relationship("Task", back_populates="form_fields")
+    values: Mapped[list["TaskFormFieldValue"]] = relationship(
+        "TaskFormFieldValue", back_populates="field", cascade="all, delete-orphan"
+    )
+
+
+class TaskFormFieldValue(Base):
+    """Executor's answer to a single TaskFormField, linked to their TaskResponse."""
+    __tablename__ = "task_form_field_values"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    field_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_form_fields.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    response_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_responses.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    # Exactly one of number_value / file_id is populated depending on field_type.
+    number_value: Mapped[float | None] = mapped_column(Numeric)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("task_files.id")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+
+    field: Mapped["TaskFormField"] = relationship("TaskFormField", back_populates="values")
+    response: Mapped["TaskResponse"] = relationship("TaskResponse", back_populates="form_field_values")
+    file: Mapped["TaskFile | None"] = relationship("TaskFile")

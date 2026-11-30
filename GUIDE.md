@@ -8,7 +8,7 @@ Stack: Next.js 15 · FastAPI · PostgreSQL 16 · Redis 7 · Kafka · MinIO · Ce
 ## 1. Quick Start
 
 ```bash
-cd /home/shehzayn/Work/code/gov/projects
+cd /home/UserPC/Work/code/gov/projects
 
 # 1. Copy env template (first time only)
 cp .env.example .env

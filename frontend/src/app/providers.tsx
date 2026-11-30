@@ -6,6 +6,7 @@ import { wsClient } from "@/lib/ws";
 import { useTaskStore } from "@/store/taskStore";
 import { useAuthStore } from "@/store/authStore";
 import { PERMISSIONS_QUERY_KEY } from "@/hooks/use-permissions";
+import { TelegramProvider } from "@/components/telegram/TelegramProvider";
 import type { WsEvent } from "@hokimiyat/shared/types";
 
 /**
@@ -142,13 +143,22 @@ export function Providers({ children }: { children: React.ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { staleTime: 30_000, retry: 1 },
+          queries: {
+            staleTime: 30_000,
+            refetchOnWindowFocus: false,
+            retry: (failureCount, error) => {
+              const status = (error as { response?: { status?: number } })?.response?.status;
+              return failureCount < 2 && (status === undefined || status >= 500);
+            },
+            retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 4_000),
+          },
         },
       })
   );
 
   return (
     <QueryClientProvider client={queryClient}>
+      <TelegramProvider />
       <PermissionsAuthSync />
       <WsProvider>{children}</WsProvider>
     </QueryClientProvider>

@@ -3,9 +3,6 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   transpilePackages: ["@hokimiyat/shared"],
-  experimental: {
-    turbo: {},
-  },
   async rewrites() {
     return [
       {

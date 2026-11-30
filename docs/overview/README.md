@@ -18,7 +18,8 @@ Government task management system for hokimiyat (regional administration) effici
 | [[Frontend]] | Next.js 15 pages, components, state, WebSocket |
 | [[Platform]] | Android (Kotlin) app — auth, navigation, push |
 | [[Domains]] | Business domain breakdown with responsibilities |
-| [[Infrastructure]] | Docker Compose services, ports, volumes |
+| [[Infrastructure]] | Docker Compose services, ports, volumes (dev) |
+| [[Deploy — Production Compose]] | Production compose topology, image builds, healthchecks |
 
 ## Quick orientation
 

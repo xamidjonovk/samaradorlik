@@ -34,9 +34,12 @@ python-multipart==0.0.20
 boto3==1.35.81
 minio==7.2.11
 
-# STT — Gemini (primary, STT_PROVIDER=gemini) or faster-whisper (fallback, STT_PROVIDER=whisper)
-google-genai==1.16.0
+# STT — OpenAI API (primary) or faster-whisper (fallback, STT_PROVIDER=whisper)
 faster-whisper==1.1.1
+
+# Virtual office (kotibiyat) — PDF hujjatdan matn + DOCX rasmiy xat
+pypdf==5.1.0
+python-docx==1.1.2
 
 # AI analysis — Claude API
 anthropic==0.40.0
@@ -54,6 +57,12 @@ reportlab==4.2.5  # PDF
 
 # HTTP client (SMS gateway, webhooks)
 httpx==0.28.1
+
+# Durable, stateful orchestration for the AI Council
+langgraph==1.0.8
+
+# Region analytics — narxtahlil.uz TLS bundle (region_analytics/narx.py)
+certifi>=2024.2.2
 
 # Utilities
 python-dateutil==2.9.0

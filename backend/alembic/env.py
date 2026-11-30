@@ -7,20 +7,11 @@ from alembic import context
 
 from app.shared.core.config import settings
 from app.shared.db.session import Base
-# Import each domain's models so SQLAlchemy registers them with Base.metadata.
-import app.domains.audio.models  # noqa: F401
-import app.domains.audit.models  # noqa: F401
-import app.domains.blockers.models  # noqa: F401
-import app.domains.calendar.models  # noqa: F401
-import app.domains.deadline_requests.models  # noqa: F401
-import app.domains.departments.models  # noqa: F401
-import app.domains.notifications.models  # noqa: F401
-import app.domains.recurrences.models  # noqa: F401
-import app.domains.saved_views.models  # noqa: F401
-import app.domains.startups.models  # noqa: F401
-import app.domains.tasks.models  # noqa: F401
-import app.domains.users.models  # noqa: F401
-import app.domains.permissions.models  # noqa: F401
+# Import every domain's models so SQLAlchemy registers them with Base.metadata.
+# The list lives in the shared registry (one source of truth) so autogenerate
+# and standalone workers configure an identical, complete mapper set — the
+# hand-maintained list here had drifted, missing districts/initiative/taskflow.
+import app.shared.db.registry  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("+asyncpg", ""))
